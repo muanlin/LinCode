@@ -1,0 +1,39 @@
+# Node / TypeScript
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+.cache/
+.npm/
+
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+*.local.json
+*.local.yaml
+*.local.yml
+
+# Agent runtime & user data; keep synthetic fixtures under tests/fixtures/
+.LinCode/
+.lincode/
+data/
+logs/
+*.log
+tmp/
+temp/
+*.tmp
+*.temp
+*.bak
+examples/*/tasks.json
+examples/*/test-tasks.json
+
+# Editors / operating systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
