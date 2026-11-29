@@ -10,6 +10,7 @@ import type {
   ModelProvider,
   ModelRequest,
   ModelResponse,
+  ModelStreamEvent,
   ModelUsage
 } from "../contracts/model.ts";
 import type { ToolCall } from "../contracts/tool.ts";
@@ -154,7 +155,10 @@ export class OpenAICompatibleProvider implements ModelProvider {
     return this.callCount;
   }
 
-  async complete(request: ModelRequest): Promise<ModelResponse> {
+  private async sendRequest(
+    request: ModelRequest,
+    stream: boolean
+  ): Promise<{ response: Response; timeoutSignal: AbortSignal }> {
     if (request.signal?.aborted) {
       throw new Error("请求在发送前已取消");
     }
@@ -176,7 +180,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       model: this.model,
       messages: request.messages.map(serializeMessage),
       max_tokens: maxTokens,
-      stream: false
+      stream
     };
 
     if (request.tools && request.tools.length > 0) {
@@ -216,6 +220,12 @@ export class OpenAICompatibleProvider implements ModelProvider {
       throw new Error(mapHttpError(response.status, this.providerLabel, this.apiKeyEnvName));
     }
 
+    return { response, timeoutSignal };
+  }
+
+  async complete(request: ModelRequest): Promise<ModelResponse> {
+    const { response } = await this.sendRequest(request, false);
+
     let parsed: unknown;
     try {
       parsed = await response.json();
@@ -253,5 +263,169 @@ export class OpenAICompatibleProvider implements ModelProvider {
     }
 
     return result;
+  }
+
+  async *completeStream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
+    const { response, timeoutSignal } = await this.sendRequest(request, true);
+    if (!response.body) {
+      throw new Error(`${this.providerLabel} 流式响应缺少 body`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let content = "";
+    let finishReason: ModelResponse["finishReason"] = "unknown";
+    let usage: ModelUsage | undefined;
+    const toolCallMap = new Map<number, { id: string; name: string; rawArguments: string }>();
+
+    const processLine = function* (rawLine: string): Generator<ModelStreamEvent | "DONE"> {
+      const line = rawLine.trim();
+      if (line === "" || line.startsWith(":")) {
+        return;
+      }
+      if (!line.startsWith("data:")) {
+        return;
+      }
+      const dataStr = line.slice(5).trim();
+      if (dataStr === "[DONE]") {
+        yield "DONE";
+        return;
+      }
+
+      let chunk: unknown;
+      try {
+        chunk = JSON.parse(dataStr);
+      } catch {
+        return;
+      }
+      if (!isRecord(chunk)) {
+        return;
+      }
+
+      const chunkUsage = parseUsage(chunk["usage"]);
+      if (chunkUsage) {
+        usage = chunkUsage;
+      }
+
+      const choices = chunk["choices"];
+      if (!Array.isArray(choices) || choices.length === 0) {
+        return;
+      }
+      const firstChoice = choices[0];
+      if (!isRecord(firstChoice)) {
+        return;
+      }
+      if (firstChoice["finish_reason"] !== undefined && firstChoice["finish_reason"] !== null) {
+        finishReason = mapFinishReason(firstChoice["finish_reason"]);
+      }
+
+      const delta = firstChoice["delta"];
+      if (!isRecord(delta)) {
+        return;
+      }
+
+      const deltaContent = delta["content"];
+      if (typeof deltaContent === "string" && deltaContent.length > 0) {
+        content += deltaContent;
+        yield { type: "text_delta", delta: deltaContent };
+      }
+
+      const deltaTools = delta["tool_calls"];
+      if (Array.isArray(deltaTools)) {
+        for (const item of deltaTools) {
+          if (!isRecord(item) || typeof item["index"] !== "number") {
+            continue;
+          }
+          const idx = item["index"];
+          const entry = toolCallMap.get(idx) ?? { id: "", name: "", rawArguments: "" };
+          if (typeof item["id"] === "string") {
+            entry.id = item["id"];
+          }
+          const fn = item["function"];
+          if (isRecord(fn)) {
+            if (typeof fn["name"] === "string") {
+              entry.name += fn["name"];
+            }
+            if (typeof fn["arguments"] === "string") {
+              entry.rawArguments += fn["arguments"];
+            }
+          }
+          toolCallMap.set(idx, entry);
+        }
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        let newlineIdx = buffer.indexOf("\n");
+        let reachedDone = false;
+        while (newlineIdx !== -1) {
+          const line = buffer.slice(0, newlineIdx);
+          buffer = buffer.slice(newlineIdx + 1);
+          for (const ev of processLine(line)) {
+            if (ev === "DONE") {
+              reachedDone = true;
+              break;
+            }
+            yield ev;
+          }
+          if (reachedDone) {
+            break;
+          }
+          newlineIdx = buffer.indexOf("\n");
+        }
+        if (reachedDone) {
+          break;
+        }
+      }
+
+      if (buffer.trim().length > 0) {
+        for (const ev of processLine(buffer)) {
+          if (ev !== "DONE") {
+            yield ev;
+          }
+        }
+      }
+    } catch (err: unknown) {
+      if (timeoutSignal.aborted) {
+        throw new Error(`${this.providerLabel} 请求超时 (${this.timeoutMs}ms)`);
+      }
+      if (request.signal?.aborted) {
+        throw new Error(`${this.providerLabel} 请求已被用户取消`);
+      }
+      throw err;
+    } finally {
+      reader.releaseLock();
+    }
+
+    const toolCalls =
+      toolCallMap.size > 0
+        ? [...toolCallMap.entries()]
+            .sort((a, b) => a[0] - b[0])
+            .map(([, tc]) => ({
+              id: tc.id,
+              name: tc.name,
+              rawArguments: tc.rawArguments
+            }))
+        : undefined;
+
+    const finalResponse: ModelResponse = {
+      content,
+      finishReason
+    };
+    if (toolCalls !== undefined) {
+      finalResponse.toolCalls = toolCalls;
+    }
+    if (usage !== undefined) {
+      finalResponse.usage = usage;
+    }
+
+    yield { type: "done", response: finalResponse };
   }
 }

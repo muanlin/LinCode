@@ -4,7 +4,12 @@
  * 支持纯文本字符串或完整 ModelResponse（包含 toolCalls），用于离线测试 Agent 循环。
  */
 
-import type { ModelProvider, ModelRequest, ModelResponse } from "../contracts/model.ts";
+import type {
+  ModelProvider,
+  ModelRequest,
+  ModelResponse,
+  ModelStreamEvent
+} from "../contracts/model.ts";
 
 export type MockReply = string | ModelResponse;
 
@@ -50,5 +55,22 @@ export class MockModelProvider implements ModelProvider {
     }
 
     return reply;
+  }
+
+  async *completeStream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
+    const response = await this.complete(request);
+    if (response.content.length > 0) {
+      const chunkSize = 4;
+      for (let i = 0; i < response.content.length; i += chunkSize) {
+        if (request.signal?.aborted) {
+          throw new Error("请求已取消 (aborted)");
+        }
+        yield {
+          type: "text_delta",
+          delta: response.content.slice(i, i + chunkSize)
+        };
+      }
+    }
+    yield { type: "done", response };
   }
 }

@@ -25,6 +25,7 @@ import { createBasicContextPlugin } from "./plugins/context-basic.ts";
 import { createAgentLoopPlugin } from "./plugins/agent-loop.ts";
 import { createMcpClientPlugin } from "./plugins/mcp-client.ts";
 import { createCliPlugin } from "./plugins/cli.ts";
+import { createCliTuiPlugin } from "./plugins/cli-tui/index.ts";
 
 export interface PluginEntryConfig {
   id: string;
@@ -56,6 +57,7 @@ export function createBuiltinCatalog(onCliExit?: () => Promise<void>): Map<strin
   catalog.set("agent-loop", () => createAgentLoopPlugin() as PluginDefinition<unknown>);
   catalog.set("mcp-client", () => createMcpClientPlugin() as PluginDefinition<unknown>);
   catalog.set("cli", () => createCliPlugin({ onExit: onCliExit }));
+  catalog.set("cli-tui", () => createCliTuiPlugin({ onExit: onCliExit }));
   return catalog;
 }
 
@@ -104,7 +106,7 @@ export async function startFromAppConfig(
     if (entry.enabled === false) {
       continue;
     }
-    if (entry.id === "cli" && options.includeCli === false) {
+    if ((entry.id === "cli" || entry.id === "cli-tui") && options.includeCli === false) {
       continue;
     }
     if (entry.modulePath !== undefined) {
@@ -146,9 +148,12 @@ async function main(): Promise<void> {
   const appConfig = validateAppConfig(JSON.parse(rawText));
   const runtime = await startFromAppConfig(appConfig, { includeCli: true });
 
-  process.once("SIGINT", () => {
-    void runtime.shutdown();
-  });
+  const hasCliTui = appConfig.plugins.some((p) => p.id === "cli-tui" && p.enabled !== false);
+  if (!hasCliTui) {
+    process.once("SIGINT", () => {
+      void runtime.shutdown();
+    });
+  }
 }
 
 const isDirectRun =

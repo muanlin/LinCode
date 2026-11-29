@@ -41,7 +41,12 @@ export interface ModelResponse {
   usage?: ModelUsage | undefined;
 }
 
+export type ModelStreamEvent =
+  | { type: "text_delta"; delta: string }
+  | { type: "done"; response: ModelResponse };
+
 export interface ModelProvider {
   readonly name: string;
   complete(request: ModelRequest): Promise<ModelResponse>;
+  completeStream?(request: ModelRequest): AsyncIterable<ModelStreamEvent>;
 }

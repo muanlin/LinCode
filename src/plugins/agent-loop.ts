@@ -14,6 +14,7 @@ import {
   ToolExecutorKey,
   ToolRegistryKey
 } from "../contracts/services.ts";
+import type { ModelRequest, ModelResponse, ModelUsage } from "../contracts/model.ts";
 import type { AgentTurnResult } from "../loop/agent-loop.ts";
 
 export interface AgentLoopPluginConfig {
@@ -59,21 +60,74 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           }
 
           session.append({ role: "user", content: trimmed });
+          await ctx.emit("agent:turn:start", { userInput: trimmed });
 
           let steps = 0;
           let toolCallsExecuted = 0;
+          let totalPromptTokens = 0;
+          let totalCompletionTokens = 0;
+          let hasUsage = false;
+
+          const finishTurn = async (result: AgentTurnResult): Promise<AgentTurnResult> => {
+            const usage: ModelUsage | undefined = hasUsage
+              ? {
+                  promptTokens: totalPromptTokens,
+                  completionTokens: totalCompletionTokens,
+                  totalTokens: totalPromptTokens + totalCompletionTokens
+                }
+              : undefined;
+            await ctx.emit("agent:turn:end", {
+              status: result.status,
+              steps: result.steps,
+              toolCallsExecuted: result.toolCallsExecuted,
+              usage
+            });
+            return result;
+          };
+
+          const runModelStep = async (req: ModelRequest, step: number): Promise<ModelResponse> => {
+            if (typeof model.completeStream === "function") {
+              let finalResponse: ModelResponse | undefined;
+              for await (const ev of model.completeStream(req)) {
+                if (ev.type === "text_delta") {
+                  await ctx.emit("agent:text:delta", { delta: ev.delta, step });
+                } else if (ev.type === "done") {
+                  finalResponse = ev.response;
+                }
+              }
+              if (!finalResponse) {
+                throw new Error("模型流式响应未返回完成事件");
+              }
+              return finalResponse;
+            }
+            const res = await model.complete(req);
+            if (res.content.length > 0) {
+              await ctx.emit("agent:text:delta", { delta: res.content, step });
+            }
+            return res;
+          };
 
           while (steps < config.maxSteps) {
             if (signal?.aborted || ctx.signal.aborted) {
-              return { status: "cancelled", reply: "", steps, toolCallsExecuted };
+              return finishTurn({ status: "cancelled", reply: "", steps, toolCallsExecuted });
             }
 
             steps += 1;
-            const response = await model.complete({
-              messages: contextBuilder.buildMessages(session.getHistory()),
-              tools: registry.listSpecs(),
-              signal
-            });
+            await ctx.emit("agent:step:start", { step: steps });
+            const response = await runModelStep(
+              {
+                messages: contextBuilder.buildMessages(session.getHistory()),
+                tools: registry.listSpecs(),
+                signal
+              },
+              steps
+            );
+
+            if (response.usage) {
+              hasUsage = true;
+              totalPromptTokens += response.usage.promptTokens;
+              totalCompletionTokens += response.usage.completionTokens;
+            }
 
             session.append({
               role: "assistant",
@@ -82,12 +136,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             });
 
             if (!response.toolCalls || response.toolCalls.length === 0) {
-              return {
+              return finishTurn({
                 status: "completed",
                 reply: response.content,
                 steps,
                 toolCallsExecuted
-              };
+              });
             }
 
             let hitBudget = false;
@@ -98,7 +152,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                   toolCallId: call.id,
                   content: "错误: 执行已取消"
                 });
-                return { status: "cancelled", reply: "", steps, toolCallsExecuted };
+                return finishTurn({ status: "cancelled", reply: "", steps, toolCallsExecuted });
               }
 
               if (toolCallsExecuted >= config.maxToolCalls) {
@@ -112,12 +166,17 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               }
 
               toolCallsExecuted += 1;
-              await ctx.emit("agent:tool:start", { callId: call.id, name: call.name });
+              await ctx.emit("agent:tool:start", {
+                callId: call.id,
+                name: call.name,
+                rawArguments: call.rawArguments
+              });
               const result = await executor.execute(call, signal);
               await ctx.emit("agent:tool:end", {
                 callId: result.callId,
                 name: result.toolName,
-                ok: result.ok
+                ok: result.ok,
+                outputPreview: result.output.slice(0, 120)
               });
               session.append({
                 role: "tool",
@@ -127,21 +186,21 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             }
 
             if (hitBudget) {
-              return {
+              return finishTurn({
                 status: "budget_exhausted",
                 reply: `已达到单轮工具调用上限 (${config.maxToolCalls} 次)，停止继续执行。`,
                 steps,
                 toolCallsExecuted
-              };
+              });
             }
           }
 
-          return {
+          return finishTurn({
             status: "budget_exhausted",
             reply: `已达到单轮最大推理步数上限 (${config.maxSteps} 步)，停止继续执行。`,
             steps,
             toolCallsExecuted
-          };
+          });
         }
       });
     }
