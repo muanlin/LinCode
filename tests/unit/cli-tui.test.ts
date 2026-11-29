@@ -65,7 +65,7 @@ describe("cli-tui 插件与渲染器", () => {
     assert.ok(output.includes("⚙ calculator"));
     assert.ok(output.includes("✓ 5"));
     assert.ok(output.includes("◆ 结果是 5"));
-    assert.ok(output.includes("✓ completed"));
+    assert.ok(output.includes("Build"));
     assert.ok(output.includes("15 tokens"));
   });
 
@@ -161,10 +161,9 @@ describe("cli-tui 插件与渲染器", () => {
 
     const rendered = text();
     assert.ok(rendered.includes("⚙ calculator"));
-    assert.ok(rendered.includes("✓"));
     assert.ok(rendered.includes("42"));
     assert.ok(rendered.includes("◆ 6 乘以 7 等于 42。"));
-    assert.ok(rendered.includes("✓ completed"));
+    assert.ok(rendered.includes("Build"));
   });
 
   it("TTY 模式下进入/退出 Alternate Screen Buffer 并设置终端标题", () => {
@@ -192,7 +191,8 @@ describe("cli-tui 插件与渲染器", () => {
     assert.ok(buf.includes("\x1b[?1049h"));
     assert.ok(buf.includes("\x1b]0;LinCode\x07"));
     assert.ok(buf.includes("█"));
-    assert.ok(buf.includes("PgUp/PgDn scroll"));
+    assert.ok(buf.includes("tab mode"));
+    assert.ok(buf.includes("ctrl+c exit"));
     assert.ok(buf.includes("\x1b[?1049l"));
   });
 
@@ -243,7 +243,7 @@ describe("cli-tui 插件与渲染器", () => {
 
     assert.ok(!buf.includes("Thinking... 0s"));
     assert.ok(buf.includes("◆ 你好！"));
-    assert.match(buf, /✓ completed · 1 step · 0 tools · \d+\.\d{2}s/);
+    assert.match(buf, /Build · 1 step · 0 tools · \d+\.\d{2}s/);
     renderer.dispose();
   });
 
@@ -477,7 +477,7 @@ describe("cli-tui 插件与渲染器", () => {
 
     assert.ok(buf.includes("Search sessions"));
     assert.ok(buf.includes("esc"));
-    assert.ok(buf.includes("▌ * default"));
+    assert.ok(buf.includes("▌  • * default"));
     assert.ok(buf.includes("enter switch"));
 
     // 验证点击弹窗外部返回 outside
@@ -675,12 +675,52 @@ describe("cli-tui 插件与渲染器", () => {
     assert.equal(stack.length, 2);
     assert.match(stack[1]!.title, /工具目录/);
 
-    const calcItem = stack[1]!.items![0]!;
+    assert.equal(stack[1]!.items![0]!.isHeader, true);
+    assert.match(stack[1]!.items![0]!.label, /^系统工具 \(\d+\)$/);
+    assert.equal(stack[1]!.items![1]!.isHeader, true);
+    assert.equal(stack[1]!.items![1]!.label, "");
+    const calcItem = stack[1]!.items![2]!;
+    assert.equal(calcItem.label, "calculator");
+    assert.equal(calcItem.description, "基础四则运算");
     stack[1]!.onSelect?.(calcItem);
     assert.equal(stack.length, 3);
-    assert.equal(stack[2]!.title, "工具: calculator");
+    assert.equal(stack[2]!.title, "工具详情: calculator");
     assert.ok(stack[2]!.lines!.some((l) => l.includes('"expr"')));
 
     renderer.dispose();
+  });
+
+  it("RawTuiInput 在弹窗打开时按下 Esc 应快速触发无 500ms 延迟", async () => {
+    const fakeStdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setRawMode: () => {},
+      resume: () => {},
+      pause: () => {}
+    }) as unknown as NodeJS.ReadStream;
+
+    let escAt: number | undefined;
+    const input = new RawTuiInput(fakeStdin, {
+      isBusy: () => false,
+      onChange: () => {},
+      onSubmit: () => {},
+      onInterrupt: () => {},
+      onScroll: () => {},
+      onClear: () => {},
+      isModalOpen: () => true,
+      onModalKey: (_str, key) => {
+        if (key.name === "escape") {
+          escAt = Date.now();
+        }
+      }
+    });
+
+    input.start();
+    const t0 = Date.now();
+    fakeStdin.emit("data", Buffer.from("\x1b"));
+    await new Promise((r) => setTimeout(r, 80));
+    input.stop();
+
+    assert.notEqual(escAt, undefined);
+    assert.ok(escAt! - t0 < 100, `Esc 响应耗时过长: ${escAt! - t0}ms`);
   });
 });

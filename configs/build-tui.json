@@ -1,0 +1,20 @@
+{
+  "plugins": [
+    { "id": "model-mock" },
+    { "id": "commands" },
+    { "id": "mode-manager", "config": { "defaultMode": "build" } },
+    { "id": "approval-tui" },
+    { "id": "policy-mode" },
+    { "id": "tools" },
+    { "id": "tool-calculator" },
+    { "id": "tool-files-read" },
+    { "id": "tool-files-write" },
+    { "id": "tool-shell" },
+    { "id": "plugin-builder" },
+    { "id": "session-memory" },
+    { "id": "session-manager" },
+    { "id": "context-basic" },
+    { "id": "agent-loop" },
+    { "id": "cli-tui" }
+  ]
+}

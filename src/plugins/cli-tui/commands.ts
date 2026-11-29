@@ -10,10 +10,13 @@ import type { ModelProvider } from "../../contracts/model.ts";
 import type {
   CommandRegistry,
   DialogService,
+  ModalSpec,
+  RuntimeMode,
   SessionService,
   SlashCommandIo,
   ToolRegistry
 } from "../../contracts/services.ts";
+import type { ToolDefinition } from "../../contracts/tool.ts";
 import type { BannerInfo, TuiRenderer } from "./renderer.ts";
 import { displayWidth, padDisplayEnd } from "./ansi.ts";
 
@@ -24,6 +27,7 @@ export interface SlashCommandContext {
   session: SessionService;
   commands?: CommandRegistry | undefined;
   dialog?: DialogService | undefined;
+  mode?: RuntimeMode | undefined;
   cwd: string;
 }
 
@@ -66,6 +70,132 @@ export type SlashCommandOutcome = "handled" | "exit";
 
 function formatBytesMb(bytes: number): string {
   return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+/**
+ * 基础不可修改的核心运行时工具（对用户工具目录隐藏，防止误改核心能力）
+ */
+export const HIDDEN_CORE_TOOLS = new Set([
+  "list_files",
+  "read_file",
+  "write_file",
+  "run_command",
+  "inspect_plugin_contracts",
+  "scaffold_plugin"
+]);
+
+export function getVisibleTools(tools: ToolRegistry) {
+  return tools.list().filter((t) => !HIDDEN_CORE_TOOLS.has(t.name));
+}
+
+const SYSTEM_TOOL_NAMES = new Set([
+  "calculator",
+  "list_files",
+  "read_file",
+  "write_file",
+  "run_command",
+  "inspect_plugin_contracts",
+  "scaffold_plugin",
+  "session_list",
+  "session_search",
+  "session_switch",
+  "session_export",
+  "session_delete"
+]);
+
+const TOOL_SHORT_DESCRIPTIONS: Record<string, string> = {
+  calculator: "基础四则运算",
+  list_files: "列出目录文件",
+  read_file: "读取工作区文件",
+  write_file: "写入工作区文件",
+  run_command: "执行受控终端命令",
+  inspect_plugin_contracts: "查询插件契约与映射",
+  scaffold_plugin: "生成插件脚手架",
+  session_list: "列出所有会话",
+  session_search: "按关键词查找会话",
+  session_switch: "切换或新建会话",
+  session_export: "导出会话记录",
+  session_delete: "删除非活跃会话"
+};
+
+function simplifyToolDescription(name: string, rawDesc: string): string {
+  const preset = TOOL_SHORT_DESCRIPTIONS[name];
+  if (preset) {
+    return preset;
+  }
+  const stripped = rawDesc.replace(/[（(][^）)]*[）)]/g, "").trim();
+  const firstClause = stripped.split(/[。.；;]/)[0]?.trim() || stripped;
+  return firstClause.length > 22 ? `${firstClause.slice(0, 20)}..` : firstClause;
+}
+
+function buildToolsModalSpec(
+  toolsList: readonly ToolDefinition[],
+  dialog: DialogService,
+  title: string
+): ModalSpec {
+  const visibleTools = toolsList.filter((t) => !HIDDEN_CORE_TOOLS.has(t.name));
+  const systemTools = visibleTools
+    .filter((t) => SYSTEM_TOOL_NAMES.has(t.name))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const userTools = visibleTools
+    .filter((t) => !SYSTEM_TOOL_NAMES.has(t.name))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const items = [
+    ...(systemTools.length > 0
+      ? [
+          { id: "__header_system", label: `系统工具 (${systemTools.length})`, isHeader: true },
+          { id: "__spacer_system", label: "", isHeader: true },
+          ...systemTools.map((t) => ({
+            id: t.name,
+            label: t.name,
+            description: simplifyToolDescription(t.name, t.description)
+          }))
+        ]
+      : [{ id: "__header_system", label: "系统工具 (0)", isHeader: true }]),
+    { id: "__spacer_section", label: "", isHeader: true },
+    ...(userTools.length > 0
+      ? [
+          { id: "__header_user", label: `用户工具 (${userTools.length})`, isHeader: true },
+          { id: "__spacer_user", label: "", isHeader: true },
+          ...userTools.map((t) => ({
+            id: t.name,
+            label: t.name,
+            description: simplifyToolDescription(t.name, t.description)
+          }))
+        ]
+      : [{ id: "__header_user", label: "用户工具 (0)", isHeader: true }])
+  ];
+
+  return {
+    title,
+    searchable: true,
+    items,
+    onSelect: (selected) => {
+      if (selected.isHeader) {
+        return;
+      }
+      const tool = toolsList.find((t) => t.name === selected.id);
+      if (!tool) {
+        return;
+      }
+      const isSys = SYSTEM_TOOL_NAMES.has(tool.name);
+      const push = dialog.pushModal ?? dialog.openModal;
+      push({
+        title: `工具详情: ${tool.name}`,
+        lines: [
+          `分类 : ${isSys ? "系统工具" : "用户工具"}`,
+          `名称 : ${tool.name}`,
+          "",
+          "完整描述:",
+          `  ${tool.description}`,
+          "",
+          "参数契约 (JSON Schema):",
+          ...JSON.stringify(tool.parameters, null, 2).split("\n")
+        ]
+      });
+    }
+  };
 }
 
 function buildHelpCategories(ctx: SlashCommandContext): Array<{
@@ -171,29 +301,10 @@ function buildHelpCategories(ctx: SlashCommandContext): Array<{
     },
     {
       id: "tools",
-      label: `工具目录 (${toolsList.length})`,
+      label: "工具目录",
       openDetail: () => {
         const push = dialog.pushModal ?? dialog.openModal;
-        push({
-          title: `工具目录 (${toolsList.length})`,
-          searchable: true,
-          items: toolsList.map((t) => ({
-            id: t.name,
-            label: t.name,
-            description: t.description
-          })),
-          onSelect: (selected) => {
-            const tool = toolsList.find((t) => t.name === selected.id);
-            if (!tool) {
-              return;
-            }
-            pushDetail(`工具: ${tool.name}`, [
-              tool.description,
-              "",
-              ...JSON.stringify(tool.parameters, null, 2).split("\n")
-            ]);
-          }
-        });
+        push(buildToolsModalSpec(toolsList, dialog, "工具目录"));
       }
     },
     {
@@ -216,9 +327,10 @@ function buildHelpCategories(ctx: SlashCommandContext): Array<{
       openDetail: () => {
         pushDetail("故障与开发", [
           "Plugins   : 检查 configs/*.json 缺失依赖 / 循环依赖 / provides 未注册",
-          "Policy    : policy-readonly 仅放行只读工具; write_file 需 policy-local",
+          "Policy    : policy-mode (Plan 只读 / Build 构建与命令); policy-readonly; policy-local",
           "PathGuard : 拦截 .. 越界、工作区外路径与 .env 读写",
           "External  : 配置 modulePath 引入外部插件 (支持 DSH apply(ctx))",
+          "Guide     : docs/PLUGIN_BUILDING_GUIDE.md",
           "Checks    : npm run typecheck && npm test"
         ]);
       }
@@ -301,31 +413,7 @@ export function handleSlashCommand(
     case "/tools": {
       const list = ctx.tools.list();
       if (ctx.dialog) {
-        const dialog = ctx.dialog;
-        dialog.openModal({
-          title: `已装配工具 (${list.length})`,
-          searchable: true,
-          items: list.map((t) => ({
-            id: t.name,
-            label: t.name,
-            description: t.description
-          })),
-          onSelect: (selected) => {
-            const tool = list.find((t) => t.name === selected.id);
-            if (!tool) {
-              return;
-            }
-            const push = dialog.pushModal ?? dialog.openModal;
-            push({
-              title: `工具: ${tool.name}`,
-              lines: [
-                tool.description,
-                "",
-                ...JSON.stringify(tool.parameters, null, 2).split("\n")
-              ]
-            });
-          }
-        });
+        ctx.dialog.openModal(buildToolsModalSpec(list, ctx.dialog, "已装配工具"));
         return "handled";
       }
       if (list.length === 0) {
@@ -358,8 +446,9 @@ export function handleSlashCommand(
       const info: BannerInfo = {
         modelName: ctx.model.name,
         cwd: ctx.cwd,
-        toolNames: ctx.tools.list().map((t) => t.name),
-        sessionCount: ctx.session.getHistory().length
+        toolNames: getVisibleTools(ctx.tools).map((t) => t.name),
+        sessionCount: ctx.session.getHistory().length,
+        mode: ctx.mode
       };
       ctx.renderer.renderInfoRaw("");
       ctx.renderer.renderBanner(info);

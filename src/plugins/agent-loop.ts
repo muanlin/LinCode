@@ -9,6 +9,7 @@ import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.t
 import {
   AgentRunnerKey,
   ContextBuilderKey,
+  ModeServiceKey,
   ModelProviderKey,
   SessionServiceKey,
   ToolExecutorKey,
@@ -34,6 +35,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       SessionServiceKey,
       ContextBuilderKey
     ],
+    optionalRequires: [ModeServiceKey],
     provides: [AgentRunnerKey],
 
     validateConfig(raw: unknown): AgentLoopPluginConfig {
@@ -51,6 +53,18 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       const executor = ctx.get(ToolExecutorKey);
       const session = ctx.get(SessionServiceKey);
       const contextBuilder = ctx.get(ContextBuilderKey);
+      const modeService = ctx.getOptional(ModeServiceKey);
+
+      const PLAN_MODE_SYSTEM_PROMPT =
+        "当前处于 LinCode Plan 模式（只读分析与规划）：仅可执行只读检索与契约查询工具，" +
+        "禁止修改文件、插件或执行终端命令。如需实施修改，请提示用户按 Tab 或执行 /build 切换到 Build 模式。";
+
+      const BUILD_MODE_SYSTEM_PROMPT =
+        "当前处于 LinCode Build 模式：允许修改工作区代码、新建/修改本地插件、更新 configs/*.json、" +
+        "修改客户端代码以及通过 run_command 执行受控终端命令（如 npm run typecheck / npm test）。" +
+        "构建或修改插件时必须严格遵守 LinCode 插件契约（参考 docs/PLUGIN_BUILDING_GUIDE.md 与 src/sdk.ts，" +
+        "原生插件需声明 id/version/apiVersion/requires/provides/activate 并通过 ctx.onDispose 登记清理；" +
+        "DSH 风格插件需导出 name/inject/apply 并使用 ctx.effect）。可优先调用 inspect_plugin_contracts 或 scaffold_plugin。";
 
       ctx.provide(AgentRunnerKey, {
         async runTurn(userInput: string, signal?: AbortSignal): Promise<AgentTurnResult> {
@@ -114,9 +128,20 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
             steps += 1;
             await ctx.emit("agent:step:start", { step: steps });
+            const baseMessages = contextBuilder.buildMessages(session.getHistory());
+            const mode = modeService?.getMode();
+            const modePrompt =
+              mode === "build"
+                ? BUILD_MODE_SYSTEM_PROMPT
+                : mode === "plan"
+                  ? PLAN_MODE_SYSTEM_PROMPT
+                  : undefined;
+            const messages = modePrompt
+              ? [{ role: "system" as const, content: modePrompt }, ...baseMessages]
+              : baseMessages;
             const response = await runModelStep(
               {
-                messages: contextBuilder.buildMessages(session.getHistory()),
+                messages,
                 tools: registry.listSpecs(),
                 signal
               },

@@ -1,13 +1,12 @@
 # 官方资料与参考项目阅读路线
 
-核对日期：2026-10-25。链接优先指向官方文档或项目自身资料。只阅读当前阶段需要的章节，不把资料数量当成进度。
+核对日期：2026-11-29。链接优先指向官方文档或项目自身资料。只阅读当前阶段需要的章节，不把资料数量当成进度。
 
 ## 1. 参考项目基线
 
-- 仓库：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)。
-- 本次查询时 `master` 指向：`22ddee3792402c3e70ec5f86a63c3e3e895a2f60`。
-- [固定提交的架构文档](https://github.com/deepseek-ai/deepseek-harness/blob/22ddee3792402c3e70ec5f86a63c3e3e895a2f60/docs/architecture.md)。
-- 本次还阅读了主分支 README、Cordis 入门、根 `package.json` 和 Agent 循环入口的相关内容。固定提交用于后续定位；上游主分支会继续变化。
+- **DeepSeek Harness**：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)（固定参考提交：`22ddee3792402c3e70ec5f86a63c3e3e895a2f60`，[架构文档](https://github.com/deepseek-ai/deepseek-harness/blob/22ddee3792402c3e70ec5f86a63c3e3e895a2f60/docs/architecture.md)）。LinCode 的插件微内核与 `src/runtime/dsh-compat.ts` 兼容层借鉴其 Cordis `apply`/`inject`/`effect` 生命周期设计。
+- **OpenCode**：[anomalyco/opencode](https://github.com/anomalyco/opencode)。LinCode 的全屏交互终端 `cli-tui`（Alternate Screen Buffer、命令弹窗、居中模态框）与 `Agent / Build` 双模式切换设计参考其交互与模式隔离模型。
+- 插件构建、移植与契约规范见 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
 
 上游文档说明：插件通过 Context 提供服务与事件，注册资源随生命周期撤销；模型、工具、会话与 Agent 循环均可通过插件组成。LinCode 借鉴这些边界，先实现更小的教学系统，不复制完整产品结构。[架构来源](https://github.com/deepseek-ai/deepseek-harness/blob/22ddee3792402c3e70ec5f86a63c3e3e895a2f60/docs/architecture.md)
 

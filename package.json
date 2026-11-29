@@ -1,6 +1,6 @@
 {
   "name": "lincode",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "private": true,
   "description": "从零学习并实现一切皆插件的本地 Agent CLI",
   "type": "module",
@@ -13,7 +13,7 @@
     "dev:tasks": "node examples/02-task-list/task-manager.ts",
     "dev:chat": "node src/cli/chat.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test examples/02-task-list/task-manager.test.ts examples/03-async-events/event-bus.test.ts tests/unit/mock-chat.test.ts tests/unit/deepseek-provider.test.ts tests/unit/agent-loop.test.ts tests/unit/files-read.test.ts tests/contracts/plugin-runtime.test.ts tests/integration/plugin-agent.test.ts tests/unit/jsonl-store.test.ts tests/unit/context-basic.test.ts tests/unit/files-write-approval.test.ts tests/integration/external-and-mcp.test.ts tests/integration/e2e-full-scenario.test.ts tests/unit/streaming-provider.test.ts tests/unit/cli-tui.test.ts tests/unit/dsh-compat.test.ts tests/unit/session-manager.test.ts"
+    "test": "node --test examples/02-task-list/task-manager.test.ts examples/03-async-events/event-bus.test.ts tests/unit/mock-chat.test.ts tests/unit/deepseek-provider.test.ts tests/unit/agent-loop.test.ts tests/unit/files-read.test.ts tests/contracts/plugin-runtime.test.ts tests/integration/plugin-agent.test.ts tests/unit/jsonl-store.test.ts tests/unit/context-basic.test.ts tests/unit/files-write-approval.test.ts tests/integration/external-and-mcp.test.ts tests/integration/e2e-full-scenario.test.ts tests/unit/streaming-provider.test.ts tests/unit/cli-tui.test.ts tests/unit/dsh-compat.test.ts tests/unit/session-manager.test.ts tests/unit/build-mode.test.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

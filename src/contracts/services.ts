@@ -131,6 +131,7 @@ export interface DialogOption {
   label: string;
   description?: string | undefined;
   badge?: string | undefined;
+  isHeader?: boolean | undefined;
 }
 
 export interface ModalSpec {
@@ -165,6 +166,16 @@ export interface AgentRunner {
   runTurn(userInput: string, signal?: AbortSignal): Promise<AgentTurnResult>;
 }
 
+export type RuntimeMode = "plan" | "build";
+
+export interface ModeService {
+  getMode(): RuntimeMode;
+  setMode(mode: RuntimeMode): void;
+  toggleMode(): RuntimeMode;
+  onChange(listener: (mode: RuntimeMode) => void): Disposer;
+  getModeDescription(mode?: RuntimeMode): string;
+}
+
 export const ModelProviderKey = defineServiceKey<ModelProvider>("model.provider");
 export const ApprovalPortKey = defineServiceKey<ApprovalPort>("approval.port");
 export const PolicyServiceKey = defineServiceKey<PolicyService>("policy.service");
@@ -176,3 +187,4 @@ export const CommandRegistryKey = defineServiceKey<CommandRegistry>("command.reg
 export const DialogServiceKey = defineServiceKey<DialogService>("ui.dialog");
 export const ContextBuilderKey = defineServiceKey<ContextBuilder>("context.builder");
 export const AgentRunnerKey = defineServiceKey<AgentRunner>("agent.runner");
+export const ModeServiceKey = defineServiceKey<ModeService>("runtime.mode");

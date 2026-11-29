@@ -15,20 +15,24 @@ import {
   AgentRunnerKey,
   CommandRegistryKey,
   DialogServiceKey,
+  ModeServiceKey,
   ModelProviderKey,
   SessionServiceKey,
   ToolRegistryKey,
   type DialogOption,
   type DialogService,
-  type ModalSpec
+  type ModalSpec,
+  type RuntimeMode
 } from "../../contracts/services.ts";
 import {
+  getVisibleTools,
   handleSlashCommandAsync,
   listAllSlashCommands,
   type SlashCommandItem
 } from "./commands.ts";
 import { RawTuiInput, type SgrMouseEvent } from "./input.ts";
 import { TuiRenderer, type TuiOutput } from "./renderer.ts";
+import type { ApprovalUiEvent } from "../approval-tui.ts";
 
 export interface CliTuiPluginOptions {
   onExit?: (() => Promise<void>) | undefined;
@@ -64,7 +68,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
     apiVersion: PLUGIN_API_VERSION,
     provides: [DialogServiceKey],
     requires: [AgentRunnerKey, ModelProviderKey, ToolRegistryKey, SessionServiceKey],
-    optionalRequires: [CommandRegistryKey],
+    optionalRequires: [CommandRegistryKey, ModeServiceKey],
 
     activate(ctx) {
       const runner = ctx.get(AgentRunnerKey);
@@ -72,7 +76,66 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       const tools = ctx.get(ToolRegistryKey);
       const session = ctx.get(SessionServiceKey);
       const commands = ctx.getOptional(CommandRegistryKey);
+      const modeService = ctx.getOptional(ModeServiceKey);
       const renderer = new TuiRenderer(tuiOut, options.useColor);
+      let pendingMode: RuntimeMode | undefined;
+
+      if (modeService) {
+        ctx.onDispose(
+          modeService.onChange((nextMode) => {
+            if (pendingMode === undefined) {
+              renderer.setMode(nextMode);
+            }
+          })
+        );
+      }
+
+      ctx.on<ApprovalUiEvent>("ui:approval:request", (ev) => {
+        if (!tuiOut.isTTY) {
+          ev.respond(false);
+          return;
+        }
+        return new Promise<void>((resolveModal) => {
+          let done = false;
+          const finish = (approved: boolean): void => {
+            if (done) {
+              return;
+            }
+            done = true;
+            ev.signal?.removeEventListener("abort", onAbort);
+            ev.respond(approved);
+            resolveModal();
+          };
+          const onAbort = (): void => {
+            dialogService.closeModal();
+            finish(false);
+          };
+          ev.signal?.addEventListener("abort", onAbort, { once: true });
+
+          dialogService.openModal({
+            title: "权限审批 (Approval)",
+            subtitle: "请确认是否允许执行以下高权限操作",
+            lines: [
+              `工具: ${ev.request.toolName}`,
+              `目标: ${ev.request.targetScope}`,
+              `摘要: ${ev.request.summary}`,
+              `Hash: ${ev.request.argsHash.slice(0, 16)}...`
+            ],
+            items: [
+              { id: "allow", label: "允许执行", description: "仅本次放行该操作" },
+              { id: "deny", label: "拒绝执行", description: "拦截本次工具调用" }
+            ],
+            footerHint: "↑/↓ 选择 · Enter 确认 · Esc 拒绝",
+            onSelect: (item) => {
+              dialogService.closeModal();
+              finish(item.id === "allow");
+            },
+            onClose: () => {
+              finish(false);
+            }
+          });
+        });
+      });
 
       interface SavedModalFrame {
         spec: ModalSpec;
@@ -95,10 +158,33 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         }
         return items.filter(
           (item) =>
-            item.label.toLowerCase().includes(q) ||
-            (item.description?.toLowerCase().includes(q) ?? false) ||
-            item.id.toLowerCase().includes(q)
+            !item.isHeader &&
+            (item.label.toLowerCase().includes(q) ||
+              (item.description?.toLowerCase().includes(q) ?? false) ||
+              item.id.toLowerCase().includes(q))
         );
+      };
+
+      const stepSelectableIndex = (
+        items: readonly DialogOption[],
+        current: number,
+        delta: number
+      ): number => {
+        if (items.length === 0) {
+          return 0;
+        }
+        const dir = delta >= 0 ? 1 : -1;
+        const steps = Math.max(1, Math.abs(delta));
+        let idx = ((current % items.length) + items.length) % items.length;
+        for (let s = 0; s < steps; s++) {
+          for (let tries = 0; tries < items.length; tries++) {
+            idx = (idx + dir + items.length) % items.length;
+            if (!items[idx]?.isHeader) {
+              break;
+            }
+          }
+        }
+        return idx;
       };
 
       const renderActiveModal = (): void => {
@@ -116,6 +202,12 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           modalScrollOffset = 0;
         } else {
           modalSelectedIdx = Math.max(0, Math.min(filtered.length - 1, modalSelectedIdx));
+          if (filtered[modalSelectedIdx]?.isHeader) {
+            const firstValid = filtered.findIndex((item) => !item.isHeader);
+            if (firstValid !== -1) {
+              modalSelectedIdx = firstValid;
+            }
+          }
           const maxBody = Math.max(4, (tuiOut.rows ?? 24) - 12);
           if (modalSelectedIdx < modalScrollOffset) {
             modalScrollOffset = modalSelectedIdx;
@@ -254,7 +346,10 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         toolCallsExecuted: number;
         usage?: ModelUsage;
       }>("agent:turn:end", (ev) => {
-        renderer.onTurnEnd(ev);
+        renderer.onTurnEnd({
+          ...ev,
+          mode: modeService?.getMode()
+        });
       });
 
       ctx.onDispose(() => {
@@ -275,6 +370,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             session,
             commands,
             dialog: tuiOut.isTTY ? dialogService : undefined,
+            mode: modeService?.getMode(),
             cwd: process.cwd()
           });
           return outcome === "exit" ? "exit" : "continue";
@@ -300,6 +396,13 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         } finally {
           activeTurnController = undefined;
           ctx.signal.removeEventListener("abort", onStop);
+          if (pendingMode !== undefined && modeService) {
+            const target = pendingMode;
+            pendingMode = undefined;
+            if (target !== modeService.getMode()) {
+              modeService.setMode(target);
+            }
+          }
         }
         return "continue";
       };
@@ -313,8 +416,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           renderer.renderBanner({
             modelName: model.name,
             cwd: process.cwd(),
-            toolNames: tools.list().map((t) => t.name),
-            sessionCount: session.getHistory().length
+            toolNames: getVisibleTools(tools).map((t) => t.name),
+            sessionCount: session.getHistory().length,
+            mode: modeService?.getMode()
           });
 
           resizeHandler = (): void => {
@@ -437,6 +541,20 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               popupDismissedText = currentInputText;
               closePopup();
             },
+            onModeToggle: () => {
+              if (!modeService) {
+                return;
+              }
+              if (activeTurnController !== undefined) {
+                const currentVisual = pendingMode ?? modeService.getMode();
+                const nextVisual: RuntimeMode = currentVisual === "plan" ? "build" : "plan";
+                pendingMode = nextVisual === modeService.getMode() ? undefined : nextVisual;
+                renderer.setMode(nextVisual);
+                return;
+              }
+              pendingMode = undefined;
+              modeService.toggleMode();
+            },
             isModalOpen: () => dialogService.isModalOpen(),
             onModalKey: (str, key) => {
               if (!activeModal) {
@@ -460,9 +578,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 if (activeModal.lines && activeModal.lines.length > 0) {
                   modalScrollOffset = Math.max(0, modalScrollOffset - step);
                 } else if (filtered.length > 0) {
-                  modalSelectedIdx =
-                    (((modalSelectedIdx - step) % filtered.length) + filtered.length) %
-                    filtered.length;
+                  modalSelectedIdx = stepSelectableIndex(filtered, modalSelectedIdx, -step);
                 }
                 renderActiveModal();
                 return;
@@ -473,14 +589,14 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                   const maxOff = renderer.getModalMaxScroll();
                   modalScrollOffset = Math.min(maxOff, modalScrollOffset + step);
                 } else if (filtered.length > 0) {
-                  modalSelectedIdx = (modalSelectedIdx + step) % filtered.length;
+                  modalSelectedIdx = stepSelectableIndex(filtered, modalSelectedIdx, step);
                 }
                 renderActiveModal();
                 return;
               }
               if (key.name === "return" || key.name === "enter") {
                 const selected = filtered[modalSelectedIdx];
-                if (selected && activeModal.onSelect) {
+                if (selected && !selected.isHeader && activeModal.onSelect) {
                   void activeModal.onSelect(selected);
                 } else if (!activeModal.items || activeModal.items.length === 0) {
                   dialogService.closeModal();
@@ -613,8 +729,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         renderer.renderBanner({
           modelName: model.name,
           cwd: process.cwd(),
-          toolNames: tools.list().map((t) => t.name),
-          sessionCount: session.getHistory().length
+          toolNames: getVisibleTools(tools).map((t) => t.name),
+          sessionCount: session.getHistory().length,
+          mode: modeService?.getMode()
         });
 
         void (async () => {

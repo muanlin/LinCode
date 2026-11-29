@@ -9,7 +9,11 @@
  */
 
 import type { ChatMessage, ModelUsage } from "../../contracts/model.ts";
-import type { DialogActionButton, DialogOption } from "../../contracts/services.ts";
+import type {
+  DialogActionButton,
+  DialogOption,
+  RuntimeMode
+} from "../../contracts/services.ts";
 import { APP_VERSION } from "../../version.ts";
 import {
   ANSI_CLEAR_SCREEN,
@@ -20,6 +24,8 @@ import {
   ANSI_HIDE_CURSOR,
   ANSI_SHOW_CURSOR,
   BG_PANEL_CODE,
+  BUILD_THEME_COLOR,
+  PLAN_THEME_COLOR,
   createAnsiStyle,
   displayWidth,
   moveTo,
@@ -42,6 +48,46 @@ export interface BannerInfo {
   cwd: string;
   toolNames: readonly string[];
   sessionCount: number;
+  mode?: RuntimeMode | undefined;
+}
+
+const KNOWN_MODEL_TOKENS: Record<string, string> = {
+  deepseek: "DeepSeek",
+  openai: "OpenAI",
+  qwen: "Qwen",
+  claude: "Claude",
+  gemini: "Gemini",
+  gpt: "GPT",
+  glm: "GLM"
+};
+
+/**
+ * 将 `XfyunSpark:spark-x2.6-4b` 等原始模型标识简化为易读展示名称，例如 `Spark X2.6 4b`。
+ */
+export function formatModelDisplayName(rawName: string): string {
+  const trimmed = rawName.trim();
+  if (trimmed.length === 0) {
+    return "LinCode";
+  }
+  const colonIdx = trimmed.indexOf(":");
+  const core = colonIdx !== -1 ? trimmed.slice(colonIdx + 1).trim() : trimmed;
+  if (core.length === 0) {
+    return trimmed;
+  }
+  return core
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((part) => {
+      const lower = part.toLowerCase();
+      if (KNOWN_MODEL_TOKENS[lower]) {
+        return KNOWN_MODEL_TOKENS[lower];
+      }
+      if (/^\d/.test(part)) {
+        return part;
+      }
+      return part.charAt(0).toUpperCase() + part.slice(1);
+    })
+    .join(" ");
 }
 
 export interface TurnSummary {
@@ -49,6 +95,7 @@ export interface TurnSummary {
   steps: number;
   toolCallsExecuted: number;
   usage?: ModelUsage | undefined;
+  mode?: RuntimeMode | undefined;
 }
 
 export interface ModalRenderState {
@@ -201,6 +248,27 @@ export class TuiRenderer {
       return;
     }
     this.renderViewport();
+  }
+
+  setMode(mode: RuntimeMode): void {
+    if (this.bannerInfo) {
+      this.bannerInfo = { ...this.bannerInfo, mode };
+    }
+    if (this.out.isTTY) {
+      this.renderViewport();
+    }
+  }
+
+  private isBuildMode(): boolean {
+    return this.bannerInfo?.mode === "build";
+  }
+
+  private themeBarCode(): string {
+    return this.isBuildMode() ? BUILD_THEME_COLOR : PLAN_THEME_COLOR;
+  }
+
+  private themeText(text: string): string {
+    return this.isBuildMode() ? this.style.purple(text) : this.style.blue(text);
   }
 
   setInputState(text: string, cursor: number): void {
@@ -552,18 +620,22 @@ export class TuiRenderer {
       this.lastTokens += summary.usage.totalTokens;
     }
     const elapsedSec = ((Date.now() - this.turnStartMs) / 1000).toFixed(2);
+    const frozenSummary: TurnSummary = {
+      ...summary,
+      mode: summary.mode ?? this.bannerInfo?.mode ?? "build"
+    };
 
     if (!this.out.isTTY) {
       if (this.hasStreamedTextInSegment) {
         this.out.write("\n");
         this.hasStreamedTextInSegment = false;
       }
-      this.out.write(this.formatTurnSummaryLine(summary, elapsedSec) + "\n\n");
+      this.out.write(this.formatTurnSummaryLine(frozenSummary, elapsedSec) + "\n\n");
       return;
     }
 
     this.hasStreamedTextInSegment = false;
-    this.entries.push({ kind: "turn_summary", summary, elapsedSec });
+    this.entries.push({ kind: "turn_summary", summary: frozenSummary, elapsedSec });
     this.scrollOffset = 0;
     this.renderViewport();
   }
@@ -655,7 +727,7 @@ export class TuiRenderer {
       const cardW = Math.max(50, Math.min(76, cols - 8));
       const cardLeft = Math.max(3, Math.floor((cols - cardW) / 2) + 1);
       const logoLines = this.buildBigLogoLines(); // 4 行高
-      const subtitle = `${s.blue("/help")} ${s.dim(`for commands · v${APP_VERSION}`)}`;
+      const subtitle = `${this.themeText("/help")} ${s.dim(`for commands · v${APP_VERSION}`)}`;
 
       // 总高度：logo(4) + gap(1) + subtitle(1) + gap(2) + card(5) + gap(1) + hint(1) = 15 行
       const totalH = 15;
@@ -673,7 +745,7 @@ export class TuiRenderer {
       const cardTop = startRow + 8;
       const hintRow = cardTop + 6;
       const cwdText = s.dim(truncatePlain(this.bannerInfo.cwd, Math.max(14, cardW - 30)));
-      const keysText = `${s.brightWhite("PgUp/PgDn")} ${s.dim("scroll")}  ${s.brightWhite("ctrl+c")} ${s.dim("exit")}`;
+      const keysText = `${s.brightWhite("tab")} ${s.dim("mode")}  ${s.brightWhite("/")} ${s.dim("commands")}  ${s.brightWhite("ctrl+c")} ${s.dim("exit")}`;
       const hintGap = Math.max(1, cardW - displayWidth(cwdText) - displayWidth(keysText));
       frameParts.push(moveTo(hintRow, cardLeft) + cwdText + " ".repeat(hintGap) + keysText);
 
@@ -783,9 +855,9 @@ export class TuiRenderer {
     const scrollHint =
       this.scrollOffset > 0 ? `${s.yellow(`↑${this.scrollOffset}`)} · ` : "";
     const tokenText = this.lastTokens > 0 ? `${this.lastTokens} tokens · ` : "";
-    const statusRight = s.dim(
-      `${scrollHint}${tokenText}PgUp/PgDn scroll · ctrl+c ${this.isBusy ? "cancel" : "exit"}`
-    );
+    const statusRight = this.isBusy
+      ? `${s.dim(`${scrollHint}${tokenText}`)}${s.brightWhite("ctrl+c")} ${s.dim("cancel")}`
+      : `${s.dim(`${scrollHint}${tokenText}`)}${s.brightWhite("tab")} ${s.dim("mode")}  ${s.brightWhite("/")} ${s.dim("commands")}  ${s.brightWhite("ctrl+c")} ${s.dim("exit")}`;
     const statusGap = Math.max(1, cols - displayWidth(statusLeft) - displayWidth(statusRight) - 4);
     frameParts.push(moveTo(rows, 3) + statusLeft + " ".repeat(statusGap) + statusRight);
 
@@ -841,7 +913,7 @@ export class TuiRenderer {
     }
     const preserved = padded.replaceAll("\x1b[0m", `\x1b[0m${bgCode}`);
     const leftPrefix = selectedBar
-      ? `\x1b[38;5;75m${bgCode}▌ `
+      ? `\x1b[${this.themeBarCode()}m${bgCode}▌ `
       : `${bgCode}  `;
     return `${leftPrefix}${preserved}  \x1b[0m`;
   }
@@ -903,12 +975,12 @@ export class TuiRenderer {
     const backLabel = modal.canGoBack ? "← back" : "";
     const rightControlsText = backLabel ? `${backLabel}  ${escLabel}` : escLabel;
     const rightControlsStyled = backLabel
-      ? `${s.blue(backLabel)}  ${s.dim(escLabel)}`
+      ? `${this.themeText(backLabel)}  ${s.dim(escLabel)}`
       : s.dim(escLabel);
     const titleRaw = modal.title;
     const maxTitleW = Math.max(12, innerW - displayWidth(rightControlsText) - 2);
     const titleTrunc = truncateByDisplayWidth(titleRaw, maxTitleW);
-    const titleStyled = s.bold(s.blue(titleTrunc));
+    const titleStyled = s.bold(this.themeText(titleTrunc));
     const headerGap = Math.max(1, innerW - displayWidth(titleTrunc) - displayWidth(rightControlsText));
     frameParts.push(
       moveTo(curRow, left) +
@@ -927,10 +999,15 @@ export class TuiRenderer {
     curRow += 1;
 
     // 4. 可选搜索输入行（下方空一行）
+    let searchCursorPos: { row: number; col: number } | undefined;
     if (modal.searchable) {
       const searchText =
         modal.query.length > 0 ? s.brightWhite(modal.query) : s.muted("Type to filter...");
-      frameParts.push(moveTo(curRow, left) + paintRow(`${s.blue(">")} ${searchText}`));
+      frameParts.push(moveTo(curRow, left) + paintRow(`${this.themeText(">")} ${searchText}`));
+      searchCursorPos = {
+        row: curRow,
+        col: left + 4 + displayWidth(modal.query)
+      };
       curRow += 1;
       frameParts.push(moveTo(curRow, left) + paintRow(""));
       curRow += 1;
@@ -965,28 +1042,35 @@ export class TuiRenderer {
       visibleItems = rawItems.slice(startIdx, startIdx + bodyCount);
       for (let i = 0; i < visibleItems.length; i++) {
         const item = visibleItems[i]!;
+        if (item.isHeader) {
+          frameParts.push(
+            moveTo(curRow, left) + paintRow(s.purple(item.label), BG_MODAL_SURFACE, false)
+          );
+          curRow += 1;
+          continue;
+        }
         const absIdx = startIdx + i;
         const isSelected = absIdx === modal.selectedIndex;
         const rowBg = isSelected ? BG_MODAL_SELECTED : BG_MODAL_SURFACE;
 
+        const selectDot = isSelected ? ` ${s.bold(this.themeText("•"))} ` : "   ";
         const badgePrefix = item.badge ? `${s.green(item.badge)} ` : "";
         const labelRaw = `${badgePrefix}${item.label}`;
-        const labelColW = Math.min(24, Math.max(14, Math.floor(innerW * 0.36)));
+        const labelColW = Math.min(26, Math.max(14, Math.floor(innerW * 0.36)));
         const labelTrunc = truncateByDisplayWidth(labelRaw, labelColW);
         const labelPadded = padDisplayEnd(labelTrunc, labelColW);
         const labelStyled = isSelected
-          ? s.bold(s.blue(labelPadded))
-          : s.blue(labelPadded);
+          ? s.bold(this.themeText(labelPadded))
+          : this.themeText(labelPadded);
 
-        const descSuffix = isSelected ? " ↵" : "";
-        const descMaxW = Math.max(8, innerW - labelColW - 2);
-        const descRaw = item.description ? `${item.description}${descSuffix}` : descSuffix.trim();
+        const descMaxW = Math.max(8, innerW - labelColW - 5);
+        const descRaw = item.description ?? "";
         const descTrunc = truncateByDisplayWidth(descRaw, descMaxW);
         const descStyled = isSelected ? s.brightWhite(descTrunc) : s.muted(descTrunc);
 
         frameParts.push(
           moveTo(curRow, left) +
-            paintRow(`${labelStyled}  ${descStyled}`, rowBg, isSelected)
+            paintRow(`${selectDot}${labelStyled}  ${descStyled}`, rowBg, isSelected)
         );
         curRow += 1;
       }
@@ -1050,6 +1134,12 @@ export class TuiRenderer {
       visibleItems,
       actions: actionHitboxes
     };
+
+    if (searchCursorPos) {
+      frameParts.push(
+        moveTo(searchCursorPos.row, searchCursorPos.col) + ANSI_SHOW_CURSOR
+      );
+    }
   }
 
   private appendSlashPopup(
@@ -1090,7 +1180,7 @@ export class TuiRenderer {
     curRow += 1;
 
     // 2. 加粗蓝色标题行
-    const titleLeft = s.bold(s.blue("Commands"));
+    const titleLeft = s.bold(this.themeText("Commands"));
     const titleRight = s.muted(`${this.popupSelectedIdx + 1}/${this.popupItems.length} · esc`);
     const titleGap = Math.max(1, innerW - displayWidth(titleLeft) - displayWidth(titleRight));
     frameParts.push(
@@ -1113,8 +1203,8 @@ export class TuiRenderer {
       const labelRaw = truncateByDisplayWidth(item.usage ?? item.name, cmdColW);
       const labelPadded = padDisplayEnd(labelRaw, cmdColW);
       const labelStyled = isSelected
-        ? s.bold(s.blue(labelPadded))
-        : s.blue(labelPadded);
+        ? s.bold(this.themeText(labelPadded))
+        : this.themeText(labelPadded);
 
       const descMaxW = Math.max(8, innerW - cmdColW - 2);
       const descTrunc = truncateByDisplayWidth(item.description, descMaxW);
@@ -1311,17 +1401,19 @@ export class TuiRenderer {
       cursorColOffset = 3 + displayWidth(displayBefore);
     }
 
-    const modelName = info?.modelName ?? "LinCode";
+    const modelName = formatModelDisplayName(info?.modelName ?? "LinCode");
     const toolCount = info?.toolNames.length ?? 0;
-    const metaContent = ` ${s.blue("Agent")} ${s.gray("·")} ${s.brightWhite(modelName)} ${s.gray("·")} ${s.accent(`${toolCount} tools`)}`;
+    const barColor = this.themeBarCode();
+    const modeLabel = this.themeText(this.isBuildMode() ? "Build" : "Plan");
+    const metaContent = ` ${modeLabel} ${s.gray("·")} ${s.brightWhite(modelName)} ${s.gray("·")} ${s.accent(`${toolCount} tools`)}`;
 
     return {
       cardLines: [
-        s.cardHalfTop(innerWidth),
-        s.cardRow("38;5;75", row2Content, innerWidth),
-        s.cardRow("38;5;75", "", innerWidth),
-        s.cardRow("38;5;75", metaContent, innerWidth),
-        s.cardHalfBottom(innerWidth)
+        s.cardHalfTop(innerWidth, barColor),
+        s.cardRow(barColor, row2Content, innerWidth),
+        s.cardRow(barColor, "", innerWidth),
+        s.cardRow(barColor, metaContent, innerWidth),
+        s.cardHalfBottom(innerWidth, barColor)
       ],
       cursorColOffset
     };
@@ -1336,11 +1428,12 @@ export class TuiRenderer {
         case "user": {
           const panelInner = Math.max(20, maxWidth - 3);
           const wrapped = wrapDisplayLines(entry.text, panelInner - 1);
-          lines.push(s.cardHalfTop(panelInner));
+          const barColor = this.themeBarCode();
+          lines.push(s.cardHalfTop(panelInner, barColor));
           for (const wLine of wrapped) {
-            lines.push(s.cardRow("38;5;75", ` ${s.brightWhite(wLine)}`, panelInner));
+            lines.push(s.cardRow(barColor, ` ${s.brightWhite(wLine)}`, panelInner));
           }
-          lines.push(s.cardHalfBottom(panelInner));
+          lines.push(s.cardHalfBottom(panelInner, barColor));
           lines.push("");
           break;
         }
@@ -1416,9 +1509,11 @@ export class TuiRenderer {
 
   private formatTurnSummaryLine(summary: TurnSummary, elapsedSec: string): string {
     const s = this.style;
+    const modeBadge =
+      summary.mode === "plan" ? s.blue("Plan") : s.purple("Build");
     const statusBadge =
       summary.status === "completed"
-        ? s.green("✓ completed")
+        ? modeBadge
         : summary.status === "cancelled"
           ? s.yellow("⚠ cancelled")
           : s.yellow("⚠ budget exhausted");

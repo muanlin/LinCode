@@ -22,6 +22,7 @@ import {
   CommandRegistryKey,
   ContextBuilderKey,
   DialogServiceKey,
+  ModeServiceKey,
   ModelProviderKey,
   PolicyServiceKey,
   SessionManagerKey,
@@ -33,6 +34,7 @@ import {
   type CommandRegistry,
   type ContextBuilder,
   type DialogService,
+  type ModeService,
   type PolicyService,
   type SessionManager,
   type SessionService,
@@ -109,7 +111,9 @@ const DSH_SERVICE_MAP = new Map<string, ServiceKey<unknown>>([
   ["approval", ApprovalPortKey],
   ["approval.port", ApprovalPortKey],
   ["context", ContextBuilderKey],
-  ["context.builder", ContextBuilderKey]
+  ["context.builder", ContextBuilderKey],
+  ["mode", ModeServiceKey],
+  ["runtime.mode", ModeServiceKey]
 ]);
 
 export function resolveDshServiceKey(keyOrName: string | ServiceKey<unknown>): ServiceKey<unknown> {

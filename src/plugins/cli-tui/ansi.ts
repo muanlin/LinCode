@@ -6,6 +6,8 @@
 
 export const BG_PANEL_CODE = "\x1b[48;5;235m";
 export const FG_PANEL_CODE = "\x1b[38;5;235m";
+export const PLAN_THEME_COLOR = "38;5;75";
+export const BUILD_THEME_COLOR = "38;5;141";
 
 export interface AnsiStyle {
   readonly enabled: boolean;
@@ -13,6 +15,7 @@ export interface AnsiStyle {
   dim(text: string): string;
   accent(text: string): string;
   blue(text: string): string;
+  purple(text: string): string;
   cyan(text: string): string;
   green(text: string): string;
   red(text: string): string;
@@ -28,11 +31,11 @@ export interface AnsiStyle {
   /**
    * 卡片顶部 0.5 字符高边界（下半块 ▄，不含宽蓝色缺口）。
    */
-  cardHalfTop(innerWidth: number): string;
+  cardHalfTop(innerWidth: number, barColorCode?: string): string;
   /**
    * 卡片底部 0.5 字符高边界（上半块 ▀），下方自带 0.5 字符透明间距。
    */
-  cardHalfBottom(innerWidth: number): string;
+  cardHalfBottom(innerWidth: number, barColorCode?: string): string;
   /**
    * 渲染带前景与背景的双像素半块字符（用于 3D 阴影像素 Logo）。
    */
@@ -52,7 +55,8 @@ export function createAnsiStyle(enabled: boolean): AnsiStyle {
     bold: (t) => wrap(enabled, "1", t),
     dim: (t) => wrap(enabled, "2", t),
     accent: (t) => wrap(enabled, "38;5;209", t),
-    blue: (t) => wrap(enabled, "38;5;75", t),
+    blue: (t) => wrap(enabled, PLAN_THEME_COLOR, t),
+    purple: (t) => wrap(enabled, BUILD_THEME_COLOR, t),
     cyan: (t) => wrap(enabled, "36", t),
     green: (t) => wrap(enabled, "32", t),
     red: (t) => wrap(enabled, "31", t),
@@ -69,11 +73,11 @@ export function createAnsiStyle(enabled: boolean): AnsiStyle {
       const preserved = padded.replaceAll("\x1b[0m", `\x1b[0m${BG_PANEL_CODE}`);
       return `\x1b[${barColorCode};48;5;235m▌\x1b[0m${BG_PANEL_CODE} ${preserved} \x1b[0m`;
     },
-    cardHalfTop(innerWidth: number): string {
-      return this.cardRow("38;5;75", "", innerWidth);
+    cardHalfTop(innerWidth: number, barColorCode = PLAN_THEME_COLOR): string {
+      return this.cardRow(barColorCode, "", innerWidth);
     },
-    cardHalfBottom(innerWidth: number): string {
-      return this.cardRow("38;5;75", "", innerWidth);
+    cardHalfBottom(innerWidth: number, barColorCode = PLAN_THEME_COLOR): string {
+      return this.cardRow(barColorCode, "", innerWidth);
     },
     pixel(fgCode: string, bgCode: string | null, ch: string): string {
       if (!enabled) {

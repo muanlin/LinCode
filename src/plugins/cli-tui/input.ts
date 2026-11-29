@@ -71,6 +71,7 @@ export interface RawInputCallbacks {
   isModalOpen?(): boolean;
   onModalKey?(str: string | undefined, key: Key): void;
   onMouse?(event: SgrMouseEvent): void;
+  onModeToggle?(): void;
 }
 
 export class RawTuiInput {
@@ -102,7 +103,7 @@ export class RawTuiInput {
     // 通过独立 PassThrough 流剥离 SGR 鼠标转义序列，避免 node:readline 将 \x1b[<0;x;yM 拆成普通字符输入
     const keyStream = new PassThrough();
     this.keyStream = keyStream;
-    emitKeypressEvents(keyStream);
+    emitKeypressEvents(keyStream, { escapeCodeTimeout: 15 } as never);
 
     this.stdin.setRawMode(true);
     this.stdin.resume();
@@ -198,7 +199,7 @@ export class RawTuiInput {
           this.pendingEsc = "";
           this.keyStream.write(flushSeq);
         }
-      }, 25);
+      }, 8);
     }
 
     if (rest.length > 0) {
@@ -245,8 +246,11 @@ export class RawTuiInput {
       return;
     }
 
-    // 生成期间仅允许滚动与 Ctrl+C
+    // 生成期间仅允许滚动、Ctrl+C 与无感模式切换 (Tab)
     if (this.cb.isBusy()) {
+      if (key.name === "tab") {
+        this.cb.onModeToggle?.();
+      }
       return;
     }
 
@@ -266,6 +270,7 @@ export class RawTuiInput {
       if (this.cb.isPopupOpen?.() && this.cb.onPopupConfirm?.("tab")) {
         return;
       }
+      this.cb.onModeToggle?.();
       return;
     }
 

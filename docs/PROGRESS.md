@@ -1,10 +1,15 @@
 # 学习与开发进度
 
-最后更新：2026-10-25。
+最后更新：2026-11-29。
 
 ## 当前状态
 
-文档初始化完成，应用尚未实现，P0 尚未验收。下一步是按 [入门指南](GETTING_STARTED.md) 完成环境记录和命令行问候练习。
+P0–P9 核心阶段已全部验收完成，当前已发布 **v1.1.3** 并进入 **P10（TUI 交互深化与实用化演进）**：
+- **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
+- **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出。
+- **Plan / Build 双模式与受控工具**：参考 OpenCode 校准 `Plan`（科技蓝只读规划）与 `Build`（科技紫构建开发，默认模式）双模式，`Tab` 无感切换（按下即反馈、生成结束后安全落盘）；新增 `tool-shell`（受控终端命令执行）、`approval-tui`（TUI 交互审批弹窗）、`plugin-builder`（插件脚手架）与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
+- **后续演进规划（P10–P12，见 [ROADMAP.md](ROADMAP.md)）**：继续完善 TUI 交互（Diff 预览、输出折叠）→ 深度开发者工具（`edit_file`、`grep`/`glob`、`.lincode/plugins/` 自动发现）→ 独立 npm 包 / 社区插件市场清单与 DSH 已有插件生态兼容。
+- **验证状态**：`npm run typecheck` 与 `npm test`（93 项测试）全部通过。
 
 初始化结果：
 

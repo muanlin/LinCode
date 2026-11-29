@@ -4,7 +4,7 @@
 
 - 项目目标：从零学习并实现「一切皆插件」的本地 Agent。
 - 学习者已有 C 语言基础和 Agent 框架概念，正在学习 JavaScript / TypeScript。
-- 当前阶段：P0–P9 全部核心阶段实现与测试已完成（等待用户最终验收与版本提交）。
+- 当前阶段（v1.1.3）：已完成 P0–P9 核心实现，正在推进 P10–P12（Plan/Build 双模式、受控终端命令、TUI 交互审批、深度工具与 npm/社区插件生态），`npm run typecheck` 与 `npm test`（93 项）全量通过。
 - 技术路线为教学设计，不能把规划中的功能描述成已实现。
 - 本地目录 `E:\LinCode`；远程 `https://github.com/muanlin/LinCode.git`。
 
@@ -20,6 +20,7 @@
 | 环境与首次练习 | [入门](docs/GETTING_STARTED.md) | [知识地图](docs/LEARNING_GUIDE.md) |
 | 模型、循环、会话、工具、上下文 | [架构](docs/ARCHITECTURE.md) | [验证](docs/TESTING.md) |
 | 插件加载、依赖、事件、资源释放 | [插件契约](docs/PLUGIN_CONTRACT.md) | [架构](docs/ARCHITECTURE.md) |
+| 新建、移植、修改插件（Build 模式） | [插件构建指引](docs/PLUGIN_BUILDING_GUIDE.md) | [插件契约](docs/PLUGIN_CONTRACT.md) |
 | 测试设计、失败处理、权限 | [验证](docs/TESTING.md) | 对应能力的架构章节 |
 | 阅读参考源码与外部资料 | [资料索引](docs/REFERENCES.md) | 当前阶段任务 |
 | 文档和协作方式 | [贡献指南](CONTRIBUTING.md) | [路线](docs/ROADMAP.md) |

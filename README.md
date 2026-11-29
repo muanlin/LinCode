@@ -2,9 +2,9 @@
 
 从零构建一个「一切皆插件」的 Agent，同时记录从 C 语言基础走向 TypeScript、异步编程和 Agent 工程的学习过程。
 
-本项目参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的插件化思路，独立设计和实现。它不是官方项目，也不承诺兼容 DeepSeek Harness 的插件接口。
+本项目参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的插件化思路与 [OpenCode](https://github.com/anomalyco/opencode) 的 TUI / Plan-Build 双模式设计，独立设计和实现。
 
-> 当前状态：已完成 P0–P9 核心实现（插件微内核、模型适配器、工具链、JSONL 会话恢复、审批绑定、外部插件 SDK 与 MCP 客户端），可运行 `npm.cmd test` 与 `npm.cmd start` 体验完整 CLI。
+> 当前状态（v1.1.3）：已完成 P0–P9 核心实现并进入 P10 实用化演进（插件微内核、`dsh-compat` 兼容层、全屏交互终端 `cli-tui`、多会话管理、**Plan / Build 双模式**、受控终端命令 `tool-shell`、TUI 审批弹窗 `approval-tui` 与插件构建工具），可运行 `npm.cmd test`（93 项测试）与 `npm.cmd run dev:tui` 体验完整 TUI。
 
 ## 项目目标
 
@@ -75,6 +75,7 @@ LinCode/
     ├── LEARNING_GUIDE.md
     ├── ARCHITECTURE.md
     ├── PLUGIN_CONTRACT.md
+    ├── PLUGIN_BUILDING_GUIDE.md  # Build 模式与插件构建/移植指引
     ├── TESTING.md
     ├── REFERENCES.md
     └── PROGRESS.md
@@ -90,17 +91,23 @@ npm.cmd install
 npm.cmd run typecheck
 npm.cmd test
 
-# 3. 通过显式插件配置启动 CLI（默认 Mock 只读模式）
+# 3. 启动全屏交互终端 TUI（默认 Mock + Plan/Build 模式切换，支持 Tab 或 /build）
+npm.cmd run dev:tui
+
+# 4. 直接以 Build 模式启动 TUI（允许新建/修改本地插件与客户端）
+npm.cmd start -- --config configs/build-tui.json
+
+# 5. 通过显式插件配置启动基础 CLI（默认 Mock 只读模式）
 npm.cmd start
 
-# 4. 使用 JSONL 会话持久化配置启动
+# 6. 使用 JSONL 会话持久化配置启动
 npm.cmd start -- --config configs/mock-jsonl.json
 
-# 5. 使用讯飞星辰 spark-x2.6-4b 配置启动（需先设置 $env:XFYUN_API_KEY）
-npm.cmd start -- --config configs/xfyun-readonly.json
+# 7. 使用讯飞星辰 spark-x2.6-4b TUI 配置启动（需先设置 $env:XFYUN_API_KEY）
+npm.cmd start -- --config configs/xfyun-tui.json
 ```
 
-练习和源码目录分布在 `examples/`、`src/`、`configs/` 与 `tests/` 下。
+练习、源码、配置与测试目录分布在 `examples/`、`src/`、`configs/` 与 `tests/` 下。构建或移植插件请先阅读 [插件构建与移植指引](docs/PLUGIN_BUILDING_GUIDE.md)。
 
 ## 仓库与协作约定
 

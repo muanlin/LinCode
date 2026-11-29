@@ -1,22 +1,23 @@
 # 插件契约与生命周期
 
-状态：P4–P5 的实现规格，当前没有对应运行时代码。先实现足够小且行为明确的版本，再考虑扩展。这里的字段和状态属于 LinCode，不代表 DeepSeek Harness 的兼容接口。
+状态：已实现（对应 `src/contracts/plugin.ts`、`src/contracts/services.ts`、`src/runtime/plugin-runtime.ts`、`src/runtime/dsh-compat.ts` 与 `src/sdk.ts`）。外部插件开发与移植请同步参考 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
 
 ## 1. 一个插件必须说明什么
 
-| 字段/操作 | 含义 | 首轮规则 |
+| 字段/操作 | 含义 | 规则 |
 | --- | --- | --- |
 | `id` | 插件实例标识 | 同一组合中唯一，日志可追踪 |
 | `version` | 插件实现版本 | 用于诊断，不自动等同于兼容性 |
-| `apiVersion` | 对运行时插件 API 的要求 | 首轮仅接受精确的已支持版本 |
+| `apiVersion` | 对运行时插件 API 的要求 | 当前精确匹配 `PLUGIN_API_VERSION` (`"1.0"`) |
 | `provides` | 提供的服务键 | 单值服务不得重复；集合注册由所属服务处理 |
 | `requires` | 必需服务键 | 启动前检查，缺失则拒绝启动 |
-| `configSchema` | 配置运行时校验 | 外部输入不能只做 TS 断言 |
+| `optionalRequires` | 可选服务键 | 拓扑排序时若提供者存在则排在前面，允许缺失；需通过 `ctx.has` / `ctx.getOptional` 访问 |
+| `validateConfig` | 配置运行时校验 | 外部输入不能只做 TS 断言 |
 | `activate(ctx, config)` | 注册能力、取得资源 | 异步可失败；取得资源立即纳入 Scope |
-| `start()`（可选） | 所有服务激活后的工作启动 | 用于 CLI 输入循环等；不得长时间阻塞返回 |
+| `start()`（可选） | 所有服务激活后的工作启动 | 用于 CLI/TUI 输入循环等；不得长时间阻塞返回 |
 | Scope 清理 | 撤销注册、释放资源 | 运行时统一调用，逆序且幂等 |
 
-首轮不支持可选依赖和复杂版本范围。服务契约变更可通过版本化服务键和插件 API 版本显式表达，避免「能加载就算兼容」。
+服务契约变更通过版本化服务键与 `PLUGIN_API_VERSION` 显式表达。同时，运行时通过 `dsh-compat.ts` 兼容 DeepSeek Harness / Cordis 风格的 `name` / `inject` / `provide` / `apply(ctx, config)` 模块导出格式。
 
 ## 2. Context 暴露的最小能力
 
