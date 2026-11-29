@@ -93,6 +93,8 @@ export const ANSI_ENTER_ALT_SCREEN = "\x1b[?1049h\x1b[2J\x1b[H";
 export const ANSI_EXIT_ALT_SCREEN = "\x1b[?1049l";
 export const ANSI_HIDE_CURSOR = "\x1b[?25l";
 export const ANSI_SHOW_CURSOR = "\x1b[?25h";
+export const ANSI_ENABLE_MOUSE = "\x1b[?1000h\x1b[?1006h";
+export const ANSI_DISABLE_MOUSE = "\x1b[?1006l\x1b[?1000l";
 
 export function moveTo(row: number, col: number): string {
   return `\x1b[${Math.max(1, row)};${Math.max(1, col)}H`;

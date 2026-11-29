@@ -40,10 +40,121 @@ export interface ToolExecutor {
   execute(call: ToolCall, signal?: AbortSignal): Promise<ToolResult>;
 }
 
+export interface SessionSwitchResult {
+  sessionId: string;
+  messages: ChatMessage[];
+  created: boolean;
+}
+
 export interface SessionService {
   getHistory(): ChatMessage[];
   append(message: ChatMessage): void;
   clear(): void;
+  getSessionId?(): string;
+  getStorageDir?(): string | undefined;
+  switchSession?(sessionId: string): Promise<SessionSwitchResult>;
+}
+
+export interface SlashCommandIo {
+  info(message: string): void;
+  warn(message: string): void;
+  error(message: string): void;
+  raw(line: string): void;
+}
+
+export interface SlashCommandContextData {
+  args: string[];
+  rawArgs: string;
+  cwd: string;
+  io: SlashCommandIo;
+}
+
+export interface SlashCommandDefinition {
+  name: string;
+  aliases?: readonly string[] | undefined;
+  description: string;
+  usage?: string | undefined;
+  execute(ctx: SlashCommandContextData): Promise<void> | void;
+}
+
+export interface CommandRegistry {
+  register(command: SlashCommandDefinition): Disposer;
+  list(): SlashCommandDefinition[];
+  get(name: string): SlashCommandDefinition | undefined;
+  execute(rawLine: string, cwd: string, io: SlashCommandIo): Promise<boolean>;
+}
+
+export interface SessionSummary {
+  sessionId: string;
+  messageCount: number;
+  updatedAt: string;
+  preview: string;
+  active: boolean;
+}
+
+export interface SessionSearchMatch {
+  sessionId: string;
+  active: boolean;
+  matchCount: number;
+  snippets: string[];
+}
+
+export type SessionExportFormat = "md" | "json" | "jsonl";
+
+export interface SessionExportResult {
+  sessionId: string;
+  format: SessionExportFormat;
+  content: string;
+  outputPath?: string | undefined;
+}
+
+export interface SessionManager {
+  getCurrentSessionId(): string;
+  listSessions(): Promise<SessionSummary[]>;
+  findSessions(query: string): Promise<SessionSearchMatch[]>;
+  switchSession(sessionId: string): Promise<SessionSwitchResult>;
+  exportSession(options: {
+    sessionId?: string | undefined;
+    format?: SessionExportFormat | undefined;
+    outputPath?: string | undefined;
+  }): Promise<SessionExportResult>;
+  deleteSession(sessionId: string): Promise<void>;
+}
+
+export interface DialogActionButton {
+  key: string;
+  label: string;
+}
+
+export interface DialogOption {
+  id: string;
+  label: string;
+  description?: string | undefined;
+  badge?: string | undefined;
+}
+
+export interface ModalSpec {
+  title: string;
+  subtitle?: string | undefined;
+  searchable?: boolean | undefined;
+  initialQuery?: string | undefined;
+  items?: readonly DialogOption[] | undefined;
+  lines?: readonly string[] | undefined;
+  actions?: readonly DialogActionButton[] | undefined;
+  footerHint?: string | undefined;
+  statusMessage?: string | undefined;
+  onSelect?(item: DialogOption): Promise<void> | void;
+  onAction?(actionKey: string, item: DialogOption): Promise<void> | void;
+  onClose?(): void;
+}
+
+export interface DialogService {
+  openModal(spec: ModalSpec): void;
+  pushModal?(spec: ModalSpec): void;
+  popModal?(): void;
+  updateModal(patch: Partial<ModalSpec>): void;
+  closeModal(): void;
+  isModalOpen(): boolean;
 }
 
 export interface ContextBuilder {
@@ -60,5 +171,8 @@ export const PolicyServiceKey = defineServiceKey<PolicyService>("policy.service"
 export const ToolRegistryKey = defineServiceKey<ToolRegistry>("tool.registry");
 export const ToolExecutorKey = defineServiceKey<ToolExecutor>("tool.executor");
 export const SessionServiceKey = defineServiceKey<SessionService>("session.service");
+export const SessionManagerKey = defineServiceKey<SessionManager>("session.manager");
+export const CommandRegistryKey = defineServiceKey<CommandRegistry>("command.registry");
+export const DialogServiceKey = defineServiceKey<DialogService>("ui.dialog");
 export const ContextBuilderKey = defineServiceKey<ContextBuilder>("context.builder");
 export const AgentRunnerKey = defineServiceKey<AgentRunner>("agent.runner");

@@ -21,11 +21,14 @@ import { createFilesReadToolPlugin } from "./plugins/tool-files-read.ts";
 import { createFilesWriteToolPlugin } from "./plugins/tool-files-write.ts";
 import { createMemorySessionPlugin } from "./plugins/session-memory.ts";
 import { createJsonlSessionPlugin } from "./plugins/storage-jsonl.ts";
+import { createCommandsPlugin } from "./plugins/commands.ts";
+import { createSessionManagerPlugin } from "./plugins/session-manager.ts";
 import { createBasicContextPlugin } from "./plugins/context-basic.ts";
 import { createAgentLoopPlugin } from "./plugins/agent-loop.ts";
 import { createMcpClientPlugin } from "./plugins/mcp-client.ts";
 import { createCliPlugin } from "./plugins/cli.ts";
 import { createCliTuiPlugin } from "./plugins/cli-tui/index.ts";
+import { adaptPluginModule } from "./runtime/dsh-compat.ts";
 
 export interface PluginEntryConfig {
   id: string;
@@ -53,6 +56,8 @@ export function createBuiltinCatalog(onCliExit?: () => Promise<void>): Map<strin
   catalog.set("tool-files-write", () => createFilesWriteToolPlugin() as PluginDefinition<unknown>);
   catalog.set("session-memory", () => createMemorySessionPlugin() as PluginDefinition<unknown>);
   catalog.set("storage-jsonl", () => createJsonlSessionPlugin() as PluginDefinition<unknown>);
+  catalog.set("commands", () => createCommandsPlugin());
+  catalog.set("session-manager", () => createSessionManagerPlugin() as PluginDefinition<unknown>);
   catalog.set("context-basic", () => createBasicContextPlugin() as PluginDefinition<unknown>);
   catalog.set("agent-loop", () => createAgentLoopPlugin() as PluginDefinition<unknown>);
   catalog.set("mcp-client", () => createMcpClientPlugin() as PluginDefinition<unknown>);
@@ -111,12 +116,9 @@ export async function startFromAppConfig(
     }
     if (entry.modulePath !== undefined) {
       const modUrl = pathToFileURL(resolve(process.cwd(), entry.modulePath)).href;
-      const mod = (await import(modUrl)) as { default?: () => PluginDefinition<unknown> };
-      if (typeof mod.default !== "function") {
-        throw new Error(`外部插件 '${entry.modulePath}' 必须默认导出工厂函数`);
-      }
+      const mod = (await import(modUrl)) as Record<string, unknown>;
       registrations.push({
-        plugin: mod.default(),
+        plugin: adaptPluginModule(mod, entry.id),
         config: entry.config
       });
       continue;

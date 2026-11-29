@@ -41,12 +41,13 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
     },
 
     async activate(ctx, config) {
-      const store = new JsonlSessionStore(config.dir, config.sessionId);
+      let currentSessionId = config.sessionId;
+      let store = new JsonlSessionStore(config.dir, currentSessionId);
       const report = await store.recover();
       const messages: ChatMessage[] = [...report.messages];
 
       if (report.truncatedTail) {
-        ctx.logger.warn(`检测到会话 '${config.sessionId}' 尾部存在未完整写入的半行，已安全忽略`);
+        ctx.logger.warn(`检测到会话 '${currentSessionId}' 尾部存在未完整写入的半行，已安全忽略`);
       }
       if (report.unfinishedToolCallsRecovered > 0) {
         ctx.logger.warn(
@@ -81,6 +82,35 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
             const msg = err instanceof Error ? err.message : String(err);
             ctx.logger.error(`JSONL 清空失败: ${msg}`);
           });
+        },
+        getSessionId() {
+          return currentSessionId;
+        },
+        getStorageDir() {
+          return config.dir;
+        },
+        async switchSession(targetSessionId: string) {
+          await store.flush();
+          const nextStore = new JsonlSessionStore(config.dir, targetSessionId);
+          const nextReport = await nextStore.recover();
+          const created = nextReport.messages.length === 0;
+
+          store = nextStore;
+          currentSessionId = targetSessionId;
+          messages.length = 0;
+          messages.push(...nextReport.messages);
+
+          if (messages.length === 0 && config.systemPrompt.trim() !== "") {
+            const sysMsg: ChatMessage = { role: "system", content: config.systemPrompt };
+            messages.push(sysMsg);
+            await store.appendMessage(sysMsg);
+          }
+
+          return {
+            sessionId: currentSessionId,
+            messages: [...messages],
+            created
+          };
         }
       });
     }

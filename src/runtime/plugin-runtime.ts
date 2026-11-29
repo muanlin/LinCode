@@ -214,6 +214,7 @@ export class PluginRuntime {
     signal: AbortSignal
   ): PluginContext {
     const allowedRequires = new Set((plugin.requires ?? []).map((k) => k.id));
+    const allowedOptional = new Set((plugin.optionalRequires ?? []).map((k) => k.id));
     const allowedProvides = new Set((plugin.provides ?? []).map((k) => k.id));
 
     return {
@@ -222,10 +223,29 @@ export class PluginRuntime {
       logger: this.loggerFactory(plugin.id),
 
       get: <T>(key: ServiceKey<T>): T => {
-        if (!allowedRequires.has(key.id)) {
+        if (!allowedRequires.has(key.id) && !allowedOptional.has(key.id)) {
           throw new Error(
             `插件 '${plugin.id}' 试图获取未在 requires 中声明的服务 '${key.id}'`
           );
+        }
+        return this.getService(key);
+      },
+
+      has: <T>(key: ServiceKey<T>): boolean => {
+        if (!allowedRequires.has(key.id) && !allowedOptional.has(key.id)) {
+          return false;
+        }
+        return this.services.has(key.id);
+      },
+
+      getOptional: <T>(key: ServiceKey<T>): T | undefined => {
+        if (!allowedRequires.has(key.id) && !allowedOptional.has(key.id)) {
+          throw new Error(
+            `插件 '${plugin.id}' 试图获取未在 requires/optionalRequires 中声明的服务 '${key.id}'`
+          );
+        }
+        if (!this.services.has(key.id)) {
+          return undefined;
         }
         return this.getService(key);
       },
@@ -250,6 +270,14 @@ export class PluginRuntime {
 
       onDispose: (disposer: Disposer): Disposer => {
         return scope.add(disposer);
+      },
+
+      effect: (callback: () => Disposer | void): Disposer => {
+        const maybeDisposer = callback();
+        if (typeof maybeDisposer === "function") {
+          return scope.add(maybeDisposer);
+        }
+        return () => {};
       },
 
       on: <TPayload>(

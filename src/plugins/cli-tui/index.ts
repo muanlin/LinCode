@@ -13,12 +13,21 @@ import type { ModelUsage } from "../../contracts/model.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../../contracts/plugin.ts";
 import {
   AgentRunnerKey,
+  CommandRegistryKey,
+  DialogServiceKey,
   ModelProviderKey,
   SessionServiceKey,
-  ToolRegistryKey
+  ToolRegistryKey,
+  type DialogOption,
+  type DialogService,
+  type ModalSpec
 } from "../../contracts/services.ts";
-import { handleSlashCommand } from "./commands.ts";
-import { RawTuiInput } from "./input.ts";
+import {
+  handleSlashCommandAsync,
+  listAllSlashCommands,
+  type SlashCommandItem
+} from "./commands.ts";
+import { RawTuiInput, type SgrMouseEvent } from "./input.ts";
 import { TuiRenderer, type TuiOutput } from "./renderer.ts";
 
 export interface CliTuiPluginOptions {
@@ -53,14 +62,155 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
     id: "cli-tui",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    provides: [DialogServiceKey],
     requires: [AgentRunnerKey, ModelProviderKey, ToolRegistryKey, SessionServiceKey],
+    optionalRequires: [CommandRegistryKey],
 
     activate(ctx) {
       const runner = ctx.get(AgentRunnerKey);
       const model = ctx.get(ModelProviderKey);
       const tools = ctx.get(ToolRegistryKey);
       const session = ctx.get(SessionServiceKey);
+      const commands = ctx.getOptional(CommandRegistryKey);
       const renderer = new TuiRenderer(tuiOut, options.useColor);
+
+      interface SavedModalFrame {
+        spec: ModalSpec;
+        query: string;
+        selectedIdx: number;
+        scrollOffset: number;
+      }
+
+      const modalStack: SavedModalFrame[] = [];
+      let activeModal: ModalSpec | undefined;
+      let modalQuery = "";
+      let modalSelectedIdx = 0;
+      let modalScrollOffset = 0;
+
+      const filterModalItems = (spec: ModalSpec, query: string): readonly DialogOption[] => {
+        const items = spec.items ?? [];
+        const q = query.trim().toLowerCase();
+        if (!q) {
+          return items;
+        }
+        return items.filter(
+          (item) =>
+            item.label.toLowerCase().includes(q) ||
+            (item.description?.toLowerCase().includes(q) ?? false) ||
+            item.id.toLowerCase().includes(q)
+        );
+      };
+
+      const renderActiveModal = (): void => {
+        if (!activeModal) {
+          renderer.setModalState(undefined);
+          return;
+        }
+        const hasLines = activeModal.lines !== undefined && activeModal.lines.length > 0;
+        const filtered = filterModalItems(activeModal, modalQuery);
+        if (hasLines) {
+          modalSelectedIdx = 0;
+          modalScrollOffset = Math.max(0, modalScrollOffset);
+        } else if (filtered.length === 0) {
+          modalSelectedIdx = 0;
+          modalScrollOffset = 0;
+        } else {
+          modalSelectedIdx = Math.max(0, Math.min(filtered.length - 1, modalSelectedIdx));
+          const maxBody = Math.max(4, (tuiOut.rows ?? 24) - 12);
+          if (modalSelectedIdx < modalScrollOffset) {
+            modalScrollOffset = modalSelectedIdx;
+          } else if (modalSelectedIdx >= modalScrollOffset + maxBody) {
+            modalScrollOffset = modalSelectedIdx - maxBody + 1;
+          }
+        }
+        renderer.setModalState({
+          title: activeModal.title,
+          subtitle: activeModal.subtitle,
+          searchable: activeModal.searchable,
+          canGoBack: modalStack.length > 0,
+          query: modalQuery,
+          items: filtered,
+          selectedIndex: modalSelectedIdx,
+          scrollOffset: modalScrollOffset,
+          lines: activeModal.lines,
+          actions: activeModal.actions,
+          footerHint: activeModal.footerHint,
+          statusMessage: activeModal.statusMessage
+        });
+        if (hasLines) {
+          const maxScroll = renderer.getModalMaxScroll();
+          if (modalScrollOffset > maxScroll) {
+            modalScrollOffset = maxScroll;
+          }
+        }
+      };
+
+      const dialogService: DialogService = {
+        openModal(spec: ModalSpec): void {
+          modalStack.length = 0;
+          activeModal = spec;
+          modalQuery = spec.initialQuery ?? "";
+          modalSelectedIdx = 0;
+          modalScrollOffset = 0;
+          renderActiveModal();
+        },
+        pushModal(spec: ModalSpec): void {
+          if (activeModal) {
+            modalStack.push({
+              spec: activeModal,
+              query: modalQuery,
+              selectedIdx: modalSelectedIdx,
+              scrollOffset: modalScrollOffset
+            });
+          }
+          activeModal = spec;
+          modalQuery = spec.initialQuery ?? "";
+          modalSelectedIdx = 0;
+          modalScrollOffset = 0;
+          renderActiveModal();
+        },
+        popModal(): void {
+          const prev = modalStack.pop();
+          if (!prev) {
+            dialogService.closeModal();
+            return;
+          }
+          activeModal = prev.spec;
+          modalQuery = prev.query;
+          modalSelectedIdx = prev.selectedIdx;
+          modalScrollOffset = prev.scrollOffset;
+          renderActiveModal();
+        },
+        updateModal(patch: Partial<ModalSpec>): void {
+          if (!activeModal) {
+            return;
+          }
+          activeModal = { ...activeModal, ...patch };
+          renderActiveModal();
+        },
+        closeModal(): void {
+          if (!activeModal) {
+            return;
+          }
+          const onClose = activeModal.onClose;
+          modalStack.length = 0;
+          activeModal = undefined;
+          modalQuery = "";
+          modalSelectedIdx = 0;
+          modalScrollOffset = 0;
+          renderer.setModalState(undefined);
+          onClose?.();
+        },
+        isModalOpen(): boolean {
+          return activeModal !== undefined;
+        }
+      };
+
+      ctx.provide(DialogServiceKey, dialogService);
+
+      ctx.on<{ sessionId: string }>("session:switched", (ev) => {
+        renderer.loadSessionMessages(session.getHistory(), ev.sessionId);
+      });
 
       const cleanup = (): void => {
         running = false;
@@ -118,11 +268,13 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         }
 
         if (trimmed.startsWith("/")) {
-          const outcome = handleSlashCommand(trimmed, {
+          const outcome = await handleSlashCommandAsync(trimmed, {
             renderer,
             model,
             tools,
             session,
+            commands,
+            dialog: tuiOut.isTTY ? dialogService : undefined,
             cwd: process.cwd()
           });
           return outcome === "exit" ? "exit" : "continue";
@@ -177,15 +329,79 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             }
           };
 
+          let currentInputText = "";
+          let popupItems: SlashCommandItem[] = [];
+          let popupSelectedIdx = 0;
+          let popupDismissedText: string | undefined;
+
+          const closePopup = (): void => {
+            popupItems = [];
+            popupSelectedIdx = 0;
+            renderer.setPopupState([], 0);
+          };
+
+          const syncPopup = (text: string): void => {
+            const textChanged = text !== currentInputText;
+            currentInputText = text;
+            if (popupDismissedText !== undefined && text !== popupDismissedText) {
+              popupDismissedText = undefined;
+            }
+            if (!text.startsWith("/") || /\s/.test(text) || popupDismissedText === text) {
+              if (popupItems.length > 0) {
+                closePopup();
+              }
+              return;
+            }
+            const q = text.toLowerCase();
+            const all = listAllSlashCommands(commands);
+            const matched = all
+              .filter((item) => item.name.toLowerCase().includes(q))
+              .sort((a, b) => {
+                const aPrefix = a.name.toLowerCase().startsWith(q) ? 0 : 1;
+                const bPrefix = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+                return aPrefix - bPrefix;
+              });
+            popupItems = matched;
+            if (textChanged) {
+              popupSelectedIdx = 0;
+            } else if (popupItems.length > 0) {
+              popupSelectedIdx = Math.min(popupSelectedIdx, popupItems.length - 1);
+            }
+            renderer.setPopupState(popupItems, popupSelectedIdx);
+          };
+
+          const submitLine = (line: string): void => {
+            void (async () => {
+              const next = await executeUserInput(line);
+              if (next === "exit" || !running || ctx.signal.aborted) {
+                await shutdownGracefully();
+              }
+            })();
+          };
+
+          const applyPopupSelection = (item: SlashCommandItem, mode: "tab" | "enter"): void => {
+            const needsArg = item.usage?.includes("<") ?? false;
+            if (mode === "tab" || (needsArg && currentInputText.trim() !== item.name)) {
+              closePopup();
+              rawInput?.setText(`${item.name} `);
+              return;
+            }
+            closePopup();
+            rawInput?.setText("");
+            submitLine(item.name);
+          };
+
           rawInput = new RawTuiInput(defaultInput, {
             isBusy: () => activeTurnController !== undefined,
             onChange: (text, cursor) => {
               renderer.setInputState(text, cursor);
+              syncPopup(text);
             },
             onScroll: (deltaLines) => {
               renderer.scrollBy(deltaLines);
             },
             onClear: () => {
+              closePopup();
               renderer.clearScreen();
             },
             onInterrupt: () => {
@@ -196,12 +412,181 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               void shutdownGracefully();
             },
             onSubmit: (line) => {
-              void (async () => {
-                const next = await executeUserInput(line);
-                if (next === "exit" || !running || ctx.signal.aborted) {
-                  await shutdownGracefully();
+              closePopup();
+              submitLine(line);
+            },
+            isPopupOpen: () => popupItems.length > 0,
+            onPopupNavigate: (delta) => {
+              if (popupItems.length === 0) {
+                return;
+              }
+              popupSelectedIdx =
+                (((popupSelectedIdx + delta) % popupItems.length) + popupItems.length) %
+                popupItems.length;
+              renderer.setPopupState(popupItems, popupSelectedIdx);
+            },
+            onPopupConfirm: (mode) => {
+              const item = popupItems[popupSelectedIdx];
+              if (!item) {
+                return false;
+              }
+              applyPopupSelection(item, mode);
+              return true;
+            },
+            onPopupDismiss: () => {
+              popupDismissedText = currentInputText;
+              closePopup();
+            },
+            isModalOpen: () => dialogService.isModalOpen(),
+            onModalKey: (str, key) => {
+              if (!activeModal) {
+                return;
+              }
+              if (key.name === "escape") {
+                if (modalStack.length > 0) {
+                  dialogService.popModal?.();
+                } else {
+                  dialogService.closeModal();
                 }
-              })();
+                return;
+              }
+              if (key.name === "backspace" && !activeModal.searchable && modalStack.length > 0) {
+                dialogService.popModal?.();
+                return;
+              }
+              const filtered = filterModalItems(activeModal, modalQuery);
+              if (key.name === "up" || key.name === "pageup") {
+                const step = key.name === "pageup" ? 5 : 1;
+                if (activeModal.lines && activeModal.lines.length > 0) {
+                  modalScrollOffset = Math.max(0, modalScrollOffset - step);
+                } else if (filtered.length > 0) {
+                  modalSelectedIdx =
+                    (((modalSelectedIdx - step) % filtered.length) + filtered.length) %
+                    filtered.length;
+                }
+                renderActiveModal();
+                return;
+              }
+              if (key.name === "down" || key.name === "pagedown") {
+                const step = key.name === "pagedown" ? 5 : 1;
+                if (activeModal.lines && activeModal.lines.length > 0) {
+                  const maxOff = renderer.getModalMaxScroll();
+                  modalScrollOffset = Math.min(maxOff, modalScrollOffset + step);
+                } else if (filtered.length > 0) {
+                  modalSelectedIdx = (modalSelectedIdx + step) % filtered.length;
+                }
+                renderActiveModal();
+                return;
+              }
+              if (key.name === "return" || key.name === "enter") {
+                const selected = filtered[modalSelectedIdx];
+                if (selected && activeModal.onSelect) {
+                  void activeModal.onSelect(selected);
+                } else if (!activeModal.items || activeModal.items.length === 0) {
+                  dialogService.closeModal();
+                }
+                return;
+              }
+              if (key.ctrl && key.name === "e") {
+                const selected = filtered[modalSelectedIdx];
+                if (selected && activeModal.onAction) {
+                  void activeModal.onAction("export", selected);
+                }
+                return;
+              }
+              if ((key.ctrl && key.name === "d") || key.name === "delete") {
+                const selected = filtered[modalSelectedIdx];
+                if (selected && activeModal.onAction) {
+                  void activeModal.onAction("delete", selected);
+                }
+                return;
+              }
+              if (activeModal.searchable) {
+                if (key.name === "backspace") {
+                  if (modalQuery.length > 0) {
+                    const chars = [...modalQuery];
+                    chars.pop();
+                    modalQuery = chars.join("");
+                    modalSelectedIdx = 0;
+                    modalScrollOffset = 0;
+                    renderActiveModal();
+                  }
+                  return;
+                }
+                if (!key.ctrl && !key.meta && str && str.length > 0 && str >= " ") {
+                  modalQuery += str;
+                  modalSelectedIdx = 0;
+                  modalScrollOffset = 0;
+                  renderActiveModal();
+                }
+              }
+            },
+            onMouse: (ev: SgrMouseEvent) => {
+              const hit = renderer.hitTest(ev.x, ev.y);
+              if (dialogService.isModalOpen() && activeModal) {
+                const filtered = filterModalItems(activeModal, modalQuery);
+                if (ev.kind === "wheel") {
+                  const delta = ev.button === "wheelUp" ? -1 : 1;
+                  if (activeModal.lines && activeModal.lines.length > 0) {
+                    modalScrollOffset = Math.max(
+                      0,
+                      Math.min(renderer.getModalMaxScroll(), modalScrollOffset + delta)
+                    );
+                  } else if (filtered.length > 0) {
+                    modalSelectedIdx =
+                      (((modalSelectedIdx + delta) % filtered.length) + filtered.length) %
+                      filtered.length;
+                  }
+                  renderActiveModal();
+                  return;
+                }
+                if (ev.kind === "press" && ev.button === "left") {
+                  if (hit.target === "modal_back") {
+                    dialogService.popModal?.();
+                  } else if (hit.target === "modal_close" || hit.target === "outside") {
+                    dialogService.closeModal();
+                  } else if (hit.target === "modal_item") {
+                    modalSelectedIdx = hit.index;
+                    renderActiveModal();
+                    if (activeModal.onSelect) {
+                      void activeModal.onSelect(hit.item);
+                    }
+                  } else if (hit.target === "modal_action") {
+                    const selected = filtered[modalSelectedIdx];
+                    if (selected && activeModal.onAction) {
+                      void activeModal.onAction(hit.key, selected);
+                    }
+                  }
+                }
+                return;
+              }
+              if (ev.kind === "wheel") {
+                if (
+                  popupItems.length > 0 &&
+                  (hit.target === "popup_item" || hit.target === "popup_box")
+                ) {
+                  const delta = ev.button === "wheelUp" ? -1 : 1;
+                  popupSelectedIdx =
+                    (((popupSelectedIdx + delta) % popupItems.length) + popupItems.length) %
+                    popupItems.length;
+                  renderer.setPopupState(popupItems, popupSelectedIdx);
+                } else {
+                  renderer.scrollBy(ev.button === "wheelUp" ? 3 : -3);
+                }
+                return;
+              }
+
+              if (ev.kind === "press" && ev.button === "left" && !activeTurnController) {
+                if (hit.target === "popup_item") {
+                  popupSelectedIdx = hit.index;
+                  applyPopupSelection(hit.item, "enter");
+                } else if (hit.target === "input") {
+                  rawInput?.setCursor(hit.cursorIndex);
+                } else if (hit.target === "outside" && popupItems.length > 0) {
+                  popupDismissedText = currentInputText;
+                  closePopup();
+                }
+              }
             }
           });
           rawInput.start();

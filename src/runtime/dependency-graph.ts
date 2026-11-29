@@ -67,6 +67,18 @@ export function resolveActivationOrder(
         deps.push(owner);
       }
     }
+    for (const optReq of reg.plugin.optionalRequires ?? []) {
+      const owner = providerByService.get(optReq.id);
+      if (owner === undefined) {
+        continue;
+      }
+      if (owner === id) {
+        throw new Error(`循环依赖: 插件 '${id}' 不能依赖自己提供的服务 '${optReq.id}'`);
+      }
+      if (!deps.includes(owner)) {
+        deps.push(owner);
+      }
+    }
     deps.sort((a, b) => a.localeCompare(b));
     depsOf.set(id, deps);
   }

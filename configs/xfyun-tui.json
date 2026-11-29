@@ -14,6 +14,8 @@
     { "id": "tool-calculator" },
     { "id": "tool-files-read" },
     { "id": "session-memory" },
+    { "id": "commands" },
+    { "id": "session-manager" },
     { "id": "context-basic" },
     { "id": "agent-loop" },
     { "id": "cli-tui" }

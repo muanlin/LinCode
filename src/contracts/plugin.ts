@@ -38,8 +38,11 @@ export interface PluginContext {
   readonly logger: PluginLogger;
 
   get<T>(key: ServiceKey<T>): T;
+  has<T>(key: ServiceKey<T>): boolean;
+  getOptional<T>(key: ServiceKey<T>): T | undefined;
   provide<T>(key: ServiceKey<T>, implementation: T): Disposer;
   onDispose(disposer: Disposer): Disposer;
+  effect(callback: () => Disposer | void): Disposer;
   on<TPayload>(
     event: string,
     listener: (payload: TPayload) => void | Promise<void>
@@ -53,6 +56,7 @@ export interface PluginDefinition<TConfig = unknown> {
   readonly apiVersion: string;
   readonly provides?: readonly ServiceKey<unknown>[] | undefined;
   readonly requires?: readonly ServiceKey<unknown>[] | undefined;
+  readonly optionalRequires?: readonly ServiceKey<unknown>[] | undefined;
 
   validateConfig?(rawConfig: unknown): TConfig;
   activate(ctx: PluginContext, config: TConfig): Promise<void> | void;

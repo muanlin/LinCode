@@ -8,13 +8,18 @@
  * - 非 TTY 模式下自动降级为线性输出，保证测试与管道场景可用
  */
 
-import type { ModelUsage } from "../../contracts/model.ts";
+import type { ChatMessage, ModelUsage } from "../../contracts/model.ts";
+import type { DialogActionButton, DialogOption } from "../../contracts/services.ts";
+import { APP_VERSION } from "../../version.ts";
 import {
   ANSI_CLEAR_SCREEN,
+  ANSI_DISABLE_MOUSE,
+  ANSI_ENABLE_MOUSE,
   ANSI_ENTER_ALT_SCREEN,
   ANSI_EXIT_ALT_SCREEN,
   ANSI_HIDE_CURSOR,
   ANSI_SHOW_CURSOR,
+  BG_PANEL_CODE,
   createAnsiStyle,
   displayWidth,
   moveTo,
@@ -23,6 +28,7 @@ import {
   wrapDisplayLines,
   type AnsiStyle
 } from "./ansi.ts";
+import type { SlashCommandItem } from "./commands.ts";
 
 export interface TuiOutput {
   readonly isTTY: boolean;
@@ -45,6 +51,73 @@ export interface TurnSummary {
   usage?: ModelUsage | undefined;
 }
 
+export interface ModalRenderState {
+  title: string;
+  subtitle?: string | undefined;
+  searchable?: boolean | undefined;
+  canGoBack?: boolean | undefined;
+  query: string;
+  items: readonly DialogOption[];
+  selectedIndex: number;
+  scrollOffset: number;
+  lines?: readonly string[] | undefined;
+  actions?: readonly DialogActionButton[] | undefined;
+  footerHint?: string | undefined;
+  statusMessage?: string | undefined;
+}
+
+export type HitTestResult =
+  | { target: "modal_back" }
+  | { target: "modal_close" }
+  | { target: "modal_action"; key: string }
+  | { target: "modal_item"; index: number; item: DialogOption }
+  | { target: "modal_box" }
+  | { target: "popup_item"; index: number; item: SlashCommandItem }
+  | { target: "popup_box" }
+  | { target: "input"; cursorIndex: number }
+  | { target: "outside" };
+
+interface ModalActionHitbox {
+  key: string;
+  left: number;
+  right: number;
+  row: number;
+}
+
+interface ModalHitbox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  backLeft?: number | undefined;
+  backRight?: number | undefined;
+  closeLeft: number;
+  closeRight: number;
+  closeRow: number;
+  itemStartRow: number;
+  startIdx: number;
+  visibleItems: readonly DialogOption[];
+  actions: readonly ModalActionHitbox[];
+}
+
+interface PopupHitbox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  itemStartRow: number;
+  startIdx: number;
+  visibleItems: readonly SlashCommandItem[];
+}
+
+interface InputHitbox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  textStartCol: number;
+}
+
 type TranscriptEntry =
   | { kind: "user"; text: string }
   | { kind: "thinking"; step: number }
@@ -57,6 +130,8 @@ type TranscriptEntry =
   | { kind: "raw"; text: string };
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
+const BG_MODAL_SURFACE = "\x1b[48;5;234m";
+const BG_MODAL_SELECTED = "\x1b[48;2;38;51;71m";
 
 export class TuiRenderer {
   private readonly out: TuiOutput;
@@ -78,6 +153,15 @@ export class TuiRenderer {
   private hasStreamedTextInSegment = false;
   private readonly toolStarts = new Map<string, number>();
   private lastTokens = 0;
+  private popupItems: readonly SlashCommandItem[] = [];
+  private popupSelectedIdx = 0;
+  private popupScrollOffset = 0;
+  private lastPopupHitbox: PopupHitbox | undefined;
+  private lastInputHitbox: InputHitbox | undefined;
+  private modalState: ModalRenderState | undefined;
+  private lastModalHitbox: ModalHitbox | undefined;
+  private modalMaxScroll = 0;
+  private modalBodyRows = 8;
 
   constructor(out: TuiOutput, useColor?: boolean) {
     this.out = out;
@@ -98,7 +182,7 @@ export class TuiRenderer {
       return;
     }
     this.altScreenActive = true;
-    this.out.write(ANSI_ENTER_ALT_SCREEN + setTerminalTitle("LinCode"));
+    this.out.write(ANSI_ENTER_ALT_SCREEN + ANSI_ENABLE_MOUSE + setTerminalTitle("LinCode"));
   }
 
   exitAltScreen(): void {
@@ -107,7 +191,7 @@ export class TuiRenderer {
       return;
     }
     this.altScreenActive = false;
-    this.out.write(ANSI_SHOW_CURSOR + setTerminalTitle("") + ANSI_EXIT_ALT_SCREEN);
+    this.out.write(ANSI_DISABLE_MOUSE + ANSI_SHOW_CURSOR + setTerminalTitle("") + ANSI_EXIT_ALT_SCREEN);
   }
 
   renderBanner(info: BannerInfo): void {
@@ -125,6 +209,147 @@ export class TuiRenderer {
     if (this.out.isTTY) {
       this.renderViewport();
     }
+  }
+
+  setPopupState(items: readonly SlashCommandItem[], selectedIdx: number): void {
+    this.popupItems = items;
+    if (items.length === 0) {
+      this.popupSelectedIdx = 0;
+      this.popupScrollOffset = 0;
+      this.lastPopupHitbox = undefined;
+    } else {
+      const clamped = ((selectedIdx % items.length) + items.length) % items.length;
+      this.popupSelectedIdx = clamped;
+      const maxVisible = Math.min(8, items.length);
+      if (clamped < this.popupScrollOffset) {
+        this.popupScrollOffset = clamped;
+      } else if (clamped >= this.popupScrollOffset + maxVisible) {
+        this.popupScrollOffset = clamped - maxVisible + 1;
+      }
+    }
+    if (this.out.isTTY) {
+      this.renderViewport();
+    }
+  }
+
+  setModalState(state: ModalRenderState | undefined): void {
+    this.modalState = state;
+    if (!state) {
+      this.lastModalHitbox = undefined;
+      this.modalMaxScroll = 0;
+    }
+    if (this.out.isTTY) {
+      this.renderViewport();
+    }
+  }
+
+  getModalMaxScroll(): number {
+    return this.modalMaxScroll;
+  }
+
+  getModalBodyRows(): number {
+    return this.modalBodyRows;
+  }
+
+  loadSessionMessages(messages: readonly ChatMessage[], sessionId?: string): void {
+    this.entries.length = 0;
+    this.scrollOffset = 0;
+    this.sessionTitle = sessionId ? `Session: ${sessionId}` : "";
+    for (const msg of messages) {
+      if (msg.role === "user") {
+        if (this.sessionTitle === "" || this.sessionTitle.startsWith("Session: ")) {
+          this.sessionTitle = summarizeSessionTitle(msg.content);
+        }
+        this.entries.push({ kind: "user", text: msg.content });
+      } else if (msg.role === "assistant" && msg.content.trim() !== "") {
+        this.entries.push({ kind: "assistant", text: msg.content });
+      }
+    }
+    if (this.altScreenActive) {
+      this.out.write(setTerminalTitle(this.sessionTitle ? `LinCode · ${this.sessionTitle}` : "LinCode"));
+    }
+    if (this.out.isTTY) {
+      this.renderViewport();
+    }
+  }
+
+  hitTest(x: number, y: number): HitTestResult {
+    const modal = this.lastModalHitbox;
+    if (modal) {
+      if (
+        modal.backLeft !== undefined &&
+        modal.backRight !== undefined &&
+        y === modal.closeRow &&
+        x >= modal.backLeft &&
+        x <= modal.backRight
+      ) {
+        return { target: "modal_back" };
+      }
+      if (y === modal.closeRow && x >= modal.closeLeft && x <= modal.closeRight) {
+        return { target: "modal_close" };
+      }
+      for (const act of modal.actions) {
+        if (y === act.row && x >= act.left && x <= act.right) {
+          return { target: "modal_action", key: act.key };
+        }
+      }
+      if (
+        x >= modal.left &&
+        x < modal.left + modal.width &&
+        y >= modal.top &&
+        y < modal.top + modal.height
+      ) {
+        const relRow = y - modal.itemStartRow;
+        if (relRow >= 0 && relRow < modal.visibleItems.length) {
+          const index = modal.startIdx + relRow;
+          const item = modal.visibleItems[relRow]!;
+          return { target: "modal_item", index, item };
+        }
+        return { target: "modal_box" };
+      }
+      return { target: "outside" };
+    }
+
+    const popup = this.lastPopupHitbox;
+    if (
+      popup &&
+      x >= popup.left &&
+      x < popup.left + popup.width &&
+      y >= popup.top &&
+      y < popup.top + popup.height
+    ) {
+      const relRow = y - popup.itemStartRow;
+      if (relRow >= 0 && relRow < popup.visibleItems.length) {
+        const index = popup.startIdx + relRow;
+        const item = popup.visibleItems[relRow]!;
+        return { target: "popup_item", index, item };
+      }
+      return { target: "popup_box" };
+    }
+
+    const input = this.lastInputHitbox;
+    if (
+      input &&
+      x >= input.left &&
+      x < input.left + input.width &&
+      y >= input.top &&
+      y < input.top + input.height
+    ) {
+      const targetCol = Math.max(0, x - input.textStartCol);
+      let widthAcc = 0;
+      let cursorIndex = 0;
+      for (const ch of this.inputText) {
+        const cw = displayWidth(ch);
+        if (widthAcc + cw / 2 > targetCol) {
+          break;
+        }
+        widthAcc += cw;
+        cursorIndex += ch.length;
+      }
+      return { target: "input", cursorIndex };
+    }
+
+    return { target: "outside" };
   }
 
   scrollBy(deltaLines: number): void {
@@ -430,10 +655,10 @@ export class TuiRenderer {
       const cardW = Math.max(50, Math.min(76, cols - 8));
       const cardLeft = Math.max(3, Math.floor((cols - cardW) / 2) + 1);
       const logoLines = this.buildBigLogoLines(); // 4 行高
-      const subtitle = `${s.blue("/help")} ${s.dim("for commands · v1.1.0")}`;
+      const subtitle = `${s.blue("/help")} ${s.dim(`for commands · v${APP_VERSION}`)}`;
 
-      // 总高度：logo(4) + gap(1) + subtitle(1) + gap(2) + card(5) + hint(1) = 14 行
-      const totalH = 14;
+      // 总高度：logo(4) + gap(1) + subtitle(1) + gap(2) + card(5) + gap(1) + hint(1) = 15 行
+      const totalH = 15;
       const startRow = Math.max(2, Math.floor((rows - 2 - totalH) / 2));
 
       for (let i = 0; i < logoLines.length; i++) {
@@ -446,16 +671,7 @@ export class TuiRenderer {
       frameParts.push(moveTo(startRow + 5, subPad) + subtitle);
 
       const cardTop = startRow + 8;
-      const { cardLines, cursorColOffset } = this.buildInputCardLines(
-        cardW,
-        this.bannerInfo,
-        'Ask anything... "帮我计算 2+3"'
-      );
-      for (let i = 0; i < cardLines.length; i++) {
-        frameParts.push(moveTo(cardTop + i, cardLeft) + cardLines[i]!);
-      }
-
-      const hintRow = cardTop + cardLines.length;
+      const hintRow = cardTop + 6;
       const cwdText = s.dim(truncatePlain(this.bannerInfo.cwd, Math.max(14, cardW - 30)));
       const keysText = `${s.brightWhite("PgUp/PgDn")} ${s.dim("scroll")}  ${s.brightWhite("ctrl+c")} ${s.dim("exit")}`;
       const hintGap = Math.max(1, cardW - displayWidth(cwdText) - displayWidth(keysText));
@@ -464,21 +680,66 @@ export class TuiRenderer {
       // 底部角落状态栏（留出 1 行底边距与左右边距，对齐 OpenCode 风格）
       const footerRow = Math.max(hintRow + 2, rows - 1);
       const footerLeft = `${s.green("●")} ${s.dim(`${this.bannerInfo.toolNames.length} tools loaded`)} ${s.gray("/tools")}`;
-      const footerRight = s.dim("1.1.0");
+      const footerRight = s.dim(APP_VERSION);
       const footerGap = Math.max(1, cols - displayWidth(footerLeft) - displayWidth(footerRight) - 6);
       frameParts.push(moveTo(footerRow, 4) + footerLeft + " ".repeat(footerGap) + footerRight);
 
-      if (!this.isBusy) {
-        frameParts.push(moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR);
+      const { cardLines, cursorColOffset } = this.buildInputCardLines(
+        cardW,
+        this.bannerInfo,
+        'Ask anything... "帮我计算 2+3"'
+      );
+      this.lastInputHitbox = {
+        left: cardLeft,
+        top: cardTop,
+        width: cardW,
+        height: cardLines.length,
+        textStartCol: cardLeft + 3
+      };
+
+      const renderCardTo = (parts: string[]): void => {
+        for (let i = 0; i < cardLines.length; i++) {
+          parts.push(moveTo(cardTop + i, cardLeft) + cardLines[i]!);
+        }
+      };
+
+      let output = "";
+      if (this.modalState) {
+        renderCardTo(frameParts);
+        output = frameParts.join("");
+        if (s.enabled) {
+          output = `\x1b[2m${output.replaceAll("\x1b[0m", "\x1b[0m\x1b[2m")}\x1b[0m`;
+        }
+        const modalParts: string[] = [];
+        this.appendCenteredModal(modalParts, cols, rows);
+        output += modalParts.join("");
+      } else if (this.popupItems.length > 0 && !this.isBusy) {
+        // 背景暗化，但输入卡片与命令弹窗同时保持全亮高亮
+        output = frameParts.join("");
+        if (s.enabled) {
+          output = `\x1b[2m${output.replaceAll("\x1b[0m", "\x1b[0m\x1b[2m")}\x1b[0m`;
+        }
+        const activeParts: string[] = [];
+        renderCardTo(activeParts);
+        this.appendSlashPopup(activeParts, cardTop, cardLeft, cardW, rows, cardLines.length);
+        activeParts.push(moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR);
+        output += activeParts.join("");
+      } else {
+        renderCardTo(frameParts);
+        this.appendSlashPopup(frameParts, cardTop, cardLeft, cardW, rows, cardLines.length);
+        output = frameParts.join("");
+        if (!this.isBusy) {
+          output += moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR;
+        }
       }
 
-      this.out.write(frameParts.join(""));
+      this.out.write(output);
       return;
     }
 
-    // 对话模式：顶部会话标题栏（无分割线，留白 1 行）+ 中部可滚动对话区 + 底部固定 4 行输入卡 + 1 行间距 + 状态栏
+    // 对话模式：顶部会话标题栏（无分割线，留白 1 行）+ 中部可滚动对话区 + 底部固定 5 行输入卡 + 1 行间距 + 状态栏
     const headerRows = 2;
-    const footerRows = 6; // card(4) + gap(1) + status(1)
+    const footerRows = 7; // card(5) + gap(1) + status(1)
     const bodyHeight = Math.max(4, rows - headerRows - footerRows);
 
     const titleText = this.sessionTitle || "New Session";
@@ -499,18 +760,22 @@ export class TuiRenderer {
       frameParts.push(moveTo(headerRows + 1 + i, 3) + visible[i]!);
     }
 
-    // 底部固定输入卡片
+    // 底部固定输入卡片（与最底行状态栏之间间隔 1 行）
     const cardW = Math.max(40, cols - 4);
     const cardLeft = 3;
-    const cardTop = rows - 5;
+    const cardTop = rows - 6;
     const { cardLines, cursorColOffset } = this.buildInputCardLines(
       cardW,
       this.bannerInfo,
       "Ask anything... (/help 查看命令)"
     );
-    for (let i = 0; i < cardLines.length; i++) {
-      frameParts.push(moveTo(cardTop + i, cardLeft) + cardLines[i]!);
-    }
+    this.lastInputHitbox = {
+      left: cardLeft,
+      top: cardTop,
+      width: cardW,
+      height: cardLines.length,
+      textStartCol: cardLeft + 3
+    };
 
     // 最底行状态栏（上方留 1 行黑色间距）
     const cwd = this.bannerInfo?.cwd ?? process.cwd();
@@ -524,11 +789,357 @@ export class TuiRenderer {
     const statusGap = Math.max(1, cols - displayWidth(statusLeft) - displayWidth(statusRight) - 4);
     frameParts.push(moveTo(rows, 3) + statusLeft + " ".repeat(statusGap) + statusRight);
 
-    if (!this.isBusy) {
-      frameParts.push(moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR);
+    const renderCardTo = (parts: string[]): void => {
+      for (let i = 0; i < cardLines.length; i++) {
+        parts.push(moveTo(cardTop + i, cardLeft) + cardLines[i]!);
+      }
+    };
+
+    let output = "";
+    if (this.modalState) {
+      renderCardTo(frameParts);
+      output = frameParts.join("");
+      if (s.enabled) {
+        output = `\x1b[2m${output.replaceAll("\x1b[0m", "\x1b[0m\x1b[2m")}\x1b[0m`;
+      }
+      const modalParts: string[] = [];
+      this.appendCenteredModal(modalParts, cols, rows);
+      output += modalParts.join("");
+    } else if (this.popupItems.length > 0 && !this.isBusy) {
+      // 背景对话区暗化，输入框与命令弹窗同时全亮高亮，确保打字筛选清晰可见
+      output = frameParts.join("");
+      if (s.enabled) {
+        output = `\x1b[2m${output.replaceAll("\x1b[0m", "\x1b[0m\x1b[2m")}\x1b[0m`;
+      }
+      const activeParts: string[] = [];
+      renderCardTo(activeParts);
+      this.appendSlashPopup(activeParts, cardTop, cardLeft, cardW, rows, cardLines.length);
+      activeParts.push(moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR);
+      output += activeParts.join("");
+    } else {
+      renderCardTo(frameParts);
+      this.appendSlashPopup(frameParts, cardTop, cardLeft, cardW, rows, cardLines.length);
+      output = frameParts.join("");
+      if (!this.isBusy) {
+        output += moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR;
+      }
     }
 
-    this.out.write(frameParts.join(""));
+    this.out.write(output);
+  }
+
+  private paintSurfaceRow(
+    rawInner: string,
+    innerW: number,
+    bgCode = BG_MODAL_SURFACE,
+    selectedBar = false
+  ): string {
+    const padded = padDisplayEnd(truncateStyled(rawInner, innerW), innerW);
+    if (!this.style.enabled) {
+      const prefix = selectedBar ? "▌ " : "  ";
+      return `${prefix}${padded}  `;
+    }
+    const preserved = padded.replaceAll("\x1b[0m", `\x1b[0m${bgCode}`);
+    const leftPrefix = selectedBar
+      ? `\x1b[38;5;75m${bgCode}▌ `
+      : `${bgCode}  `;
+    return `${leftPrefix}${preserved}  \x1b[0m`;
+  }
+
+  private appendCenteredModal(frameParts: string[], cols: number, rows: number): void {
+    const modal = this.modalState;
+    if (!modal) {
+      this.lastModalHitbox = undefined;
+      this.modalMaxScroll = 0;
+      return;
+    }
+
+    const s = this.style;
+    const modalW = Math.max(46, Math.min(cols - 8, Math.floor(cols * 0.66)));
+    const innerW = modalW - 4; // 左右各 2 列内边距
+
+    const hasLines = modal.lines !== undefined && modal.lines.length > 0;
+    const displayLines = hasLines
+      ? modal.lines!.flatMap((line) => (line === "" ? [""] : wrapDisplayLines(line, innerW)))
+      : [];
+    const rawItems = modal.items ?? [];
+    const maxBodyRows = Math.max(4, rows - 12);
+    this.modalBodyRows = maxBodyRows;
+    const bodyCount = hasLines
+      ? Math.min(maxBodyRows, displayLines.length)
+      : Math.max(1, Math.min(maxBodyRows, rawItems.length));
+
+    const hasFooterRow = Boolean(
+      modal.statusMessage ||
+        (modal.actions && modal.actions.length > 0) ||
+        modal.footerHint ||
+        (hasLines && displayLines.length > bodyCount)
+    );
+    const overhead =
+      2 + // 顶部与底部各 1 行留白
+      2 + // 标题行 + 标题下方 1 行留白
+      (modal.searchable ? 2 : 0) + // 可选搜索行 + 下方 1 行留白
+      (modal.subtitle ? 1 : 0) +
+      (hasFooterRow ? 2 : 0); // 上方 1 行留白 + 页脚/操作行
+
+    const modalH = Math.min(rows - 2, bodyCount + overhead);
+    const left = Math.max(2, Math.floor((cols - modalW) / 2) + 1);
+    const top = Math.max(2, Math.floor((rows - modalH) / 2) + 1);
+
+    const paintRow = (
+      rawInner: string,
+      bgCode = BG_MODAL_SURFACE,
+      selectedBar = false
+    ): string => this.paintSurfaceRow(rawInner, innerW, bgCode, selectedBar);
+
+    let curRow = top;
+
+    // 1. 顶部留白
+    frameParts.push(moveTo(curRow, left) + paintRow(""));
+    curRow += 1;
+
+    // 2. 加粗蓝色标题行 + 右对齐 [← back] esc
+    const escLabel = "esc";
+    const backLabel = modal.canGoBack ? "← back" : "";
+    const rightControlsText = backLabel ? `${backLabel}  ${escLabel}` : escLabel;
+    const rightControlsStyled = backLabel
+      ? `${s.blue(backLabel)}  ${s.dim(escLabel)}`
+      : s.dim(escLabel);
+    const titleRaw = modal.title;
+    const maxTitleW = Math.max(12, innerW - displayWidth(rightControlsText) - 2);
+    const titleTrunc = truncateByDisplayWidth(titleRaw, maxTitleW);
+    const titleStyled = s.bold(s.blue(titleTrunc));
+    const headerGap = Math.max(1, innerW - displayWidth(titleTrunc) - displayWidth(rightControlsText));
+    frameParts.push(
+      moveTo(curRow, left) +
+        paintRow(`${titleStyled}${" ".repeat(headerGap)}${rightControlsStyled}`)
+    );
+    const controlsStart = left + 2 + displayWidth(titleTrunc) + headerGap;
+    const backLeft = backLabel ? controlsStart : undefined;
+    const backRight = backLabel ? controlsStart + displayWidth(backLabel) - 1 : undefined;
+    const closeLeft = backLabel ? controlsStart + displayWidth(backLabel) + 2 : controlsStart;
+    const closeRight = closeLeft + escLabel.length - 1;
+    const closeRow = curRow;
+    curRow += 1;
+
+    // 3. 标题下方固定空一行
+    frameParts.push(moveTo(curRow, left) + paintRow(""));
+    curRow += 1;
+
+    // 4. 可选搜索输入行（下方空一行）
+    if (modal.searchable) {
+      const searchText =
+        modal.query.length > 0 ? s.brightWhite(modal.query) : s.muted("Type to filter...");
+      frameParts.push(moveTo(curRow, left) + paintRow(`${s.blue(">")} ${searchText}`));
+      curRow += 1;
+      frameParts.push(moveTo(curRow, left) + paintRow(""));
+      curRow += 1;
+    }
+
+    // 5. 可选分组副标题
+    if (modal.subtitle) {
+      frameParts.push(moveTo(curRow, left) + paintRow(s.dim(modal.subtitle)));
+      curRow += 1;
+    }
+
+    // 6. 主体列表或文本行
+    const itemStartRow = curRow;
+    let startIdx = 0;
+    let visibleItems: readonly DialogOption[] = [];
+
+    if (hasLines) {
+      this.modalMaxScroll = Math.max(0, displayLines.length - bodyCount);
+      startIdx = Math.max(0, Math.min(modal.scrollOffset, this.modalMaxScroll));
+      const slice = displayLines.slice(startIdx, startIdx + bodyCount);
+      for (const line of slice) {
+        frameParts.push(moveTo(curRow, left) + paintRow(line));
+        curRow += 1;
+      }
+    } else if (rawItems.length === 0) {
+      this.modalMaxScroll = 0;
+      frameParts.push(moveTo(curRow, left) + paintRow(s.dim("No matching items")));
+      curRow += 1;
+    } else {
+      this.modalMaxScroll = Math.max(0, rawItems.length - bodyCount);
+      startIdx = Math.max(0, Math.min(modal.scrollOffset, this.modalMaxScroll));
+      visibleItems = rawItems.slice(startIdx, startIdx + bodyCount);
+      for (let i = 0; i < visibleItems.length; i++) {
+        const item = visibleItems[i]!;
+        const absIdx = startIdx + i;
+        const isSelected = absIdx === modal.selectedIndex;
+        const rowBg = isSelected ? BG_MODAL_SELECTED : BG_MODAL_SURFACE;
+
+        const badgePrefix = item.badge ? `${s.green(item.badge)} ` : "";
+        const labelRaw = `${badgePrefix}${item.label}`;
+        const labelColW = Math.min(24, Math.max(14, Math.floor(innerW * 0.36)));
+        const labelTrunc = truncateByDisplayWidth(labelRaw, labelColW);
+        const labelPadded = padDisplayEnd(labelTrunc, labelColW);
+        const labelStyled = isSelected
+          ? s.bold(s.blue(labelPadded))
+          : s.blue(labelPadded);
+
+        const descSuffix = isSelected ? " ↵" : "";
+        const descMaxW = Math.max(8, innerW - labelColW - 2);
+        const descRaw = item.description ? `${item.description}${descSuffix}` : descSuffix.trim();
+        const descTrunc = truncateByDisplayWidth(descRaw, descMaxW);
+        const descStyled = isSelected ? s.brightWhite(descTrunc) : s.muted(descTrunc);
+
+        frameParts.push(
+          moveTo(curRow, left) +
+            paintRow(`${labelStyled}  ${descStyled}`, rowBg, isSelected)
+        );
+        curRow += 1;
+      }
+    }
+
+    // 6. 页脚与可点击操作栏
+    const actionHitboxes: ModalActionHitbox[] = [];
+    if (hasFooterRow) {
+      frameParts.push(moveTo(curRow, left) + paintRow(""));
+      curRow += 1;
+
+      if (modal.statusMessage) {
+        frameParts.push(moveTo(curRow, left) + paintRow(modal.statusMessage));
+        curRow += 1;
+      } else if (modal.actions && modal.actions.length > 0) {
+        let colCursor = left + 2;
+        const parts: string[] = [];
+        for (const act of modal.actions) {
+          const btnText = act.label;
+          const w = displayWidth(btnText);
+          actionHitboxes.push({
+            key: act.key,
+            left: colCursor,
+            right: colCursor + w - 1,
+            row: curRow
+          });
+          parts.push(s.dim(btnText), "   ");
+          colCursor += w + 3;
+        }
+        frameParts.push(moveTo(curRow, left) + paintRow(parts.join("")));
+        curRow += 1;
+      } else if (modal.footerHint || (hasLines && displayLines.length > bodyCount)) {
+        const rangeInfo =
+          hasLines && displayLines.length > bodyCount
+            ? `${startIdx + 1}-${Math.min(displayLines.length, startIdx + bodyCount)}/${displayLines.length}`
+            : "";
+        const hintText = [modal.footerHint ?? "", rangeInfo].filter(Boolean).join(" · ");
+        if (hintText) {
+          frameParts.push(moveTo(curRow, left) + paintRow(s.dim(hintText)));
+          curRow += 1;
+        }
+      }
+    }
+
+    // 7. 底部留白
+    frameParts.push(moveTo(curRow, left) + paintRow(""));
+    curRow += 1;
+
+    this.lastModalHitbox = {
+      left,
+      top,
+      width: modalW,
+      height: curRow - top,
+      backLeft,
+      backRight,
+      closeLeft,
+      closeRight,
+      closeRow,
+      itemStartRow,
+      startIdx,
+      visibleItems,
+      actions: actionHitboxes
+    };
+  }
+
+  private appendSlashPopup(
+    frameParts: string[],
+    cardTop: number,
+    cardLeft: number,
+    cardW: number,
+    rows: number,
+    cardHeight: number
+  ): void {
+    if (this.isBusy || this.popupItems.length === 0) {
+      this.lastPopupHitbox = undefined;
+      return;
+    }
+
+    const s = this.style;
+    const spaceAbove = cardTop - 2;
+    const maxAllowedAbove = Math.max(3, spaceAbove - 4);
+    const maxVisible = Math.min(8, maxAllowedAbove, this.popupItems.length);
+    // 顶部留白(1) + 标题行(1) + 标题下方留白(1) + 列表(maxVisible) + 底部留白(1)
+    const boxH = maxVisible + 4;
+    const boxW = cardW;
+    const innerW = boxW - 4;
+
+    const placeAbove = spaceAbove >= boxH || cardTop + cardHeight + boxH > rows;
+    const top = placeAbove ? Math.max(2, cardTop - boxH) : cardTop + cardHeight;
+
+    const startIdx = Math.max(
+      0,
+      Math.min(this.popupScrollOffset, Math.max(0, this.popupItems.length - maxVisible))
+    );
+    const visibleItems = this.popupItems.slice(startIdx, startIdx + maxVisible);
+    const cmdColW = Math.min(24, Math.max(14, Math.floor(innerW * 0.34)));
+
+    let curRow = top;
+    // 1. 上边界留白
+    frameParts.push(moveTo(curRow, cardLeft) + this.paintSurfaceRow("", innerW));
+    curRow += 1;
+
+    // 2. 加粗蓝色标题行
+    const titleLeft = s.bold(s.blue("Commands"));
+    const titleRight = s.muted(`${this.popupSelectedIdx + 1}/${this.popupItems.length} · esc`);
+    const titleGap = Math.max(1, innerW - displayWidth(titleLeft) - displayWidth(titleRight));
+    frameParts.push(
+      moveTo(curRow, cardLeft) +
+        this.paintSurfaceRow(`${titleLeft}${" ".repeat(titleGap)}${titleRight}`, innerW)
+    );
+    curRow += 1;
+
+    // 3. 标题与候选内容空一行
+    frameParts.push(moveTo(curRow, cardLeft) + this.paintSurfaceRow("", innerW));
+    curRow += 1;
+
+    const itemStartRow = curRow;
+    for (let i = 0; i < visibleItems.length; i++) {
+      const item = visibleItems[i]!;
+      const absIdx = startIdx + i;
+      const isSelected = absIdx === this.popupSelectedIdx;
+      const rowBg = isSelected ? BG_MODAL_SELECTED : BG_MODAL_SURFACE;
+
+      const labelRaw = truncateByDisplayWidth(item.usage ?? item.name, cmdColW);
+      const labelPadded = padDisplayEnd(labelRaw, cmdColW);
+      const labelStyled = isSelected
+        ? s.bold(s.blue(labelPadded))
+        : s.blue(labelPadded);
+
+      const descMaxW = Math.max(8, innerW - cmdColW - 2);
+      const descTrunc = truncateByDisplayWidth(item.description, descMaxW);
+      const descStyled = isSelected ? s.brightWhite(descTrunc) : s.muted(descTrunc);
+
+      frameParts.push(
+        moveTo(curRow, cardLeft) +
+          this.paintSurfaceRow(`${labelStyled}  ${descStyled}`, innerW, rowBg, isSelected)
+      );
+      curRow += 1;
+    }
+
+    // 5. 下边界留白
+    frameParts.push(moveTo(curRow, cardLeft) + this.paintSurfaceRow("", innerW));
+    curRow += 1;
+
+    this.lastPopupHitbox = {
+      left: cardLeft,
+      top,
+      width: boxW,
+      height: curRow - top,
+      itemStartRow,
+      startIdx,
+      visibleItems
+    };
   }
 
   /**
@@ -828,7 +1439,7 @@ export class TuiRenderer {
     const s = this.style;
     const w = Math.max(54, Math.min(82, this.getCols() - 2));
     const inner = w - 4;
-    const titleSegment = `${s.accent("◆")} ${s.bold("LinCode")} ${s.dim("v1.1 · Interactive CLI")}`;
+    const titleSegment = `${s.accent("◆")} ${s.bold("LinCode")} ${s.dim(`v${APP_VERSION} · Interactive CLI`)}`;
     const topFill = Math.max(2, w - 5 - displayWidth(titleSegment));
     const topBorder = `${s.gray("╭─")} ${titleSegment} ${s.gray("─".repeat(topFill) + "╮")}`;
 

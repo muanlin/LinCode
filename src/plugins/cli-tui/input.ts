@@ -6,6 +6,56 @@
  */
 
 import { emitKeypressEvents, type Key } from "node:readline";
+import { PassThrough } from "node:stream";
+
+export interface SgrMouseEvent {
+  kind: "press" | "release" | "wheel";
+  button: "left" | "middle" | "right" | "wheelUp" | "wheelDown";
+  x: number;
+  y: number;
+}
+
+const SGR_MOUSE_RE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/;
+const SGR_MOUSE_GLOBAL_RE = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
+const PARTIAL_SGR_SUFFIX_RE = /\x1b(?:\[(?:<[\d;]*)?)?$/;
+
+/**
+ * 解析终端 SGR (1006) 鼠标事件序列，如 `\x1b[<0;12;20M` 或 `\x1b[<64;10;15M`。
+ */
+export function parseSgrMouseEvent(sequence: string): SgrMouseEvent | undefined {
+  const match = SGR_MOUSE_RE.exec(sequence);
+  if (!match) {
+    return undefined;
+  }
+  const code = Number(match[1]);
+  const x = Number(match[2]);
+  const y = Number(match[3]);
+  const suffix = match[4];
+
+  if ((code & 64) !== 0) {
+    return {
+      kind: "wheel",
+      button: (code & 1) === 0 ? "wheelUp" : "wheelDown",
+      x,
+      y
+    };
+  }
+
+  // 忽略纯移动/拖拽事件 (bit 32)，避免误触发点击
+  if ((code & 32) !== 0) {
+    return undefined;
+  }
+
+  const baseButton = code & 0b11;
+  const button: SgrMouseEvent["button"] =
+    baseButton === 0 ? "left" : baseButton === 1 ? "middle" : "right";
+  return {
+    kind: suffix === "M" ? "press" : "release",
+    button,
+    x,
+    y
+  };
+}
 
 export interface RawInputCallbacks {
   onChange(text: string, cursor: number): void;
@@ -14,6 +64,13 @@ export interface RawInputCallbacks {
   onScroll(deltaLines: number): void;
   onClear(): void;
   isBusy(): boolean;
+  isPopupOpen?(): boolean;
+  onPopupNavigate?(delta: number): void;
+  onPopupConfirm?(mode: "tab" | "enter"): boolean;
+  onPopupDismiss?(): void;
+  isModalOpen?(): boolean;
+  onModalKey?(str: string | undefined, key: Key): void;
+  onMouse?(event: SgrMouseEvent): void;
 }
 
 export class RawTuiInput {
@@ -25,6 +82,10 @@ export class RawTuiInput {
   private historyIdx = -1;
   private draftBeforeHistory = "";
   private active = false;
+  private keyStream: PassThrough | undefined;
+  private pendingEsc = "";
+  private escFlushTimer: ReturnType<typeof setTimeout> | undefined;
+  private onDataHandler: ((chunk: Buffer | string) => void) | undefined;
   private onKeypressHandler: ((str: string | undefined, key: Key) => void) | undefined;
 
   constructor(stdin: NodeJS.ReadStream, cb: RawInputCallbacks) {
@@ -37,14 +98,25 @@ export class RawTuiInput {
       return;
     }
     this.active = true;
-    emitKeypressEvents(this.stdin);
+
+    // 通过独立 PassThrough 流剥离 SGR 鼠标转义序列，避免 node:readline 将 \x1b[<0;x;yM 拆成普通字符输入
+    const keyStream = new PassThrough();
+    this.keyStream = keyStream;
+    emitKeypressEvents(keyStream);
+
     this.stdin.setRawMode(true);
     this.stdin.resume();
 
     this.onKeypressHandler = (str: string | undefined, key: Key): void => {
       this.handleKey(str, key);
     };
+    keyStream.on("keypress", this.onKeypressHandler);
     this.stdin.on("keypress", this.onKeypressHandler);
+
+    this.onDataHandler = (chunk: Buffer | string): void => {
+      this.handleRawData(typeof chunk === "string" ? chunk : chunk.toString("utf-8"));
+    };
+    this.stdin.on("data", this.onDataHandler);
   }
 
   stop(): void {
@@ -52,10 +124,22 @@ export class RawTuiInput {
       return;
     }
     this.active = false;
+    if (this.escFlushTimer !== undefined) {
+      clearTimeout(this.escFlushTimer);
+      this.escFlushTimer = undefined;
+    }
+    this.pendingEsc = "";
+    if (this.onDataHandler) {
+      this.stdin.off("data", this.onDataHandler);
+      this.onDataHandler = undefined;
+    }
     if (this.onKeypressHandler) {
       this.stdin.off("keypress", this.onKeypressHandler);
+      this.keyStream?.off("keypress", this.onKeypressHandler);
       this.onKeypressHandler = undefined;
     }
+    this.keyStream?.end();
+    this.keyStream = undefined;
     if (this.stdin.isTTY) {
       try {
         this.stdin.setRawMode(false);
@@ -66,11 +150,92 @@ export class RawTuiInput {
     this.stdin.pause();
   }
 
+  private dispatchMouse(mouse: SgrMouseEvent): void {
+    if (this.cb.onMouse) {
+      this.cb.onMouse(mouse);
+    } else if (mouse.button === "wheelUp") {
+      this.cb.onScroll(3);
+    } else if (mouse.button === "wheelDown") {
+      this.cb.onScroll(-3);
+    }
+  }
+
+  private handleRawData(raw: string): void {
+    if (!this.keyStream) {
+      return;
+    }
+    if (this.escFlushTimer !== undefined) {
+      clearTimeout(this.escFlushTimer);
+      this.escFlushTimer = undefined;
+    }
+
+    const combined = this.pendingEsc + raw;
+    this.pendingEsc = "";
+
+    let cursor = 0;
+    SGR_MOUSE_GLOBAL_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = SGR_MOUSE_GLOBAL_RE.exec(combined)) !== null) {
+      if (match.index > cursor) {
+        this.keyStream.write(combined.slice(cursor, match.index));
+      }
+      const parsed = parseSgrMouseEvent(match[0]);
+      if (parsed) {
+        this.dispatchMouse(parsed);
+      }
+      cursor = match.index + match[0].length;
+    }
+
+    let rest = combined.slice(cursor);
+    const partial = PARTIAL_SGR_SUFFIX_RE.exec(rest);
+    if (partial) {
+      this.pendingEsc = partial[0];
+      rest = rest.slice(0, rest.length - partial[0].length);
+      this.escFlushTimer = setTimeout(() => {
+        this.escFlushTimer = undefined;
+        if (this.pendingEsc && this.keyStream && this.active) {
+          const flushSeq = this.pendingEsc;
+          this.pendingEsc = "";
+          this.keyStream.write(flushSeq);
+        }
+      }, 25);
+    }
+
+    if (rest.length > 0) {
+      this.keyStream.write(rest);
+    }
+  }
+
+  setText(text: string, cursor?: number): void {
+    this.buffer = text;
+    this.cursor = cursor !== undefined ? Math.max(0, Math.min(text.length, cursor)) : text.length;
+    this.cb.onChange(this.buffer, this.cursor);
+  }
+
+  setCursor(cursor: number): void {
+    this.cursor = Math.max(0, Math.min(this.buffer.length, cursor));
+    this.cb.onChange(this.buffer, this.cursor);
+  }
+
   private handleKey(str: string | undefined, key: Key): void {
+    if (key.sequence) {
+      const mouse = parseSgrMouseEvent(key.sequence);
+      if (mouse) {
+        this.dispatchMouse(mouse);
+        return;
+      }
+    }
+
     if (key.ctrl && key.name === "c") {
       this.cb.onInterrupt();
       return;
     }
+
+    if (this.cb.isModalOpen?.()) {
+      this.cb.onModalKey?.(str, key);
+      return;
+    }
+
     if (key.name === "pageup") {
       this.cb.onScroll(6);
       return;
@@ -90,7 +255,24 @@ export class RawTuiInput {
       return;
     }
 
+    if (key.name === "escape") {
+      if (this.cb.isPopupOpen?.()) {
+        this.cb.onPopupDismiss?.();
+      }
+      return;
+    }
+
+    if (key.name === "tab") {
+      if (this.cb.isPopupOpen?.() && this.cb.onPopupConfirm?.("tab")) {
+        return;
+      }
+      return;
+    }
+
     if (key.name === "return" || key.name === "enter") {
+      if (this.cb.isPopupOpen?.() && this.cb.onPopupConfirm?.("enter")) {
+        return;
+      }
       const submitted = this.buffer;
       if (submitted.trim() !== "") {
         this.history.push(submitted);
@@ -159,6 +341,10 @@ export class RawTuiInput {
     }
 
     if (key.name === "up") {
+      if (this.cb.isPopupOpen?.()) {
+        this.cb.onPopupNavigate?.(-1);
+        return;
+      }
       if (this.history.length === 0) {
         return;
       }
@@ -175,6 +361,10 @@ export class RawTuiInput {
     }
 
     if (key.name === "down") {
+      if (this.cb.isPopupOpen?.()) {
+        this.cb.onPopupNavigate?.(1);
+        return;
+      }
       if (this.historyIdx === -1) {
         return;
       }

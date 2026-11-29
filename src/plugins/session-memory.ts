@@ -28,20 +28,45 @@ export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfi
     },
 
     activate(ctx, config) {
-      const messages: ChatMessage[] =
+      const sessions = new Map<string, ChatMessage[]>();
+      let currentSessionId = "default";
+      const initialMessages: ChatMessage[] =
         config.systemPrompt.trim() !== ""
           ? [{ role: "system", content: config.systemPrompt }]
           : [];
+      sessions.set(currentSessionId, initialMessages);
 
       ctx.provide(SessionServiceKey, {
         getHistory() {
-          return messages;
+          return sessions.get(currentSessionId)!;
         },
         append(message: ChatMessage) {
-          messages.push(message);
+          sessions.get(currentSessionId)!.push(message);
         },
         clear() {
-          messages.length = 0;
+          sessions.get(currentSessionId)!.length = 0;
+        },
+        getSessionId() {
+          return currentSessionId;
+        },
+        async switchSession(targetSessionId: string) {
+          if (!/^[a-zA-Z0-9_-]+$/.test(targetSessionId)) {
+            throw new Error(`非法的 sessionId '${targetSessionId}'，仅允许字母、数字、下划线与连字符`);
+          }
+          const created = !sessions.has(targetSessionId);
+          if (created) {
+            const nextMessages: ChatMessage[] =
+              config.systemPrompt.trim() !== ""
+                ? [{ role: "system", content: config.systemPrompt }]
+                : [];
+            sessions.set(targetSessionId, nextMessages);
+          }
+          currentSessionId = targetSessionId;
+          return {
+            sessionId: currentSessionId,
+            messages: [...sessions.get(currentSessionId)!],
+            created
+          };
         }
       });
     }
