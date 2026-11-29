@@ -1,0 +1,138 @@
+/**
+ * LinCode - P6-1 & P6-2 单元测试：JSONL 持久化、尾部半行、未知版本与未完成工具调用恢复
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { JsonlSessionStore, SESSION_FORMAT_VERSION } from "../../src/storage/jsonl-store.ts";
+import { startFromAppConfig, type AppConfig } from "../../src/bootstrap.ts";
+import { AgentRunnerKey, SessionServiceKey } from "../../src/contracts/services.ts";
+
+test("P6 JSONL 会话持久化与恢复测试", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "lincode-p6-"));
+  t.after(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  await t.test("1. 保存 -> 重启 -> 恢复后逻辑历史一致", async () => {
+    const s1 = new JsonlSessionStore(dir, "s-normal");
+    await s1.appendMessage({ role: "user", content: "你好" });
+    await s1.appendMessage({ role: "assistant", content: "你好！有什么可以帮你？" });
+    await s1.flush();
+
+    const s2 = new JsonlSessionStore(dir, "s-normal");
+    const report = await s2.recover();
+    assert.equal(report.lastSeq, 2);
+    assert.equal(report.truncatedTail, false);
+    assert.equal(report.messages.length, 2);
+    assert.equal(report.messages[0]?.content, "你好");
+    assert.equal(report.messages[1]?.content, "你好！有什么可以帮你？");
+  });
+
+  await t.test("2. 尾部半行损坏：忽略半行并保留此前全部有效事件", async () => {
+    const store = new JsonlSessionStore(dir, "s-tail");
+    await store.appendMessage({ role: "user", content: "第一句" });
+    await store.flush();
+
+    // 模拟崩溃时写入了一半的 JSON 行
+    await appendFile(store.filePath, '{"formatVersion":1,"seq":2,"broken', "utf-8");
+
+    const recovered = await new JsonlSessionStore(dir, "s-tail").recover();
+    assert.equal(recovered.truncatedTail, true);
+    assert.equal(recovered.lastSeq, 1);
+    assert.equal(recovered.messages.length, 1);
+    assert.equal(recovered.messages[0]?.content, "第一句");
+  });
+
+  await t.test("3. 中间行损坏或未知 formatVersion：拒绝加载", async () => {
+    const badMidPath = join(dir, "s-mid.jsonl");
+    await writeFile(
+      badMidPath,
+      [
+        "not-valid-json",
+        JSON.stringify({
+          formatVersion: SESSION_FORMAT_VERSION,
+          sessionId: "s-mid",
+          seq: 2,
+          timestamp: new Date().toISOString(),
+          type: "message",
+          message: { role: "user", content: "ok" }
+        })
+      ].join("\n") + "\n",
+      "utf-8"
+    );
+    await assert.rejects(() => new JsonlSessionStore(dir, "s-mid").recover(), /中间|损坏/);
+
+    const futurePath = join(dir, "s-future.jsonl");
+    await writeFile(
+      futurePath,
+      JSON.stringify({
+        formatVersion: 99,
+        sessionId: "s-future",
+        seq: 1,
+        timestamp: new Date().toISOString(),
+        type: "message",
+        message: { role: "user", content: "future" }
+      }) + "\n",
+      "utf-8"
+    );
+    await assert.rejects(() => new JsonlSessionStore(dir, "s-future").recover(), /版本/);
+  });
+
+  await t.test("4. 未完成工具调用恢复：补齐效果未知提示，绝不重放", async () => {
+    const store = new JsonlSessionStore(dir, "s-unfinished");
+    await store.appendMessage({ role: "user", content: "帮我算 1+1" });
+    await store.appendMessage({
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "call-crash", name: "calculator", rawArguments: '{"op":"add","a":1,"b":1}' }]
+    });
+    await store.flush();
+
+    const report = await new JsonlSessionStore(dir, "s-unfinished").recover();
+    assert.equal(report.unfinishedToolCallsRecovered, 1);
+    assert.equal(report.messages.length, 3);
+    assert.equal(report.messages[2]?.role, "tool");
+    assert.equal(report.messages[2]?.toolCallId, "call-crash");
+    assert.match(report.messages[2]?.content ?? "", /未自动重放/);
+  });
+
+  await t.test("5. 插件化替换：storage-jsonl 替换 session-memory，重启后延续历史", async () => {
+    const makeConfig = (replies: string[]): AppConfig => ({
+      plugins: [
+        { id: "model-mock", config: { replies } },
+        { id: "policy-readonly" },
+        { id: "tools" },
+        { id: "tool-calculator" },
+        {
+          id: "storage-jsonl",
+          config: { dir, sessionId: "e2e-persist", systemPrompt: "系统提示" }
+        },
+        { id: "context-basic" },
+        { id: "agent-loop" }
+      ]
+    });
+
+    const rt1 = await startFromAppConfig(makeConfig(["第一轮已落盘"]), {
+      includeCli: false,
+      silentLogger: true
+    });
+    await rt1.getService(AgentRunnerKey).runTurn("记住我叫小明");
+    await rt1.shutdown();
+
+    // 模拟重启：重新装配运行时并加载同一个 sessionId
+    const rt2 = await startFromAppConfig(makeConfig(["欢迎回来，小明"]), {
+      includeCli: false,
+      silentLogger: true
+    });
+    const session2 = rt2.getService(SessionServiceKey);
+    const history = session2.getHistory();
+    assert.equal(history.length, 3); // system + user + assistant
+    assert.equal(history[1]?.content, "记住我叫小明");
+    assert.equal(history[2]?.content, "第一轮已落盘");
+    await rt2.shutdown();
+  });
+});

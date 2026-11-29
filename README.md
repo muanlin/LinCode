@@ -4,7 +4,7 @@
 
 本项目参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的插件化思路，独立设计和实现。它不是官方项目，也不承诺兼容 DeepSeek Harness 的插件接口。
 
-> 当前状态：学习方案与仓库文档已初始化，尚无 Agent 实现、可执行入口或发布版本。下文中的能力和目录设计均为开发目标。
+> 当前状态：已完成 P0–P9 核心实现（插件微内核、模型适配器、工具链、JSONL 会话恢复、审批绑定、外部插件 SDK 与 MCP 客户端），可运行 `npm.cmd test` 与 `npm.cmd start` 体验完整 CLI。
 
 ## 项目目标
 
@@ -80,7 +80,27 @@ LinCode/
     └── PROGRESS.md
 ```
 
-当前没有 `package.json`，因此暂时没有 `npm install`、启动或测试脚本。练习和源码目录将在对应阶段按需创建，不预建大量空模块。
+## 快速运行（Node.js >= 24）
+
+```powershell
+# 1. 安装开发依赖（TypeScript 与 Node 类型定义）
+npm.cmd install
+
+# 2. 静态类型检查与全量测试（离线确定性运行）
+npm.cmd run typecheck
+npm.cmd test
+
+# 3. 通过显式插件配置启动 CLI（默认 Mock 只读模式）
+npm.cmd start
+
+# 4. 使用 JSONL 会话持久化配置启动
+npm.cmd start -- --config configs/mock-jsonl.json
+
+# 5. 使用讯飞星辰 spark-x2.6-4b 配置启动（需先设置 $env:XFYUN_API_KEY）
+npm.cmd start -- --config configs/xfyun-readonly.json
+```
+
+练习和源码目录分布在 `examples/`、`src/`、`configs/` 与 `tests/` 下。
 
 ## 仓库与协作约定
 
