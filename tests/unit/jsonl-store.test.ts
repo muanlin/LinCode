@@ -135,4 +135,40 @@ test("P6 JSONL 会话持久化与恢复测试", async (t) => {
     assert.equal(history[2]?.content, "第一轮已落盘");
     await rt2.shutdown();
   });
+
+  await t.test("6. 懒落盘优化：空会话启动与空切换不生成冗余 .jsonl 文件，首次写入后再连同 systemPrompt 落盘", async () => {
+    const lazyDir = await mkdtemp(join(tmpdir(), "lincode-lazy-jsonl-"));
+    try {
+      const { stat } = await import("node:fs/promises");
+      const { createJsonlSessionPlugin } = await import("../../src/plugins/storage-jsonl.ts");
+      const { PluginRuntime } = await import("../../src/runtime/plugin-runtime.ts");
+
+      const rt = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+      await rt.startAll([
+        {
+          plugin: createJsonlSessionPlugin(),
+          config: { dir: lazyDir, sessionId: "empty-init", systemPrompt: "sys" }
+        }
+      ]);
+
+      const session = rt.getService(SessionServiceKey);
+      assert.equal(session.getHistory().length, 1);
+      // 尚未发送任何消息，磁盘上不应产生空会话文件
+      await assert.rejects(() => stat(join(lazyDir, "empty-init.jsonl")));
+
+      await session.switchSession?.("empty-switch");
+      await assert.rejects(() => stat(join(lazyDir, "empty-switch.jsonl")));
+
+      session.append({ role: "user", content: "第一句提问" });
+      await rt.shutdown();
+
+      // 写入后应连同预置的 systemPrompt 一起持久化
+      const report = await new JsonlSessionStore(lazyDir, "empty-switch").recover();
+      assert.equal(report.messages.length, 2);
+      assert.equal(report.messages[0]?.role, "system");
+      assert.equal(report.messages[1]?.content, "第一句提问");
+    } finally {
+      await rm(lazyDir, { recursive: true, force: true });
+    }
+  });
 });

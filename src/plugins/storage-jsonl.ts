@@ -4,11 +4,14 @@
  * 与 session-memory 提供完全相同的 SessionServiceKey，可无缝替换。
  */
 
+import { readdir, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import { SessionServiceKey } from "../contracts/services.ts";
 import type { ChatMessage } from "../contracts/model.ts";
 import { JsonlSessionStore } from "../storage/jsonl-store.ts";
+
+const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
 export interface JsonlSessionConfig {
   dir: string;
@@ -45,6 +48,7 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
       let store = new JsonlSessionStore(config.dir, currentSessionId);
       const report = await store.recover();
       const messages: ChatMessage[] = [...report.messages];
+      let persistedCount = report.messages.length;
 
       if (report.truncatedTail) {
         ctx.logger.warn(`检测到会话 '${currentSessionId}' 尾部存在未完整写入的半行，已安全忽略`);
@@ -55,11 +59,14 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
         );
       }
 
-      if (messages.length === 0 && config.systemPrompt.trim() !== "") {
-        const sysMsg: ChatMessage = { role: "system", content: config.systemPrompt };
-        messages.push(sysMsg);
-        await store.appendMessage(sysMsg);
-      }
+      const seedSystemPrompt = (): void => {
+        if (messages.length === 0 && config.systemPrompt.trim() !== "") {
+          messages.push({ role: "system", content: config.systemPrompt });
+        }
+      };
+
+      // 仅在内存中预置 systemPrompt，直到出现首条真实对话消息时再懒落盘，避免空会话产生冗余文件
+      seedSystemPrompt();
 
       ctx.onDispose(async () => {
         await store.flush();
@@ -71,14 +78,22 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
         },
         append(message: ChatMessage) {
           messages.push(message);
-          void store.appendMessage(message).catch((err: unknown) => {
-            const msg = err instanceof Error ? err.message : String(err);
-            ctx.logger.error(`JSONL 追加写入失败: ${msg}`);
-          });
+          const toPersist = messages.slice(persistedCount);
+          persistedCount = messages.length;
+          const activeStore = store;
+          for (const msg of toPersist) {
+            void activeStore.appendMessage(msg).catch((err: unknown) => {
+              const errMsg = err instanceof Error ? err.message : String(err);
+              ctx.logger.error(`JSONL 追加写入失败: ${errMsg}`);
+            });
+          }
         },
         clear() {
           messages.length = 0;
-          void store.clear().catch((err: unknown) => {
+          persistedCount = 0;
+          const activeStore = store;
+          seedSystemPrompt();
+          void activeStore.clear().catch((err: unknown) => {
             const msg = err instanceof Error ? err.message : String(err);
             ctx.logger.error(`JSONL 清空失败: ${msg}`);
           });
@@ -88,6 +103,42 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
         },
         getStorageDir() {
           return config.dir;
+        },
+        async listSessionIds() {
+          try {
+            const entries = await readdir(config.dir, { withFileTypes: true });
+            const ids = entries
+              .filter((e) => e.isFile() && e.name.endsWith(".jsonl"))
+              .map((e) => e.name.slice(0, -".jsonl".length))
+              .filter((id) => SESSION_ID_PATTERN.test(id));
+            return [...new Set([currentSessionId, ...ids])];
+          } catch (err: unknown) {
+            if (err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT") {
+              return [currentSessionId];
+            }
+            throw err;
+          }
+        },
+        async getSessionMessages(targetSessionId: string) {
+          if (targetSessionId === currentSessionId) {
+            return [...messages];
+          }
+          const targetReport = await new JsonlSessionStore(config.dir, targetSessionId).recover();
+          return targetReport.messages.length > 0 ? targetReport.messages : undefined;
+        },
+        async deleteSession(targetSessionId: string) {
+          if (targetSessionId === currentSessionId) {
+            return false;
+          }
+          try {
+            await unlink(resolve(config.dir, `${targetSessionId}.jsonl`));
+            return true;
+          } catch (err: unknown) {
+            if (err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT") {
+              return false;
+            }
+            throw err;
+          }
         },
         async switchSession(targetSessionId: string) {
           await store.flush();
@@ -99,12 +150,8 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
           currentSessionId = targetSessionId;
           messages.length = 0;
           messages.push(...nextReport.messages);
-
-          if (messages.length === 0 && config.systemPrompt.trim() !== "") {
-            const sysMsg: ChatMessage = { role: "system", content: config.systemPrompt };
-            messages.push(sysMsg);
-            await store.appendMessage(sysMsg);
-          }
+          persistedCount = nextReport.messages.length;
+          seedSystemPrompt();
 
           return {
             sessionId: currentSessionId,

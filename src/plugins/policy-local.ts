@@ -13,8 +13,10 @@ import {
   PolicyServiceKey,
   type PolicyDecision
 } from "../contracts/services.ts";
+import { buildFileDiffPreview } from "../tools/diff.ts";
+import { buildEditDiffPreview } from "../tools/files-edit.ts";
 
-const READ_ONLY_TOOLS = new Set(["calculator", "list_files", "read_file"]);
+const READ_ONLY_TOOLS = new Set(["calculator", "list_files", "read_file", "glob", "grep", "update_plan"]);
 
 export function computeArgsHash(toolName: string, args: Record<string, unknown>): string {
   const canonical = JSON.stringify({ toolName, args });
@@ -48,12 +50,18 @@ export function createLocalPolicyPlugin(): PluginDefinition {
             const preview = content.length > 80 ? `${content.slice(0, 80)}...` : content;
             const argsHash = computeArgsHash(toolName, args);
 
+            const diffLines =
+              typeof args["path"] === "string"
+                ? await buildFileDiffPreview(process.cwd(), targetPath, content)
+                : undefined;
+
             const approved = await approval.requestApproval(
               {
                 toolName,
                 targetScope: targetPath,
                 summary: `写入文件 '${targetPath}' (${Buffer.byteLength(content, "utf-8")} 字节)，预览: ${JSON.stringify(preview)}`,
-                argsHash
+                argsHash,
+                diffLines
               },
               signal
             );
@@ -62,6 +70,37 @@ export function createLocalPolicyPlugin(): PluginDefinition {
               return {
                 decision: "deny",
                 reason: `审批拒绝: 未批准向 '${targetPath}' 写入文件`
+              };
+            }
+            return { decision: "allow" };
+          }
+
+          if (toolName === "edit_file") {
+            const targetPath = typeof args["path"] === "string" ? args["path"] : "(未知路径)";
+            const target = typeof args["target"] === "string" ? args["target"] : "";
+            const replacement = typeof args["replacement"] === "string" ? args["replacement"] : "";
+            const replaceAll = args["replaceAll"] === true;
+            const argsHash = computeArgsHash(toolName, args);
+            const diffLines =
+              typeof args["path"] === "string"
+                ? await buildEditDiffPreview(process.cwd(), targetPath, target, replacement, replaceAll)
+                : undefined;
+
+            const approved = await approval.requestApproval(
+              {
+                toolName,
+                targetScope: targetPath,
+                summary: `局部编辑文件 '${targetPath}'`,
+                argsHash,
+                diffLines
+              },
+              signal
+            );
+
+            if (!approved || signal?.aborted) {
+              return {
+                decision: "deny",
+                reason: `审批拒绝: 未批准编辑 '${targetPath}'`
               };
             }
             return { decision: "allow" };

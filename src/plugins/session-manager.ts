@@ -164,6 +164,10 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         if (targetId === currentId) {
           return [...session.getHistory()];
         }
+        const fromService = await session.getSessionMessages?.(targetId);
+        if (fromService && fromService.length > 0) {
+          return [...fromService];
+        }
         const store = new JsonlSessionStore(sessionDir, targetId);
         const report = await store.recover();
         if (report.messages.length === 0) {
@@ -187,6 +191,15 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         }
       };
 
+      const readAllSessionIds = async (): Promise<Set<string>> => {
+        const currentId = session.getSessionId?.() ?? "default";
+        const [memIds, diskIds] = await Promise.all([
+          Promise.resolve(session.listSessionIds?.() ?? []),
+          readDiskSessionIds()
+        ]);
+        return new Set<string>([currentId, ...memIds, ...diskIds]);
+      };
+
       const manager: SessionManager = {
         getCurrentSessionId(): string {
           return session.getSessionId?.() ?? "default";
@@ -194,8 +207,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
 
         async listSessions(): Promise<SessionSummary[]> {
           const currentId = manager.getCurrentSessionId();
-          const diskIds = await readDiskSessionIds();
-          const allIds = new Set<string>([currentId, ...diskIds]);
+          const allIds = await readAllSessionIds();
           const summaries: SessionSummary[] = [];
 
           for (const id of allIds) {
@@ -214,6 +226,18 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                 updatedAt,
                 preview: buildPreview(history),
                 active: true
+              });
+              continue;
+            }
+
+            const memMsgs = await session.getSessionMessages?.(id);
+            if (memMsgs !== undefined) {
+              summaries.push({
+                sessionId: id,
+                messageCount: memMsgs.length,
+                updatedAt: new Date().toISOString(),
+                preview: buildPreview(memMsgs),
+                active: false
               });
               continue;
             }
@@ -252,8 +276,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           }
           const queryLower = trimmed.toLowerCase();
           const currentId = manager.getCurrentSessionId();
-          const diskIds = await readDiskSessionIds();
-          const allIds = new Set<string>([currentId, ...diskIds]);
+          const allIds = await readAllSessionIds();
           const matches: SessionSearchMatch[] = [];
 
           for (const id of allIds) {
@@ -261,11 +284,16 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
             if (id === currentId) {
               messages = session.getHistory();
             } else {
-              try {
-                const report = await new JsonlSessionStore(sessionDir, id).recover();
-                messages = report.messages;
-              } catch {
-                continue;
+              const memMsgs = await session.getSessionMessages?.(id);
+              if (memMsgs !== undefined) {
+                messages = memMsgs;
+              } else {
+                try {
+                  const report = await new JsonlSessionStore(sessionDir, id).recover();
+                  messages = report.messages;
+                } catch {
+                  continue;
+                }
               }
             }
 
@@ -359,14 +387,21 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           if (validId === currentId) {
             throw new Error(`不能删除当前活跃会话 '${validId}'，请先切换到其他会话`);
           }
+          const deletedMemory = (await session.deleteSession?.(validId)) === true;
+          let deletedDisk = false;
           const filePath = resolve(sessionDir, `${validId}.jsonl`);
           try {
             await unlink(filePath);
+            deletedDisk = true;
           } catch (err: unknown) {
-            if (err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT") {
-              throw new Error(`会话 '${validId}' 不存在`);
+            if (
+              !(err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT")
+            ) {
+              throw err;
             }
-            throw err;
+          }
+          if (!deletedMemory && !deletedDisk) {
+            throw new Error(`会话 '${validId}' 不存在`);
           }
           await ctx.emit("session:deleted", { sessionId: validId });
         }
@@ -519,6 +554,27 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
             usage: "/find-session <关键词>",
             execute: async ({ rawArgs, io }) => {
               await printFind(rawArgs, io);
+            }
+          })
+        );
+
+        disposers.push(
+          commands.register({
+            name: "/new",
+            description: "新建并切换到新会话",
+            usage: "/new [id]",
+            execute: async ({ args, io }) => {
+              const targetId =
+                args[0]?.trim() ||
+                `s-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`;
+              try {
+                const res = await manager.switchSession(targetId);
+                if (!dialog) {
+                  io.info(`已新建并切换到会话 '${res.sessionId}'。`);
+                }
+              } catch (err: unknown) {
+                io.error(err instanceof Error ? err.message : String(err));
+              }
             }
           })
         );

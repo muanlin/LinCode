@@ -201,7 +201,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 callId: result.callId,
                 name: result.toolName,
                 ok: result.ok,
-                outputPreview: result.output.slice(0, 120)
+                outputPreview: result.output.slice(0, 120),
+                fullOutput: result.output
               });
               session.append({
                 role: "tool",

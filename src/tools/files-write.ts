@@ -4,14 +4,17 @@
  * 必须配合策略审批使用；只允许在工作目录内写入受限大小的 UTF-8 文本文件。
  */
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { FileChangeDiffRecord } from "../contracts/services.ts";
 import type { ToolDefinition } from "../contracts/tool.ts";
+import { countDiffStats, formatUnifiedDiff } from "./diff.ts";
 import { resolveSafeWritePath } from "./path-guard.ts";
 
 export interface FilesWriteOptions {
   rootDir: string;
   maxWriteBytes?: number | undefined;
+  onFileWritten?: ((change: Omit<FileChangeDiffRecord, "updatedAt">) => void) | undefined;
 }
 
 const DEFAULT_MAX_WRITE_BYTES = 65_536;
@@ -54,8 +57,28 @@ export function createWriteFileTool(options: FilesWriteOptions): ToolDefinition 
       }
 
       const targetFile = await resolveSafeWritePath(options.rootDir, rawPath);
+      let oldText: string | null = null;
+      if (options.onFileWritten) {
+        try {
+          oldText = await readFile(targetFile, "utf-8");
+        } catch {
+          oldText = null;
+        }
+      }
       await mkdir(dirname(targetFile), { recursive: true });
       await writeFile(targetFile, content, "utf-8");
+
+      if (options.onFileWritten) {
+        const diffLines = formatUnifiedDiff(oldText, content, 40);
+        const { addedLines, removedLines } = countDiffStats(diffLines);
+        options.onFileWritten({
+          path: rawPath,
+          kind: oldText === null ? "create" : "write",
+          addedLines,
+          removedLines,
+          diffLines
+        });
+      }
 
       return `成功写入 ${rawPath} (${byteLen} 字节)`;
     }

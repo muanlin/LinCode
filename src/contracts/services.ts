@@ -23,6 +23,7 @@ export interface ApprovalRequest {
   targetScope: string;
   summary: string;
   argsHash: string;
+  diffLines?: readonly string[] | undefined;
 }
 
 export interface ApprovalPort {
@@ -53,6 +54,9 @@ export interface SessionService {
   getSessionId?(): string;
   getStorageDir?(): string | undefined;
   switchSession?(sessionId: string): Promise<SessionSwitchResult>;
+  listSessionIds?(): Promise<string[]> | string[];
+  getSessionMessages?(sessionId: string): Promise<ChatMessage[] | undefined> | ChatMessage[] | undefined;
+  deleteSession?(sessionId: string): Promise<boolean> | boolean;
 }
 
 export interface SlashCommandIo {
@@ -168,12 +172,57 @@ export interface AgentRunner {
 
 export type RuntimeMode = "plan" | "build";
 
+export type PermissionPolicyMode = "ask" | "auto-safe" | "allow-all" | "deny-all";
+
+export type TaskStepStatus = "pending" | "in_progress" | "done" | "skipped" | "failed";
+
+export interface TaskStepItem {
+  id: string;
+  title: string;
+  status: TaskStepStatus;
+  preview?: string | undefined;
+}
+
+export interface TaskPlanSnapshot {
+  goal?: string | undefined;
+  steps: readonly TaskStepItem[];
+  updatedAt: string;
+}
+
+export interface FileChangeDiffRecord {
+  path: string;
+  kind: "create" | "edit" | "write";
+  addedLines: number;
+  removedLines: number;
+  diffLines: readonly string[];
+  updatedAt: string;
+}
+
+export interface TaskPlanService {
+  getPlan(): TaskPlanSnapshot;
+  setPlan(goal: string | undefined, steps: readonly TaskStepItem[]): TaskPlanSnapshot;
+  clearPlan(): void;
+  onPlanChange(listener: (plan: TaskPlanSnapshot) => void): Disposer;
+  getFileChanges(): readonly FileChangeDiffRecord[];
+  recordFileChange(record: Omit<FileChangeDiffRecord, "updatedAt">): FileChangeDiffRecord;
+  clearFileChanges(): void;
+  onFileChanges(listener: (changes: readonly FileChangeDiffRecord[]) => void): Disposer;
+}
+
 export interface ModeService {
   getMode(): RuntimeMode;
   setMode(mode: RuntimeMode): void;
   toggleMode(): RuntimeMode;
   onChange(listener: (mode: RuntimeMode) => void): Disposer;
   getModeDescription(mode?: RuntimeMode): string;
+}
+
+export interface PermissionService {
+  getPermissionMode(): PermissionPolicyMode;
+  setPermissionMode(mode: PermissionPolicyMode): void;
+  cyclePermissionMode(): PermissionPolicyMode;
+  onChange(listener: (mode: PermissionPolicyMode) => void): Disposer;
+  getPermissionDescription(mode?: PermissionPolicyMode): string;
 }
 
 export const ModelProviderKey = defineServiceKey<ModelProvider>("model.provider");
@@ -188,3 +237,5 @@ export const DialogServiceKey = defineServiceKey<DialogService>("ui.dialog");
 export const ContextBuilderKey = defineServiceKey<ContextBuilder>("context.builder");
 export const AgentRunnerKey = defineServiceKey<AgentRunner>("agent.runner");
 export const ModeServiceKey = defineServiceKey<ModeService>("runtime.mode");
+export const PermissionServiceKey = defineServiceKey<PermissionService>("permission.service");
+export const TaskPlanServiceKey = defineServiceKey<TaskPlanService>("task.plan");

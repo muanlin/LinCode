@@ -32,7 +32,9 @@ const CONTRACT_SUMMARY = {
     { key: "DialogServiceKey", id: "ui.dialog", dshNames: ["dialog", "modal"] },
     { key: "ContextBuilderKey", id: "context.builder", dshNames: ["context"] },
     { key: "AgentRunnerKey", id: "agent.runner", dshNames: ["agent", "agentRunner"] },
-    { key: "ModeServiceKey", id: "runtime.mode", dshNames: ["mode", "runtime.mode"] }
+    { key: "ModeServiceKey", id: "runtime.mode", dshNames: ["mode", "runtime.mode"] },
+    { key: "PermissionServiceKey", id: "permission.service", dshNames: ["permission", "permission.service"] },
+    { key: "TaskPlanServiceKey", id: "task.plan", dshNames: ["plan", "task.plan"] }
   ],
   pluginStyles: {
     native: "export default function createPlugin(): PluginDefinition { id, version, apiVersion: PLUGIN_API_VERSION, requires, optionalRequires, provides, validateConfig, activate(ctx, config) }",

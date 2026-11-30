@@ -24,9 +24,11 @@ import {
   DialogServiceKey,
   ModeServiceKey,
   ModelProviderKey,
+  PermissionServiceKey,
   PolicyServiceKey,
   SessionManagerKey,
   SessionServiceKey,
+  TaskPlanServiceKey,
   ToolExecutorKey,
   ToolRegistryKey,
   type AgentRunner,
@@ -113,7 +115,11 @@ const DSH_SERVICE_MAP = new Map<string, ServiceKey<unknown>>([
   ["context", ContextBuilderKey],
   ["context.builder", ContextBuilderKey],
   ["mode", ModeServiceKey],
-  ["runtime.mode", ModeServiceKey]
+  ["runtime.mode", ModeServiceKey],
+  ["permission", PermissionServiceKey],
+  ["permission.service", PermissionServiceKey],
+  ["plan", TaskPlanServiceKey],
+  ["task.plan", TaskPlanServiceKey]
 ]);
 
 export function resolveDshServiceKey(keyOrName: string | ServiceKey<unknown>): ServiceKey<unknown> {

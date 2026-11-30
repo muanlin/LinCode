@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
 import { createJsonlSessionPlugin } from "../../src/plugins/storage-jsonl.ts";
+import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createCommandsPlugin } from "../../src/plugins/commands.ts";
 import { createReadOnlyPolicyPlugin } from "../../src/plugins/policy-readonly.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
@@ -180,6 +181,60 @@ describe("官方会话管理插件 (session-manager)", () => {
       assert.match(joined, /查找 'DeepSeekHarness' 命中 1 个会话/);
       assert.match(joined, /已新建并切换到会话 's2'/);
       assert.match(joined, /已删除会话 's1'/);
+    } finally {
+      await runtime.shutdown();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("配合 session-memory 内存会话时，切换/新建/列举/查找/导出/删除多会话均不丢失历史", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-sm-mem-"));
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    try {
+      await runtime.startAll([
+        { plugin: createMemorySessionPlugin(), config: { systemPrompt: "sys" } },
+        { plugin: createCommandsPlugin() },
+        { plugin: createReadOnlyPolicyPlugin() },
+        { plugin: createToolsPlugin() },
+        {
+          plugin: createSessionManagerPlugin(),
+          config: { dir: join(dir, "sessions"), exportDir: join(dir, "exports") }
+        }
+      ]);
+
+      const session = runtime.getService(SessionServiceKey);
+      const manager = runtime.getService(SessionManagerKey);
+      const commands = runtime.getService(CommandRegistryKey);
+
+      session.append({ role: "user", content: "第一段内存会话记忆" });
+      await manager.switchSession("demo-session");
+      session.append({ role: "user", content: "第二段演示会话" });
+
+      const list = await manager.listSessions();
+      assert.equal(list.length, 2);
+      assert.ok(list.some((s) => s.sessionId === "demo-session" && s.active));
+      assert.ok(list.some((s) => s.sessionId === "default" && !s.active && s.preview.includes("第一段内存会话记忆")));
+
+      const found = await manager.findSessions("第一段内存");
+      assert.equal(found.length, 1);
+      assert.equal(found[0]?.sessionId, "default");
+
+      const exported = await manager.exportSession({ sessionId: "default", format: "md" });
+      assert.match(exported.content, /第一段内存会话记忆/);
+
+      const logs: string[] = [];
+      await commands.execute("/new fresh-one", process.cwd(), {
+        info: (m) => logs.push(m),
+        warn: (m) => logs.push(m),
+        error: (m) => logs.push(m),
+        raw: (m) => logs.push(m)
+      });
+      assert.equal(manager.getCurrentSessionId(), "fresh-one");
+      assert.ok(logs.some((l) => l.includes("fresh-one")));
+
+      await manager.deleteSession("default");
+      const listAfter = await manager.listSessions();
+      assert.ok(!listAfter.some((s) => s.sessionId === "default"));
     } finally {
       await runtime.shutdown();
       await rm(dir, { recursive: true, force: true });

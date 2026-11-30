@@ -12,6 +12,7 @@ import {
   CommandRegistryKey,
   ModeServiceKey,
   ModelProviderKey,
+  PermissionServiceKey,
   PolicyServiceKey,
   SessionServiceKey,
   ToolExecutorKey,
@@ -409,7 +410,74 @@ describe("Plan / Build 模式、终端命令与插件构建功能", () => {
       silentLogger: true
     });
     const modeService = runtime.getService(ModeServiceKey);
+    const permissionService = runtime.getService(PermissionServiceKey);
     assert.equal(modeService.getMode(), "build");
+    assert.equal(permissionService.getPermissionMode(), "ask");
+    await runtime.shutdown();
+  });
+
+  it("PermissionService 支持 /perm 命令与四档审批策略 (ask / auto-safe / allow-all / deny-all)", async () => {
+    let approvalCalls = 0;
+    let nextApprovalResult = true;
+    const mockApprovalPlugin: PluginDefinition = {
+      id: "test-mock-approval",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      provides: [ApprovalPortKey],
+      activate(ctx) {
+        ctx.provide(ApprovalPortKey, {
+          async requestApproval() {
+            approvalCalls += 1;
+            return nextApprovalResult;
+          }
+        });
+      }
+    };
+
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    await runtime.startAll([
+      { plugin: createCommandsPlugin() },
+      { plugin: createModeManagerPlugin(), config: { defaultMode: "build", defaultPermission: "ask" } },
+      { plugin: mockApprovalPlugin },
+      { plugin: createModePolicyPlugin() }
+    ]);
+
+    const permission = runtime.getService(PermissionServiceKey);
+    const policy = runtime.getService(PolicyServiceKey);
+    const commands = runtime.getService(CommandRegistryKey);
+    const { io } = createTestIo();
+
+    // 1. ask 模式：write_file 与 run_command 都需要审批
+    assert.equal(permission.getPermissionMode(), "ask");
+    assert.equal((await policy.evaluate("write_file", { path: "a.ts", content: "1" })).decision, "allow");
+    assert.equal(approvalCalls, 1);
+    nextApprovalResult = false;
+    assert.equal((await policy.evaluate("run_command", { command: "git status" })).decision, "deny");
+    assert.equal(approvalCalls, 2);
+
+    // 2. auto-safe 模式：write_file 与安全只读命令自动放行，未知命令仍询问
+    assert.equal(await commands.execute("/perm auto-safe", process.cwd(), io), true);
+    assert.equal(permission.getPermissionMode(), "auto-safe");
+    assert.equal((await policy.evaluate("write_file", { path: "a.ts", content: "1" })).decision, "allow");
+    assert.equal((await policy.evaluate("run_command", { command: "git status" })).decision, "allow");
+    assert.equal(approvalCalls, 2); // 未触发弹窗
+    nextApprovalResult = false;
+    assert.equal((await policy.evaluate("run_command", { command: "node custom.js" })).decision, "deny");
+    assert.equal(approvalCalls, 3);
+
+    // 3. allow-all 模式：普通命令自动放行，高危命令依然拦截
+    assert.equal(await commands.execute("/perm next", process.cwd(), io), true);
+    assert.equal(permission.getPermissionMode(), "allow-all");
+    assert.equal((await policy.evaluate("run_command", { command: "node custom.js" })).decision, "allow");
+    assert.equal(approvalCalls, 3);
+    assert.equal((await policy.evaluate("run_command", { command: "rm -rf /" })).decision, "deny");
+
+    // 4. deny-all 模式：拦截写入与命令，仅放行只读工具
+    assert.equal(await commands.execute("/perm deny-all", process.cwd(), io), true);
+    assert.equal((await policy.evaluate("read_file", { path: "README.md" })).decision, "allow");
+    assert.equal((await policy.evaluate("write_file", { path: "a.ts", content: "1" })).decision, "deny");
+    assert.equal((await policy.evaluate("run_command", { command: "git status" })).decision, "deny");
+
     await runtime.shutdown();
   });
 });

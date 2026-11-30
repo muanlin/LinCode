@@ -10,10 +10,12 @@ import type { ModelProvider } from "../../contracts/model.ts";
 import type {
   CommandRegistry,
   DialogService,
+  FileChangeDiffRecord,
   ModalSpec,
   RuntimeMode,
   SessionService,
   SlashCommandIo,
+  TaskPlanService,
   ToolRegistry
 } from "../../contracts/services.ts";
 import type { ToolDefinition } from "../../contracts/tool.ts";
@@ -27,6 +29,7 @@ export interface SlashCommandContext {
   session: SessionService;
   commands?: CommandRegistry | undefined;
   dialog?: DialogService | undefined;
+  taskPlan?: TaskPlanService | undefined;
   mode?: RuntimeMode | undefined;
   cwd: string;
 }
@@ -42,6 +45,8 @@ export const BUILTIN_SLASH_COMMANDS: readonly SlashCommandItem[] = [
   { name: "/tools", description: "查看已装配工具", usage: "/tools" },
   { name: "/status", description: "查看运行状态", usage: "/status" },
   { name: "/history", description: "查看对话历史", usage: "/history" },
+  { name: "/keys", description: "查看快捷键面板", usage: "/keys" },
+  { name: "/diff", description: "查看文件变更 Diff", usage: "/diff" },
   { name: "/clear", description: "清空当前会话", usage: "/clear" },
   { name: "/exit", description: "退出 LinCode", usage: "/exit" }
 ];
@@ -79,6 +84,10 @@ export const HIDDEN_CORE_TOOLS = new Set([
   "list_files",
   "read_file",
   "write_file",
+  "edit_file",
+  "glob",
+  "grep",
+  "update_plan",
   "run_command",
   "inspect_plugin_contracts",
   "scaffold_plugin"
@@ -93,6 +102,10 @@ const SYSTEM_TOOL_NAMES = new Set([
   "list_files",
   "read_file",
   "write_file",
+  "edit_file",
+  "glob",
+  "grep",
+  "update_plan",
   "run_command",
   "inspect_plugin_contracts",
   "scaffold_plugin",
@@ -108,6 +121,10 @@ const TOOL_SHORT_DESCRIPTIONS: Record<string, string> = {
   list_files: "列出目录文件",
   read_file: "读取工作区文件",
   write_file: "写入工作区文件",
+  edit_file: "局部精确编辑文件",
+  glob: "按模式检索文件路径",
+  grep: "正则搜索文件内容",
+  update_plan: "更新任务拆解与进度",
   run_command: "执行受控终端命令",
   inspect_plugin_contracts: "查询插件契约与映射",
   scaffold_plugin: "生成插件脚手架",
@@ -196,6 +213,85 @@ function buildToolsModalSpec(
       });
     }
   };
+}
+
+export function buildShortcutsLines(): string[] {
+  const rows: Array<[string, string]> = [
+    ["Tab", "切换 Plan / Build 模式（命令弹窗内用于补全）"],
+    ["Ctrl+P / Shift+Tab", "打开或轮换权限档位（每次询问 / 自动审批 / 全部允许 / 严格拦截）"],
+    ["Enter", "发送消息 / 执行命令 / 确认弹窗选项"],
+    ["Ctrl+O", "折叠 / 展开全部长工具输出"],
+    ["Ctrl+B", "折叠 / 展开右侧工作区边栏（宽屏默认常驻）"],
+    ["Ctrl+G", "打开本会话文件变更 Diff 详情弹窗"],
+    ["Ctrl+K / F1", "打开快捷键面板"],
+    ["Ctrl+L", "清屏并重绘终端界面"],
+    ["Ctrl+C", "中断当前生成（空闲时退出 LinCode）"],
+    ["PgUp / PgDn", "上下滚动对话记录或弹窗预览"],
+    ["↑ / ↓", "浏览输入历史或切换弹窗选项"],
+    ["/", "打开斜杠命令补全弹窗"],
+    ["Esc", "关闭弹窗 / 返回上级 / 取消补全"],
+    ["Ctrl+E / Ctrl+D", "会话弹窗内：导出会话 / 删除会话"]
+  ];
+  return rows.map(([key, desc]) => `  ${padDisplayEnd(key, 18)}${desc}`);
+}
+
+export function openFileDiffDetailModal(
+  dialog: DialogService,
+  file: FileChangeDiffRecord,
+  push = false
+): void {
+  const openFn = push ? (dialog.pushModal ?? dialog.openModal) : dialog.openModal;
+  openFn({
+    title: `文件变更: ${file.path}`,
+    subtitle: `类型: ${file.kind} · +${file.addedLines} / -${file.removedLines}`,
+    lines: file.diffLines.length > 0 ? [...file.diffLines] : ["(无差异详情)"],
+    footerHint: push ? "PgUp/PgDn 滚动 · Backspace 返回 · Esc 关闭" : "PgUp/PgDn 滚动 · Esc 关闭"
+  });
+}
+
+export function openFileDiffListModal(
+  dialog: DialogService,
+  changes: readonly FileChangeDiffRecord[]
+): void {
+  if (changes.length === 0) {
+    dialog.openModal({
+      title: "文件变更 Diff (/diff)",
+      lines: ["当前会话尚未修改或创建任何工作区文件。"],
+      footerHint: "Esc 关闭"
+    });
+    return;
+  }
+  const ordered = [...changes].reverse();
+  if (ordered.length === 1) {
+    openFileDiffDetailModal(dialog, ordered[0]!, false);
+    return;
+  }
+  dialog.openModal({
+    title: `文件变更 Diff (${ordered.length} 个文件)`,
+    searchable: true,
+    items: ordered.map((ch) => ({
+      id: ch.path,
+      label: ch.path,
+      description: `${ch.kind} · +${ch.addedLines} / -${ch.removedLines}`
+    })),
+    footerHint: "↑/↓ 选择 · Enter 查看完整 Diff · Esc 关闭",
+    onSelect: (selected) => {
+      const target = ordered.find((c) => c.path === selected.id);
+      if (target) {
+        openFileDiffDetailModal(dialog, target, true);
+      }
+    }
+  });
+}
+
+export function openShortcutsModal(dialog: DialogService, push = false): void {
+  const openFn = push ? (dialog.pushModal ?? dialog.openModal) : dialog.openModal;
+  openFn({
+    title: "快捷键面板 (Shortcuts)",
+    subtitle: "常用键盘快捷键与交互说明",
+    lines: buildShortcutsLines(),
+    footerHint: "PgUp/PgDn 滚动 · Esc 关闭"
+  });
 }
 
 function buildHelpCategories(ctx: SlashCommandContext): Array<{
@@ -322,6 +418,14 @@ function buildHelpCategories(ctx: SlashCommandContext): Array<{
       }
     },
     {
+      id: "keys",
+      label: "快捷键面板",
+      description: "Tab · Ctrl+O · Ctrl+K / F1 · Esc",
+      openDetail: () => {
+        openShortcutsModal(dialog, true);
+      }
+    },
+    {
       id: "dev",
       label: "故障与开发",
       openDetail: () => {
@@ -407,6 +511,45 @@ export function handleSlashCommand(
         return "handled";
       }
       renderHelp(ctx);
+      return "handled";
+    }
+
+    case "/keys":
+    case "/shortcuts": {
+      if (ctx.dialog) {
+        openShortcutsModal(ctx.dialog, false);
+        return "handled";
+      }
+      ctx.renderer.renderInfoRaw("");
+      ctx.renderer.renderInfoRaw(s.bold("LinCode 快捷键面板:"));
+      for (const line of buildShortcutsLines()) {
+        ctx.renderer.renderInfoRaw(line);
+      }
+      ctx.renderer.renderInfoRaw("");
+      return "handled";
+    }
+
+    case "/diff": {
+      const changes = ctx.taskPlan?.getFileChanges() ?? [];
+      if (ctx.dialog) {
+        openFileDiffListModal(ctx.dialog, changes);
+        return "handled";
+      }
+      if (changes.length === 0) {
+        ctx.renderer.renderInfo("当前会话尚未修改或创建任何工作区文件。");
+        return "handled";
+      }
+      ctx.renderer.renderInfoRaw("");
+      ctx.renderer.renderInfoRaw(s.bold(`文件变更 Diff (${changes.length} 个文件):`));
+      for (const ch of [...changes].reverse()) {
+        ctx.renderer.renderInfoRaw(
+          `  ${s.cyan(ch.path)} (${ch.kind}, +${ch.addedLines} / -${ch.removedLines})`
+        );
+        for (const line of ch.diffLines) {
+          ctx.renderer.renderInfoRaw(`    ${line}`);
+        }
+      }
+      ctx.renderer.renderInfoRaw("");
       return "handled";
     }
 
@@ -501,17 +644,12 @@ export async function handleSlashCommandAsync(
 ): Promise<SlashCommandOutcome> {
   const parts = rawLine.trim().split(/\s+/);
   const cmd = (parts[0] ?? "").toLowerCase();
-  const builtinNames = new Set([
-    "/exit",
-    "/quit",
-    "/help",
-    "/tools",
-    "/status",
-    "/history",
-    "/clear"
-  ]);
+  const isBuiltin =
+    BUILTIN_SLASH_COMMANDS.some((item) => item.name === cmd) ||
+    cmd === "/quit" ||
+    cmd === "/shortcuts";
 
-  if (builtinNames.has(cmd)) {
+  if (isBuiltin) {
     return handleSlashCommand(rawLine, ctx);
   }
 

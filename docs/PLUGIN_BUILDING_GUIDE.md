@@ -86,7 +86,9 @@ export default function createMyPlugin(): PluginDefinition<MyConfig> {
 | `DialogServiceKey` | `ui.dialog` | `dialog`, `modal` | TUI 居中模态弹窗服务 |
 | `ContextBuilderKey` | `context.builder` | `context` | 会话历史到模型输入视图的无损投影 |
 | `AgentRunnerKey` | `agent.runner` | `agent`, `agentRunner` | Agent 主循环入口 (`runTurn`) |
-| `ModeServiceKey` | `runtime.mode` | `mode`, `runtime.mode` | 运行模式 (`agent` / `build`) 查询与切换 |
+| `ModeServiceKey` | `runtime.mode` | `mode`, `runtime.mode` | 运行模式 (`plan` / `build`) 查询与切换 |
+| `PermissionServiceKey` | `permission.service` | `permission`, `permission.service` | 四档权限策略 (`ask` / `auto-safe` / `allow-all` / `deny-all`) 查询与切换 |
+| `TaskPlanServiceKey` | `task.plan` | `plan`, `task.plan` | 任务拆解步骤、进度状态与文件变更 Diff 汇总追踪 |
 
 ---
 

@@ -11,12 +11,31 @@ import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
 import { createAgentLoopPlugin } from "../../src/plugins/agent-loop.ts";
 import { createCliTuiPlugin } from "../../src/plugins/cli-tui/index.ts";
 import { TuiRenderer, type TuiOutput } from "../../src/plugins/cli-tui/renderer.ts";
-import { handleSlashCommand, listAllSlashCommands } from "../../src/plugins/cli-tui/commands.ts";
+import {
+  handleSlashCommand,
+  handleSlashCommandAsync,
+  listAllSlashCommands
+} from "../../src/plugins/cli-tui/commands.ts";
 import { parseSgrMouseEvent, RawTuiInput, type SgrMouseEvent } from "../../src/plugins/cli-tui/input.ts";
 import type { DialogService, ModalSpec } from "../../src/contracts/services.ts";
 import { EventEmitter } from "node:events";
 import { MockModelProvider } from "../../src/model/mock-provider.ts";
-import type { SessionService, ToolRegistry } from "../../src/contracts/services.ts";
+import {
+  ApprovalPortKey,
+  DialogServiceKey,
+  ModeServiceKey,
+  SessionServiceKey,
+  ToolRegistryKey,
+  type SessionService,
+  type ToolRegistry
+} from "../../src/contracts/services.ts";
+import { PLUGIN_API_VERSION, type PluginDefinition } from "../../src/contracts/plugin.ts";
+import { formatUnifiedDiff, buildFileDiffPreview } from "../../src/tools/diff.ts";
+import { createTuiApprovalPlugin } from "../../src/plugins/approval-tui.ts";
+import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 function createBufferOutput(isTTY = false): { out: TuiOutput; text: () => string } {
   let buf = "";
@@ -247,12 +266,12 @@ describe("cli-tui 插件与渲染器", () => {
     renderer.dispose();
   });
 
-  it("对话模式顶部显示用户输入问题摘要作为会话名称，不重复显示模型信息", () => {
+  it("对话模式终端标题同步显示问题摘要，宽屏下在右侧边栏头部展示且不在主区顶部重复", () => {
     let buf = "";
     const ttyOut: TuiOutput = {
       isTTY: true,
-      columns: 80,
-      rows: 24,
+      columns: 120,
+      rows: 26,
       write(chunk: string) {
         buf += chunk;
       }
@@ -269,10 +288,9 @@ describe("cli-tui 插件与渲染器", () => {
     buf = "";
     renderer.appendUserMessage("计算1+2");
     assert.ok(buf.includes("LinCode · 计算1+2"));
-    assert.ok(buf.includes(" 计算1+2 "));
-    // 顶部第 1 行只保留会话摘要，不重复展示模型名
-    const firstHeader = buf.split("\x1b[3;3H")[0] ?? "";
-    assert.ok(!firstHeader.includes("XfyunSpark"));
+    // 宽屏下会话标题渲染在右侧边栏头部，主区第 1 行 (1;3H) 不再重复输出
+    assert.ok(!buf.includes("\x1b[1;3H 计算1+2 "));
+    assert.ok(buf.includes("\x1b[2;85H  计算1+2"));
 
     renderer.clearScreen();
     assert.ok(buf.includes("\x1b]0;LinCode\x07"));
@@ -667,7 +685,7 @@ describe("cli-tui 插件与渲染器", () => {
     assert.equal(stack.length, 1);
     const level1 = stack[0]!;
     assert.equal(level1.title, "诊断与帮助 (/help)");
-    assert.equal(level1.items?.length, 7);
+    assert.equal(level1.items?.length, 8);
 
     // 选中「工具目录」进入二级菜单，再选中 calculator 进入三级 Schema 详情
     const toolsCat = level1.items!.find((i) => i.id === "tools")!;
@@ -722,5 +740,647 @@ describe("cli-tui 插件与渲染器", () => {
 
     assert.notEqual(escAt, undefined);
     assert.ok(escAt! - t0 < 100, `Esc 响应耗时过长: ${escAt! - t0}ms`);
+  });
+
+  it("formatUnifiedDiff 与 buildFileDiffPreview 正确生成新建与修改文件的 Diff 预览", async () => {
+    const newDiff = formatUnifiedDiff(null, "line1\nline2");
+    assert.ok(newDiff[0]!.includes("新建文件"));
+    assert.deepEqual(newDiff.slice(1), ["+ line1", "+ line2"]);
+
+    const sameDiff = formatUnifiedDiff("a\nb", "a\nb");
+    assert.deepEqual(sameDiff, ["(文件内容无变更)"]);
+
+    const editDiff = formatUnifiedDiff("alpha\nbeta\ngamma", "alpha\nBETA\ngamma");
+    assert.ok(editDiff.includes("- beta"));
+    assert.ok(editDiff.includes("+ BETA"));
+
+    const dir = await mkdtemp(join(tmpdir(), "lincode-diff-"));
+    try {
+      await writeFile(join(dir, "demo.txt"), "hello\nworld", "utf-8");
+      const fileDiff = await buildFileDiffPreview(dir, "demo.txt", "hello\nlincode");
+      assert.ok(fileDiff.includes("- world"));
+      assert.ok(fileDiff.includes("+ lincode"));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("TuiRenderer 支持工具输出折叠/展开 (Ctrl+O) 与混合预览审批弹窗渲染", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 96,
+      rows: 28,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, false);
+    renderer.beginTurn();
+    renderer.onToolStart("call-1", "read_file", '{"path":"a.ts"}');
+    renderer.onToolEnd("call-1", "read_file", true, "line1...", "line1\nline2\nline3\nline4");
+
+    assert.ok(buf.includes("[Ctrl+O 展开]"));
+    assert.ok(!buf.includes("line3"));
+
+    buf = "";
+    assert.equal(renderer.toggleToolOutputs(), true);
+    assert.ok(buf.includes("[Ctrl+O 收起]"));
+    assert.ok(buf.includes("line3"));
+
+    buf = "";
+    assert.equal(renderer.toggleToolOutputs(), true);
+    assert.ok(buf.includes("[Ctrl+O 展开]"));
+
+    // 同时包含 lines (Diff) 与 items (审批选项) 的居中弹窗均应渲染出来
+    buf = "";
+    renderer.setModalState({
+      title: "权限审批 (Approval)",
+      query: "",
+      lines: ["工具: write_file", "+ added line", "- removed line"],
+      items: [
+        { id: "allow", label: "允许执行", description: "仅本次放行" },
+        { id: "allow_session", label: "本次会话始终允许", description: "自动放行" }
+      ],
+      selectedIndex: 0,
+      scrollOffset: 0
+    });
+    assert.ok(buf.includes("+ added line"));
+    assert.ok(buf.includes("本次会话始终允许"));
+    renderer.dispose();
+  });
+
+  it("/keys 命令与 RawTuiInput Ctrl+O / Ctrl+K 快捷键触发正常工作", () => {
+    const { out, text } = createBufferOutput(false);
+    const renderer = new TuiRenderer(out, false);
+    const model = new MockModelProvider(["ok"]);
+    const fakeTools: ToolRegistry = {
+      register: () => () => {},
+      list: () => [],
+      listSpecs: () => [],
+      get: () => undefined
+    };
+    const fakeSession: SessionService = {
+      getHistory: () => [],
+      append: () => {},
+      clear: () => {}
+    };
+
+    assert.equal(
+      handleSlashCommand("/keys", { model, tools: fakeTools, session: fakeSession, renderer, cwd: "E:\\LinCode" }),
+      "handled"
+    );
+    const output = text();
+    assert.ok(output.includes("LinCode 快捷键面板"));
+    assert.ok(output.includes("Ctrl+O"));
+    assert.ok(output.includes("Ctrl+K / F1"));
+
+    const fakeStdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setRawMode: () => {},
+      resume: () => {},
+      pause: () => {}
+    }) as unknown as NodeJS.ReadStream;
+
+    let toggledTools = 0;
+    let openedShortcuts = 0;
+    const input = new RawTuiInput(fakeStdin, {
+      isBusy: () => false,
+      onChange: () => {},
+      onSubmit: () => {},
+      onInterrupt: () => {},
+      onScroll: () => {},
+      onClear: () => {},
+      onToggleToolOutputs: () => {
+        toggledTools += 1;
+      },
+      onOpenShortcuts: () => {
+        openedShortcuts += 1;
+      }
+    });
+
+    input.start();
+    fakeStdin.emit("data", Buffer.from("\x0f")); // Ctrl+O
+    fakeStdin.emit("data", Buffer.from("\x0b")); // Ctrl+K
+    input.stop();
+
+    assert.equal(toggledTools, 1);
+    assert.equal(openedShortcuts, 1);
+  });
+
+  it("cli-tui 审批弹窗支持 Diff 预览与「本次会话始终允许」记忆，且切换会话后清空记忆", async () => {
+    let modalSpec: ModalSpec | undefined;
+    let emitEvent: (<T>(event: string, payload: T) => Promise<void>) | undefined;
+    const ttyOut: TuiOutput = {
+      isTTY: true,
+      columns: 96,
+      rows: 28,
+      write: () => {}
+    };
+
+    const busProbePlugin: PluginDefinition = {
+      id: "test-bus-probe",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      activate(ctx) {
+        emitEvent = (event, payload) => ctx.emit(event, payload);
+      }
+    };
+
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    await runtime.startAll([
+      { plugin: createMockModelPlugin(), config: { replies: ["ok"] } },
+      { plugin: createTuiApprovalPlugin() },
+      { plugin: createReadOnlyPolicyPlugin() },
+      { plugin: createToolsPlugin() },
+      { plugin: createMemorySessionPlugin() },
+      { plugin: createBasicContextPlugin() },
+      { plugin: createAgentLoopPlugin() },
+      { plugin: createModeManagerPlugin() },
+      { plugin: busProbePlugin },
+      { plugin: createCliTuiPlugin({ output: ttyOut, useColor: false }) }
+    ]);
+
+    const approval = runtime.getService(ApprovalPortKey);
+    const dialog = runtime.getService(DialogServiceKey);
+    const origOpen = dialog.openModal.bind(dialog);
+    dialog.openModal = (spec) => {
+      modalSpec = spec;
+      origOpen(spec);
+    };
+
+    const req1 = approval.requestApproval({
+      toolName: "write_file",
+      targetScope: "demo.ts",
+      summary: "写入 demo.ts",
+      argsHash: "abcdef0123456789",
+      diffLines: ["- old", "+ new"]
+    });
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 首次弹窗应包含 Diff 预览与 allow_session 选项
+    assert.ok(modalSpec?.lines?.includes("+ new"));
+    const alwaysOpt = modalSpec?.items?.find((i) => i.id === "allow_session");
+    assert.ok(alwaysOpt);
+    modalSpec?.onSelect?.(alwaysOpt!);
+    assert.equal(await req1, true);
+
+    // 第二次同工具审批应自动放行，不再打开弹窗
+    modalSpec = undefined;
+    const ok2 = await approval.requestApproval({
+      toolName: "write_file",
+      targetScope: "other.ts",
+      summary: "写入 other.ts",
+      argsHash: "1111222233334444"
+    });
+    assert.equal(modalSpec, undefined);
+    assert.equal(ok2, true);
+
+    // 切换会话后应清空记忆，再次请求审批需重新弹窗
+    await emitEvent!("session:switched", { sessionId: "new-session" });
+    const req3 = approval.requestApproval({
+      toolName: "write_file",
+      targetScope: "third.ts",
+      summary: "写入 third.ts",
+      argsHash: "5555666677778888"
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.notEqual(modalSpec, undefined);
+    const currentModal = modalSpec as ModalSpec | undefined;
+    const denyOpt = currentModal?.items?.find((i) => i.id === "deny");
+    currentModal?.onSelect?.(denyOpt!);
+    assert.equal(await req3, false);
+
+    await runtime.shutdown();
+  });
+
+  it("TuiRenderer 输入框右下角渲染权限档位且支持 hitTest 命中与 Ctrl+P / Shift+Tab 触发", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 90,
+      rows: 24,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, false);
+    renderer.renderBanner({
+      modelName: "mock",
+      cwd: "E:\\LinCode",
+      toolNames: ["calculator"],
+      sessionCount: 0,
+      mode: "build",
+      permissionMode: "ask"
+    });
+    assert.ok(buf.includes("⚑ 每次询问 ▾"));
+
+    // 欢迎模式下 cols=90, rows=24 -> cardW=76, cardLeft=8, cardTop=11, permRow=14
+    const hitPerm = renderer.hitTest(76, 14);
+    assert.equal(hitPerm.target, "input_permission");
+    assert.equal(renderer.hitTest(76, 12).target, "input");
+
+    buf = "";
+    renderer.setPermissionMode("auto-safe");
+    assert.ok(buf.includes("◈ 自动审批 ▾"));
+
+    buf = "";
+    renderer.setPermissionMode("allow-all");
+    assert.ok(buf.includes("▲ 全部允许 ▾"));
+
+    buf = "";
+    renderer.setPermissionMode("deny-all");
+    assert.ok(buf.includes("⊘ 严格拦截 ▾"));
+
+    // 展开右下角锚定权限浮层（非全屏居中弹窗）并验证 hitTest 命中 perm_item 且不遮挡输入卡
+    buf = "";
+    renderer.setPermissionMode("ask");
+    renderer.setPermissionPopupState(true, 1);
+    assert.ok(buf.includes("权限策略"));
+    assert.ok(buf.includes("⚑ 每次询问 ▴"));
+    assert.ok(!buf.includes("权限档位选择"));
+    // rows=24 欢迎页 spaceAbove=9 < 12，走紧凑单行模式: top=3, itemStartRow=6, 选项1在 row 7
+    const hitPermItem = renderer.hitTest(60, 7);
+    assert.equal(hitPermItem.target, "perm_item");
+    if (hitPermItem.target === "perm_item") {
+      assert.equal(hitPermItem.mode, "auto-safe");
+    }
+    renderer.setPermissionPopupState(false);
+
+    // 高度充足（如 rows=32）时展示两行完整副标题且不截断
+    let tallBuf = "";
+    const tallRenderer = new TuiRenderer(
+      {
+        isTTY: true,
+        columns: 96,
+        rows: 32,
+        write(chunk: string) {
+          tallBuf += chunk;
+        }
+      },
+      false
+    );
+    tallRenderer.renderBanner({
+      modelName: "mock",
+      cwd: "E:\\LinCode",
+      toolNames: ["calculator"],
+      sessionCount: 0,
+      mode: "build",
+      permissionMode: "ask"
+    });
+    tallBuf = "";
+    tallRenderer.setPermissionPopupState(true, 0);
+    assert.ok(tallBuf.includes("写入与命令均弹窗确认"));
+    assert.ok(tallBuf.includes("安全写入与只读命令自动放行"));
+    tallRenderer.dispose();
+
+    const fakeStdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setRawMode: () => {},
+      resume: () => {},
+      pause: () => {}
+    }) as unknown as NodeJS.ReadStream;
+
+    let pickerOpened = 0;
+    let permCycled = 0;
+    const input = new RawTuiInput(fakeStdin, {
+      isBusy: () => false,
+      onChange: () => {},
+      onSubmit: () => {},
+      onInterrupt: () => {},
+      onScroll: () => {},
+      onClear: () => {},
+      onOpenPermissionPicker: () => {
+        pickerOpened += 1;
+      },
+      onCyclePermission: () => {
+        permCycled += 1;
+      }
+    });
+
+    input.start();
+    fakeStdin.emit("keypress", undefined, { name: "p", ctrl: true });
+    fakeStdin.emit("keypress", undefined, { name: "tab", shift: true });
+    input.stop();
+
+    assert.equal(pickerOpened, 1);
+    assert.equal(permCycled, 1);
+    renderer.dispose();
+  });
+
+  it("宽屏会话模式常驻渲染右侧边栏（含任务规划与文件变更）且支持 Ctrl+B 折叠切换", () => {
+    let buf = "";
+    const wideOut: TuiOutput = {
+      isTTY: true,
+      columns: 120,
+      rows: 28,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(wideOut, false);
+    renderer.renderBanner({
+      modelName: "mock",
+      cwd: "E:\\LinCode",
+      toolNames: ["calculator"],
+      sessionCount: 0,
+      mode: "build",
+      permissionMode: "ask"
+    });
+    // 欢迎页不展示侧边栏
+    assert.equal(renderer.isSidebarVisible(), false);
+
+    buf = "";
+    renderer.appendUserMessage("开发侧边栏");
+    assert.equal(renderer.isSidebarVisible(), true);
+    assert.equal(renderer.getSidebarWidth(), 36);
+    assert.ok(buf.includes("▼ 任务规划"));
+    assert.ok(buf.includes("▼ 文件变更"));
+
+    buf = "";
+    renderer.setTaskPlanData(
+      {
+        goal: "实现分栏工作台",
+        steps: [
+          { id: "s1", title: "调整布局", status: "done" },
+          { id: "s2", title: "渲染进度", status: "in_progress", preview: "正在绘制进度条与当前步骤" },
+          { id: "s3", title: "补充测试", status: "pending" }
+        ],
+        updatedAt: new Date().toISOString()
+      },
+      [
+        {
+          path: "src/renderer.ts",
+          kind: "edit",
+          addedLines: 18,
+          removedLines: 4,
+          diffLines: ["+ new line"],
+          updatedAt: new Date().toISOString()
+        }
+      ]
+    );
+    assert.ok(buf.includes("开发侧边栏"));
+    assert.ok(buf.includes("实现分栏工作台"));
+    assert.ok(buf.includes("1/3 · 33%"));
+    assert.ok(buf.includes("━"));
+    assert.ok(buf.includes("✓ 调整布局"));
+    assert.ok(buf.includes("▸ 渲染进度"));
+    assert.ok(buf.includes("正在绘制进度条与当前步骤"));
+    assert.ok(buf.includes("src/renderer.ts"));
+    assert.ok(buf.includes("+18 -4"));
+
+    // Ctrl+B 折叠与展开
+    assert.equal(renderer.toggleSidebar(), false);
+    assert.equal(renderer.isSidebarVisible(), false);
+    assert.equal(renderer.toggleSidebar(), true);
+    assert.equal(renderer.isSidebarVisible(), true);
+
+    // 窄屏 (80 列) 自动折叠
+    const narrowRenderer = new TuiRenderer(
+      { isTTY: true, columns: 80, rows: 24, write: () => {} },
+      false
+    );
+    narrowRenderer.appendUserMessage("hi");
+    assert.equal(narrowRenderer.isSidebarVisible(), false);
+
+    // RawTuiInput Ctrl+B 在空闲与生成中均触发 onToggleSidebar
+    const fakeStdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setRawMode: () => {},
+      resume: () => {},
+      pause: () => {}
+    }) as unknown as NodeJS.ReadStream;
+    let busy = false;
+    let toggled = 0;
+    const input = new RawTuiInput(fakeStdin, {
+      isBusy: () => busy,
+      onChange: () => {},
+      onSubmit: () => {},
+      onInterrupt: () => {},
+      onScroll: () => {},
+      onClear: () => {},
+      onToggleSidebar: () => {
+        toggled += 1;
+      }
+    });
+    input.start();
+    fakeStdin.emit("keypress", undefined, { name: "b", ctrl: true });
+    busy = true;
+    fakeStdin.emit("keypress", undefined, { name: "b", ctrl: true });
+    input.stop();
+    assert.equal(toggled, 2);
+
+    narrowRenderer.dispose();
+    renderer.dispose();
+  });
+
+  it("P12-3 侧边栏支持文件切换、内联行级 Diff 预览、hitTest 与 /diff / Ctrl+G", () => {
+    let buf = "";
+    const wideOut: TuiOutput = {
+      isTTY: true,
+      columns: 120,
+      rows: 28,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(wideOut, false);
+    renderer.renderBanner({
+      modelName: "mock",
+      cwd: "E:\\LinCode",
+      toolNames: ["edit_file"],
+      sessionCount: 0
+    });
+    renderer.appendUserMessage("查看 Diff");
+
+    buf = "";
+    renderer.setTaskPlanData(
+      { steps: [], updatedAt: new Date().toISOString() },
+      [
+        {
+          path: "src/a.ts",
+          kind: "edit",
+          addedLines: 2,
+          removedLines: 1,
+          diffLines: ["- const a = 1;", "+ const a = 2;", "+ const b = 3;"],
+          updatedAt: new Date().toISOString()
+        },
+        {
+          path: "src/b.ts",
+          kind: "create",
+          addedLines: 1,
+          removedLines: 0,
+          diffLines: ["@@ 新建文件 (1 行) @@", "+ export const b = true;"],
+          updatedAt: new Date().toISOString()
+        }
+      ]
+    );
+
+    // 倒序默认聚焦最新文件 src/b.ts，内联展示其 Diff
+    assert.ok(buf.includes("Diff · src/b.ts"));
+    assert.ok(buf.includes("+ export const b = true;"));
+
+    // 切换到第 1 项 (src/a.ts) 后内联 Diff 随之切换
+    buf = "";
+    renderer.selectSidebarFile(1);
+    assert.ok(buf.includes("Diff · src/a.ts"));
+    assert.ok(buf.includes("- const a = 1;"));
+    assert.ok(buf.includes("+ const b = 3;"));
+
+    // 验证 hitTest 可命中侧边栏文件行与 Diff 预览区
+    // sidebarLeft = 120 - 36 + 1 = 85; row 2=title, 3=context, 4="", 5=task header, 6=暂无, 7="", 8=files header, 9=src/b.ts, 10=src/a.ts, 11="", 12=Diff · src/a.ts, 13=- const a = 1;
+    const hitFile0 = renderer.hitTest(95, 9);
+    assert.equal(hitFile0.target, "sidebar_file");
+    if (hitFile0.target === "sidebar_file") {
+      assert.equal(hitFile0.path, "src/b.ts");
+    }
+    assert.equal(renderer.hitTest(95, 13).target, "sidebar_diff");
+
+    // /diff 非 TTY 输出与 Ctrl+G 触发
+    const { out: plainOut, text: plainText } = createBufferOutput(false);
+    const plainRenderer = new TuiRenderer(plainOut, false);
+    const fakeTaskPlan = {
+      getPlan: () => ({ steps: [], updatedAt: "" }),
+      setPlan: () => ({ steps: [], updatedAt: "" }),
+      clearPlan: () => {},
+      onPlanChange: () => () => {},
+      getFileChanges: () => renderer.getOrderedFileChanges().slice().reverse(),
+      recordFileChange: () => {
+        throw new Error("unused");
+      },
+      clearFileChanges: () => {},
+      onFileChanges: () => () => {}
+    };
+    const fakeTools: ToolRegistry = {
+      register: () => () => {},
+      list: () => [],
+      listSpecs: () => [],
+      get: () => undefined
+    };
+    const fakeSession: SessionService = {
+      getHistory: () => [],
+      append: () => {},
+      clear: () => {}
+    };
+    assert.equal(
+      handleSlashCommand("/diff", {
+        model: new MockModelProvider(["ok"]),
+        tools: fakeTools,
+        session: fakeSession,
+        renderer: plainRenderer,
+        taskPlan: fakeTaskPlan,
+        cwd: "E:\\LinCode"
+      }),
+      "handled"
+    );
+    assert.ok(plainText().includes("文件变更 Diff (2 个文件)"));
+    assert.ok(plainText().includes("+ export const b = true;"));
+
+    const fakeStdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setRawMode: () => {},
+      resume: () => {},
+      pause: () => {}
+    }) as unknown as NodeJS.ReadStream;
+    let openedDiff = 0;
+    const input = new RawTuiInput(fakeStdin, {
+      isBusy: () => false,
+      onChange: () => {},
+      onSubmit: () => {},
+      onInterrupt: () => {},
+      onScroll: () => {},
+      onClear: () => {},
+      onOpenDiffViewer: () => {
+        openedDiff += 1;
+      }
+    });
+    input.start();
+    fakeStdin.emit("keypress", undefined, { name: "g", ctrl: true });
+    input.stop();
+    assert.equal(openedDiff, 1);
+
+    renderer.dispose();
+  });
+
+  it("handleSlashCommandAsync 支持 /diff 与 /keys，且 loadSessionMessages 正确重置 tokens 并还原工具调用历史", async () => {
+    const { out, text } = createBufferOutput(false);
+    const renderer = new TuiRenderer(out, false);
+    const model = new MockModelProvider(["ok"]);
+    const fakeTools: ToolRegistry = {
+      register: () => () => {},
+      list: () => [],
+      listSpecs: () => [],
+      get: () => undefined
+    };
+    const fakeSession: SessionService = {
+      getHistory: () => [],
+      append: () => {},
+      clear: () => {}
+    };
+
+    await handleSlashCommandAsync("/diff", {
+      model,
+      tools: fakeTools,
+      session: fakeSession,
+      renderer,
+      cwd: "E:\\LinCode"
+    });
+    await handleSlashCommandAsync("/keys", {
+      model,
+      tools: fakeTools,
+      session: fakeSession,
+      renderer,
+      cwd: "E:\\LinCode"
+    });
+
+    const outText = text();
+    assert.ok(!outText.includes("未知命令"));
+    assert.ok(outText.includes("当前会话尚未修改或创建任何工作区文件"));
+    assert.ok(outText.includes("LinCode 快捷键面板"));
+
+    // 验证会话切换时 lastTokens 重置与工具历史还原
+    let ttyBuf = "";
+    const ttyRenderer = new TuiRenderer(
+      {
+        isTTY: true,
+        columns: 120,
+        rows: 26,
+        write: (c) => {
+          ttyBuf += c;
+        }
+      },
+      false
+    );
+    ttyRenderer.beginTurn();
+    ttyRenderer.onTurnEnd({
+      status: "completed",
+      steps: 1,
+      toolCallsExecuted: 0,
+      usage: { promptTokens: 100, completionTokens: 50, totalTokens: 150 }
+    });
+    assert.equal(ttyRenderer.getLastTokens(), 150);
+
+    ttyBuf = "";
+    ttyRenderer.loadSessionMessages(
+      [
+        { role: "user", content: "读取 README" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "tc1", name: "read_file", rawArguments: '{"path":"README.md"}' }]
+        },
+        { role: "tool", toolCallId: "tc1", content: "# LinCode" },
+        { role: "assistant", content: "已读取完成。" }
+      ],
+      "alpha",
+      0
+    );
+    assert.equal(ttyRenderer.getLastTokens(), 0);
+    assert.ok(ttyBuf.includes("⚙ read_file"));
+    assert.ok(ttyBuf.includes("✓ # LinCode"));
+    assert.ok(ttyBuf.includes("已读取完成。"));
+
+    ttyRenderer.dispose();
+    renderer.dispose();
   });
 });

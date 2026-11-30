@@ -28,13 +28,14 @@ export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfi
     },
 
     activate(ctx, config) {
-      const sessions = new Map<string, ChatMessage[]>();
-      let currentSessionId = "default";
-      const initialMessages: ChatMessage[] =
+      const buildInitialMessages = (): ChatMessage[] =>
         config.systemPrompt.trim() !== ""
           ? [{ role: "system", content: config.systemPrompt }]
           : [];
-      sessions.set(currentSessionId, initialMessages);
+
+      const sessions = new Map<string, ChatMessage[]>();
+      let currentSessionId = "default";
+      sessions.set(currentSessionId, buildInitialMessages());
 
       ctx.provide(SessionServiceKey, {
         getHistory() {
@@ -44,10 +45,25 @@ export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfi
           sessions.get(currentSessionId)!.push(message);
         },
         clear() {
-          sessions.get(currentSessionId)!.length = 0;
+          const list = sessions.get(currentSessionId)!;
+          list.length = 0;
+          list.push(...buildInitialMessages());
         },
         getSessionId() {
           return currentSessionId;
+        },
+        listSessionIds() {
+          return [...sessions.keys()];
+        },
+        getSessionMessages(targetSessionId: string) {
+          const list = sessions.get(targetSessionId);
+          return list ? [...list] : undefined;
+        },
+        deleteSession(targetSessionId: string) {
+          if (targetSessionId === currentSessionId) {
+            return false;
+          }
+          return sessions.delete(targetSessionId);
         },
         async switchSession(targetSessionId: string) {
           if (!/^[a-zA-Z0-9_-]+$/.test(targetSessionId)) {
@@ -55,11 +71,7 @@ export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfi
           }
           const created = !sessions.has(targetSessionId);
           if (created) {
-            const nextMessages: ChatMessage[] =
-              config.systemPrompt.trim() !== ""
-                ? [{ role: "system", content: config.systemPrompt }]
-                : [];
-            sessions.set(targetSessionId, nextMessages);
+            sessions.set(targetSessionId, buildInitialMessages());
           }
           currentSessionId = targetSessionId;
           return {

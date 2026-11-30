@@ -3,7 +3,7 @@
  */
 
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
-import { ToolRegistryKey } from "../contracts/services.ts";
+import { TaskPlanServiceKey, ToolRegistryKey } from "../contracts/services.ts";
 import { createWriteFileTool } from "../tools/files-write.ts";
 
 export interface FilesWritePluginConfig {
@@ -16,6 +16,7 @@ export function createFilesWriteToolPlugin(): PluginDefinition<FilesWritePluginC
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
     requires: [ToolRegistryKey],
+    optionalRequires: [TaskPlanServiceKey],
 
     validateConfig(raw: unknown): FilesWritePluginConfig {
       if (typeof raw === "object" && raw !== null && "rootDir" in raw) {
@@ -29,7 +30,15 @@ export function createFilesWriteToolPlugin(): PluginDefinition<FilesWritePluginC
 
     activate(ctx, config) {
       const registry = ctx.get(ToolRegistryKey);
-      ctx.onDispose(registry.register(createWriteFileTool({ rootDir: config.rootDir })));
+      const taskPlan = ctx.getOptional(TaskPlanServiceKey);
+      ctx.onDispose(
+        registry.register(
+          createWriteFileTool({
+            rootDir: config.rootDir,
+            onFileWritten: taskPlan ? (change) => taskPlan.recordFileChange(change) : undefined
+          })
+        )
+      );
     }
   };
 }

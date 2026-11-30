@@ -22,6 +22,7 @@ export interface AnsiStyle {
   yellow(text: string): string;
   gray(text: string): string;
   muted(text: string): string;
+  light(text: string): string;
   brightWhite(text: string): string;
   bgPanel(text: string): string;
   /**
@@ -63,6 +64,7 @@ export function createAnsiStyle(enabled: boolean): AnsiStyle {
     yellow: (t) => wrap(enabled, "33", t),
     gray: (t) => wrap(enabled, "90", t),
     muted: (t) => wrap(enabled, "38;5;245", t),
+    light: (t) => wrap(enabled, "38;5;252", t),
     brightWhite: (t) => wrap(enabled, "97", t),
     bgPanel: (t) => wrap(enabled, "48;5;235", t),
     cardRow(barColorCode: string, content: string, innerWidth: number): string {

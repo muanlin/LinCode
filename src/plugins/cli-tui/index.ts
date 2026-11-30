@@ -17,21 +17,31 @@ import {
   DialogServiceKey,
   ModeServiceKey,
   ModelProviderKey,
+  PermissionServiceKey,
   SessionServiceKey,
+  TaskPlanServiceKey,
   ToolRegistryKey,
   type DialogOption,
   type DialogService,
   type ModalSpec,
+  type PermissionPolicyMode,
   type RuntimeMode
 } from "../../contracts/services.ts";
 import {
   getVisibleTools,
   handleSlashCommandAsync,
   listAllSlashCommands,
+  openFileDiffDetailModal,
+  openFileDiffListModal,
+  openShortcutsModal,
   type SlashCommandItem
 } from "./commands.ts";
 import { RawTuiInput, type SgrMouseEvent } from "./input.ts";
-import { TuiRenderer, type TuiOutput } from "./renderer.ts";
+import {
+  PERMISSION_MENU_OPTIONS,
+  TuiRenderer,
+  type TuiOutput
+} from "./renderer.ts";
 import type { ApprovalUiEvent } from "../approval-tui.ts";
 
 export interface CliTuiPluginOptions {
@@ -67,8 +77,13 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
     provides: [DialogServiceKey],
-    requires: [AgentRunnerKey, ModelProviderKey, ToolRegistryKey, SessionServiceKey],
-    optionalRequires: [CommandRegistryKey, ModeServiceKey],
+      requires: [AgentRunnerKey, ModelProviderKey, ToolRegistryKey, SessionServiceKey],
+      optionalRequires: [
+        CommandRegistryKey,
+        ModeServiceKey,
+        PermissionServiceKey,
+        TaskPlanServiceKey
+      ],
 
     activate(ctx) {
       const runner = ctx.get(AgentRunnerKey);
@@ -77,8 +92,12 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       const session = ctx.get(SessionServiceKey);
       const commands = ctx.getOptional(CommandRegistryKey);
       const modeService = ctx.getOptional(ModeServiceKey);
+      const permissionService = ctx.getOptional(PermissionServiceKey);
+      const taskPlanService = ctx.getOptional(TaskPlanServiceKey);
       const renderer = new TuiRenderer(tuiOut, options.useColor);
       let pendingMode: RuntimeMode | undefined;
+      const sessionAlwaysAllowed = new Set<string>();
+      const sessionTokenTotals = new Map<string, number>();
 
       if (modeService) {
         ctx.onDispose(
@@ -90,9 +109,36 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         );
       }
 
+      if (permissionService) {
+        renderer.setPermissionMode(permissionService.getPermissionMode());
+        ctx.onDispose(
+          permissionService.onChange((nextPerm) => {
+            renderer.setPermissionMode(nextPerm);
+          })
+        );
+      }
+
+      if (taskPlanService) {
+        renderer.setTaskPlanData(taskPlanService.getPlan(), taskPlanService.getFileChanges());
+        ctx.onDispose(
+          taskPlanService.onPlanChange((nextPlan) => {
+            renderer.setTaskPlanData(nextPlan, taskPlanService.getFileChanges());
+          })
+        );
+        ctx.onDispose(
+          taskPlanService.onFileChanges((nextChanges) => {
+            renderer.setTaskPlanData(taskPlanService.getPlan(), nextChanges);
+          })
+        );
+      }
+
       ctx.on<ApprovalUiEvent>("ui:approval:request", (ev) => {
         if (!tuiOut.isTTY) {
           ev.respond(false);
+          return;
+        }
+        if (sessionAlwaysAllowed.has(ev.request.toolName)) {
+          ev.respond(true);
           return;
         }
         return new Promise<void>((resolveModal) => {
@@ -112,23 +158,42 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           };
           ev.signal?.addEventListener("abort", onAbort, { once: true });
 
+          const lines = [
+            `工具: ${ev.request.toolName}`,
+            `目标: ${ev.request.targetScope}`,
+            `摘要: ${ev.request.summary}`,
+            `Hash: ${ev.request.argsHash.slice(0, 16)}...`
+          ];
+          if (ev.request.diffLines && ev.request.diffLines.length > 0) {
+            lines.push("", "变更预览 (Diff):", ...ev.request.diffLines);
+          }
+
           dialogService.openModal({
             title: "权限审批 (Approval)",
             subtitle: "请确认是否允许执行以下高权限操作",
-            lines: [
-              `工具: ${ev.request.toolName}`,
-              `目标: ${ev.request.targetScope}`,
-              `摘要: ${ev.request.summary}`,
-              `Hash: ${ev.request.argsHash.slice(0, 16)}...`
-            ],
+            lines,
             items: [
               { id: "allow", label: "允许执行", description: "仅本次放行该操作" },
+              {
+                id: "allow_session",
+                label: "本次会话始终允许",
+                description: `本会话内自动放行 ${ev.request.toolName}`
+              },
               { id: "deny", label: "拒绝执行", description: "拦截本次工具调用" }
             ],
-            footerHint: "↑/↓ 选择 · Enter 确认 · Esc 拒绝",
+            footerHint:
+              ev.request.diffLines && ev.request.diffLines.length > 0
+                ? "↑/↓ 选择 · PgUp/PgDn 滚动预览 · Enter 确认 · Esc 拒绝"
+                : "↑/↓ 选择 · Enter 确认 · Esc 拒绝",
             onSelect: (item) => {
-              dialogService.closeModal();
+              if (item.id === "allow_session") {
+                sessionAlwaysAllowed.add(ev.request.toolName);
+                finish(true);
+                dialogService.closeModal();
+                return;
+              }
               finish(item.id === "allow");
+              dialogService.closeModal();
             },
             onClose: () => {
               finish(false);
@@ -300,8 +365,49 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
       ctx.provide(DialogServiceKey, dialogService);
 
-      ctx.on<{ sessionId: string }>("session:switched", (ev) => {
-        renderer.loadSessionMessages(session.getHistory(), ev.sessionId);
+      let permPopupOpen = false;
+      let permPopupSelectedIdx = 0;
+
+      const closePermPopup = (): void => {
+        if (!permPopupOpen) {
+          return;
+        }
+        permPopupOpen = false;
+        renderer.setPermissionPopupState(false);
+      };
+
+      const togglePermissionPopover = (): void => {
+        if (!permissionService) {
+          renderer.renderWarning("当前配置未启用 PermissionService。");
+          return;
+        }
+        if (permPopupOpen) {
+          closePermPopup();
+          return;
+        }
+        const current = permissionService.getPermissionMode();
+        const foundIdx = PERMISSION_MENU_OPTIONS.findIndex((o) => o.mode === current);
+        permPopupSelectedIdx = foundIdx >= 0 ? foundIdx : 0;
+        permPopupOpen = true;
+        renderer.setPermissionPopupState(true, permPopupSelectedIdx);
+      };
+
+      ctx.on<{ sessionId: string; created?: boolean }>("session:switched", (ev) => {
+        sessionAlwaysAllowed.clear();
+        closePermPopup();
+        const history = session.getHistory();
+        const restoredTokens = sessionTokenTotals.get(ev.sessionId) ?? 0;
+        renderer.loadSessionMessages(history, ev.sessionId, restoredTokens);
+        const hasVisibleHistory = history.some(
+          (m) => m.role === "user" || (m.role === "assistant" && (m.content.trim() !== "" || (m.toolCalls?.length ?? 0) > 0))
+        );
+        if (!hasVisibleHistory && tuiOut.isTTY) {
+          renderer.renderInfo(
+            ev.created
+              ? `已新建并切换到会话 '${ev.sessionId}'，可直接开始对话。`
+              : `已切换到空会话 '${ev.sessionId}'，可直接开始对话。`
+          );
+        }
       });
 
       const cleanup = (): void => {
@@ -333,12 +439,15 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         }
       );
 
-      ctx.on<{ callId: string; name: string; ok: boolean; outputPreview?: string }>(
-        "agent:tool:end",
-        (ev) => {
-          renderer.onToolEnd(ev.callId, ev.name, ev.ok, ev.outputPreview);
-        }
-      );
+      ctx.on<{
+        callId: string;
+        name: string;
+        ok: boolean;
+        outputPreview?: string;
+        fullOutput?: string;
+      }>("agent:tool:end", (ev) => {
+        renderer.onToolEnd(ev.callId, ev.name, ev.ok, ev.outputPreview, ev.fullOutput);
+      });
 
       ctx.on<{
         status: "completed" | "budget_exhausted" | "cancelled";
@@ -350,6 +459,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           ...ev,
           mode: modeService?.getMode()
         });
+        const sid = session.getSessionId?.() ?? "default";
+        sessionTokenTotals.set(sid, renderer.getLastTokens());
       });
 
       ctx.onDispose(() => {
@@ -363,6 +474,11 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         }
 
         if (trimmed.startsWith("/")) {
+          if (trimmed.split(/\s+/)[0]?.toLowerCase() === "/clear") {
+            sessionAlwaysAllowed.clear();
+            sessionTokenTotals.delete(session.getSessionId?.() ?? "default");
+            void ctx.emit("session:cleared", {}).catch(() => {});
+          }
           const outcome = await handleSlashCommandAsync(trimmed, {
             renderer,
             model,
@@ -370,6 +486,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             session,
             commands,
             dialog: tuiOut.isTTY ? dialogService : undefined,
+            taskPlan: taskPlanService,
             mode: modeService?.getMode(),
             cwd: process.cwd()
           });
@@ -418,7 +535,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             cwd: process.cwd(),
             toolNames: getVisibleTools(tools).map((t) => t.name),
             sessionCount: session.getHistory().length,
-            mode: modeService?.getMode()
+            mode: modeService?.getMode(),
+            permissionMode: permissionService?.getPermissionMode()
           });
 
           resizeHandler = (): void => {
@@ -555,6 +673,74 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               pendingMode = undefined;
               modeService.toggleMode();
             },
+            onToggleToolOutputs: () => {
+              renderer.toggleToolOutputs();
+            },
+            onToggleSidebar: () => {
+              renderer.toggleSidebar();
+            },
+            onOpenDiffViewer: () => {
+              if (!tuiOut.isTTY) {
+                return;
+              }
+              closePopup();
+              closePermPopup();
+              const selected = renderer.getSelectedFileChange();
+              const changes = taskPlanService?.getFileChanges() ?? [];
+              if (changes.length <= 1 && selected) {
+                openFileDiffDetailModal(dialogService, selected, false);
+              } else {
+                openFileDiffListModal(dialogService, changes);
+              }
+            },
+            onOpenShortcuts: () => {
+              if (tuiOut.isTTY) {
+                openShortcutsModal(dialogService, false);
+              }
+            },
+            onOpenPermissionPicker: () => {
+              if (tuiOut.isTTY) {
+                closePopup();
+                togglePermissionPopover();
+              }
+            },
+            onCyclePermission: () => {
+              permissionService?.cyclePermissionMode();
+            },
+            isPermPopupOpen: () => permPopupOpen,
+            onPermPopupKey: (_str, key) => {
+              const total = PERMISSION_MENU_OPTIONS.length;
+              if (key.name === "escape" || (key.ctrl && key.name === "p")) {
+                closePermPopup();
+                return;
+              }
+              if (key.name === "up") {
+                permPopupSelectedIdx = (permPopupSelectedIdx - 1 + total) % total;
+                renderer.setPermissionPopupState(true, permPopupSelectedIdx);
+                return;
+              }
+              if (key.name === "down") {
+                permPopupSelectedIdx = (permPopupSelectedIdx + 1) % total;
+                renderer.setPermissionPopupState(true, permPopupSelectedIdx);
+                return;
+              }
+              if (key.shift && key.name === "tab") {
+                const next = permissionService?.cyclePermissionMode();
+                if (next) {
+                  const idx = PERMISSION_MENU_OPTIONS.findIndex((o) => o.mode === next);
+                  permPopupSelectedIdx = idx >= 0 ? idx : 0;
+                  renderer.setPermissionPopupState(true, permPopupSelectedIdx);
+                }
+                return;
+              }
+              if (key.name === "return" || key.name === "enter" || key.name === "space") {
+                const opt = PERMISSION_MENU_OPTIONS[permPopupSelectedIdx];
+                if (opt && permissionService) {
+                  permissionService.setPermissionMode(opt.mode);
+                }
+                closePermPopup();
+              }
+            },
             isModalOpen: () => dialogService.isModalOpen(),
             onModalKey: (str, key) => {
               if (!activeModal) {
@@ -573,23 +759,40 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 return;
               }
               const filtered = filterModalItems(activeModal, modalQuery);
-              if (key.name === "up" || key.name === "pageup") {
-                const step = key.name === "pageup" ? 5 : 1;
-                if (activeModal.lines && activeModal.lines.length > 0) {
-                  modalScrollOffset = Math.max(0, modalScrollOffset - step);
-                } else if (filtered.length > 0) {
-                  modalSelectedIdx = stepSelectableIndex(filtered, modalSelectedIdx, -step);
+              if (key.name === "up") {
+                if (filtered.length > 0) {
+                  modalSelectedIdx = stepSelectableIndex(filtered, modalSelectedIdx, -1);
+                } else if (activeModal.lines && activeModal.lines.length > 0) {
+                  modalScrollOffset = Math.max(0, modalScrollOffset - 1);
                 }
                 renderActiveModal();
                 return;
               }
-              if (key.name === "down" || key.name === "pagedown") {
-                const step = key.name === "pagedown" ? 5 : 1;
+              if (key.name === "down") {
+                if (filtered.length > 0) {
+                  modalSelectedIdx = stepSelectableIndex(filtered, modalSelectedIdx, 1);
+                } else if (activeModal.lines && activeModal.lines.length > 0) {
+                  const maxOff = renderer.getModalMaxScroll();
+                  modalScrollOffset = Math.min(maxOff, modalScrollOffset + 1);
+                }
+                renderActiveModal();
+                return;
+              }
+              if (key.name === "pageup") {
+                if (activeModal.lines && activeModal.lines.length > 0) {
+                  modalScrollOffset = Math.max(0, modalScrollOffset - 5);
+                } else if (filtered.length > 0) {
+                  modalSelectedIdx = stepSelectableIndex(filtered, modalSelectedIdx, -5);
+                }
+                renderActiveModal();
+                return;
+              }
+              if (key.name === "pagedown") {
                 if (activeModal.lines && activeModal.lines.length > 0) {
                   const maxOff = renderer.getModalMaxScroll();
-                  modalScrollOffset = Math.min(maxOff, modalScrollOffset + step);
+                  modalScrollOffset = Math.min(maxOff, modalScrollOffset + 5);
                 } else if (filtered.length > 0) {
-                  modalSelectedIdx = stepSelectableIndex(filtered, modalSelectedIdx, step);
+                  modalSelectedIdx = stepSelectableIndex(filtered, modalSelectedIdx, 5);
                 }
                 renderActiveModal();
                 return;
@@ -677,6 +880,13 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 return;
               }
               if (ev.kind === "wheel") {
+                if (permPopupOpen && (hit.target === "perm_item" || hit.target === "perm_box")) {
+                  const delta = ev.button === "wheelUp" ? -1 : 1;
+                  const total = PERMISSION_MENU_OPTIONS.length;
+                  permPopupSelectedIdx = (permPopupSelectedIdx + delta + total) % total;
+                  renderer.setPermissionPopupState(true, permPopupSelectedIdx);
+                  return;
+                }
                 if (
                   popupItems.length > 0 &&
                   (hit.target === "popup_item" || hit.target === "popup_box")
@@ -693,9 +903,37 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               }
 
               if (ev.kind === "press" && ev.button === "left" && !activeTurnController) {
+                if (permPopupOpen) {
+                  if (hit.target === "perm_item") {
+                    permissionService?.setPermissionMode(hit.mode);
+                    closePermPopup();
+                  } else if (hit.target === "input_permission") {
+                    closePermPopup();
+                  } else if (hit.target !== "perm_box") {
+                    closePermPopup();
+                  }
+                  return;
+                }
                 if (hit.target === "popup_item") {
                   popupSelectedIdx = hit.index;
                   applyPopupSelection(hit.item, "enter");
+                } else if (hit.target === "sidebar_file") {
+                  if (hit.index !== renderer.getSelectedFileIndex()) {
+                    renderer.selectSidebarFile(hit.index);
+                  } else {
+                    const selected = renderer.getSelectedFileChange();
+                    if (selected) {
+                      openFileDiffDetailModal(dialogService, selected, false);
+                    }
+                  }
+                } else if (hit.target === "sidebar_diff") {
+                  const selected = renderer.getSelectedFileChange();
+                  if (selected) {
+                    openFileDiffDetailModal(dialogService, selected, false);
+                  }
+                } else if (hit.target === "input_permission") {
+                  closePopup();
+                  togglePermissionPopover();
                 } else if (hit.target === "input") {
                   rawInput?.setCursor(hit.cursorIndex);
                 } else if (hit.target === "outside" && popupItems.length > 0) {

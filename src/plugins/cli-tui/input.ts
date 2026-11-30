@@ -70,8 +70,16 @@ export interface RawInputCallbacks {
   onPopupDismiss?(): void;
   isModalOpen?(): boolean;
   onModalKey?(str: string | undefined, key: Key): void;
+  isPermPopupOpen?(): boolean;
+  onPermPopupKey?(str: string | undefined, key: Key): void;
   onMouse?(event: SgrMouseEvent): void;
   onModeToggle?(): void;
+  onToggleToolOutputs?(): void;
+  onToggleSidebar?(): void;
+  onOpenDiffViewer?(): void;
+  onOpenShortcuts?(): void;
+  onOpenPermissionPicker?(): void;
+  onCyclePermission?(): void;
 }
 
 export class RawTuiInput {
@@ -237,6 +245,11 @@ export class RawTuiInput {
       return;
     }
 
+    if (this.cb.isPermPopupOpen?.()) {
+      this.cb.onPermPopupKey?.(str, key);
+      return;
+    }
+
     if (key.name === "pageup") {
       this.cb.onScroll(6);
       return;
@@ -246,16 +259,50 @@ export class RawTuiInput {
       return;
     }
 
-    // 生成期间仅允许滚动、Ctrl+C 与无感模式切换 (Tab)
+    // 生成期间仅允许滚动、Ctrl+C、Ctrl+O 折叠/展开工具输出、Ctrl+B 开关侧边栏与无感模式切换 (Tab)
     if (this.cb.isBusy()) {
       if (key.name === "tab") {
         this.cb.onModeToggle?.();
+      } else if (key.ctrl && key.name === "o") {
+        this.cb.onToggleToolOutputs?.();
+      } else if (key.ctrl && key.name === "b") {
+        this.cb.onToggleSidebar?.();
       }
       return;
     }
 
     if (key.ctrl && key.name === "l") {
       this.cb.onClear();
+      return;
+    }
+
+    if (key.ctrl && key.name === "o") {
+      this.cb.onToggleToolOutputs?.();
+      return;
+    }
+
+    if (key.ctrl && key.name === "b") {
+      this.cb.onToggleSidebar?.();
+      return;
+    }
+
+    if (key.ctrl && key.name === "g") {
+      this.cb.onOpenDiffViewer?.();
+      return;
+    }
+
+    if (key.name === "f1" || (key.ctrl && key.name === "k")) {
+      this.cb.onOpenShortcuts?.();
+      return;
+    }
+
+    if (key.ctrl && key.name === "p") {
+      this.cb.onOpenPermissionPicker?.();
+      return;
+    }
+
+    if (key.shift && key.name === "tab") {
+      this.cb.onCyclePermission?.();
       return;
     }
 
