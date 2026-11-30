@@ -171,4 +171,31 @@ test("P6 JSONL 会话持久化与恢复测试", async (t) => {
       await rm(lazyDir, { recursive: true, force: true });
     }
   });
+
+  await t.test("7. 默认未指定 sessionId 时每次启动生成独立新会话，绝不静默混入旧会话历史", async () => {
+    const freshDir = await mkdtemp(join(tmpdir(), "lincode-fresh-jsonl-"));
+    try {
+      const { createJsonlSessionPlugin } = await import("../../src/plugins/storage-jsonl.ts");
+      const { PluginRuntime } = await import("../../src/runtime/plugin-runtime.ts");
+
+      const rt1 = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+      await rt1.startAll([{ plugin: createJsonlSessionPlugin(), config: { dir: freshDir } }]);
+      const s1 = rt1.getService(SessionServiceKey);
+      const id1 = s1.getSessionId?.();
+      assert.ok(id1 && id1.startsWith("session-"));
+      s1.append({ role: "user", content: "上次测试内容" });
+      await rt1.shutdown();
+
+      const rt2 = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+      await rt2.startAll([{ plugin: createJsonlSessionPlugin(), config: { dir: freshDir } }]);
+      const s2 = rt2.getService(SessionServiceKey);
+      const id2 = s2.getSessionId?.();
+      assert.ok(id2 && id2.startsWith("session-"));
+      assert.notEqual(id2, id1);
+      assert.equal(s2.getHistory().filter((m) => m.role !== "system").length, 0);
+      await rt2.shutdown();
+    } finally {
+      await rm(freshDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -12,7 +12,8 @@
  * - 删除会话 (/session delete <id>)
  */
 
-import { mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { access, mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import type { ChatMessage } from "../contracts/model.ts";
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
@@ -27,7 +28,8 @@ import {
   type SessionExportResult,
   type SessionManager,
   type SessionSearchMatch,
-  type SessionSummary
+  type SessionSummary,
+  type SessionSwitchResult
 } from "../contracts/services.ts";
 import { JsonlSessionStore } from "../storage/jsonl-store.ts";
 
@@ -39,6 +41,19 @@ export interface SessionManagerConfig {
 }
 
 const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+function createUniqueSessionId(existingIds: ReadonlySet<string>): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  for (let i = 0; i < 8; i += 1) {
+    const candidate = `ses_${stamp}_${randomBytes(3).toString("hex")}`;
+    if (!existingIds.has(candidate)) {
+      return candidate;
+    }
+  }
+  return `ses_${stamp}_${Date.now().toString(36)}`;
+}
 
 function validateSessionId(sessionId: string): string {
   const trimmed = sessionId.trim();
@@ -150,7 +165,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
       return { dir, exportDir, registerTools, registerCommands };
     },
 
-    activate(ctx, config) {
+    async activate(ctx, config) {
       const session = ctx.get(SessionServiceKey);
       const commands = ctx.getOptional(CommandRegistryKey);
       const tools = ctx.getOptional(ToolRegistryKey);
@@ -158,6 +173,15 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
 
       const sessionDir =
         config.dir ?? session.getStorageDir?.() ?? resolve(process.cwd(), ".lincode", "sessions");
+
+      const fileExists = async (targetId: string): Promise<boolean> => {
+        try {
+          await access(resolve(sessionDir, `${targetId}.jsonl`));
+          return true;
+        } catch {
+          return false;
+        }
+      };
 
       const loadSessionMessages = async (targetId: string): Promise<ChatMessage[]> => {
         const currentId = session.getSessionId?.() ?? "default";
@@ -205,6 +229,35 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           return session.getSessionId?.() ?? "default";
         },
 
+        getSessionDir(): string {
+          return sessionDir;
+        },
+
+        async createSession(sessionId?: string) {
+          if (!session.switchSession) {
+            throw new Error("当前会话存储插件不支持创建并切换会话");
+          }
+          const allIds = await readAllSessionIds();
+          const targetId =
+            sessionId && sessionId.trim() !== ""
+              ? validateSessionId(sessionId)
+              : createUniqueSessionId(allIds);
+
+          if (sessionId && sessionId.trim() !== "" && (await fileExists(targetId))) {
+            throw new Error(`会话 '${targetId}' 已存在，如需切换请使用 /switch ${targetId}`);
+          }
+
+          const result = await session.switchSession(targetId);
+          await ctx.emit("session:switched", {
+            sessionId: result.sessionId,
+            created: true
+          });
+          return {
+            ...result,
+            created: true
+          };
+        },
+
         async listSessions(): Promise<SessionSummary[]> {
           const currentId = manager.getCurrentSessionId();
           const allIds = await readAllSessionIds();
@@ -213,17 +266,21 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           for (const id of allIds) {
             if (id === currentId) {
               const history = session.getHistory();
-              let updatedAt = new Date().toISOString();
+              const hasNonSystem = history.some((m) => m.role !== "system");
+              let updatedAt: string | undefined;
               try {
                 const st = await stat(resolve(sessionDir, `${id}.jsonl`));
                 updatedAt = st.mtime.toISOString();
               } catch {
-                // 内存会话可能尚未落盘
+                // 内存会话或尚未发出首条消息的懒落盘会话
+              }
+              if (!hasNonSystem && updatedAt === undefined) {
+                continue;
               }
               summaries.push({
                 sessionId: id,
                 messageCount: history.length,
-                updatedAt,
+                updatedAt: updatedAt ?? new Date().toISOString(),
                 preview: buildPreview(history),
                 active: true
               });
@@ -385,7 +442,9 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           const validId = validateSessionId(sessionId);
           const currentId = manager.getCurrentSessionId();
           if (validId === currentId) {
-            throw new Error(`不能删除当前活跃会话 '${validId}'，请先切换到其他会话`);
+            throw new Error(
+              `不能删除当前活跃会话 '${validId}'，请使用 deleteActiveSession() 或 /session delete-active`
+            );
           }
           const deletedMemory = (await session.deleteSession?.(validId)) === true;
           let deletedDisk = false;
@@ -404,6 +463,43 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
             throw new Error(`会话 '${validId}' 不存在`);
           }
           await ctx.emit("session:deleted", { sessionId: validId });
+        },
+
+        async deleteActiveSession(): Promise<SessionSwitchResult> {
+          const oldId = manager.getCurrentSessionId();
+
+          // 0. 通知 UI/Runner 强制打断正在进行的模型输出
+          await ctx.emit("session:active-delete:before", { sessionId: oldId });
+
+          // 1. 新建空白会话并切换过去（复用 createSession 逻辑）
+          const result = await manager.createSession!();
+
+          // 2. 删除旧会话的内存数据
+          try {
+            await session.deleteSession?.(oldId);
+          } catch {
+            // 旧会话内存清理失败不阻断流程
+          }
+
+          // 3. 删除旧会话的 JSONL 磁盘文件
+          const oldFilePath = resolve(sessionDir, `${oldId}.jsonl`);
+          try {
+            await unlink(oldFilePath);
+          } catch (err: unknown) {
+            if (
+              !(err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT")
+            ) {
+              throw err;
+            }
+          }
+
+          // 4. 触发事件通知所有插件清理残留状态
+          await ctx.emit("session:active-deleted", {
+            oldSessionId: oldId,
+            newSessionId: result.sessionId
+          });
+
+          return result;
         }
       };
 
@@ -423,6 +519,64 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           badge: item.active ? "*" : undefined,
           description: `(${item.messageCount} 条) ${item.preview}`
         }));
+
+      const openActiveDeleteConfirm = (
+        targetId: string,
+        usePush: boolean,
+        onFinished?: (confirmed: boolean) => void
+      ): void => {
+        if (!dialog) {
+          onFinished?.(false);
+          return;
+        }
+        let settled = false;
+        const finish = (confirmed: boolean): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          onFinished?.(confirmed);
+        };
+        const spec = {
+          title: "⚠️ 确认删除当前活跃会话",
+          subtitle: `将永久删除 '${targetId}'、打断当前输出、重置所有工具状态并返回欢迎页`,
+          items: [
+            {
+              id: "confirm",
+              label: "确认删除并重置",
+              description: "永久删除当前会话记录，清空工具/任务状态并刷新欢迎页"
+            },
+            {
+              id: "cancel",
+              label: "取消",
+              description: usePush ? "返回会话列表" : "保留当前会话"
+            }
+          ],
+          footerHint: "↑/↓ 选择 · Enter 确认 · Esc 取消",
+          onSelect: async (choice: DialogOption) => {
+            if (choice.id === "confirm") {
+              finish(true);
+              dialog.closeModal();
+              await manager.deleteActiveSession!();
+              return;
+            }
+            finish(false);
+            if (usePush && dialog.popModal) {
+              dialog.popModal();
+            } else {
+              dialog.closeModal();
+            }
+          },
+          onClose: () => {
+            finish(false);
+          }
+        };
+        if (usePush && dialog.pushModal) {
+          dialog.pushModal(spec);
+        } else {
+          dialog.openModal(spec);
+        }
+      };
 
       const openSessionModal = async (
         initialQuery = "",
@@ -468,6 +622,10 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                 return;
               }
               if (actionKey === "delete") {
+                if (item.id === manager.getCurrentSessionId()) {
+                  openActiveDeleteConfirm(item.id, true);
+                  return;
+                }
                 await manager.deleteSession(item.id);
                 const updated = await manager.listSessions();
                 dialog.updateModal({
@@ -561,16 +719,13 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         disposers.push(
           commands.register({
             name: "/new",
-            description: "新建并切换到新会话",
+            description: "新建唯一 ID 会话并在 sessions 目录创建对应 jsonl 文件",
             usage: "/new [id]",
             execute: async ({ args, io }) => {
-              const targetId =
-                args[0]?.trim() ||
-                `s-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`;
               try {
-                const res = await manager.switchSession(targetId);
+                const res = await manager.createSession!(args[0]);
                 if (!dialog) {
-                  io.info(`已新建并切换到会话 '${res.sessionId}'。`);
+                  io.info(`已新建会话 '${res.sessionId}'（${resolve(sessionDir, `${res.sessionId}.jsonl`)}）。`);
                 }
               } catch (err: unknown) {
                 io.error(err instanceof Error ? err.message : String(err));
@@ -690,11 +845,38 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                       }
                       return;
                     }
+                    if (targetId === manager.getCurrentSessionId()) {
+                      if (dialog) {
+                        openActiveDeleteConfirm(targetId, false);
+                      } else if (args.includes("--yes") || args.includes("-y")) {
+                        const res = await manager.deleteActiveSession!();
+                        io.info(`已删除活跃会话 '${targetId}'，已切换到新会话 '${res.sessionId}'。`);
+                      } else {
+                        io.warn(
+                          `删除当前活跃会话将清空所有状态并返回欢迎页，请加 --yes 确认: /session delete ${targetId} --yes`
+                        );
+                      }
+                      return;
+                    }
                     await manager.deleteSession(targetId);
                     if (dialog) {
                       await openSessionModal("", `✓ 已删除会话 '${targetId}'`);
                     } else {
                       io.info(`已删除会话 '${targetId}'。`);
+                    }
+                    return;
+                  }
+                  case "delete-active": {
+                    const currentId = manager.getCurrentSessionId();
+                    if (dialog) {
+                      openActiveDeleteConfirm(currentId, false);
+                    } else if (args.includes("--yes") || args.includes("-y")) {
+                      const res = await manager.deleteActiveSession!();
+                      io.info(`已删除活跃会话 '${currentId}'，已切换到新会话 '${res.sessionId}'。`);
+                    } else {
+                      io.warn(
+                        `删除当前活跃会话将清空所有状态并返回欢迎页，请加 --yes 确认: /session delete-active --yes`
+                      );
                     }
                     return;
                   }
@@ -705,7 +887,8 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                     io.raw("  /session find <关键词>               查找匹配的会话");
                     io.raw("  /session switch <id>                 切换或新建会话");
                     io.raw("  /session export [id] [md|json|jsonl] [path]  导出会话");
-                    io.raw("  /session delete <id>                 删除指定会话");
+                    io.raw("  /session delete <id>                 删除指定会话（活跃会话会弹窗确认）");
+                    io.raw("  /session delete-active               删除当前活跃会话并重置欢迎页");
                     io.raw("");
                     return;
                   }
@@ -779,6 +962,31 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
 
         disposers.push(
           tools.register({
+            name: "session_create",
+            description: "在 sessions 目录新建一个包含唯一 ID 的 jsonl 会话文件并切换过去",
+            parameters: {
+              type: "object",
+              properties: {
+                sessionId: { type: "string", description: "可选，自定义唯一会话 ID（留空自动生成）" }
+              }
+            },
+            async execute(args) {
+              const sessionId = typeof args["sessionId"] === "string" ? args["sessionId"] : undefined;
+              const res = await manager.createSession!(sessionId);
+              return JSON.stringify(
+                {
+                  ...res,
+                  filePath: resolve(sessionDir, `${res.sessionId}.jsonl`)
+                },
+                null,
+                2
+              );
+            }
+          })
+        );
+
+        disposers.push(
+          tools.register({
             name: "session_switch",
             description: "切换或新建会话",
             parameters: {
@@ -799,7 +1007,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         disposers.push(
           tools.register({
             name: "session_delete",
-            description: "删除非活跃会话",
+            description: "删除会话（非活跃会话直接删除；若为当前活跃会话且在交互终端下，将弹窗确认后打断输出并重置）",
             parameters: {
               type: "object",
               properties: {
@@ -809,6 +1017,14 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
             },
             async execute(args) {
               const sessionId = typeof args["sessionId"] === "string" ? args["sessionId"] : "";
+              if (sessionId.trim() === manager.getCurrentSessionId() && dialog) {
+                const confirmed = await new Promise<boolean>((resolveConfirm) => {
+                  openActiveDeleteConfirm(sessionId.trim(), false, resolveConfirm);
+                });
+                return confirmed
+                  ? `已确认删除当前活跃会话 '${sessionId.trim()}' 并重置为全新会话`
+                  : `用户已取消删除当前活跃会话 '${sessionId.trim()}'`;
+              }
               await manager.deleteSession(sessionId);
               return `已删除会话 '${sessionId}'`;
             }

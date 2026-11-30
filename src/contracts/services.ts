@@ -18,12 +18,16 @@ export interface PolicyService {
   evaluate(toolName: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<PolicyDecision>;
 }
 
+export type ApprovalKind = "standard" | "delete" | "escalation";
+
 export interface ApprovalRequest {
   toolName: string;
   targetScope: string;
   summary: string;
   argsHash: string;
   diffLines?: readonly string[] | undefined;
+  kind?: ApprovalKind | undefined;
+  requireExplicitConfirm?: boolean | undefined;
 }
 
 export interface ApprovalPort {
@@ -114,6 +118,8 @@ export interface SessionExportResult {
 
 export interface SessionManager {
   getCurrentSessionId(): string;
+  getSessionDir?(): string;
+  createSession?(sessionId?: string): Promise<SessionSwitchResult>;
   listSessions(): Promise<SessionSummary[]>;
   findSessions(query: string): Promise<SessionSearchMatch[]>;
   switchSession(sessionId: string): Promise<SessionSwitchResult>;
@@ -123,6 +129,11 @@ export interface SessionManager {
     outputPath?: string | undefined;
   }): Promise<SessionExportResult>;
   deleteSession(sessionId: string): Promise<void>;
+  /**
+   * 删除当前活跃会话：先新建空白会话，再删除旧会话文件与内存数据，
+   * 触发 session:active-deleted 事件。调用前应先中断正在进行的模型输出。
+   */
+  deleteActiveSession?(): Promise<SessionSwitchResult>;
 }
 
 export interface DialogActionButton {
@@ -191,7 +202,7 @@ export interface TaskPlanSnapshot {
 
 export interface FileChangeDiffRecord {
   path: string;
-  kind: "create" | "edit" | "write";
+  kind: "create" | "edit" | "write" | "delete";
   addedLines: number;
   removedLines: number;
   diffLines: readonly string[];
@@ -207,6 +218,39 @@ export interface TaskPlanService {
   recordFileChange(record: Omit<FileChangeDiffRecord, "updatedAt">): FileChangeDiffRecord;
   clearFileChanges(): void;
   onFileChanges(listener: (changes: readonly FileChangeDiffRecord[]) => void): Disposer;
+  getCreatedPaths?(): readonly string[];
+  recordCreatedPath?(path: string): void;
+  removeCreatedPath?(path: string): void;
+}
+
+export type SandboxKind = "local" | "container";
+
+export interface SandboxExecRequest {
+  command: string;
+  cwd: string;
+  timeoutMs: number;
+  maxOutputBytes: number;
+  env?: Readonly<Record<string, string>> | undefined;
+}
+
+export interface SandboxExecResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  sandboxKind: SandboxKind;
+}
+
+export interface SandboxInfo {
+  kind: SandboxKind;
+  rootDir: string;
+  networkEnabled: boolean;
+  description: string;
+}
+
+export interface SandboxService {
+  getInfo(): SandboxInfo;
+  execute(request: SandboxExecRequest, signal?: AbortSignal): Promise<SandboxExecResult>;
 }
 
 export interface ModeService {
@@ -239,3 +283,4 @@ export const AgentRunnerKey = defineServiceKey<AgentRunner>("agent.runner");
 export const ModeServiceKey = defineServiceKey<ModeService>("runtime.mode");
 export const PermissionServiceKey = defineServiceKey<PermissionService>("permission.service");
 export const TaskPlanServiceKey = defineServiceKey<TaskPlanService>("task.plan");
+export const SandboxServiceKey = defineServiceKey<SandboxService>("sandbox.service");

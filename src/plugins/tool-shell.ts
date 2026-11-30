@@ -3,7 +3,7 @@
  */
 
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
-import { ToolRegistryKey } from "../contracts/services.ts";
+import { SandboxServiceKey, ToolRegistryKey } from "../contracts/services.ts";
 import { createShellExecTool } from "../tools/shell-exec.ts";
 
 export interface ShellToolPluginConfig {
@@ -19,6 +19,7 @@ export function createShellToolPlugin(): PluginDefinition<ShellToolPluginConfig>
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
     requires: [ToolRegistryKey],
+    optionalRequires: [SandboxServiceKey],
 
     validateConfig(raw: unknown): ShellToolPluginConfig {
       const r = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
@@ -43,13 +44,15 @@ export function createShellToolPlugin(): PluginDefinition<ShellToolPluginConfig>
 
     activate(ctx, config) {
       const registry = ctx.get(ToolRegistryKey);
+      const sandbox = ctx.getOptional(SandboxServiceKey);
       ctx.onDispose(
         registry.register(
           createShellExecTool({
             rootDir: config.rootDir,
             defaultTimeoutMs: config.defaultTimeoutMs,
             maxTimeoutMs: config.maxTimeoutMs,
-            maxOutputBytes: config.maxOutputBytes
+            maxOutputBytes: config.maxOutputBytes,
+            sandbox
           })
         )
       );

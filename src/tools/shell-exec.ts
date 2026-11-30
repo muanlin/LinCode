@@ -3,46 +3,37 @@
  *
  * 必须配合 policy-mode (Build 模式) 使用：
  * 1. 工作目录限制在 rootDir 内部（通过 path-guard 校验，拒绝越界与敏感路径）；
- * 2. 支持超时限制与 AbortSignal 协同取消；
+ * 2. 通过 SandboxService（L1 本地隔离 / L2 Docker 容器）执行命令，支持超时与 AbortSignal 协同取消；
  * 3. 限制 stdout/stderr 返回字节数，防止超长输出撑爆上下文。
  */
 
-import { spawn } from "node:child_process";
-import { realpath } from "node:fs/promises";
+import type { SandboxService } from "../contracts/services.ts";
 import type { ToolDefinition } from "../contracts/tool.ts";
 import { resolveSafeExistingPath } from "./path-guard.ts";
+import { createLocalSandboxService } from "./sandbox-local.ts";
 
 export interface ShellExecOptions {
   rootDir: string;
   defaultTimeoutMs?: number | undefined;
   maxTimeoutMs?: number | undefined;
   maxOutputBytes?: number | undefined;
+  sandbox?: SandboxService | undefined;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 32_768;
 
-function truncateUtf8(text: string, maxBytes: number): { text: string; truncated: boolean } {
-  const buf = Buffer.from(text, "utf-8");
-  if (buf.byteLength <= maxBytes) {
-    return { text, truncated: false };
-  }
-  return {
-    text: buf.subarray(0, maxBytes).toString("utf-8"),
-    truncated: true
-  };
-}
-
 export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
   const defaultTimeout = options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxTimeout = options.maxTimeoutMs ?? DEFAULT_MAX_TIMEOUT_MS;
   const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+  const sandbox = options.sandbox ?? createLocalSandboxService({ rootDir: options.rootDir });
 
   return {
     name: "run_command",
     description:
-      "在工作目录内执行受控终端命令并返回 exitCode、stdout 与 stderr（仅 Build 模式可用）。",
+      "在工作目录内通过执行沙箱运行受控终端命令并返回 exitCode、stdout、stderr 与 sandbox（仅 Build 模式可用）。",
     parameters: {
       type: "object",
       properties: {
@@ -72,7 +63,7 @@ export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
         throw new Error("参数校验失败: command 包含非法空字节");
       }
 
-      let execCwd = await realpath(options.rootDir);
+      let execCwd = await resolveSafeExistingPath(options.rootDir, ".");
       if (args["cwd"] !== undefined) {
         if (typeof args["cwd"] !== "string" || args["cwd"].trim() === "") {
           throw new Error("参数校验失败: cwd 必须是非空字符串");
@@ -92,84 +83,24 @@ export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
         throw new Error("命令执行已取消");
       }
 
-      return new Promise<string>((resolvePromise, rejectPromise) => {
-        const child = spawn(rawCommand, {
+      const result = await sandbox.execute(
+        {
+          command: rawCommand,
           cwd: execCwd,
-          shell: true,
-          windowsHide: true,
-          stdio: ["ignore", "pipe", "pipe"]
-        });
+          timeoutMs,
+          maxOutputBytes
+        },
+        signal
+      );
 
-        let stdout = "";
-        let stderr = "";
-        let settled = false;
-        let timedOut = false;
-
-        const finish = (fn: () => void): void => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          clearTimeout(timer);
-          signal?.removeEventListener("abort", onAbort);
-          fn();
-        };
-
-        const killChild = (): void => {
-          try {
-            child.kill();
-          } catch {
-            // ignore
-          }
-        };
-
-        const onAbort = (): void => {
-          killChild();
-          finish(() => rejectPromise(new Error("命令执行已取消")));
-        };
-
-        signal?.addEventListener("abort", onAbort, { once: true });
-
-        const timer = setTimeout(() => {
-          timedOut = true;
-          killChild();
-          finish(() => rejectPromise(new Error(`命令执行超时（>${timeoutMs}ms）`)));
-        }, timeoutMs);
-
-        child.stdout?.setEncoding("utf-8");
-        child.stderr?.setEncoding("utf-8");
-
-        child.stdout?.on("data", (chunk: string) => {
-          if (Buffer.byteLength(stdout, "utf-8") < maxOutputBytes * 2) {
-            stdout += chunk;
-          }
-        });
-
-        child.stderr?.on("data", (chunk: string) => {
-          if (Buffer.byteLength(stderr, "utf-8") < maxOutputBytes * 2) {
-            stderr += chunk;
-          }
-        });
-
-        child.on("error", (err: Error) => {
-          finish(() => rejectPromise(new Error(`命令启动失败: ${err.message}`)));
-        });
-
-        child.on("close", (code: number | null) => {
-          if (timedOut) {
-            return;
-          }
-          const outRes = truncateUtf8(stdout, maxOutputBytes);
-          const errRes = truncateUtf8(stderr, maxOutputBytes);
-          const payload = {
-            exitCode: code ?? -1,
-            stdout: outRes.text,
-            stderr: errRes.text,
-            truncated: outRes.truncated || errRes.truncated
-          };
-          finish(() => resolvePromise(JSON.stringify(payload, null, 2)));
-        });
-      });
+      const payload = {
+        exitCode: result.exitCode,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        truncated: result.truncated,
+        sandbox: result.sandboxKind
+      };
+      return JSON.stringify(payload, null, 2);
     }
   };
 }

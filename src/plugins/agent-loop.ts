@@ -5,6 +5,7 @@
  * 绝不导入具体模型、工具或存储实现。
  */
 
+import { readdir } from "node:fs/promises";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   AgentRunnerKey,
@@ -62,9 +63,37 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       const BUILD_MODE_SYSTEM_PROMPT =
         "当前处于 LinCode Build 模式：允许修改工作区代码、新建/修改本地插件、更新 configs/*.json、" +
         "修改客户端代码以及通过 run_command 执行受控终端命令（如 npm run typecheck / npm test）。" +
+        "重要事实核验原则：严禁仅凭历史对话记忆直接断言文件是否存在或内容是什么；每次回答文件是否存在、目录内容或确认用户关于文件增删的反馈前，必须先调用 list_files / read_file / glob 实时核对磁盘后再作答。" +
+        "需要删除工作区文件或中间产物时，应优先使用结构化工具 delete_path 指定明确路径，禁止拼接 cd/未展开变量/通配符执行递归删除，且严禁在未经用户明确授权下尝试提权。" +
         "构建或修改插件时必须严格遵守 LinCode 插件契约（参考 docs/PLUGIN_BUILDING_GUIDE.md 与 src/sdk.ts，" +
         "原生插件需声明 id/version/apiVersion/requires/provides/activate 并通过 ctx.onDispose 登记清理；" +
         "DSH 风格插件需导出 name/inject/apply 并使用 ctx.effect）。可优先调用 inspect_plugin_contracts 或 scaffold_plugin。";
+
+      const IGNORE_SNAPSHOT_ENTRIES = new Set([".git", ".lincode", "node_modules"]);
+      let lastWorkspaceEntries: Set<string> | undefined;
+      let checkedInitialRestore = false;
+
+      const snapshotWorkspaceTopLevel = async (): Promise<Set<string> | undefined> => {
+        try {
+          const items = await readdir(process.cwd());
+          return new Set(items.filter((name) => !IGNORE_SNAPSHOT_ENTRIES.has(name)));
+        } catch {
+          return undefined;
+        }
+      };
+
+      ctx.on("session:switched", () => {
+        lastWorkspaceEntries = undefined;
+        checkedInitialRestore = false;
+      });
+      ctx.on("session:cleared", () => {
+        lastWorkspaceEntries = undefined;
+        checkedInitialRestore = false;
+      });
+      ctx.on("session:active-deleted", () => {
+        lastWorkspaceEntries = undefined;
+        checkedInitialRestore = false;
+      });
 
       ctx.provide(AgentRunnerKey, {
         async runTurn(userInput: string, signal?: AbortSignal): Promise<AgentTurnResult> {
@@ -72,6 +101,33 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           if (trimmed === "") {
             throw new Error("用户输入不能为空");
           }
+
+          // 判断本轮之前是否已有历史消息（恢复的会话），并对比工作区外部变动
+          const preHistory = session.getHistory();
+          const hasRestoredHistory = !checkedInitialRestore && preHistory.some((m) => m.role !== "system");
+          checkedInitialRestore = true;
+
+          const currentEntries = await snapshotWorkspaceTopLevel();
+          let workspaceDeltaHint: string | undefined;
+          if (lastWorkspaceEntries && currentEntries) {
+            const added = [...currentEntries].filter((x) => !lastWorkspaceEntries!.has(x));
+            const removed = [...lastWorkspaceEntries].filter((x) => !currentEntries.has(x));
+            if (added.length > 0 || removed.length > 0) {
+              const parts: string[] = [];
+              if (added.length > 0) {
+                parts.push(`新增: ${added.slice(0, 10).join(", ")}`);
+              }
+              if (removed.length > 0) {
+                parts.push(`移除: ${removed.slice(0, 10).join(", ")}`);
+              }
+              workspaceDeltaHint =
+                `[工作区实时变化提醒] 自上一轮对话结束后工作区顶层发生了外部变动（${parts.join("；")}）。` +
+                "在确认任何文件存在性或内容前，请务必调用工具重新核实最新磁盘状态。";
+            }
+          }
+          const restoredHint = hasRestoredHistory
+            ? "[历史会话恢复提醒] 当前上下文包含先前恢复的历史记录；磁盘文件可能已被外部修改或删除，回答文件状态前必须调用工具实时核验。"
+            : undefined;
 
           session.append({ role: "user", content: trimmed });
           await ctx.emit("agent:turn:start", { userInput: trimmed });
@@ -83,6 +139,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let hasUsage = false;
 
           const finishTurn = async (result: AgentTurnResult): Promise<AgentTurnResult> => {
+            lastWorkspaceEntries = await snapshotWorkspaceTopLevel();
             const usage: ModelUsage | undefined = hasUsage
               ? {
                   promptTokens: totalPromptTokens,
@@ -136,9 +193,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 : mode === "plan"
                   ? PLAN_MODE_SYSTEM_PROMPT
                   : undefined;
-            const messages = modePrompt
-              ? [{ role: "system" as const, content: modePrompt }, ...baseMessages]
-              : baseMessages;
+            const transientSystems = [modePrompt, restoredHint, workspaceDeltaHint]
+              .filter((text): text is string => typeof text === "string" && text.length > 0)
+              .map((content) => ({ role: "system" as const, content }));
+            const messages =
+              transientSystems.length > 0 ? [...transientSystems, ...baseMessages] : baseMessages;
             const response = await runModelStep(
               {
                 messages,

@@ -4,7 +4,7 @@
  * 用于在审批弹窗或预览场景中生成简洁的统一 Diff 片段。
  */
 
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const DEFAULT_MAX_DIFF_LINES = 36;
@@ -139,6 +139,41 @@ export async function buildFileDiffPreview(
     oldText = null;
   }
   return formatUnifiedDiff(oldText, nextContent, maxLines);
+}
+
+/**
+ * 为待删除文件/目录生成内容摘要与 `- 行` Diff 预览。
+ */
+export async function buildDeleteDiffPreview(
+  rootDir: string,
+  targetPath: string,
+  maxLines = DEFAULT_MAX_DIFF_LINES
+): Promise<string[]> {
+  try {
+    const abs = resolve(rootDir, targetPath);
+    const st = await lstat(abs);
+    if (st.isDirectory()) {
+      return [`@@ 删除目录: ${targetPath} @@`];
+    }
+    if (st.isSymbolicLink()) {
+      return [`@@ 删除符号链接: ${targetPath} @@`];
+    }
+    if (st.size > 65_536) {
+      return [`@@ 删除文件 (${st.size} 字节，内容过大略过预览) @@`];
+    }
+    const oldText = await readFile(abs, "utf-8");
+    const normalized = oldText.replace(/\r\n/g, "\n");
+    const trimmedTrailing = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized;
+    const oldLines = trimmedTrailing.length === 0 ? [] : trimmedTrailing.split("\n");
+    const header = [`@@ 删除文件 (${oldLines.length} 行) @@`];
+    const body = oldLines.slice(0, Math.max(1, maxLines - 2)).map((line) => `- ${line}`);
+    if (oldLines.length > body.length) {
+      body.push(`... (还有 ${oldLines.length - body.length} 行)`);
+    }
+    return [...header, ...body];
+  } catch {
+    return [`@@ 删除: ${targetPath} @@`];
+  }
 }
 
 export function countDiffStats(diffLines: readonly string[]): {

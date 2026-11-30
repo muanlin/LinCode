@@ -10,10 +10,12 @@ import { createCommandsPlugin } from "../../src/plugins/commands.ts";
 import { createReadOnlyPolicyPlugin } from "../../src/plugins/policy-readonly.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { createSessionManagerPlugin } from "../../src/plugins/session-manager.ts";
+import { createTaskPlanPlugin } from "../../src/plugins/task-plan.ts";
 import {
   CommandRegistryKey,
   SessionManagerKey,
   SessionServiceKey,
+  TaskPlanServiceKey,
   ToolRegistryKey
 } from "../../src/contracts/services.ts";
 import { handleSlashCommandAsync } from "../../src/plugins/cli-tui/commands.ts";
@@ -235,6 +237,166 @@ describe("官方会话管理插件 (session-manager)", () => {
       await manager.deleteSession("default");
       const listAfter = await manager.listSessions();
       assert.ok(!listAfter.some((s) => s.sessionId === "default"));
+    } finally {
+      await runtime.shutdown();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("每次新建会话都在 sessions 目录创建唯一 ID jsonl 文件，切换后只修改对应文件并从目录发现加载", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-sm-disk-"));
+    const sessionDir = join(dir, "sessions");
+    const exportDir = join(dir, "exports");
+
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    try {
+      await runtime.startAll([
+        {
+          plugin: createJsonlSessionPlugin(),
+          config: { dir: sessionDir, systemPrompt: "sys" }
+        },
+        { plugin: createCommandsPlugin() },
+        { plugin: createReadOnlyPolicyPlugin() },
+        { plugin: createToolsPlugin() },
+        {
+          plugin: createSessionManagerPlugin(),
+          config: { dir: sessionDir, exportDir }
+        }
+      ]);
+
+      const session = runtime.getService(SessionServiceKey);
+      const manager = runtime.getService(SessionManagerKey);
+      const tools = runtime.getService(ToolRegistryKey);
+
+      const firstId = manager.getCurrentSessionId();
+      assert.ok(firstId.startsWith("session-"));
+      // 尚未发送首条消息前不应在磁盘创建会话文件
+      await assert.rejects(() => stat(join(sessionDir, `${firstId}.jsonl`)));
+
+      // 在第一个会话写入内容后才落盘创建文件
+      session.append({ role: "user", content: "第一会话专属内容" });
+      await new Promise((r) => setTimeout(r, 30));
+      await stat(join(sessionDir, `${firstId}.jsonl`));
+
+      // 通过 session_create 工具新建第二个唯一 ID 会话
+      const createTool = tools.get("session_create");
+      assert.ok(createTool);
+      const createdJson = JSON.parse(await createTool.execute({})) as {
+        sessionId: string;
+        filePath: string;
+        created: boolean;
+      };
+      const secondId = createdJson.sessionId;
+      assert.ok(secondId.startsWith("ses_"));
+      assert.notEqual(secondId, firstId);
+      assert.equal(createdJson.created, true);
+      // 尚未写入首条消息前不应创建文件
+      await assert.rejects(() => stat(join(sessionDir, `${secondId}.jsonl`)));
+
+      // 在第二个会话写入内容后，不应污染第一个会话文件
+      session.append({ role: "user", content: "第二会话专属内容" });
+      await new Promise((r) => setTimeout(r, 30));
+      await stat(join(sessionDir, `${secondId}.jsonl`));
+
+      const firstRawBefore = await readFile(join(sessionDir, `${firstId}.jsonl`), "utf-8");
+      const secondRaw = await readFile(join(sessionDir, `${secondId}.jsonl`), "utf-8");
+      assert.match(firstRawBefore, /第一会话专属内容/);
+      assert.ok(!firstRawBefore.includes("第二会话专属内容"));
+      assert.match(secondRaw, /第二会话专属内容/);
+      assert.ok(!secondRaw.includes("第一会话专属内容"));
+
+      // 切回第一个会话并追加消息：只修改 firstId.jsonl
+      const switchedBack = await manager.switchSession(firstId);
+      assert.equal(switchedBack.created, false);
+      assert.ok(switchedBack.messages.some((m) => m.content === "第一会话专属内容"));
+      session.append({ role: "assistant", content: "切回后追加" });
+      await new Promise((r) => setTimeout(r, 30));
+
+      const firstRawAfter = await readFile(join(sessionDir, `${firstId}.jsonl`), "utf-8");
+      const secondRawAfter = await readFile(join(sessionDir, `${secondId}.jsonl`), "utf-8");
+      assert.match(firstRawAfter, /切回后追加/);
+      assert.equal(secondRawAfter, secondRaw);
+
+      // listSessions 与 findSessions 均从 sessions 目录发现与加载
+      const list = await manager.listSessions();
+      assert.ok(list.some((s) => s.sessionId === firstId && s.active));
+      assert.ok(list.some((s) => s.sessionId === secondId && !s.active));
+      const found = await manager.findSessions("第二会话专属");
+      assert.equal(found.length, 1);
+      assert.equal(found[0]?.sessionId, secondId);
+    } finally {
+      await runtime.shutdown();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("支持删除当前活跃会话并自动重建空白会话、清理任务与文件台账、删除旧 jsonl 文件", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-sm-active-del-"));
+    const sessionDir = join(dir, "sessions");
+    const exportDir = join(dir, "exports");
+
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    try {
+      await runtime.startAll([
+        {
+          plugin: createJsonlSessionPlugin(),
+          config: { dir: sessionDir, systemPrompt: "sys" }
+        },
+        { plugin: createCommandsPlugin() },
+        { plugin: createReadOnlyPolicyPlugin() },
+        { plugin: createToolsPlugin() },
+        { plugin: createTaskPlanPlugin() },
+        {
+          plugin: createSessionManagerPlugin(),
+          config: { dir: sessionDir, exportDir }
+        }
+      ]);
+
+      const session = runtime.getService(SessionServiceKey);
+      const manager = runtime.getService(SessionManagerKey);
+      const taskPlan = runtime.getService(TaskPlanServiceKey);
+
+      const oldId = manager.getCurrentSessionId();
+      session.append({ role: "user", content: "待删除活跃会话内容" });
+      taskPlan.setPlan("临时任务", [{ id: "s1", title: "步骤1", status: "in_progress" }]);
+      taskPlan.recordFileChange({
+        path: "temp.txt",
+        kind: "create",
+        addedLines: 1,
+        removedLines: 0,
+        diffLines: ["+hello"]
+      });
+      assert.equal(taskPlan.getPlan().steps.length, 1);
+      assert.equal(taskPlan.getFileChanges().length, 1);
+      assert.deepEqual(taskPlan.getCreatedPaths?.(), ["temp.txt"]);
+
+      // deleteSession 直接删除活跃会话仍应被拦截
+      await assert.rejects(() => manager.deleteSession(oldId), /deleteActiveSession/);
+
+      // deleteActiveSession 应先切换新空白会话、再删旧文件与清理状态
+      const next = await manager.deleteActiveSession!();
+      assert.notEqual(next.sessionId, oldId);
+      assert.equal(next.created, true);
+      assert.equal(manager.getCurrentSessionId(), next.sessionId);
+
+      // 旧文件已删除，新空白会话在首句发出前不落盘、也不出现在会话列表中
+      await assert.rejects(() => stat(join(sessionDir, `${oldId}.jsonl`)));
+      await assert.rejects(() => stat(join(sessionDir, `${next.sessionId}.jsonl`)));
+      assert.equal((await manager.listSessions()).length, 0);
+
+      // 任务规划、文件台账与新建路径已全部清空
+      assert.equal(taskPlan.getPlan().steps.length, 0);
+      assert.equal(taskPlan.getFileChanges().length, 0);
+      assert.deepEqual(taskPlan.getCreatedPaths?.(), []);
+      assert.ok(!session.getHistory().some((m) => m.content === "待删除活跃会话内容"));
+
+      // 用户发出第一句话后才创建会话文件并出现在列表中
+      session.append({ role: "user", content: "第一句新对话" });
+      await new Promise((r) => setTimeout(r, 30));
+      await stat(join(sessionDir, `${next.sessionId}.jsonl`));
+      const listAfterFirstMsg = await manager.listSessions();
+      assert.equal(listAfterFirstMsg.length, 1);
+      assert.equal(listAfterFirstMsg[0]?.sessionId, next.sessionId);
     } finally {
       await runtime.shutdown();
       await rm(dir, { recursive: true, force: true });

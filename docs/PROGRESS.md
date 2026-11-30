@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-P0–P12 阶段已全部完成（当前发布 **v1.1.4**），下一步进入 **P13（插件化执行沙箱、会话分叉与多模型扩展）**，整体演进规划覆盖 P11–P15（见 [ROADMAP.md](ROADMAP.md)）：
+P0–P12 及 P13-1 阶段已完成（当前发布 **v1.1.5**），下一步进入 **P13-2（会话分叉、轨迹视图与多模型扩展）**，整体演进规划覆盖 P11–P15（见 [ROADMAP.md](ROADMAP.md)）：
 - **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
 - **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出；P10–P11 已完成工具输出折叠/展开（`Ctrl+O`）、Diff 预览、会话级审批记忆、快捷键面板（`Ctrl+K` / `F1` / `/keys`）以及右下角锚定权限浮层（`Ctrl+P` / `Shift+Tab` / `/perm`）。
 - **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`glob`、`grep`、`run_command`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
@@ -18,8 +18,10 @@ P0–P12 阶段已全部完成（当前发布 **v1.1.4**），下一步进入 **
   - [x] `P12-2` 侧边栏「任务拆解与进度预览」（主题色进度条 `done/total · %`、智能围绕当前步骤窗口化展示与 `in_progress` / `failed` 步骤 `preview` 预览）。
   - [x] `P12-3` 侧边栏「文件变更 Diff 汇总与行级预览」（文件变更列表 `+N / -M`、鼠标点击切换与内联 Diff 预览，支持点击 / `/diff` / `Ctrl+G` 钻取完整 Diff 弹窗）。
   - [x] **会话管理与命令路由修复**：修复 `handleSlashCommandAsync` 遗漏 `/diff`、`/keys`、`/shortcuts` 的问题；补齐 `SessionService` 多会话原语（`listSessionIds` / `getSessionMessages` / `deleteSession`）使 `session-memory` 与 `storage-jsonl` 均支持完整多会话切换/搜索/导出/删除及 `/new` 命令；优化 `storage-jsonl` 懒落盘（空会话不生成冗余文件，首条消息写入后随系统提示一并落盘）并将 `configs/xfyun-tui.json` 默认切换为项目目录持久化存储；修复 `TuiRenderer.loadSessionMessages()` 切换会话时重置 tokens、还原工具调用历史与空会话稳态提示。
-- **下一步**：`P13-1` 可插拔执行沙箱（`SandboxServiceKey` 契约与本地隔离沙箱插件）。
-- **验证状态**：`npm run typecheck` 与 `npm test`（109 项测试）全部通过。
+- **P13 验收记录**：
+  - [x] `P13-1` 可插拔执行沙箱（`SandboxServiceKey` 契约、`sandbox-local` L1 环境变量白名单/路径守卫/进程树回收、`sandbox-docker` L2 容器隔离适配器，`tool-shell` 解耦注入与默认配置装配）；配套完成提权强制弹窗审批、高危/未命中目录删除硬阻止、新建资产与中间产物免审自删、专用安全删除工具 `delete_path`（`tool-files-delete`）、工作区实时变化核验提示、每会话独立 `.jsonl` 延迟建档（首句发出后落盘）以及活跃会话确认删除（强打断输出、清理状态并返回欢迎页）。
+- **下一步**：`P13-2` Append-only 会话分叉（`/fork`）与轨迹视图（`Trajectory`）。
+- **验证状态**：`npm run typecheck` 与 `npm test`（121 项测试）全部通过。
 
 初始化结果：
 

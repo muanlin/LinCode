@@ -4,6 +4,7 @@
  * 与 session-memory 提供完全相同的 SessionServiceKey，可无缝替换。
  */
 
+import { randomBytes } from "node:crypto";
 import { readdir, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
@@ -12,6 +13,13 @@ import type { ChatMessage } from "../contracts/model.ts";
 import { JsonlSessionStore } from "../storage/jsonl-store.ts";
 
 const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+function createFreshSessionId(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  return `session-${stamp}-${randomBytes(2).toString("hex")}`;
+}
 
 export interface JsonlSessionConfig {
   dir: string;
@@ -35,7 +43,7 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
       const sessionId =
         typeof r["sessionId"] === "string" && r["sessionId"].trim() !== ""
           ? r["sessionId"]
-          : "default";
+          : createFreshSessionId();
       const systemPrompt =
         typeof r["systemPrompt"] === "string"
           ? r["systemPrompt"]

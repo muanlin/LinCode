@@ -4,7 +4,7 @@
 
 本项目参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的插件化思路与 [OpenCode](https://github.com/anomalyco/opencode) 的 TUI / Plan-Build 双模式设计，独立设计和实现。
 
-> 当前状态（v1.1.4）：已完成 P0–P12 核心与交互工作台实现（插件微内核、`dsh-compat` 兼容层、全屏交互终端 `cli-tui`、自适应右侧边栏任务进度与文件 Diff 预览、多会话管理与懒落盘存储、**Plan / Build 双模式**与四档权限选择器、`edit_file` / `glob` / `grep` / `tool-shell`、`approval-tui` 与插件构建工具），可运行 `npm.cmd test`（109 项测试）与 `npm.cmd run dev:tui` 体验完整 TUI。
+> 当前状态（v1.1.5）：已完成 P0–P12 及 P13-1（插件化执行沙箱 `SandboxServiceKey`、提权与删除安全守卫 `delete_path`、活跃会话确认删除与延迟建档），可运行 `npm.cmd test`（121 项测试）与 `npm.cmd run dev:tui` 体验完整 TUI。
 
 ## 项目目标
 

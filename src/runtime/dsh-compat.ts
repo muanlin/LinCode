@@ -26,6 +26,7 @@ import {
   ModelProviderKey,
   PermissionServiceKey,
   PolicyServiceKey,
+  SandboxServiceKey,
   SessionManagerKey,
   SessionServiceKey,
   TaskPlanServiceKey,
@@ -119,7 +120,9 @@ const DSH_SERVICE_MAP = new Map<string, ServiceKey<unknown>>([
   ["permission", PermissionServiceKey],
   ["permission.service", PermissionServiceKey],
   ["plan", TaskPlanServiceKey],
-  ["task.plan", TaskPlanServiceKey]
+  ["task.plan", TaskPlanServiceKey],
+  ["sandbox", SandboxServiceKey],
+  ["sandbox.service", SandboxServiceKey]
 ]);
 
 export function resolveDshServiceKey(keyOrName: string | ServiceKey<unknown>): ServiceKey<unknown> {

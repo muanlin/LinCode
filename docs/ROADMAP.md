@@ -230,7 +230,7 @@
 - [x] **P12-3 侧边栏「文件变更 Diff 预览」**：汇总本会话文件变更清单（`+N / -M`）、支持鼠标切换文件、内联展示行级 Diff，以及点击/`/diff`/`Ctrl+G` 钻取完整 Diff 弹窗。
 
 ### P13：插件化执行沙箱、会话分叉与多模型扩展（当前阶段）
-- [ ] **P13-1 可插拔执行沙箱 (`SandboxServiceKey`)**：解耦 `tool-shell` 进程执行，提供 L1 本地进程/环境变量/目录隔离沙箱与 L2 Docker/WSL 容器沙箱适配器。
+- [x] **P13-1 可插拔执行沙箱 (`SandboxServiceKey`)**：解耦 `tool-shell` 进程执行，提供 L1 本地进程/环境变量/目录隔离沙箱与 L2 Docker/WSL 容器沙箱适配器。
 - [ ] **P13-2 Append-only 会话分叉 (`fork`) 与轨迹视图 (`Trajectory`)**：基于 `storage-jsonl` 支持 `/fork` 从指定节点分叉，并支持按步骤检视提示词、工具调用与审批轨迹。
 - [ ] **P13-3 多模型后端扩展**：补充 Anthropic Messages API 等模型适配器插件。
 

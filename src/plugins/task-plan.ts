@@ -56,8 +56,15 @@ export function createTaskPlanPlugin(): PluginDefinition {
         updatedAt: new Date().toISOString()
       };
       const fileChangesMap = new Map<string, FileChangeDiffRecord>();
+      const createdPathsSet = new Set<string>();
       const planListeners = new Set<(plan: TaskPlanSnapshot) => void>();
       const fileListeners = new Set<(changes: readonly FileChangeDiffRecord[]) => void>();
+
+      const normalizeRel = (p: string): string =>
+        p
+          .replace(/\\/g, "/")
+          .replace(/^\.\//, "")
+          .replace(/\/+$/, "");
 
       const emitPlan = (): void => {
         const snapshot = clonePlan(currentPlan);
@@ -81,6 +88,10 @@ export function createTaskPlanPlugin(): PluginDefinition {
           }
         }
         void ctx.emit("task:files:updated", list).catch(() => {});
+      };
+
+      const emitCreatedPaths = (): void => {
+        void ctx.emit<readonly string[]>("task:created-paths:updated", [...createdPathsSet]).catch(() => {});
       };
 
       const service: TaskPlanService = {
@@ -123,7 +134,14 @@ export function createTaskPlanPlugin(): PluginDefinition {
         },
 
         recordFileChange(record: Omit<FileChangeDiffRecord, "updatedAt">): FileChangeDiffRecord {
-          const normalizedPath = record.path.replace(/\\/g, "/");
+          const normalizedPath = normalizeRel(record.path);
+          let createdChanged = false;
+          if (record.kind === "create" && normalizedPath !== "" && !createdPathsSet.has(normalizedPath)) {
+            createdPathsSet.add(normalizedPath);
+            createdChanged = true;
+          } else if (record.kind === "delete" && normalizedPath !== "" && createdPathsSet.delete(normalizedPath)) {
+            createdChanged = true;
+          }
           const entry: FileChangeDiffRecord = {
             ...record,
             path: normalizedPath,
@@ -136,15 +154,42 @@ export function createTaskPlanPlugin(): PluginDefinition {
           }
           fileChangesMap.set(normalizedPath, entry);
           emitFileChanges();
+          if (createdChanged) {
+            emitCreatedPaths();
+          }
           return { ...entry, diffLines: [...entry.diffLines] };
         },
 
         clearFileChanges(): void {
+          const hadCreated = createdPathsSet.size > 0;
+          createdPathsSet.clear();
+          if (hadCreated) {
+            emitCreatedPaths();
+          }
           if (fileChangesMap.size === 0) {
             return;
           }
           fileChangesMap.clear();
           emitFileChanges();
+        },
+
+        getCreatedPaths(): readonly string[] {
+          return [...createdPathsSet];
+        },
+
+        recordCreatedPath(path: string): void {
+          const norm = normalizeRel(path);
+          if (norm !== "" && !createdPathsSet.has(norm)) {
+            createdPathsSet.add(norm);
+            emitCreatedPaths();
+          }
+        },
+
+        removeCreatedPath(path: string): void {
+          const norm = normalizeRel(path);
+          if (norm !== "" && createdPathsSet.delete(norm)) {
+            emitCreatedPaths();
+          }
         },
 
         onFileChanges(listener: (changes: readonly FileChangeDiffRecord[]) => void): Disposer {
@@ -165,11 +210,16 @@ export function createTaskPlanPlugin(): PluginDefinition {
         service.clearPlan();
         service.clearFileChanges();
       });
+      ctx.on("session:active-deleted", () => {
+        service.clearPlan();
+        service.clearFileChanges();
+      });
 
       ctx.onDispose(() => {
         planListeners.clear();
         fileListeners.clear();
         fileChangesMap.clear();
+        createdPathsSet.clear();
       });
 
       const tools = ctx.getOptional(ToolRegistryKey);

@@ -96,6 +96,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       const taskPlanService = ctx.getOptional(TaskPlanServiceKey);
       const renderer = new TuiRenderer(tuiOut, options.useColor);
       let pendingMode: RuntimeMode | undefined;
+      let activeTurnPromise: Promise<void> | undefined;
+      let suppressTurnEndUi = false;
       const sessionAlwaysAllowed = new Set<string>();
       const sessionTokenTotals = new Map<string, number>();
 
@@ -137,7 +139,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           ev.respond(false);
           return;
         }
-        if (sessionAlwaysAllowed.has(ev.request.toolName)) {
+        if (!ev.request.requireExplicitConfirm && sessionAlwaysAllowed.has(ev.request.toolName)) {
           ev.respond(true);
           return;
         }
@@ -165,22 +167,37 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             `Hash: ${ev.request.argsHash.slice(0, 16)}...`
           ];
           if (ev.request.diffLines && ev.request.diffLines.length > 0) {
-            lines.push("", "变更预览 (Diff):", ...ev.request.diffLines);
+            lines.push("", "详情预览:", ...ev.request.diffLines);
           }
 
+          const title =
+            ev.request.kind === "escalation"
+              ? "⚠️ 提权授权审批 (Escalation)"
+              : ev.request.kind === "delete"
+                ? "⚠️ 删除确认审批 (Delete Approval)"
+                : "权限审批 (Approval)";
+          const subtitle =
+            ev.request.kind === "escalation"
+              ? "检测到提权请求，必须经由您明确授权后才可继续"
+              : ev.request.kind === "delete"
+                ? "请核实待删除的目标路径，确认无误后再放行"
+                : "请确认是否允许执行以下高权限操作";
+
+          const items: DialogOption[] = [{ id: "allow", label: "允许执行", description: "仅本次放行该操作" }];
+          if (!ev.request.requireExplicitConfirm) {
+            items.push({
+              id: "allow_session",
+              label: "本次会话始终允许",
+              description: `本会话内自动放行 ${ev.request.toolName}`
+            });
+          }
+          items.push({ id: "deny", label: "拒绝执行", description: "拦截本次工具调用" });
+
           dialogService.openModal({
-            title: "权限审批 (Approval)",
-            subtitle: "请确认是否允许执行以下高权限操作",
+            title,
+            subtitle,
             lines,
-            items: [
-              { id: "allow", label: "允许执行", description: "仅本次放行该操作" },
-              {
-                id: "allow_session",
-                label: "本次会话始终允许",
-                description: `本会话内自动放行 ${ev.request.toolName}`
-              },
-              { id: "deny", label: "拒绝执行", description: "拦截本次工具调用" }
-            ],
+            items,
             footerHint:
               ev.request.diffLines && ev.request.diffLines.length > 0
                 ? "↑/↓ 选择 · PgUp/PgDn 滚动预览 · Enter 确认 · Esc 拒绝"
@@ -396,16 +413,70 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         sessionAlwaysAllowed.clear();
         closePermPopup();
         const history = session.getHistory();
-        const restoredTokens = sessionTokenTotals.get(ev.sessionId) ?? 0;
-        renderer.loadSessionMessages(history, ev.sessionId, restoredTokens);
         const hasVisibleHistory = history.some(
           (m) => m.role === "user" || (m.role === "assistant" && (m.content.trim() !== "" || (m.toolCalls?.length ?? 0) > 0))
         );
-        if (!hasVisibleHistory && tuiOut.isTTY) {
+        if (!hasVisibleHistory) {
+          rawInput?.setText("");
+          renderer.clearScreen();
+          renderer.renderBanner({
+            modelName: model.name,
+            cwd: process.cwd(),
+            toolNames: getVisibleTools(tools).map((t) => t.name),
+            sessionCount: 0,
+            mode: modeService?.getMode(),
+            permissionMode: permissionService?.getPermissionMode()
+          });
+          if (!tuiOut.isTTY) {
+            renderer.renderInfo(
+              ev.created
+                ? `已新建并切换到会话 '${ev.sessionId}'，可直接开始对话。`
+                : `已切换到空会话 '${ev.sessionId}'，可直接开始对话。`
+            );
+          }
+          return;
+        }
+        const restoredTokens = sessionTokenTotals.get(ev.sessionId) ?? 0;
+        renderer.loadSessionMessages(history, ev.sessionId, restoredTokens);
+      });
+
+      // 删除活跃会话前：若模型正在输出，强制打断并等待收敛（带短暂超时防工具自调用死锁）
+      ctx.on("session:active-delete:before", async () => {
+        if (activeTurnController) {
+          suppressTurnEndUi = true;
+          if (!activeTurnController.signal.aborted) {
+            activeTurnController.abort();
+          }
+          if (activeTurnPromise) {
+            await Promise.race([
+              activeTurnPromise.catch(() => {}),
+              new Promise<void>((resolveWait) => setTimeout(resolveWait, 250))
+            ]);
+          }
+        }
+      });
+
+      // 活跃会话被删除后：清空所有运行时状态，重新渲染欢迎页
+      ctx.on<{ oldSessionId: string; newSessionId: string }>("session:active-deleted", (ev) => {
+        // 清空会话级缓存与输入框草稿
+        rawInput?.setText("");
+        sessionAlwaysAllowed.clear();
+        sessionTokenTotals.delete(ev.oldSessionId);
+        pendingMode = undefined;
+        closePermPopup();
+        // 渲染器恢复到初始欢迎状态（TTY 下保持 entries 为空以展示居中欢迎页）
+        renderer.clearScreen();
+        renderer.renderBanner({
+          modelName: model.name,
+          cwd: process.cwd(),
+          toolNames: getVisibleTools(tools).map((t) => t.name),
+          sessionCount: 0,
+          mode: modeService?.getMode(),
+          permissionMode: permissionService?.getPermissionMode()
+        });
+        if (!tuiOut.isTTY) {
           renderer.renderInfo(
-            ev.created
-              ? `已新建并切换到会话 '${ev.sessionId}'，可直接开始对话。`
-              : `已切换到空会话 '${ev.sessionId}'，可直接开始对话。`
+            `已删除活跃会话 '${ev.oldSessionId}'，已自动切换到全新会话 '${ev.newSessionId}'。`
           );
         }
       });
@@ -425,16 +496,25 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       };
 
       ctx.on<{ step: number }>("agent:step:start", (ev) => {
+        if (suppressTurnEndUi) {
+          return;
+        }
         renderer.startThinking(ev.step);
       });
 
       ctx.on<{ delta: string; step: number }>("agent:text:delta", (ev) => {
+        if (suppressTurnEndUi) {
+          return;
+        }
         renderer.onTextDelta(ev.delta);
       });
 
       ctx.on<{ callId: string; name: string; rawArguments?: string }>(
         "agent:tool:start",
         (ev) => {
+          if (suppressTurnEndUi) {
+            return;
+          }
           renderer.onToolStart(ev.callId, ev.name, ev.rawArguments);
         }
       );
@@ -446,6 +526,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         outputPreview?: string;
         fullOutput?: string;
       }>("agent:tool:end", (ev) => {
+        if (suppressTurnEndUi) {
+          return;
+        }
         renderer.onToolEnd(ev.callId, ev.name, ev.ok, ev.outputPreview, ev.fullOutput);
       });
 
@@ -455,6 +538,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         toolCallsExecuted: number;
         usage?: ModelUsage;
       }>("agent:turn:end", (ev) => {
+        if (suppressTurnEndUi) {
+          return;
+        }
         renderer.onTurnEnd({
           ...ev,
           mode: modeService?.getMode()
@@ -497,30 +583,39 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
         const turnController = new AbortController();
         activeTurnController = turnController;
+        suppressTurnEndUi = false;
         const onStop = (): void => turnController.abort();
         ctx.signal.addEventListener("abort", onStop, { once: true });
 
         renderer.beginTurn();
-        try {
-          await runner.runTurn(trimmed, turnController.signal);
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : String(err);
-          if (turnController.signal.aborted) {
-            renderer.renderWarning("已取消当前生成。");
-          } else {
-            renderer.renderError(msg);
-          }
-        } finally {
-          activeTurnController = undefined;
-          ctx.signal.removeEventListener("abort", onStop);
-          if (pendingMode !== undefined && modeService) {
-            const target = pendingMode;
-            pendingMode = undefined;
-            if (target !== modeService.getMode()) {
-              modeService.setMode(target);
+        const runPromise = (async () => {
+          try {
+            await runner.runTurn(trimmed, turnController.signal);
+          } catch (err: unknown) {
+            if (!suppressTurnEndUi) {
+              const msg = err instanceof Error ? err.message : String(err);
+              if (turnController.signal.aborted) {
+                renderer.renderWarning("已取消当前生成。");
+              } else {
+                renderer.renderError(msg);
+              }
+            }
+          } finally {
+            activeTurnController = undefined;
+            activeTurnPromise = undefined;
+            suppressTurnEndUi = false;
+            ctx.signal.removeEventListener("abort", onStop);
+            if (pendingMode !== undefined && modeService) {
+              const target = pendingMode;
+              pendingMode = undefined;
+              if (target !== modeService.getMode()) {
+                modeService.setMode(target);
+              }
             }
           }
-        }
+        })();
+        activeTurnPromise = runPromise;
+        await runPromise;
         return "continue";
       };
 
@@ -530,14 +625,27 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         // 真实 TTY 模式：进入独立 Alternate Screen Buffer + Raw Mode
         if (tuiOut.isTTY && defaultInput.isTTY && !options.output) {
           renderer.enterAltScreen();
+          const initialHistory = session.getHistory();
+          const initialNonSystem = initialHistory.filter((m) => m.role !== "system");
+          const initialSessionId = session.getSessionId?.() ?? "default";
           renderer.renderBanner({
             modelName: model.name,
             cwd: process.cwd(),
             toolNames: getVisibleTools(tools).map((t) => t.name),
-            sessionCount: session.getHistory().length,
+            sessionCount: initialHistory.length,
             mode: modeService?.getMode(),
             permissionMode: permissionService?.getPermissionMode()
           });
+          if (initialNonSystem.length > 0) {
+            renderer.loadSessionMessages(
+              initialHistory,
+              initialSessionId,
+              sessionTokenTotals.get(initialSessionId) ?? 0
+            );
+            renderer.renderInfo(
+              `已恢复历史会话 '${initialSessionId}'（${initialNonSystem.length} 条记录），如需全新空白会话请输入 /new。`
+            );
+          }
 
           resizeHandler = (): void => {
             renderer.renderViewport();

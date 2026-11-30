@@ -13,14 +13,18 @@ import {
   ModeServiceKey,
   PermissionServiceKey,
   PolicyServiceKey,
+  type ApprovalKind,
+  type ApprovalPort,
   type PermissionPolicyMode,
   type PolicyDecision
 } from "../contracts/services.ts";
 import { computeArgsHash } from "./policy-local.ts";
-import { buildFileDiffPreview } from "../tools/diff.ts";
+import { inspectShellCommand, evaluateDeleteTargets, type DeleteEvaluationResult } from "../tools/command-guard.ts";
+import { buildDeleteDiffPreview, buildFileDiffPreview } from "../tools/diff.ts";
 import { buildEditDiffPreview } from "../tools/files-edit.ts";
 
 export interface ModePolicyConfig {
+  rootDir: string;
   readOnlyTools: string[];
   buildTools: string[];
   requireApprovalInBuild: boolean;
@@ -36,7 +40,13 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "inspect_plugin_contracts"
 ];
 
-const DEFAULT_BUILD_TOOLS = ["write_file", "edit_file", "scaffold_plugin", "run_command"];
+const DEFAULT_BUILD_TOOLS = [
+  "write_file",
+  "edit_file",
+  "delete_path",
+  "scaffold_plugin",
+  "run_command"
+];
 
 const DANGEROUS_COMMAND_PATTERNS: readonly RegExp[] = [
   /(^|\s)rm\s+-rf\s+\/(\s|$)/i,
@@ -79,7 +89,12 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
 
     validateConfig(raw: unknown): ModePolicyConfig {
       const r = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+      const rootDir =
+        typeof r["rootDir"] === "string" && r["rootDir"].trim() !== ""
+          ? r["rootDir"]
+          : process.cwd();
       return {
+        rootDir,
         readOnlyTools: parseStringList(r["readOnlyTools"], DEFAULT_READ_ONLY_TOOLS),
         buildTools: parseStringList(r["buildTools"], DEFAULT_BUILD_TOOLS),
         requireApprovalInBuild: r["requireApprovalInBuild"] === true
@@ -90,8 +105,107 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
       const modeService = ctx.getOptional(ModeServiceKey);
       const approval = ctx.getOptional(ApprovalPortKey);
       const permissionService = ctx.getOptional(PermissionServiceKey);
+      const sessionCreatedPaths = new Set<string>();
       const readOnlySet = new Set(config.readOnlyTools);
       const buildSet = new Set(config.buildTools);
+
+      ctx.on<readonly string[]>("task:created-paths:updated", (paths) => {
+        sessionCreatedPaths.clear();
+        for (const p of paths) {
+          sessionCreatedPaths.add(p);
+        }
+      });
+      ctx.on("session:switched", () => {
+        sessionCreatedPaths.clear();
+      });
+      ctx.on("session:cleared", () => {
+        sessionCreatedPaths.clear();
+      });
+      ctx.on("session:active-deleted", () => {
+        sessionCreatedPaths.clear();
+      });
+
+      const requestExplicitApproval = async (params: {
+        approval: ApprovalPort | undefined;
+        toolName: string;
+        args: Record<string, unknown>;
+        targetScope: string;
+        summary: string;
+        kind: ApprovalKind;
+        requireExplicitConfirm: boolean;
+        diffLines?: readonly string[] | undefined;
+        signal?: AbortSignal | undefined;
+      }): Promise<PolicyDecision> => {
+        if (!params.approval) {
+          return {
+            decision: "deny",
+            reason: `策略拒绝: 需要人工审批 '${params.toolName}'（${params.summary}），但未装配 ApprovalPort`
+          };
+        }
+        const approved = await params.approval.requestApproval(
+          {
+            toolName: params.toolName,
+            targetScope: params.targetScope,
+            summary: params.summary,
+            argsHash: computeArgsHash(params.toolName, params.args),
+            diffLines: params.diffLines,
+            kind: params.kind,
+            requireExplicitConfirm: params.requireExplicitConfirm
+          },
+          params.signal
+        );
+        if (!approved || params.signal?.aborted) {
+          return {
+            decision: "deny",
+            reason: `审批拒绝: 未获授权执行 '${params.toolName}'`
+          };
+        }
+        return { decision: "allow" };
+      };
+
+      const evaluateDeletePolicy = async (params: {
+        toolName: string;
+        args: Record<string, unknown>;
+        evaluation: DeleteEvaluationResult;
+        permMode: PermissionPolicyMode;
+        signal?: AbortSignal | undefined;
+      }): Promise<PolicyDecision> => {
+        if (params.evaluation.status === "hard-deny") {
+          return { decision: "deny", reason: params.evaluation.reason };
+        }
+        if (params.evaluation.status === "safe-artifact" && params.permMode === "allow-all") {
+          return { decision: "allow" };
+        }
+        const targets = params.evaluation.resolvedRelPaths.join(", ");
+        const previewLines: string[] = [];
+        if (params.evaluation.resolvedRelPaths.length === 1) {
+          const singleLines = await buildDeleteDiffPreview(
+            config.rootDir,
+            params.evaluation.resolvedRelPaths[0]!,
+            24
+          );
+          previewLines.push(...singleLines);
+        } else {
+          for (const p of params.evaluation.resolvedRelPaths) {
+            previewLines.push(`- [待删除] ${p}`);
+          }
+        }
+        const tag =
+          params.evaluation.status === "safe-artifact"
+            ? "清理本会话新建/中间产物"
+            : "删除既有工作区文件/目录（需用户明确确认）";
+        return requestExplicitApproval({
+          approval,
+          toolName: params.toolName,
+          args: params.args,
+          targetScope: targets,
+          summary: `${tag}: ${targets}`,
+          kind: "delete",
+          requireExplicitConfirm: true,
+          diffLines: previewLines,
+          signal: params.signal
+        });
+      };
 
       ctx.provide(PolicyServiceKey, {
         async evaluate(
@@ -135,6 +249,68 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
               };
             }
 
+            const createdPaths = new Set(sessionCreatedPaths);
+
+            if (toolName === "delete_path") {
+              if (args["paths"] === undefined && typeof args["path"] === "string") {
+                return {
+                  decision: "deny",
+                  reason:
+                    "参数校验失败: delete_path 需要字符串数组参数 paths（例如 {\"paths\": [\"...\"]}），请勿使用单数 path"
+                };
+              }
+              const rawPaths = Array.isArray(args["paths"])
+                ? args["paths"].filter((p): p is string => typeof p === "string" && p.trim() !== "")
+                : [];
+              if (rawPaths.length === 0) {
+                return {
+                  decision: "deny",
+                  reason:
+                    "参数校验失败: delete_path 的 paths 必须是非空字符串数组（例如 {\"paths\": [\"file.txt\"]}）"
+                };
+              }
+              const evaluation = await evaluateDeleteTargets({
+                rootDir: config.rootDir,
+                rawPaths,
+                recursive: args["recursive"] === true,
+                createdPaths
+              });
+              return evaluateDeletePolicy({ toolName, args, evaluation, permMode, signal });
+            }
+
+            if (toolName === "run_command") {
+              const cmd = typeof args["command"] === "string" ? args["command"] : "";
+              const inspected = await inspectShellCommand(cmd, {
+                rootDir: config.rootDir,
+                cwd: typeof args["cwd"] === "string" ? args["cwd"] : undefined,
+                createdPaths
+              });
+
+              if (inspected.kind === "escalation") {
+                return requestExplicitApproval({
+                  approval,
+                  toolName,
+                  args,
+                  targetScope: inspected.commandSummary,
+                  summary: inspected.reason,
+                  kind: "escalation",
+                  requireExplicitConfirm: true,
+                  diffLines: [`! 提权命令: ${inspected.commandSummary}`],
+                  signal
+                });
+              }
+
+              if (inspected.kind === "delete") {
+                return evaluateDeletePolicy({
+                  toolName,
+                  args,
+                  evaluation: inspected.evaluation,
+                  permMode,
+                  signal
+                });
+              }
+            }
+
             const needsApproval =
               permMode === "ask" ||
               (permMode === "auto-safe" &&
@@ -142,12 +318,6 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
                 !isSafeAutoCommand(typeof args["command"] === "string" ? args["command"] : ""));
 
             if (needsApproval) {
-              if (!approval) {
-                return {
-                  decision: "deny",
-                  reason: `策略拒绝: 当前权限档位 '${permMode}' 需要人工审批 '${toolName}'，但未装配 ApprovalPort`
-                };
-              }
               const target =
                 typeof args["path"] === "string"
                   ? args["path"]
@@ -162,7 +332,7 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
                 typeof args["path"] === "string" &&
                 typeof args["content"] === "string"
               ) {
-                diffLines = await buildFileDiffPreview(process.cwd(), args["path"], args["content"]);
+                diffLines = await buildFileDiffPreview(config.rootDir, args["path"], args["content"]);
               } else if (
                 toolName === "edit_file" &&
                 typeof args["path"] === "string" &&
@@ -170,29 +340,24 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
                 typeof args["replacement"] === "string"
               ) {
                 diffLines = await buildEditDiffPreview(
-                  process.cwd(),
+                  config.rootDir,
                   args["path"],
                   args["target"],
                   args["replacement"],
                   args["replaceAll"] === true
                 );
               }
-              const approved = await approval.requestApproval(
-                {
-                  toolName,
-                  targetScope: target,
-                  summary: `Build 模式执行 '${toolName}' -> '${target}'`,
-                  argsHash: computeArgsHash(toolName, args),
-                  diffLines
-                },
+              return requestExplicitApproval({
+                approval,
+                toolName,
+                args,
+                targetScope: target,
+                summary: `Build 模式执行 '${toolName}' -> '${target}'`,
+                kind: "standard",
+                requireExplicitConfirm: false,
+                diffLines,
                 signal
-              );
-              if (!approved || signal?.aborted) {
-                return {
-                  decision: "deny",
-                  reason: `审批拒绝: 未批准 Build 模式执行 '${toolName}'`
-                };
-              }
+              });
             }
 
             return { decision: "allow" };

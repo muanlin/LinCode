@@ -4,7 +4,7 @@
 
 - 项目目标：从零学习并实现「一切皆插件」的本地 Agent。
 - 学习者已有 C 语言基础和 Agent 框架概念，正在学习 JavaScript / TypeScript。
-- 当前阶段（v1.1.4）：已完成 P0–P12（含 Plan/Build 双模式、四档权限选择器、`edit_file`/`grep`/`glob`、`TaskPlanServiceKey` 与 TUI 自适应右侧边栏任务进度/文件 Diff 预览、本地懒落盘多会话切换），下一步推进 P13–P15（插件化沙箱、会话分叉与 Cordis 时空可组合内核、多 Agent 协同），`npm run typecheck` 与 `npm test`（109 项）全量通过。
+- 当前阶段（v1.1.5）：已完成 P0–P12 与 P13-1（含 `SandboxServiceKey` 插件化执行沙箱、提权强制授权与 `delete_path` 删除守卫、每会话独立 `.jsonl` 延迟建档及活跃会话确认删除重置），下一步推进 P13-2–P15（会话分叉与 Cordis 时空可组合内核、多 Agent 协同），`npm run typecheck` 与 `npm test`（121 项）全量通过。
 - 技术路线为教学设计，不能把规划中的功能描述成已实现。
 - 本地目录 `E:\LinCode`；远程 `https://github.com/muanlin/LinCode.git`。
 

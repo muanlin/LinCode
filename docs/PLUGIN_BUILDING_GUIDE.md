@@ -89,6 +89,7 @@ export default function createMyPlugin(): PluginDefinition<MyConfig> {
 | `ModeServiceKey` | `runtime.mode` | `mode`, `runtime.mode` | 运行模式 (`plan` / `build`) 查询与切换 |
 | `PermissionServiceKey` | `permission.service` | `permission`, `permission.service` | 四档权限策略 (`ask` / `auto-safe` / `allow-all` / `deny-all`) 查询与切换 |
 | `TaskPlanServiceKey` | `task.plan` | `plan`, `task.plan` | 任务拆解步骤、进度状态与文件变更 Diff 汇总追踪 |
+| `SandboxServiceKey` | `sandbox.service` | `sandbox`, `sandbox.service` | 受控命令执行沙箱 (`sandbox-local` / `sandbox-docker`) |
 
 ---
 
