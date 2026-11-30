@@ -12,6 +12,7 @@
     "skipLibCheck": true
   },
   "include": [
+    "bin/**/*.ts",
     "examples/**/*.ts",
     "src/**/*.ts",
     "tests/**/*.ts"

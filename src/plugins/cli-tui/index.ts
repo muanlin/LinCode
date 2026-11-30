@@ -42,6 +42,7 @@ import {
   TuiRenderer,
   type TuiOutput
 } from "./renderer.ts";
+import { TrajectoryRecorder } from "./trajectory.ts";
 import type { ApprovalUiEvent } from "../approval-tui.ts";
 
 export interface CliTuiPluginOptions {
@@ -100,6 +101,48 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       let suppressTurnEndUi = false;
       const sessionAlwaysAllowed = new Set<string>();
       const sessionTokenTotals = new Map<string, number>();
+      const trajectory = new TrajectoryRecorder();
+
+      const activeSid = (): string => session.getSessionId?.() ?? "default";
+
+      ctx.on<{ userInput: string }>("agent:turn:start", (ev) => {
+        trajectory.onTurnStart(activeSid(), ev.userInput);
+      });
+      ctx.on<{ step: number }>("agent:step:start", (ev) => {
+        trajectory.onStepStart(activeSid(), ev.step);
+      });
+      ctx.on<{
+        step: number;
+        messageCount: number;
+        systemPrompts: readonly string[];
+        toolNames: readonly string[];
+      }>("agent:prompt:built", (ev) => {
+        trajectory.onPromptBuilt(activeSid(), ev);
+      });
+      ctx.on<{ step: number; replyPreview: string; usage?: ModelUsage }>("agent:step:end", (ev) => {
+        trajectory.onStepEnd(activeSid(), ev);
+      });
+      ctx.on<{ callId: string; name: string; rawArguments: string }>("agent:tool:start", (ev) => {
+        trajectory.onToolStart(activeSid(), ev);
+      });
+      ctx.on<{
+        toolName: string;
+        mode: string;
+        permissionMode: string;
+        decision: "allow" | "deny";
+        reason?: string;
+      }>("policy:decision", (ev) => {
+        trajectory.onPolicyDecision(activeSid(), ev);
+      });
+      ctx.on<{ callId: string; ok: boolean; outputPreview: string }>("agent:tool:end", (ev) => {
+        trajectory.onToolEnd(activeSid(), ev);
+      });
+      ctx.on<{ status: "completed" | "cancelled" | "budget_exhausted" }>("agent:turn:end", (ev) => {
+        trajectory.onTurnEnd(activeSid(), ev.status);
+      });
+      ctx.on<{ sourceSessionId: string; sessionId: string }>("session:forked", (ev) => {
+        trajectory.forkSession(ev.sourceSessionId, ev.sessionId);
+      });
 
       if (modeService) {
         ctx.onDispose(
@@ -462,6 +505,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         rawInput?.setText("");
         sessionAlwaysAllowed.clear();
         sessionTokenTotals.delete(ev.oldSessionId);
+        trajectory.clearSession(ev.oldSessionId);
         pendingMode = undefined;
         closePermPopup();
         // 渲染器恢复到初始欢迎状态（TTY 下保持 entries 为空以展示居中欢迎页）
@@ -561,8 +605,10 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
         if (trimmed.startsWith("/")) {
           if (trimmed.split(/\s+/)[0]?.toLowerCase() === "/clear") {
+            const sid = activeSid();
             sessionAlwaysAllowed.clear();
-            sessionTokenTotals.delete(session.getSessionId?.() ?? "default");
+            sessionTokenTotals.delete(sid);
+            trajectory.clearSession(sid);
             void ctx.emit("session:cleared", {}).catch(() => {});
           }
           const outcome = await handleSlashCommandAsync(trimmed, {
@@ -573,6 +619,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             commands,
             dialog: tuiOut.isTTY ? dialogService : undefined,
             taskPlan: taskPlanService,
+            trajectory,
             mode: modeService?.getMode(),
             cwd: process.cwd()
           });

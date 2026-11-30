@@ -207,12 +207,11 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
         });
       };
 
-      ctx.provide(PolicyServiceKey, {
-        async evaluate(
-          toolName: string,
-          args: Record<string, unknown>,
-          signal?: AbortSignal
-        ): Promise<PolicyDecision> {
+      const evaluateInner = async (
+        toolName: string,
+        args: Record<string, unknown>,
+        signal?: AbortSignal
+      ): Promise<PolicyDecision> => {
           if (readOnlySet.has(toolName)) {
             return { decision: "allow" };
           }
@@ -367,6 +366,26 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
             decision: "deny",
             reason: `策略拒绝: 默认禁止执行未授权工具 '${toolName}'`
           };
+      };
+
+      ctx.provide(PolicyServiceKey, {
+        async evaluate(
+          toolName: string,
+          args: Record<string, unknown>,
+          signal?: AbortSignal
+        ): Promise<PolicyDecision> {
+          const result = await evaluateInner(toolName, args, signal);
+          const permMode =
+            permissionService?.getPermissionMode() ??
+            (config.requireApprovalInBuild ? "ask" : "auto-safe");
+          await ctx.emit("policy:decision", {
+            toolName,
+            mode: modeService?.getMode() ?? "plan",
+            permissionMode: permMode,
+            decision: result.decision,
+            reason: result.reason
+          });
+          return result;
         }
       });
     }

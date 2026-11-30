@@ -62,6 +62,8 @@ export {
   type SandboxService,
   type SessionExportFormat,
   type SessionExportResult,
+  type SessionForkOptions,
+  type SessionForkResult,
   type SessionManager,
   type SessionSearchMatch,
   type SessionService,

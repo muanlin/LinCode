@@ -21,6 +21,11 @@ import type {
 import type { ToolDefinition } from "../../contracts/tool.ts";
 import type { BannerInfo, TuiRenderer } from "./renderer.ts";
 import { displayWidth, padDisplayEnd } from "./ansi.ts";
+import {
+  openTrajectoryModal,
+  renderTrajectoryText,
+  type TrajectoryRecorder
+} from "./trajectory.ts";
 
 export interface SlashCommandContext {
   renderer: TuiRenderer;
@@ -30,6 +35,7 @@ export interface SlashCommandContext {
   commands?: CommandRegistry | undefined;
   dialog?: DialogService | undefined;
   taskPlan?: TaskPlanService | undefined;
+  trajectory?: TrajectoryRecorder | undefined;
   mode?: RuntimeMode | undefined;
   cwd: string;
 }
@@ -47,6 +53,7 @@ export const BUILTIN_SLASH_COMMANDS: readonly SlashCommandItem[] = [
   { name: "/history", description: "查看对话历史", usage: "/history" },
   { name: "/keys", description: "查看快捷键面板", usage: "/keys" },
   { name: "/diff", description: "查看文件变更 Diff", usage: "/diff" },
+  { name: "/trajectory", description: "查看执行轨迹 (Prompt/工具/审批)", usage: "/trajectory" },
   { name: "/clear", description: "清空当前会话", usage: "/clear" },
   { name: "/exit", description: "退出 LinCode", usage: "/exit" }
 ];
@@ -115,6 +122,7 @@ const SYSTEM_TOOL_NAMES = new Set([
   "session_search",
   "session_create",
   "session_switch",
+  "session_fork",
   "session_export",
   "session_delete"
 ]);
@@ -136,6 +144,7 @@ const TOOL_SHORT_DESCRIPTIONS: Record<string, string> = {
   session_search: "按关键词查找会话",
   session_create: "新建唯一 ID 会话文件",
   session_switch: "切换或新建会话",
+  session_fork: "从指定节点分叉会话",
   session_export: "导出会话记录",
   session_delete: "删除非活跃会话"
 };
@@ -629,6 +638,20 @@ export function handleSlashCommand(
       return "handled";
     }
 
+    case "/trajectory":
+    case "/trace": {
+      const sessionId = ctx.session.getSessionId?.() ?? "default";
+      const turns = ctx.trajectory
+        ? ctx.trajectory.getTurns(sessionId, ctx.session.getHistory())
+        : [];
+      if (ctx.dialog) {
+        openTrajectoryModal(ctx.dialog, sessionId, turns);
+      } else {
+        renderTrajectoryText(ctx.renderer, sessionId, turns);
+      }
+      return "handled";
+    }
+
     case "/clear": {
       ctx.session.clear();
       ctx.renderer.clearScreen();
@@ -652,7 +675,8 @@ export async function handleSlashCommandAsync(
   const isBuiltin =
     BUILTIN_SLASH_COMMANDS.some((item) => item.name === cmd) ||
     cmd === "/quit" ||
-    cmd === "/shortcuts";
+    cmd === "/shortcuts" ||
+    cmd === "/trace";
 
   if (isBuiltin) {
     return handleSlashCommand(rawLine, ctx);

@@ -51,6 +51,20 @@ export interface SessionSwitchResult {
   created: boolean;
 }
 
+export interface SessionForkOptions {
+  /** 从哪条消息索引（0-based，含该节点）分叉；省略时从当前会话末尾分叉 */
+  upToIndex?: number | undefined;
+  /** 可选指定新会话 ID；省略时自动生成唯一 ID */
+  newSessionId?: string | undefined;
+}
+
+export interface SessionForkResult {
+  sourceSessionId: string;
+  sessionId: string;
+  forkedUpToIndex: number;
+  messages: ChatMessage[];
+}
+
 export interface SessionService {
   getHistory(): ChatMessage[];
   append(message: ChatMessage): void;
@@ -58,6 +72,7 @@ export interface SessionService {
   getSessionId?(): string;
   getStorageDir?(): string | undefined;
   switchSession?(sessionId: string): Promise<SessionSwitchResult>;
+  forkSession?(newSessionId: string, upToIndex?: number): Promise<SessionForkResult>;
   listSessionIds?(): Promise<string[]> | string[];
   getSessionMessages?(sessionId: string): Promise<ChatMessage[] | undefined> | ChatMessage[] | undefined;
   deleteSession?(sessionId: string): Promise<boolean> | boolean;
@@ -120,6 +135,7 @@ export interface SessionManager {
   getCurrentSessionId(): string;
   getSessionDir?(): string;
   createSession?(sessionId?: string): Promise<SessionSwitchResult>;
+  forkSession?(options?: SessionForkOptions): Promise<SessionForkResult>;
   listSessions(): Promise<SessionSummary[]>;
   findSessions(query: string): Promise<SessionSearchMatch[]>;
   switchSession(sessionId: string): Promise<SessionSwitchResult>;

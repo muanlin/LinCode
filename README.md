@@ -4,7 +4,7 @@
 
 本项目参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的插件化思路与 [OpenCode](https://github.com/anomalyco/opencode) 的 TUI / Plan-Build 双模式设计，独立设计和实现。
 
-> 当前状态（v1.1.5）：已完成 P0–P12 及 P13-1（插件化执行沙箱 `SandboxServiceKey`、提权与删除安全守卫 `delete_path`、活跃会话确认删除与延迟建档），可运行 `npm.cmd test`（121 项测试）与 `npm.cmd run dev:tui` 体验完整 TUI。
+> 当前状态（v1.1.6）：已完成 P0–P12 及 P13-1、P13-2（插件化执行沙箱 `SandboxServiceKey`、提权与删除安全守卫 `delete_path`、活跃会话确认删除与延迟建档、Append-only 会话分叉 `/fork`、执行轨迹视图 `/trajectory` 及全局 CLI `lincode`/`lin` 入口），可运行 `npm.cmd test`（127 项测试）与 `npm.cmd run dev:tui` 体验完整 TUI。
 
 ## 项目目标
 
@@ -105,6 +105,10 @@ npm.cmd start -- --config configs/mock-jsonl.json
 
 # 7. 使用讯飞星辰 spark-x2.6-4b TUI 配置启动（需先设置 $env:XFYUN_API_KEY）
 npm.cmd start -- --config configs/xfyun-tui.json
+
+# 8. 全局链接后在任意目录直接输入 lincode 或 lin 启动（默认使用 configs/xfyun-tui.json）
+npm.cmd link
+lincode
 ```
 
 练习、源码、配置与测试目录分布在 `examples/`、`src/`、`configs/` 与 `tests/` 下。构建或移植插件请先阅读 [插件构建与移植指引](docs/PLUGIN_BUILDING_GUIDE.md)。

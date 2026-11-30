@@ -138,7 +138,9 @@ describe("Plan / Build 模式、终端命令与插件构建功能", () => {
     assert.equal(okRes.ok, true);
     const parsed = JSON.parse(okRes.output) as { exitCode: number; stdout: string };
     assert.equal(parsed.exitCode, 0);
-    assert.equal(parsed.stdout.trim(), "42");
+    // 兼容外层终端开启 FORCE_COLOR 时 Node 对数字的 ANSI 着色
+    const cleanStdout = parsed.stdout.replace(/\x1B\[[0-9;]*m/g, "").trim();
+    assert.equal(cleanStdout, "42");
 
     const badCwdRes = await executor.execute({
       id: "sh-2",

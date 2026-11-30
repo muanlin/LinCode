@@ -5,6 +5,7 @@
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import { SessionServiceKey } from "../contracts/services.ts";
 import type { ChatMessage } from "../contracts/model.ts";
+import { assertValidSessionId, buildForkSlice } from "../storage/fork-helper.ts";
 
 export interface MemorySessionConfig {
   systemPrompt: string;
@@ -78,6 +79,26 @@ export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfi
             sessionId: currentSessionId,
             messages: [...sessions.get(currentSessionId)!],
             created
+          };
+        },
+        async forkSession(newSessionId: string, upToIndex?: number) {
+          const validId = assertValidSessionId(newSessionId);
+          if (sessions.has(validId)) {
+            throw new Error(`目标分叉会话 '${validId}' 已存在，禁止覆盖`);
+          }
+          const sourceSessionId = currentSessionId;
+          const sourceMessages = sessions.get(sourceSessionId)!;
+          const { messages: forkedMessages, forkedUpToIndex } = buildForkSlice(
+            sourceMessages,
+            upToIndex
+          );
+          sessions.set(validId, forkedMessages);
+          currentSessionId = validId;
+          return {
+            sourceSessionId,
+            sessionId: currentSessionId,
+            forkedUpToIndex,
+            messages: [...forkedMessages]
           };
         }
       });

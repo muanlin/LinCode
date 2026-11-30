@@ -198,6 +198,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               .map((content) => ({ role: "system" as const, content }));
             const messages =
               transientSystems.length > 0 ? [...transientSystems, ...baseMessages] : baseMessages;
+            await ctx.emit("agent:prompt:built", {
+              step: steps,
+              messageCount: messages.length,
+              systemPrompts: messages.filter((m) => m.role === "system").map((m) => m.content),
+              toolNames: registry.list().map((t) => t.name)
+            });
             const response = await runModelStep(
               {
                 messages,
@@ -206,6 +212,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               },
               steps
             );
+            await ctx.emit("agent:step:end", {
+              step: steps,
+              replyPreview: response.content.slice(0, 160),
+              toolCallCount: response.toolCalls?.length ?? 0,
+              usage: response.usage
+            });
 
             if (response.usage) {
               hasUsage = true;

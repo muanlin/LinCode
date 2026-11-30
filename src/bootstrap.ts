@@ -160,13 +160,13 @@ export async function startFromAppConfig(
   return runtime;
 }
 
-async function main(): Promise<void> {
+export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
   const args = process.argv.slice(2);
   const configIdx = args.indexOf("--config");
   const configPath =
     configIdx !== -1 && args[configIdx + 1]
       ? resolve(args[configIdx + 1]!)
-      : resolve(process.cwd(), "configs/mock-readonly.json");
+      : defaultConfigPath ?? resolve(process.cwd(), "configs/mock-readonly.json");
 
   const rawText = await readFile(configPath, "utf-8");
   const appConfig = validateAppConfig(JSON.parse(rawText));
@@ -185,7 +185,7 @@ const isDirectRun =
   resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isDirectRun) {
-  main().catch((err: unknown) => {
+  runBootstrap().catch((err: unknown) => {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`[启动失败] ${msg}`);
     process.exitCode = 1;

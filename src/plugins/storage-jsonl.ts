@@ -11,6 +11,7 @@ import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.t
 import { SessionServiceKey } from "../contracts/services.ts";
 import type { ChatMessage } from "../contracts/model.ts";
 import { JsonlSessionStore } from "../storage/jsonl-store.ts";
+import { assertValidSessionId, buildForkSlice } from "../storage/fork-helper.ts";
 
 const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
@@ -165,6 +166,39 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
             sessionId: currentSessionId,
             messages: [...messages],
             created
+          };
+        },
+        async forkSession(newSessionId: string, upToIndex?: number) {
+          await store.flush();
+          const validId = assertValidSessionId(newSessionId);
+          const nextStore = new JsonlSessionStore(config.dir, validId);
+          const existing = await nextStore.recover();
+          if (existing.messages.length > 0) {
+            throw new Error(`目标分叉会话 '${validId}' 已存在，禁止覆盖`);
+          }
+
+          const sourceSessionId = currentSessionId;
+          const { messages: forkedMessages, forkedUpToIndex } = buildForkSlice(messages, upToIndex);
+
+          const hasNonSystem = forkedMessages.some((m) => m.role !== "system");
+          if (hasNonSystem) {
+            for (const msg of forkedMessages) {
+              await nextStore.appendMessage(msg);
+            }
+            await nextStore.flush();
+          }
+
+          store = nextStore;
+          currentSessionId = validId;
+          messages.length = 0;
+          messages.push(...forkedMessages);
+          persistedCount = hasNonSystem ? forkedMessages.length : 0;
+
+          return {
+            sourceSessionId,
+            sessionId: currentSessionId,
+            forkedUpToIndex,
+            messages: [...messages]
           };
         }
       });

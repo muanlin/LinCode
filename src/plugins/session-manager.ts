@@ -26,6 +26,8 @@ import {
   type DialogOption,
   type SessionExportFormat,
   type SessionExportResult,
+  type SessionForkOptions,
+  type SessionForkResult,
   type SessionManager,
   type SessionSearchMatch,
   type SessionSummary,
@@ -256,6 +258,30 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
             ...result,
             created: true
           };
+        },
+
+        async forkSession(options?: SessionForkOptions): Promise<SessionForkResult> {
+          if (!session.forkSession) {
+            throw new Error("当前会话存储插件不支持会话分叉");
+          }
+          const allIds = await readAllSessionIds();
+          const rawNewId = options?.newSessionId?.trim();
+          const targetId =
+            rawNewId && rawNewId !== ""
+              ? validateSessionId(rawNewId)
+              : createUniqueSessionId(allIds);
+
+          const result = await session.forkSession(targetId, options?.upToIndex);
+          await ctx.emit("session:forked", {
+            sourceSessionId: result.sourceSessionId,
+            sessionId: result.sessionId,
+            forkedUpToIndex: result.forkedUpToIndex
+          });
+          await ctx.emit("session:switched", {
+            sessionId: result.sessionId,
+            created: false
+          });
+          return result;
         },
 
         async listSessions(): Promise<SessionSummary[]> {
@@ -643,6 +669,58 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         });
       };
 
+      const openForkModal = async (statusMessage?: string): Promise<void> => {
+        if (!dialog) {
+          return;
+        }
+        const history = session.getHistory();
+        const items: DialogOption[] = [];
+        for (let idx = history.length - 1; idx >= 0; idx -= 1) {
+          const msg = history[idx]!;
+          if (msg.role === "system") {
+            continue;
+          }
+          const singleLine = msg.content.replace(/\r?\n/g, " ").trim();
+          const summary =
+            singleLine.length > 52
+              ? `${singleLine.slice(0, 49)}...`
+              : singleLine || (msg.toolCalls ? `(调用 ${msg.toolCalls.length} 个工具)` : "(空)");
+          items.push({
+            id: String(idx),
+            label: `#${idx} [${msg.role}] ${summary}`,
+            badge: idx === history.length - 1 ? "最新" : undefined
+          });
+        }
+        if (items.length === 0) {
+          dialog.openModal({
+            title: "分叉会话 (Fork)",
+            subtitle: `当前会话 '${manager.getCurrentSessionId()}' 暂无可分叉的对话节点`,
+            lines: ["请先发送至少一条消息后再执行 /fork。"],
+            footerHint: "Esc 关闭"
+          });
+          return;
+        }
+        dialog.openModal({
+          title: "分叉会话 (Fork)",
+          subtitle: `源会话: ${manager.getCurrentSessionId()} · 选择分叉节点 (Append-only)`,
+          searchable: true,
+          items,
+          statusMessage,
+          footerHint: "↑/↓ 选择节点 · Enter 从该节点分叉并切换 · Esc 取消",
+          onSelect: async (item) => {
+            try {
+              const upToIndex = Number(item.id);
+              await manager.forkSession!({ upToIndex });
+              dialog.closeModal();
+            } catch (err: unknown) {
+              dialog.updateModal({
+                statusMessage: `✗ ${err instanceof Error ? err.message : String(err)}`
+              });
+            }
+          }
+        });
+      };
+
       const printSessions = async (io: { raw: (line: string) => void; info: (msg: string) => void }) => {
         if (dialog) {
           await openSessionModal();
@@ -691,7 +769,51 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         io.raw("");
       };
 
+      const executeForkCommand = async (
+        args: string[],
+        io: { info: (msg: string) => void; error: (msg: string) => void }
+      ) => {
+        const first = args[0]?.trim();
+        if (!first && dialog) {
+          await openForkModal();
+          return;
+        }
+        try {
+          let upToIndex: number | undefined;
+          let newSessionId: string | undefined;
+          if (first && first.toLowerCase() !== "latest") {
+            const parsed = Number(first);
+            if (!Number.isInteger(parsed)) {
+              throw new Error("用法: /fork [节点序号|latest] [新会话ID]");
+            }
+            upToIndex = parsed;
+            newSessionId = args[1];
+          } else {
+            newSessionId = args[1];
+          }
+          const res = await manager.forkSession!({ upToIndex, newSessionId });
+          if (!dialog) {
+            io.info(
+              `已从 '${res.sourceSessionId}' 的节点 #${res.forkedUpToIndex} 分叉出新会话 '${res.sessionId}'（共 ${res.messages.length} 条消息）。`
+            );
+          }
+        } catch (err: unknown) {
+          io.error(err instanceof Error ? err.message : String(err));
+        }
+      };
+
       if (commands && config.registerCommands) {
+        disposers.push(
+          commands.register({
+            name: "/fork",
+            description: "从指定节点分叉出新会话 (Append-only)",
+            usage: "/fork [节点序号|latest] [新会话ID]",
+            execute: async ({ args, io }) => {
+              await executeForkCommand(args, io);
+            }
+          })
+        );
+
         disposers.push(
           commands.register({
             name: "/sessions",
@@ -866,6 +988,10 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                     }
                     return;
                   }
+                  case "fork": {
+                    await executeForkCommand(args.slice(1), io);
+                    return;
+                  }
                   case "delete-active": {
                     const currentId = manager.getCurrentSessionId();
                     if (dialog) {
@@ -886,6 +1012,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                     io.raw("  /session list                        列出所有会话");
                     io.raw("  /session find <关键词>               查找匹配的会话");
                     io.raw("  /session switch <id>                 切换或新建会话");
+                    io.raw("  /session fork [节点序号] [新ID]       从指定节点分叉出新会话");
                     io.raw("  /session export [id] [md|json|jsonl] [path]  导出会话");
                     io.raw("  /session delete <id>                 删除指定会话（活跃会话会弹窗确认）");
                     io.raw("  /session delete-active               删除当前活跃会话并重置欢迎页");
@@ -999,6 +1126,34 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
             async execute(args) {
               const sessionId = typeof args["sessionId"] === "string" ? args["sessionId"] : "";
               const res = await manager.switchSession(sessionId);
+              return JSON.stringify(res, null, 2);
+            }
+          })
+        );
+
+        disposers.push(
+          tools.register({
+            name: "session_fork",
+            description: "从当前会话指定消息索引节点分叉出新会话 (Append-only) 并切换过去",
+            parameters: {
+              type: "object",
+              properties: {
+                upToIndex: {
+                  type: "number",
+                  description: "分叉截断的消息索引（0-based，含该节点），省略则从末尾分叉"
+                },
+                newSessionId: {
+                  type: "string",
+                  description: "可选，新分叉会话 ID"
+                }
+              }
+            },
+            async execute(args) {
+              const upToIndex =
+                typeof args["upToIndex"] === "number" ? args["upToIndex"] : undefined;
+              const newSessionId =
+                typeof args["newSessionId"] === "string" ? args["newSessionId"] : undefined;
+              const res = await manager.forkSession!({ upToIndex, newSessionId });
               return JSON.stringify(res, null, 2);
             }
           })
