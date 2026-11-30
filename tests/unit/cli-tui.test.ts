@@ -10,6 +10,8 @@ import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
 import { createAgentLoopPlugin } from "../../src/plugins/agent-loop.ts";
 import { createCliTuiPlugin } from "../../src/plugins/cli-tui/index.ts";
+import { createDialogSelectorPlugin } from "../../src/plugins/dialog-selector.ts";
+import { displayWidth, stripAnsi } from "../../src/plugins/cli-tui/ansi.ts";
 import { TuiRenderer, type TuiOutput } from "../../src/plugins/cli-tui/renderer.ts";
 import {
   handleSlashCommand,
@@ -495,7 +497,8 @@ describe("cli-tui 插件与渲染器", () => {
 
     assert.ok(buf.includes("Search sessions"));
     assert.ok(buf.includes("esc"));
-    assert.ok(buf.includes("▌  • * default"));
+    assert.ok(buf.includes("▌  • default"));
+    assert.ok(buf.includes("*"));
     assert.ok(buf.includes("enter switch"));
 
     // 验证点击弹窗外部返回 outside
@@ -897,6 +900,7 @@ describe("cli-tui 插件与渲染器", () => {
       { plugin: createBasicContextPlugin() },
       { plugin: createAgentLoopPlugin() },
       { plugin: createModeManagerPlugin() },
+      { plugin: createDialogSelectorPlugin() },
       { plugin: busProbePlugin },
       { plugin: createCliTuiPlugin({ output: ttyOut, useColor: false }) }
     ]);
@@ -1381,6 +1385,85 @@ describe("cli-tui 插件与渲染器", () => {
     assert.ok(ttyBuf.includes("已读取完成。"));
 
     ttyRenderer.dispose();
+    renderer.dispose();
+  });
+
+  it("弹窗启用 ANSI 颜色且含长 badge 时选项列对齐、badge 右对齐且不截断转义序列", () => {
+    let buf = "";
+    const ttyOut: TuiOutput = {
+      isTTY: true,
+      columns: 120,
+      rows: 28,
+      write: (c) => {
+        buf += c;
+      }
+    };
+    const renderer = new TuiRenderer(ttyOut, true);
+    renderer.renderBanner({
+      modelName: "XfyunSpark:spark-x2.6-4b",
+      cwd: "E:\\LinCode",
+      toolNames: ["read_file"],
+      sessionCount: 0,
+      mode: "build"
+    });
+
+    buf = "";
+    renderer.setModalState({
+      title: "切换模型与提供商 (Models)",
+      searchable: true,
+      query: "",
+      selectedIndex: 1,
+      scrollOffset: 0,
+      items: [
+        { id: "__h1", label: "DeepSeek", isHeader: true },
+        {
+          id: "deepseek/deepseek-chat",
+          label: "deepseek-chat",
+          description: "DeepSeek 通用对话与工具调用",
+          badge: "需 DEEPSEEK_API_KEY"
+        },
+        {
+          id: "glm/glm-4.5-air",
+          label: "glm-4.5-air",
+          description: "GLM-4.5-Air 轻量高性价比",
+          badge: "需 ZHIPU_API_KEY"
+        },
+        {
+          id: "xfyun/spark-x2.6-4b",
+          label: "spark-x2.6-4b",
+          description: "星火 X2.6-4B（端侧轻量）",
+          badge: "✓ 当前"
+        }
+      ]
+    });
+
+    // 确认没有被截断的未闭合 CSI 序列（如 \x1b[0...）
+    assert.equal(buf.includes("\x1b[0..."), false);
+
+    const plain = stripAnsi(buf).replace(/\x1b\[\?25[lh]/g, "");
+    const lines = plain.split(/\x1b\[[0-9;]*H/).filter((l) => l.trim().length > 0);
+    const dsLine = lines.find((l) => l.includes("deepseek-chat"));
+    const glmLine = lines.find((l) => l.includes("glm-4.5-air"));
+    const xfLine = lines.find((l) => l.includes("spark-x2.6-4b"));
+
+    assert.ok(dsLine, "应完整渲染 deepseek-chat 名称而不被 badge 挤掉");
+    assert.ok(glmLine, "应完整渲染 glm-4.5-air 名称");
+    assert.ok(xfLine, "应完整渲染 spark-x2.6-4b 名称");
+
+    // 3 行整行显示宽度必须完全相等（实心背景填充无缺口）
+    assert.equal(displayWidth(dsLine!), displayWidth(glmLine!));
+    assert.equal(displayWidth(glmLine!), displayWidth(xfLine!));
+
+    // 描述起始列也严格对齐
+    assert.equal(
+      dsLine!.indexOf("DeepSeek 通用对话"),
+      glmLine!.indexOf("GLM-4.5-Air 轻量")
+    );
+    assert.equal(
+      glmLine!.indexOf("GLM-4.5-Air 轻量"),
+      xfLine!.indexOf("星火 X2.6-4B")
+    );
+
     renderer.dispose();
   });
 });

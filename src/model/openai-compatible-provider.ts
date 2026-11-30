@@ -14,6 +14,7 @@ import type {
   ModelUsage
 } from "../contracts/model.ts";
 import type { ToolCall } from "../contracts/tool.ts";
+import { isRecord, readSseLines, sendJsonPost } from "./http-transport.ts";
 
 export interface OpenAICompatibleOptions {
   providerLabel: string;
@@ -24,16 +25,14 @@ export interface OpenAICompatibleOptions {
   timeoutMs?: number | undefined;
   defaultMaxTokens?: number | undefined;
   maxCalls?: number | undefined;
+  extraHeaders?: Record<string, string> | undefined;
+  extraBody?: Record<string, unknown> | undefined;
   fetchImpl?: typeof fetch | undefined;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_TOKENS = 1024;
 const DEFAULT_MAX_CALLS = 20;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 function parseUsage(raw: unknown): ModelUsage | undefined {
   if (!isRecord(raw)) {
@@ -57,19 +56,6 @@ function mapFinishReason(reason: unknown): ModelResponse["finishReason"] {
     return reason;
   }
   return "unknown";
-}
-
-function mapHttpError(status: number, providerLabel: string, apiKeyEnvName: string): string {
-  if (status === 401 || status === 403) {
-    return `认证失败 (HTTP ${status}): 请检查环境变量 ${apiKeyEnvName} 是否有效`;
-  }
-  if (status === 429) {
-    return "请求频率超限或额度不足 (HTTP 429): 请稍后重试";
-  }
-  if (status >= 500 && status <= 599) {
-    return `${providerLabel} 服务端异常 (HTTP ${status}): 请稍后重试`;
-  }
-  return `模型请求失败 (HTTP ${status})`;
 }
 
 function serializeMessage(msg: ChatMessage): Record<string, unknown> {
@@ -130,6 +116,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
   private readonly timeoutMs: number;
   private readonly defaultMaxTokens: number;
   private readonly maxCalls: number;
+  private readonly extraHeaders: Record<string, string> | undefined;
+  private readonly extraBody: Record<string, unknown> | undefined;
   private readonly fetchImpl: typeof fetch;
   private callCount = 0;
 
@@ -148,6 +136,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.defaultMaxTokens = options.defaultMaxTokens ?? DEFAULT_MAX_TOKENS;
     this.maxCalls = options.maxCalls ?? DEFAULT_MAX_CALLS;
+    this.extraHeaders = options.extraHeaders;
+    this.extraBody = options.extraBody;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -168,15 +158,11 @@ export class OpenAICompatibleProvider implements ModelProvider {
 
     this.callCount += 1;
 
-    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
-    const combinedSignal = request.signal
-      ? AbortSignal.any([request.signal, timeoutSignal])
-      : timeoutSignal;
-
     const maxTokens = request.maxTokens ?? this.defaultMaxTokens;
     const url = `${this.baseUrl}/chat/completions`;
 
     const payload: Record<string, unknown> = {
+      ...(this.extraBody ?? {}),
       model: this.model,
       messages: request.messages.map(serializeMessage),
       max_tokens: maxTokens,
@@ -194,33 +180,19 @@ export class OpenAICompatibleProvider implements ModelProvider {
       }));
     }
 
-    let response: Response;
-    try {
-      response = await this.fetchImpl(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${this.apiKey}`
-        },
-        body: JSON.stringify(payload),
-        signal: combinedSignal
-      });
-    } catch (err: unknown) {
-      if (timeoutSignal.aborted) {
-        throw new Error(`${this.providerLabel} 请求超时 (${this.timeoutMs}ms)`);
-      }
-      if (request.signal?.aborted) {
-        throw new Error(`${this.providerLabel} 请求已被用户取消`);
-      }
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(`网络请求失败: ${msg}`);
-    }
-
-    if (!response.ok) {
-      throw new Error(mapHttpError(response.status, this.providerLabel, this.apiKeyEnvName));
-    }
-
-    return { response, timeoutSignal };
+    return sendJsonPost({
+      url,
+      headers: {
+        ...(this.extraHeaders ?? {}),
+        Authorization: `Bearer ${this.apiKey}`
+      },
+      payload,
+      timeoutMs: this.timeoutMs,
+      signal: request.signal,
+      providerLabel: this.providerLabel,
+      apiKeyEnvName: this.apiKeyEnvName,
+      fetchImpl: this.fetchImpl
+    });
   }
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
@@ -243,10 +215,17 @@ export class OpenAICompatibleProvider implements ModelProvider {
     }
 
     const rawContent = firstChoice["message"]["content"];
+    const rawReasoning = firstChoice["message"]["reasoning_content"];
     const toolCalls = parseToolCalls(firstChoice["message"]["tool_calls"]);
     const content = typeof rawContent === "string" ? rawContent : "";
+    const reasoningContent =
+      typeof rawReasoning === "string" && rawReasoning.length > 0 ? rawReasoning : undefined;
 
-    if (typeof rawContent !== "string" && (!toolCalls || toolCalls.length === 0)) {
+    if (
+      typeof rawContent !== "string" &&
+      reasoningContent === undefined &&
+      (!toolCalls || toolCalls.length === 0)
+    ) {
       throw new Error(`${this.providerLabel} 响应格式异常: content 不是字符串`);
     }
 
@@ -255,6 +234,9 @@ export class OpenAICompatibleProvider implements ModelProvider {
       content,
       finishReason: mapFinishReason(firstChoice["finish_reason"])
     };
+    if (reasoningContent !== undefined) {
+      result.reasoningContent = reasoningContent;
+    }
     if (toolCalls !== undefined) {
       result.toolCalls = toolCalls;
     }
@@ -271,10 +253,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
       throw new Error(`${this.providerLabel} 流式响应缺少 body`);
     }
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
     let content = "";
+    let reasoningContent = "";
     let finishReason: ModelResponse["finishReason"] = "unknown";
     let usage: ModelUsage | undefined;
     const toolCallMap = new Map<number, { id: string; name: string; rawArguments: string }>();
@@ -325,6 +305,11 @@ export class OpenAICompatibleProvider implements ModelProvider {
         return;
       }
 
+      const deltaReasoning = delta["reasoning_content"];
+      if (typeof deltaReasoning === "string" && deltaReasoning.length > 0) {
+        reasoningContent += deltaReasoning;
+      }
+
       const deltaContent = delta["content"];
       if (typeof deltaContent === "string" && deltaContent.length > 0) {
         content += deltaContent;
@@ -356,52 +341,23 @@ export class OpenAICompatibleProvider implements ModelProvider {
       }
     };
 
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) {
+    for await (const line of readSseLines(response.body, {
+      timeoutSignal,
+      signal: request.signal,
+      providerLabel: this.providerLabel,
+      timeoutMs: this.timeoutMs
+    })) {
+      let reachedDone = false;
+      for (const ev of processLine(line)) {
+        if (ev === "DONE") {
+          reachedDone = true;
           break;
         }
-        buffer += decoder.decode(value, { stream: true });
-        let newlineIdx = buffer.indexOf("\n");
-        let reachedDone = false;
-        while (newlineIdx !== -1) {
-          const line = buffer.slice(0, newlineIdx);
-          buffer = buffer.slice(newlineIdx + 1);
-          for (const ev of processLine(line)) {
-            if (ev === "DONE") {
-              reachedDone = true;
-              break;
-            }
-            yield ev;
-          }
-          if (reachedDone) {
-            break;
-          }
-          newlineIdx = buffer.indexOf("\n");
-        }
-        if (reachedDone) {
-          break;
-        }
+        yield ev;
       }
-
-      if (buffer.trim().length > 0) {
-        for (const ev of processLine(buffer)) {
-          if (ev !== "DONE") {
-            yield ev;
-          }
-        }
+      if (reachedDone) {
+        break;
       }
-    } catch (err: unknown) {
-      if (timeoutSignal.aborted) {
-        throw new Error(`${this.providerLabel} 请求超时 (${this.timeoutMs}ms)`);
-      }
-      if (request.signal?.aborted) {
-        throw new Error(`${this.providerLabel} 请求已被用户取消`);
-      }
-      throw err;
-    } finally {
-      reader.releaseLock();
     }
 
     const toolCalls =
@@ -419,6 +375,9 @@ export class OpenAICompatibleProvider implements ModelProvider {
       content,
       finishReason
     };
+    if (reasoningContent.length > 0) {
+      finalResponse.reasoningContent = reasoningContent;
+    }
     if (toolCalls !== undefined) {
       finalResponse.toolCalls = toolCalls;
     }

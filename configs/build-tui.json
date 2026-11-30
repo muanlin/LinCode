@@ -20,6 +20,9 @@
     { "id": "session-manager" },
     { "id": "context-basic" },
     { "id": "agent-loop" },
+    { "id": "dialog-selector" },
+    { "id": "model-switcher" },
+    { "id": "trajectory" },
     { "id": "cli-tui" }
   ]
 }

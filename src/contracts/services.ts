@@ -5,7 +5,13 @@
  */
 
 import { defineServiceKey, type Disposer } from "../contracts/plugin.ts";
-import type { ChatMessage, ModelProvider, ModelToolSpec } from "./model.ts";
+import type {
+  ChatMessage,
+  ModelCatalogEntry,
+  ModelProvider,
+  ModelToolSpec,
+  ModelUsage
+} from "./model.ts";
 import type { ToolCall, ToolDefinition, ToolResult } from "./tool.ts";
 import type { AgentTurnResult } from "../loop/agent-loop.ts";
 
@@ -32,6 +38,12 @@ export interface ApprovalRequest {
 
 export interface ApprovalPort {
   requestApproval(request: ApprovalRequest, signal?: AbortSignal): Promise<boolean>;
+}
+
+export interface ApprovalUiEvent {
+  request: ApprovalRequest;
+  signal?: AbortSignal | undefined;
+  respond(approved: boolean): void;
 }
 
 export interface ToolRegistry {
@@ -180,6 +192,28 @@ export interface ModalSpec {
   onClose?(): void;
 }
 
+export interface DialogKeyEvent {
+  name?: string | undefined;
+  ctrl?: boolean | undefined;
+  meta?: boolean | undefined;
+  shift?: boolean | undefined;
+}
+
+export interface DialogRenderState {
+  title: string;
+  subtitle?: string | undefined;
+  searchable?: boolean | undefined;
+  canGoBack?: boolean | undefined;
+  query: string;
+  items: readonly DialogOption[];
+  selectedIndex: number;
+  scrollOffset: number;
+  lines?: readonly string[] | undefined;
+  actions?: readonly DialogActionButton[] | undefined;
+  footerHint?: string | undefined;
+  statusMessage?: string | undefined;
+}
+
 export interface DialogService {
   openModal(spec: ModalSpec): void;
   pushModal?(spec: ModalSpec): void;
@@ -187,6 +221,13 @@ export interface DialogService {
   updateModal(patch: Partial<ModalSpec>): void;
   closeModal(): void;
   isModalOpen(): boolean;
+  getRenderState?(): DialogRenderState | undefined;
+  onRenderChange?(listener: (state: DialogRenderState | undefined) => void): Disposer;
+  setViewportLimits?(limits: { maxBodyRows?: number | undefined; maxScroll?: number | undefined }): void;
+  handleKey?(str: string, key: DialogKeyEvent): boolean;
+  handleScroll?(delta: number): void;
+  handleSelectItem?(index: number, item: DialogOption): void;
+  handleAction?(actionKey: string): void;
 }
 
 export interface ContextBuilder {
@@ -285,7 +326,60 @@ export interface PermissionService {
   getPermissionDescription(mode?: PermissionPolicyMode): string;
 }
 
+export interface ModelSwitcherService {
+  getCurrentModel(): ModelProvider;
+  listEntries(): readonly ModelCatalogEntry[];
+  switchModel(target: string): { provider: ModelProvider; entry: ModelCatalogEntry };
+  onChange(listener: (provider: ModelProvider) => void): Disposer;
+}
+
+export interface TrajectoryPolicyDecisionView {
+  mode: string;
+  permissionMode: string;
+  decision: "allow" | "deny";
+  reason?: string | undefined;
+}
+
+export interface TrajectoryToolEntryView {
+  callId: string;
+  name: string;
+  rawArguments: string;
+  policy?: TrajectoryPolicyDecisionView | undefined;
+  ok?: boolean | undefined;
+  outputPreview?: string | undefined;
+}
+
+export interface TrajectoryStepView {
+  step: number;
+  promptInfo?:
+    | {
+        messageCount: number;
+        systemPrompts: readonly string[];
+        toolNames: readonly string[];
+      }
+    | undefined;
+  replyPreview?: string | undefined;
+  usage?: ModelUsage | undefined;
+  tools: readonly TrajectoryToolEntryView[];
+}
+
+export interface TrajectoryTurnView {
+  turnIndex: number;
+  userInput: string;
+  startedAt: string;
+  status: "running" | "completed" | "cancelled" | "budget_exhausted" | "error";
+  steps: readonly TrajectoryStepView[];
+  source: "live" | "history";
+}
+
+export interface TrajectoryService {
+  getTurns(sessionId?: string): readonly TrajectoryTurnView[];
+  clearSession(sessionId?: string): void;
+}
+
 export const ModelProviderKey = defineServiceKey<ModelProvider>("model.provider");
+export const ModelSwitcherKey = defineServiceKey<ModelSwitcherService>("model.switcher");
+export const TrajectoryServiceKey = defineServiceKey<TrajectoryService>("agent.trajectory");
 export const ApprovalPortKey = defineServiceKey<ApprovalPort>("approval.port");
 export const PolicyServiceKey = defineServiceKey<PolicyService>("policy.service");
 export const ToolRegistryKey = defineServiceKey<ToolRegistry>("tool.registry");

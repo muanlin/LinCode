@@ -6,22 +6,19 @@
  * 3. 未在白名单内的未知工具默认拒绝。
  */
 
-import { createHash } from "node:crypto";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   ApprovalPortKey,
   PolicyServiceKey,
   type PolicyDecision
 } from "../contracts/services.ts";
+import { computeArgsHash } from "../tools/approval-hash.ts";
 import { buildFileDiffPreview } from "../tools/diff.ts";
 import { buildEditDiffPreview } from "../tools/files-edit.ts";
 
-const READ_ONLY_TOOLS = new Set(["calculator", "list_files", "read_file", "glob", "grep", "update_plan"]);
+export { computeArgsHash };
 
-export function computeArgsHash(toolName: string, args: Record<string, unknown>): string {
-  const canonical = JSON.stringify({ toolName, args });
-  return createHash("sha256").update(canonical).digest("hex");
-}
+const READ_ONLY_TOOLS = new Set(["calculator", "list_files", "read_file", "glob", "grep", "update_plan"]);
 
 export function createLocalPolicyPlugin(): PluginDefinition {
   return {

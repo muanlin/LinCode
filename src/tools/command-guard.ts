@@ -24,7 +24,7 @@ const PROTECTED_ROOT_SEGMENTS = new Set([
   "package-lock.json",
   "tsconfig.json",
   "agents.md",
-  "claude.md",
+  "gemini.md",
   "readme.md"
 ]);
 

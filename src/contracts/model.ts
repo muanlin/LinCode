@@ -36,6 +36,7 @@ export interface ModelRequest {
 
 export interface ModelResponse {
   content: string;
+  reasoningContent?: string | undefined;
   toolCalls?: ToolCall[] | undefined;
   finishReason: "stop" | "length" | "tool_calls" | "unknown";
   usage?: ModelUsage | undefined;
@@ -49,4 +50,22 @@ export interface ModelProvider {
   readonly name: string;
   complete(request: ModelRequest): Promise<ModelResponse>;
   completeStream?(request: ModelRequest): AsyncIterable<ModelStreamEvent>;
+}
+
+export type ModelProviderKind = "xfyun" | "deepseek" | "glm" | "anthropic" | "initial";
+
+export interface ModelCatalogPreset {
+  id: string;
+  providerKind: ModelProviderKind;
+  providerLabel: string;
+  model: string;
+  description: string;
+  envNames: readonly string[];
+  thinking?: "enabled" | "disabled" | undefined;
+}
+
+export interface ModelCatalogEntry extends ModelCatalogPreset {
+  displayName: string;
+  configured: boolean;
+  active: boolean;
 }

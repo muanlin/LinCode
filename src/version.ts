@@ -19,7 +19,7 @@ function readPackageVersion(): string {
   } catch {
     // 忽略异常并回退到默认版本
   }
-  return "1.1.6";
+  return "1.1.7";
 }
 
 export const APP_VERSION = readPackageVersion();

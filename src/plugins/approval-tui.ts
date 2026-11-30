@@ -6,13 +6,13 @@
  */
 
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
-import { ApprovalPortKey, type ApprovalRequest } from "../contracts/services.ts";
+import {
+  ApprovalPortKey,
+  type ApprovalRequest,
+  type ApprovalUiEvent
+} from "../contracts/services.ts";
 
-export interface ApprovalUiEvent {
-  request: ApprovalRequest;
-  signal?: AbortSignal | undefined;
-  respond(approved: boolean): void;
-}
+export type { ApprovalUiEvent };
 
 export function createTuiApprovalPlugin(): PluginDefinition {
   return {

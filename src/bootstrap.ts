@@ -12,6 +12,12 @@ import { PluginRuntime } from "./runtime/plugin-runtime.ts";
 import type { PluginRegistration } from "./runtime/dependency-graph.ts";
 import { createMockModelPlugin } from "./plugins/model-mock.ts";
 import { createOpenAIModelPlugin } from "./plugins/model-openai.ts";
+import { createAnthropicModelPlugin } from "./plugins/model-anthropic.ts";
+import {
+  createDeepSeekModelPlugin,
+  createGlmModelPlugin,
+  createXfyunModelPlugin
+} from "./plugins/model-presets.ts";
 import { createReadOnlyPolicyPlugin } from "./plugins/policy-readonly.ts";
 import { createLocalPolicyPlugin } from "./plugins/policy-local.ts";
 import { createModePolicyPlugin } from "./plugins/policy-mode.ts";
@@ -39,6 +45,9 @@ import { createAgentLoopPlugin } from "./plugins/agent-loop.ts";
 import { createMcpClientPlugin } from "./plugins/mcp-client.ts";
 import { createCliPlugin } from "./plugins/cli.ts";
 import { createCliTuiPlugin } from "./plugins/cli-tui/index.ts";
+import { createDialogSelectorPlugin } from "./plugins/dialog-selector.ts";
+import { createModelSwitcherPlugin } from "./plugins/model-switcher.ts";
+import { createTrajectoryPlugin } from "./plugins/trajectory.ts";
 import { adaptPluginModule } from "./runtime/dsh-compat.ts";
 
 export interface PluginEntryConfig {
@@ -58,6 +67,10 @@ export function createBuiltinCatalog(onCliExit?: () => Promise<void>): Map<strin
   const catalog = new Map<string, () => PluginDefinition<unknown>>();
   catalog.set("model-mock", () => createMockModelPlugin() as PluginDefinition<unknown>);
   catalog.set("model-openai", () => createOpenAIModelPlugin() as PluginDefinition<unknown>);
+  catalog.set("model-anthropic", () => createAnthropicModelPlugin() as PluginDefinition<unknown>);
+  catalog.set("model-deepseek", () => createDeepSeekModelPlugin() as PluginDefinition<unknown>);
+  catalog.set("model-glm", () => createGlmModelPlugin() as PluginDefinition<unknown>);
+  catalog.set("model-xfyun", () => createXfyunModelPlugin() as PluginDefinition<unknown>);
   catalog.set("policy-readonly", () => createReadOnlyPolicyPlugin() as PluginDefinition<unknown>);
   catalog.set("policy-local", () => createLocalPolicyPlugin());
   catalog.set("policy-mode", () => createModePolicyPlugin() as PluginDefinition<unknown>);
@@ -84,6 +97,9 @@ export function createBuiltinCatalog(onCliExit?: () => Promise<void>): Map<strin
   catalog.set("agent-loop", () => createAgentLoopPlugin() as PluginDefinition<unknown>);
   catalog.set("mcp-client", () => createMcpClientPlugin() as PluginDefinition<unknown>);
   catalog.set("cli", () => createCliPlugin({ onExit: onCliExit }));
+  catalog.set("dialog-selector", () => createDialogSelectorPlugin() as PluginDefinition<unknown>);
+  catalog.set("model-switcher", () => createModelSwitcherPlugin() as PluginDefinition<unknown>);
+  catalog.set("trajectory", () => createTrajectoryPlugin() as PluginDefinition<unknown>);
   catalog.set("cli-tui", () => createCliTuiPlugin({ onExit: onCliExit }));
   return catalog;
 }

@@ -4,7 +4,7 @@
 
 本项目参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的插件化思路与 [OpenCode](https://github.com/anomalyco/opencode) 的 TUI / Plan-Build 双模式设计，独立设计和实现。
 
-> 当前状态（v1.1.6）：已完成 P0–P12 及 P13-1、P13-2（插件化执行沙箱 `SandboxServiceKey`、提权与删除安全守卫 `delete_path`、活跃会话确认删除与延迟建档、Append-only 会话分叉 `/fork`、执行轨迹视图 `/trajectory` 及全局 CLI `lincode`/`lin` 入口），可运行 `npm.cmd test`（127 项测试）与 `npm.cmd run dev:tui` 体验完整 TUI。
+> 当前状态（v1.1.7）：已完成 P0–P13（插件化执行沙箱 `SandboxServiceKey`、提权与删除安全守卫 `delete_path`、Append-only 会话分叉 `/fork`、独立执行轨迹 `/trajectory`、多模型后端与 `/models` 运行时切换及独立弹窗选择器 `dialog-selector`），可运行 `npm.cmd test`（144 项测试）与 `npm.cmd run dev:tui` 体验完整 TUI。
 
 ## 项目目标
 
@@ -64,7 +64,7 @@ P3 是「最小 Agent」里程碑，P5 是「插件架构」里程碑，P7 才�
 LinCode/
 ├── README.md
 ├── AGENTS.md                 # 协作约束
-├── CLAUDE.md                 # 项目背景与按需阅读入口
+├── GEMINI.md                 # 项目背景与按需阅读入口
 ├── CONTRIBUTING.md           # 开发与学习协作方式
 ├── .gitignore
 ├── .gitattributes
@@ -91,7 +91,7 @@ npm.cmd install
 npm.cmd run typecheck
 npm.cmd test
 
-# 3. 启动全屏交互终端 TUI（默认 Mock + Plan/Build 模式切换，支持 Tab 或 /build）
+# 3. 启动全屏交互终端 TUI（默认 Mock + Plan/Build 模式，支持 Tab 切换模式及 /models 热切换提供商/模型）
 npm.cmd run dev:tui
 
 # 4. 直接以 Build 模式启动 TUI（允许新建/修改本地插件与客户端）
@@ -106,7 +106,12 @@ npm.cmd start -- --config configs/mock-jsonl.json
 # 7. 使用讯飞星辰 spark-x2.6-4b TUI 配置启动（需先设置 $env:XFYUN_API_KEY）
 npm.cmd start -- --config configs/xfyun-tui.json
 
-# 8. 全局链接后在任意目录直接输入 lincode 或 lin 启动（默认使用 configs/xfyun-tui.json）
+# 8. 使用 Anthropic / DeepSeek / 智谱 GLM 官方适配器 TUI 配置启动（需先设置对应 API_KEY）
+npm.cmd start -- --config configs/anthropic-tui.json
+npm.cmd start -- --config configs/deepseek-tui.json
+npm.cmd start -- --config configs/glm-tui.json
+
+# 9. 全局链接后在任意目录直接输入 lincode 或 lin 启动（默认使用 configs/xfyun-tui.json）
 npm.cmd link
 lincode
 ```

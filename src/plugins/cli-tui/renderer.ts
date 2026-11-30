@@ -12,6 +12,7 @@ import type { ChatMessage, ModelUsage } from "../../contracts/model.ts";
 import type {
   DialogActionButton,
   DialogOption,
+  DialogRenderState,
   FileChangeDiffRecord,
   PermissionPolicyMode,
   RuntimeMode,
@@ -138,20 +139,7 @@ export interface TurnSummary {
   mode?: RuntimeMode | undefined;
 }
 
-export interface ModalRenderState {
-  title: string;
-  subtitle?: string | undefined;
-  searchable?: boolean | undefined;
-  canGoBack?: boolean | undefined;
-  query: string;
-  items: readonly DialogOption[];
-  selectedIndex: number;
-  scrollOffset: number;
-  lines?: readonly string[] | undefined;
-  actions?: readonly DialogActionButton[] | undefined;
-  footerHint?: string | undefined;
-  statusMessage?: string | undefined;
-}
+export type ModalRenderState = DialogRenderState;
 
 export type HitTestResult =
   | { target: "modal_back" }
@@ -344,6 +332,15 @@ export class TuiRenderer {
   setMode(mode: RuntimeMode): void {
     if (this.bannerInfo) {
       this.bannerInfo = { ...this.bannerInfo, mode };
+    }
+    if (this.out.isTTY) {
+      this.renderViewport();
+    }
+  }
+
+  setModelName(modelName: string): void {
+    if (this.bannerInfo) {
+      this.bannerInfo = { ...this.bannerInfo, modelName };
     }
     if (this.out.isTTY) {
       this.renderViewport();
@@ -1658,6 +1655,8 @@ export class TuiRenderer {
         startIdx = Math.max(0, Math.min(modal.scrollOffset, this.modalMaxScroll));
       }
       visibleItems = rawItems.slice(startIdx, startIdx + itemsRows);
+      const labelColW = Math.min(26, Math.max(16, Math.floor(innerW * 0.34)));
+
       for (let i = 0; i < visibleItems.length; i++) {
         const item = visibleItems[i]!;
         if (item.isHeader) {
@@ -1672,23 +1671,43 @@ export class TuiRenderer {
         const rowBg = isSelected ? BG_MODAL_SELECTED : BG_MODAL_SURFACE;
 
         const selectDot = isSelected ? ` ${s.bold(this.themeText("•"))} ` : "   ";
-        const badgePrefix = item.badge ? `${s.green(item.badge)} ` : "";
-        const labelRaw = `${badgePrefix}${item.label}`;
-        const labelColW = Math.min(26, Math.max(14, Math.floor(innerW * 0.36)));
-        const labelTrunc = truncateByDisplayWidth(labelRaw, labelColW);
-        const labelPadded = padDisplayEnd(labelTrunc, labelColW);
+        const labelPlain = truncateByDisplayWidth(item.label, labelColW);
+        const labelPadded = padDisplayEnd(labelPlain, labelColW);
         const labelStyled = isSelected
           ? s.bold(this.themeText(labelPadded))
           : this.themeText(labelPadded);
 
-        const descMaxW = Math.max(8, innerW - labelColW - 5);
-        const descRaw = item.description ?? "";
-        const descTrunc = truncateByDisplayWidth(descRaw, descMaxW);
-        const descStyled = isSelected ? s.brightWhite(descTrunc) : s.light(descTrunc);
+        const badgePlain = item.badge ? truncateByDisplayWidth(item.badge, 24) : "";
+        const badgeW = displayWidth(badgePlain);
+        const badgeStyled = !badgePlain
+          ? ""
+          : badgePlain.startsWith("需 ")
+            ? s.yellow(badgePlain)
+            : badgePlain.startsWith("✓") || badgePlain === "就绪" || badgePlain === "最新"
+              ? s.green(badgePlain)
+              : s.cyan(badgePlain);
+
+        const leftWidth = 3 + labelColW + 2;
+        const rightReserve = badgeW > 0 ? badgeW + 2 : 0;
+        const descMaxW = Math.max(0, innerW - leftWidth - rightReserve);
+        const descPlain =
+          descMaxW >= 4 && item.description
+            ? truncateByDisplayWidth(item.description, descMaxW)
+            : "";
+        const descStyled = descPlain
+          ? isSelected
+            ? s.brightWhite(descPlain)
+            : s.light(descPlain)
+          : "";
+
+        const gapW = Math.max(0, innerW - leftWidth - displayWidth(descPlain) - badgeW);
+        const rowContent =
+          badgeStyled.length > 0
+            ? `${selectDot}${labelStyled}  ${descStyled}${" ".repeat(gapW)}${badgeStyled}`
+            : `${selectDot}${labelStyled}  ${descStyled}`;
 
         frameParts.push(
-          moveTo(curRow, left) +
-            paintRow(`${selectDot}${labelStyled}  ${descStyled}`, rowBg, isSelected)
+          moveTo(curRow, left) + paintRow(rowContent, rowBg, isSelected)
         );
         curRow += 1;
       }
@@ -2356,8 +2375,14 @@ function summarizeSessionTitle(rawInput: string): string {
 }
 
 function truncateByDisplayWidth(text: string, maxWidth: number): string {
+  if (text.includes("\x1b")) {
+    return truncateStyled(text, maxWidth);
+  }
   if (displayWidth(text) <= maxWidth) {
     return text;
+  }
+  if (maxWidth <= 3) {
+    return text.slice(0, Math.max(0, maxWidth));
   }
   let acc = "";
   let w = 0;

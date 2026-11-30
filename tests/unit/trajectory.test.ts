@@ -1,15 +1,30 @@
-import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  AgentRunnerKey,
+  CommandRegistryKey,
+  DialogServiceKey,
+  TrajectoryServiceKey,
+  type SlashCommandIo
+} from "../../src/contracts/services.ts";
+import { createAgentLoopPlugin } from "../../src/plugins/agent-loop.ts";
+import { createCommandsPlugin } from "../../src/plugins/commands.ts";
+import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
+import { createDialogSelectorPlugin } from "../../src/plugins/dialog-selector.ts";
+import { createMockModelPlugin } from "../../src/plugins/model-mock.ts";
+import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
+import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
+import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
+import { createToolsPlugin } from "../../src/plugins/tools.ts";
+import { createCalculatorToolPlugin } from "../../src/plugins/tool-calculator.ts";
+import { createTrajectoryPlugin } from "../../src/plugins/trajectory.ts";
+import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
 import {
   TrajectoryRecorder,
   buildTrajectoryFromHistory
-} from "../../src/plugins/cli-tui/trajectory.ts";
-import { handleSlashCommandAsync } from "../../src/plugins/cli-tui/commands.ts";
-import { TuiRenderer } from "../../src/plugins/cli-tui/renderer.ts";
-import type { DialogService, ModalSpec, SessionService, ToolRegistry } from "../../src/contracts/services.ts";
-import type { ModelProvider } from "../../src/contracts/model.ts";
+} from "../../src/storage/trajectory-recorder.ts";
 
-describe("执行轨迹采集与视图 (Trajectory)", () => {
+describe("独立执行轨迹插件与采集器 (Trajectory)", () => {
   it("TrajectoryRecorder 完整记录 Prompt、工具调用、审批决策与分叉复制", () => {
     const rec = new TrajectoryRecorder();
 
@@ -52,7 +67,6 @@ describe("执行轨迹采集与视图 (Trajectory)", () => {
     assert.equal(turns[0]?.steps[0]?.tools[0]?.policy?.decision, "allow");
     assert.equal(turns[0]?.steps[0]?.usage?.promptTokens, 120);
 
-    // 分叉复制后独立演化
     rec.forkSession("s1", "s1-fork");
     rec.clearSession("s1");
     assert.equal(rec.getTurns("s1").length, 0);
@@ -79,79 +93,87 @@ describe("执行轨迹采集与视图 (Trajectory)", () => {
     assert.equal(turns[0]?.steps[0]?.tools[0]?.ok, true);
   });
 
-  it("/trajectory 在弹窗与纯文本模式下均可正常呈现", async () => {
-    const rec = new TrajectoryRecorder();
-    rec.onTurnStart("ses_1", "测试轨迹命令");
-    rec.onStepStart("ses_1", 1);
-    rec.onPromptBuilt("ses_1", {
-      step: 1,
-      messageCount: 2,
-      systemPrompts: ["system prompt"],
-      toolNames: ["read_file"]
-    });
-    rec.onStepEnd("ses_1", { step: 1, replyPreview: "完成" });
-    rec.onTurnEnd("ses_1", "completed");
+  it("trajectory 插件端到端采集工具与审批轨迹，并支持弹窗钻取与纯文本输出", async () => {
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    try {
+      await runtime.startAll([
+        {
+          plugin: createMockModelPlugin(),
+          config: {
+            replies: [
+              {
+                content: "",
+                toolCalls: [{ id: "tc_calc", name: "calculator", rawArguments: '{"expression":"2+3"}' }]
+              },
+              "2+3=5"
+            ]
+          }
+        },
+        { plugin: createModeManagerPlugin() },
+        { plugin: createModePolicyPlugin() },
+        { plugin: createToolsPlugin() },
+        { plugin: createCalculatorToolPlugin() },
+        { plugin: createMemorySessionPlugin(), config: { systemPrompt: "sys" } },
+        { plugin: createBasicContextPlugin() },
+        { plugin: createAgentLoopPlugin() },
+        { plugin: createCommandsPlugin() },
+        { plugin: createDialogSelectorPlugin() },
+        { plugin: createTrajectoryPlugin() }
+      ]);
 
-    const openedModals: ModalSpec[] = [];
-    const dialog: DialogService = {
-      openModal: (spec) => openedModals.push(spec),
-      pushModal: (spec) => openedModals.push(spec),
-      updateModal: () => {},
-      closeModal: () => {},
-      isModalOpen: () => openedModals.length > 0
-    };
+      const runner = runtime.getService(AgentRunnerKey);
+      const trajectory = runtime.getService(TrajectoryServiceKey);
+      const commands = runtime.getService(CommandRegistryKey);
+      const dialog = runtime.getService(DialogServiceKey);
 
-    const output: string[] = [];
-    const renderer = new TuiRenderer(
-      { isTTY: false, columns: 80, rows: 24, write: (t) => output.push(t) },
-      false
-    );
-    const session: SessionService = {
-      getHistory: () => [],
-      append: () => {},
-      clear: () => {},
-      getSessionId: () => "ses_1"
-    };
-    const model: ModelProvider = {
-      name: "mock",
-      async complete() {
-        return { content: "", finishReason: "stop" };
+      const res = await runner.runTurn("算 2+3");
+      assert.equal(res.reply, "2+3=5");
+
+      const turns = trajectory.getTurns();
+      assert.equal(turns.length, 1);
+      assert.equal(turns[0]?.steps.length, 2);
+      assert.equal(turns[0]?.steps[0]?.tools[0]?.name, "calculator");
+      assert.equal(turns[0]?.steps[0]?.tools[0]?.policy?.decision, "allow");
+
+      const logs: string[] = [];
+      const io: SlashCommandIo = {
+        info: (m) => logs.push(m),
+        warn: (m) => logs.push(m),
+        error: (m) => logs.push(m),
+        raw: (m) => logs.push(m)
+      };
+
+      // 通过 /trajectory 打开弹窗并钻取二级详情
+      assert.equal(await commands.execute("/trajectory", process.cwd(), io), true);
+      assert.equal(dialog.isModalOpen(), true);
+      const firstItem = dialog.getRenderState?.()?.items[0];
+      assert.ok(firstItem);
+      dialog.handleSelectItem?.(0, firstItem);
+      assert.equal(dialog.getRenderState?.()?.canGoBack, true);
+      assert.ok(dialog.getRenderState?.()?.lines?.some((l) => l.includes("提示词 (Prompt)")));
+      dialog.closeModal();
+
+      // 无弹窗场景下的纯文本输出
+      const cliRuntime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+      try {
+        await cliRuntime.startAll([
+          { plugin: createMemorySessionPlugin(), config: { systemPrompt: "sys" } },
+          { plugin: createCommandsPlugin() },
+          { plugin: createTrajectoryPlugin() }
+        ]);
+        const cliLogs: string[] = [];
+        await cliRuntime.getService(CommandRegistryKey).execute("/trace", process.cwd(), {
+          info: (m) => cliLogs.push(m),
+          warn: (m) => cliLogs.push(m),
+          error: (m) => cliLogs.push(m),
+          raw: (m) => cliLogs.push(m)
+        });
+        assert.ok(cliLogs.some((l) => l.includes("暂无执行轨迹记录")));
+      } finally {
+        await cliRuntime.shutdown();
       }
-    };
-    const tools: ToolRegistry = {
-      register: () => () => {},
-      list: () => [],
-      listSpecs: () => [],
-      get: () => undefined
-    };
-
-    // 弹窗模式 + 钻取详情
-    await handleSlashCommandAsync("/trajectory", {
-      renderer,
-      model,
-      tools,
-      session,
-      dialog,
-      trajectory: rec,
-      cwd: process.cwd()
-    });
-    assert.equal(openedModals.length, 1);
-    assert.match(openedModals[0]!.title, /执行轨迹/);
-    const firstItem = openedModals[0]!.items?.[0];
-    assert.ok(firstItem);
-    await openedModals[0]!.onSelect?.(firstItem);
-    assert.equal(openedModals.length, 2);
-    assert.ok(openedModals[1]!.lines?.some((l) => l.includes("提示词 (Prompt)")));
-
-    // 纯文本模式
-    await handleSlashCommandAsync("/trace", {
-      renderer,
-      model,
-      tools,
-      session,
-      trajectory: rec,
-      cwd: process.cwd()
-    });
-    assert.ok(output.join("").includes("执行轨迹 [ses_1]"));
+    } finally {
+      await runtime.shutdown();
+    }
   });
 });

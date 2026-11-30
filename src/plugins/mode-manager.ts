@@ -179,57 +179,6 @@ export function createModeManagerPlugin(): PluginDefinition<ModeManagerConfig> {
       if (commands) {
         ctx.onDispose(
           commands.register({
-            name: "/mode",
-            description: "查看或切换运行模式 (plan | build)",
-            usage: "/mode",
-            execute(cmdCtx) {
-              const arg = (cmdCtx.args[0] ?? "").trim().toLowerCase();
-              if (arg === "") {
-                cmdCtx.io.info(`当前模式: ${currentMode} (${service.getModeDescription()})`);
-                cmdCtx.io.info("用法: /mode plan | /mode build | /mode toggle (或按 Tab 切换)");
-                return;
-              }
-              if (arg === "toggle") {
-                const next = service.toggleMode();
-                cmdCtx.io.info(`已切换为 ${next} 模式: ${service.getModeDescription(next)}`);
-                return;
-              }
-              if (arg === "plan" || arg === "build") {
-                service.setMode(arg);
-                cmdCtx.io.info(`已切换为 ${arg} 模式: ${service.getModeDescription(arg)}`);
-                return;
-              }
-              cmdCtx.io.warn(`未知模式 '${arg}'，请使用 plan、build 或 toggle。`);
-            }
-          })
-        );
-
-        ctx.onDispose(
-          commands.register({
-            name: "/build",
-            description: "切换到 Build 模式（允许修改文件/插件/客户端与执行终端命令）",
-            usage: "/build",
-            execute(cmdCtx) {
-              service.setMode("build");
-              cmdCtx.io.info(`已切换为 build 模式: ${service.getModeDescription("build")}`);
-            }
-          })
-        );
-
-        ctx.onDispose(
-          commands.register({
-            name: "/plan",
-            description: "切换到 Plan 模式（只读分析与方案规划）",
-            usage: "/plan",
-            execute(cmdCtx) {
-              service.setMode("plan");
-              cmdCtx.io.info(`已切换为 plan 模式: ${service.getModeDescription("plan")}`);
-            }
-          })
-        );
-
-        ctx.onDispose(
-          commands.register({
             name: "/perm",
             aliases: ["/permission"],
             description: "查看或切换权限档位 (ask | auto-safe | allow-all | deny-all)",

@@ -19,13 +19,8 @@ import type {
   ToolRegistry
 } from "../../contracts/services.ts";
 import type { ToolDefinition } from "../../contracts/tool.ts";
-import type { BannerInfo, TuiRenderer } from "./renderer.ts";
+import type { TuiRenderer } from "./renderer.ts";
 import { displayWidth, padDisplayEnd } from "./ansi.ts";
-import {
-  openTrajectoryModal,
-  renderTrajectoryText,
-  type TrajectoryRecorder
-} from "./trajectory.ts";
 
 export interface SlashCommandContext {
   renderer: TuiRenderer;
@@ -35,7 +30,6 @@ export interface SlashCommandContext {
   commands?: CommandRegistry | undefined;
   dialog?: DialogService | undefined;
   taskPlan?: TaskPlanService | undefined;
-  trajectory?: TrajectoryRecorder | undefined;
   mode?: RuntimeMode | undefined;
   cwd: string;
 }
@@ -49,11 +43,8 @@ export interface SlashCommandItem {
 export const BUILTIN_SLASH_COMMANDS: readonly SlashCommandItem[] = [
   { name: "/help", description: "诊断与环境信息", usage: "/help" },
   { name: "/tools", description: "查看已装配工具", usage: "/tools" },
-  { name: "/status", description: "查看运行状态", usage: "/status" },
-  { name: "/history", description: "查看对话历史", usage: "/history" },
   { name: "/keys", description: "查看快捷键面板", usage: "/keys" },
   { name: "/diff", description: "查看文件变更 Diff", usage: "/diff" },
-  { name: "/trajectory", description: "查看执行轨迹 (Prompt/工具/审批)", usage: "/trajectory" },
   { name: "/clear", description: "清空当前会话", usage: "/clear" },
   { name: "/exit", description: "退出 LinCode", usage: "/exit" }
 ];
@@ -586,72 +577,6 @@ export function handleSlashCommand(
       return "handled";
     }
 
-    case "/status": {
-      if (ctx.dialog) {
-        const sessionId = ctx.session.getSessionId?.() ?? "default";
-        ctx.dialog.openModal({
-          title: "当前状态 (Status)",
-          lines: [
-            `Model   : ${ctx.model.name}`,
-            `Session : ${sessionId} (${ctx.session.getHistory().length} 条消息)`,
-            `CWD     : ${ctx.cwd}`,
-            `Tools   : ${ctx.tools.list().map((t) => t.name).join(", ") || "(无)"}`
-          ]
-        });
-        return "handled";
-      }
-      const info: BannerInfo = {
-        modelName: ctx.model.name,
-        cwd: ctx.cwd,
-        toolNames: getVisibleTools(ctx.tools).map((t) => t.name),
-        sessionCount: ctx.session.getHistory().length,
-        mode: ctx.mode
-      };
-      ctx.renderer.renderInfoRaw("");
-      ctx.renderer.renderBanner(info);
-      return "handled";
-    }
-
-    case "/history": {
-      const history = ctx.session.getHistory();
-      if (history.length === 0) {
-        ctx.renderer.renderInfo("当前会话暂无消息记录。");
-        return "handled";
-      }
-      const recent = history.slice(-10);
-      ctx.renderer.renderInfoRaw("");
-      ctx.renderer.renderInfoRaw(
-        s.bold(`会话历史 (共 ${history.length} 条，显示最近 ${recent.length} 条):`)
-      );
-      for (const msg of recent) {
-        const roleLabel =
-          msg.role === "user"
-            ? s.accent("你")
-            : msg.role === "assistant"
-              ? s.cyan("助手")
-              : s.dim(msg.role);
-        const text = msg.content.replace(/\r?\n/g, " ").trim();
-        const preview = text.length > 72 ? `${text.slice(0, 69)}...` : text || "(tool_calls)";
-        ctx.renderer.renderInfoRaw(`  [${roleLabel}] ${preview}`);
-      }
-      ctx.renderer.renderInfoRaw("");
-      return "handled";
-    }
-
-    case "/trajectory":
-    case "/trace": {
-      const sessionId = ctx.session.getSessionId?.() ?? "default";
-      const turns = ctx.trajectory
-        ? ctx.trajectory.getTurns(sessionId, ctx.session.getHistory())
-        : [];
-      if (ctx.dialog) {
-        openTrajectoryModal(ctx.dialog, sessionId, turns);
-      } else {
-        renderTrajectoryText(ctx.renderer, sessionId, turns);
-      }
-      return "handled";
-    }
-
     case "/clear": {
       ctx.session.clear();
       ctx.renderer.clearScreen();
@@ -675,8 +600,7 @@ export async function handleSlashCommandAsync(
   const isBuiltin =
     BUILTIN_SLASH_COMMANDS.some((item) => item.name === cmd) ||
     cmd === "/quit" ||
-    cmd === "/shortcuts" ||
-    cmd === "/trace";
+    cmd === "/shortcuts";
 
   if (isBuiltin) {
     return handleSlashCommand(rawLine, ctx);

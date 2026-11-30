@@ -22,6 +22,7 @@ const CONTRACT_SUMMARY = {
   guideDoc: "docs/PLUGIN_BUILDING_GUIDE.md",
   serviceKeys: [
     { key: "ModelProviderKey", id: "model.provider", dshNames: ["model", "llm", "modelProvider"] },
+    { key: "ModelSwitcherKey", id: "model.switcher", dshNames: ["modelSwitcher", "model.switcher"] },
     { key: "ToolRegistryKey", id: "tool.registry", dshNames: ["tools", "toolRegistry"] },
     { key: "ToolExecutorKey", id: "tool.executor", dshNames: ["toolExecutor"] },
     { key: "PolicyServiceKey", id: "policy.service", dshNames: ["policy"] },
@@ -35,7 +36,8 @@ const CONTRACT_SUMMARY = {
     { key: "ModeServiceKey", id: "runtime.mode", dshNames: ["mode", "runtime.mode"] },
     { key: "PermissionServiceKey", id: "permission.service", dshNames: ["permission", "permission.service"] },
     { key: "TaskPlanServiceKey", id: "task.plan", dshNames: ["plan", "task.plan"] },
-    { key: "SandboxServiceKey", id: "sandbox.service", dshNames: ["sandbox", "sandbox.service"] }
+    { key: "SandboxServiceKey", id: "sandbox.service", dshNames: ["sandbox", "sandbox.service"] },
+    { key: "TrajectoryServiceKey", id: "agent.trajectory", dshNames: ["trajectory", "agent.trajectory"] }
   ],
   pluginStyles: {
     native: "export default function createPlugin(): PluginDefinition { id, version, apiVersion: PLUGIN_API_VERSION, requires, optionalRequires, provides, validateConfig, activate(ctx, config) }",

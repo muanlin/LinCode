@@ -119,7 +119,7 @@ describe("官方会话管理插件 (session-manager)", () => {
     }
   });
 
-  it("通过 CommandRegistry 与 cli-tui 执行 /sessions, /find-session, /switch, /session export/delete", async () => {
+  it("通过 CommandRegistry 与 cli-tui 执行 /sessions 与 /session find/switch/delete", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lincode-sm-cmd-"));
     const sessionDir = join(dir, "sessions");
     const exportDir = join(dir, "exports");
@@ -173,13 +173,12 @@ describe("官方会话管理插件 (session-manager)", () => {
 
       await handleSlashCommandAsync("/help", cmdCtx);
       await handleSlashCommandAsync("/sessions", cmdCtx);
-      await handleSlashCommandAsync("/find-session DeepSeekHarness", cmdCtx);
-      await handleSlashCommandAsync("/switch s2", cmdCtx);
+      await handleSlashCommandAsync("/session find DeepSeekHarness", cmdCtx);
+      await handleSlashCommandAsync("/session switch s2", cmdCtx);
       await handleSlashCommandAsync("/session delete s1", cmdCtx);
 
       const joined = output.join("");
       assert.match(joined, /\/sessions/);
-      assert.match(joined, /\/find-session/);
       assert.match(joined, /查找 'DeepSeekHarness' 命中 1 个会话/);
       assert.match(joined, /已新建并切换到会话 's2'/);
       assert.match(joined, /已删除会话 's1'/);

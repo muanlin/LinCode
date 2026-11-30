@@ -9,7 +9,7 @@
 
 import { createInterface, type Interface } from "node:readline/promises";
 import { stdin as defaultInput, stdout as defaultOutput } from "node:process";
-import type { ModelUsage } from "../../contracts/model.ts";
+import type { ModelProvider, ModelUsage } from "../../contracts/model.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../../contracts/plugin.ts";
 import {
   AgentRunnerKey,
@@ -21,12 +21,13 @@ import {
   SessionServiceKey,
   TaskPlanServiceKey,
   ToolRegistryKey,
+  type ApprovalUiEvent,
   type DialogOption,
   type DialogService,
-  type ModalSpec,
   type PermissionPolicyMode,
   type RuntimeMode
 } from "../../contracts/services.ts";
+import { DialogSelectorController } from "../../ui/dialog-controller.ts";
 import {
   getVisibleTools,
   handleSlashCommandAsync,
@@ -42,8 +43,6 @@ import {
   TuiRenderer,
   type TuiOutput
 } from "./renderer.ts";
-import { TrajectoryRecorder } from "./trajectory.ts";
-import type { ApprovalUiEvent } from "../approval-tui.ts";
 
 export interface CliTuiPluginOptions {
   onExit?: (() => Promise<void>) | undefined;
@@ -77,71 +76,64 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
     id: "cli-tui",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
-    provides: [DialogServiceKey],
-      requires: [AgentRunnerKey, ModelProviderKey, ToolRegistryKey, SessionServiceKey],
-      optionalRequires: [
-        CommandRegistryKey,
-        ModeServiceKey,
-        PermissionServiceKey,
-        TaskPlanServiceKey
-      ],
+    requires: [AgentRunnerKey, ModelProviderKey, ToolRegistryKey, SessionServiceKey],
+    optionalRequires: [
+      CommandRegistryKey,
+      ModeServiceKey,
+      PermissionServiceKey,
+      TaskPlanServiceKey,
+      DialogServiceKey
+    ],
 
     activate(ctx) {
       const runner = ctx.get(AgentRunnerKey);
-      const model = ctx.get(ModelProviderKey);
+      let model: ModelProvider = ctx.get(ModelProviderKey);
       const tools = ctx.get(ToolRegistryKey);
       const session = ctx.get(SessionServiceKey);
       const commands = ctx.getOptional(CommandRegistryKey);
       const modeService = ctx.getOptional(ModeServiceKey);
       const permissionService = ctx.getOptional(PermissionServiceKey);
       const taskPlanService = ctx.getOptional(TaskPlanServiceKey);
+      const externalDialog = ctx.getOptional(DialogServiceKey);
+      const ownDialog = externalDialog ? undefined : new DialogSelectorController();
+      const dialogService: DialogService = externalDialog ?? ownDialog!;
       const renderer = new TuiRenderer(tuiOut, options.useColor);
+
+      const syncDialogViewport = (): void => {
+        dialogService.setViewportLimits?.({
+          maxBodyRows: Math.max(4, (tuiOut.rows ?? 24) - 12),
+          maxScroll: renderer.getModalMaxScroll()
+        });
+      };
+
+      if (dialogService.onRenderChange) {
+        ctx.onDispose(
+          dialogService.onRenderChange((state) => {
+            renderer.setModalState(state);
+            if (state?.lines && state.lines.length > 0) {
+              dialogService.setViewportLimits?.({ maxScroll: renderer.getModalMaxScroll() });
+            }
+          })
+        );
+      }
+      if (ownDialog) {
+        ctx.onDispose(() => {
+          ownDialog.dispose();
+        });
+      }
       let pendingMode: RuntimeMode | undefined;
       let activeTurnPromise: Promise<void> | undefined;
       let suppressTurnEndUi = false;
       const sessionAlwaysAllowed = new Set<string>();
       const sessionTokenTotals = new Map<string, number>();
-      const trajectory = new TrajectoryRecorder();
 
       const activeSid = (): string => session.getSessionId?.() ?? "default";
 
-      ctx.on<{ userInput: string }>("agent:turn:start", (ev) => {
-        trajectory.onTurnStart(activeSid(), ev.userInput);
-      });
-      ctx.on<{ step: number }>("agent:step:start", (ev) => {
-        trajectory.onStepStart(activeSid(), ev.step);
-      });
-      ctx.on<{
-        step: number;
-        messageCount: number;
-        systemPrompts: readonly string[];
-        toolNames: readonly string[];
-      }>("agent:prompt:built", (ev) => {
-        trajectory.onPromptBuilt(activeSid(), ev);
-      });
-      ctx.on<{ step: number; replyPreview: string; usage?: ModelUsage }>("agent:step:end", (ev) => {
-        trajectory.onStepEnd(activeSid(), ev);
-      });
-      ctx.on<{ callId: string; name: string; rawArguments: string }>("agent:tool:start", (ev) => {
-        trajectory.onToolStart(activeSid(), ev);
-      });
-      ctx.on<{
-        toolName: string;
-        mode: string;
-        permissionMode: string;
-        decision: "allow" | "deny";
-        reason?: string;
-      }>("policy:decision", (ev) => {
-        trajectory.onPolicyDecision(activeSid(), ev);
-      });
-      ctx.on<{ callId: string; ok: boolean; outputPreview: string }>("agent:tool:end", (ev) => {
-        trajectory.onToolEnd(activeSid(), ev);
-      });
-      ctx.on<{ status: "completed" | "cancelled" | "budget_exhausted" }>("agent:turn:end", (ev) => {
-        trajectory.onTurnEnd(activeSid(), ev.status);
-      });
-      ctx.on<{ sourceSessionId: string; sessionId: string }>("session:forked", (ev) => {
-        trajectory.forkSession(ev.sourceSessionId, ev.sessionId);
+      ctx.on<{ provider?: ModelProvider; name?: string }>("model:switched", (ev) => {
+        if (ev.provider) {
+          model = ev.provider;
+        }
+        renderer.setModelName(ev.name ?? model.name);
       });
 
       if (modeService) {
@@ -262,169 +254,6 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         });
       });
 
-      interface SavedModalFrame {
-        spec: ModalSpec;
-        query: string;
-        selectedIdx: number;
-        scrollOffset: number;
-      }
-
-      const modalStack: SavedModalFrame[] = [];
-      let activeModal: ModalSpec | undefined;
-      let modalQuery = "";
-      let modalSelectedIdx = 0;
-      let modalScrollOffset = 0;
-
-      const filterModalItems = (spec: ModalSpec, query: string): readonly DialogOption[] => {
-        const items = spec.items ?? [];
-        const q = query.trim().toLowerCase();
-        if (!q) {
-          return items;
-        }
-        return items.filter(
-          (item) =>
-            !item.isHeader &&
-            (item.label.toLowerCase().includes(q) ||
-              (item.description?.toLowerCase().includes(q) ?? false) ||
-              item.id.toLowerCase().includes(q))
-        );
-      };
-
-      const stepSelectableIndex = (
-        items: readonly DialogOption[],
-        current: number,
-        delta: number
-      ): number => {
-        if (items.length === 0) {
-          return 0;
-        }
-        const dir = delta >= 0 ? 1 : -1;
-        const steps = Math.max(1, Math.abs(delta));
-        let idx = ((current % items.length) + items.length) % items.length;
-        for (let s = 0; s < steps; s++) {
-          for (let tries = 0; tries < items.length; tries++) {
-            idx = (idx + dir + items.length) % items.length;
-            if (!items[idx]?.isHeader) {
-              break;
-            }
-          }
-        }
-        return idx;
-      };
-
-      const renderActiveModal = (): void => {
-        if (!activeModal) {
-          renderer.setModalState(undefined);
-          return;
-        }
-        const hasLines = activeModal.lines !== undefined && activeModal.lines.length > 0;
-        const filtered = filterModalItems(activeModal, modalQuery);
-        if (hasLines) {
-          modalSelectedIdx = 0;
-          modalScrollOffset = Math.max(0, modalScrollOffset);
-        } else if (filtered.length === 0) {
-          modalSelectedIdx = 0;
-          modalScrollOffset = 0;
-        } else {
-          modalSelectedIdx = Math.max(0, Math.min(filtered.length - 1, modalSelectedIdx));
-          if (filtered[modalSelectedIdx]?.isHeader) {
-            const firstValid = filtered.findIndex((item) => !item.isHeader);
-            if (firstValid !== -1) {
-              modalSelectedIdx = firstValid;
-            }
-          }
-          const maxBody = Math.max(4, (tuiOut.rows ?? 24) - 12);
-          if (modalSelectedIdx < modalScrollOffset) {
-            modalScrollOffset = modalSelectedIdx;
-          } else if (modalSelectedIdx >= modalScrollOffset + maxBody) {
-            modalScrollOffset = modalSelectedIdx - maxBody + 1;
-          }
-        }
-        renderer.setModalState({
-          title: activeModal.title,
-          subtitle: activeModal.subtitle,
-          searchable: activeModal.searchable,
-          canGoBack: modalStack.length > 0,
-          query: modalQuery,
-          items: filtered,
-          selectedIndex: modalSelectedIdx,
-          scrollOffset: modalScrollOffset,
-          lines: activeModal.lines,
-          actions: activeModal.actions,
-          footerHint: activeModal.footerHint,
-          statusMessage: activeModal.statusMessage
-        });
-        if (hasLines) {
-          const maxScroll = renderer.getModalMaxScroll();
-          if (modalScrollOffset > maxScroll) {
-            modalScrollOffset = maxScroll;
-          }
-        }
-      };
-
-      const dialogService: DialogService = {
-        openModal(spec: ModalSpec): void {
-          modalStack.length = 0;
-          activeModal = spec;
-          modalQuery = spec.initialQuery ?? "";
-          modalSelectedIdx = 0;
-          modalScrollOffset = 0;
-          renderActiveModal();
-        },
-        pushModal(spec: ModalSpec): void {
-          if (activeModal) {
-            modalStack.push({
-              spec: activeModal,
-              query: modalQuery,
-              selectedIdx: modalSelectedIdx,
-              scrollOffset: modalScrollOffset
-            });
-          }
-          activeModal = spec;
-          modalQuery = spec.initialQuery ?? "";
-          modalSelectedIdx = 0;
-          modalScrollOffset = 0;
-          renderActiveModal();
-        },
-        popModal(): void {
-          const prev = modalStack.pop();
-          if (!prev) {
-            dialogService.closeModal();
-            return;
-          }
-          activeModal = prev.spec;
-          modalQuery = prev.query;
-          modalSelectedIdx = prev.selectedIdx;
-          modalScrollOffset = prev.scrollOffset;
-          renderActiveModal();
-        },
-        updateModal(patch: Partial<ModalSpec>): void {
-          if (!activeModal) {
-            return;
-          }
-          activeModal = { ...activeModal, ...patch };
-          renderActiveModal();
-        },
-        closeModal(): void {
-          if (!activeModal) {
-            return;
-          }
-          const onClose = activeModal.onClose;
-          modalStack.length = 0;
-          activeModal = undefined;
-          modalQuery = "";
-          modalSelectedIdx = 0;
-          modalScrollOffset = 0;
-          renderer.setModalState(undefined);
-          onClose?.();
-        },
-        isModalOpen(): boolean {
-          return activeModal !== undefined;
-        }
-      };
-
-      ctx.provide(DialogServiceKey, dialogService);
-
       let permPopupOpen = false;
       let permPopupSelectedIdx = 0;
 
@@ -505,7 +334,6 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         rawInput?.setText("");
         sessionAlwaysAllowed.clear();
         sessionTokenTotals.delete(ev.oldSessionId);
-        trajectory.clearSession(ev.oldSessionId);
         pendingMode = undefined;
         closePermPopup();
         // 渲染器恢复到初始欢迎状态（TTY 下保持 entries 为空以展示居中欢迎页）
@@ -608,7 +436,6 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             const sid = activeSid();
             sessionAlwaysAllowed.clear();
             sessionTokenTotals.delete(sid);
-            trajectory.clearSession(sid);
             void ctx.emit("session:cleared", {}).catch(() => {});
           }
           const outcome = await handleSlashCommandAsync(trimmed, {
@@ -619,7 +446,6 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             commands,
             dialog: tuiOut.isTTY ? dialogService : undefined,
             taskPlan: taskPlanService,
-            trajectory,
             mode: modeService?.getMode(),
             cwd: process.cwd()
           });
@@ -898,120 +724,16 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             },
             isModalOpen: () => dialogService.isModalOpen(),
             onModalKey: (str, key) => {
-              if (!activeModal) {
-                return;
-              }
-              if (key.name === "escape") {
-                if (modalStack.length > 0) {
-                  dialogService.popModal?.();
-                } else {
-                  dialogService.closeModal();
-                }
-                return;
-              }
-              if (key.name === "backspace" && !activeModal.searchable && modalStack.length > 0) {
-                dialogService.popModal?.();
-                return;
-              }
-              const filtered = filterModalItems(activeModal, modalQuery);
-              if (key.name === "up") {
-                if (filtered.length > 0) {
-                  modalSelectedIdx = stepSelectableIndex(filtered, modalSelectedIdx, -1);
-                } else if (activeModal.lines && activeModal.lines.length > 0) {
-                  modalScrollOffset = Math.max(0, modalScrollOffset - 1);
-                }
-                renderActiveModal();
-                return;
-              }
-              if (key.name === "down") {
-                if (filtered.length > 0) {
-                  modalSelectedIdx = stepSelectableIndex(filtered, modalSelectedIdx, 1);
-                } else if (activeModal.lines && activeModal.lines.length > 0) {
-                  const maxOff = renderer.getModalMaxScroll();
-                  modalScrollOffset = Math.min(maxOff, modalScrollOffset + 1);
-                }
-                renderActiveModal();
-                return;
-              }
-              if (key.name === "pageup") {
-                if (activeModal.lines && activeModal.lines.length > 0) {
-                  modalScrollOffset = Math.max(0, modalScrollOffset - 5);
-                } else if (filtered.length > 0) {
-                  modalSelectedIdx = stepSelectableIndex(filtered, modalSelectedIdx, -5);
-                }
-                renderActiveModal();
-                return;
-              }
-              if (key.name === "pagedown") {
-                if (activeModal.lines && activeModal.lines.length > 0) {
-                  const maxOff = renderer.getModalMaxScroll();
-                  modalScrollOffset = Math.min(maxOff, modalScrollOffset + 5);
-                } else if (filtered.length > 0) {
-                  modalSelectedIdx = stepSelectableIndex(filtered, modalSelectedIdx, 5);
-                }
-                renderActiveModal();
-                return;
-              }
-              if (key.name === "return" || key.name === "enter") {
-                const selected = filtered[modalSelectedIdx];
-                if (selected && !selected.isHeader && activeModal.onSelect) {
-                  void activeModal.onSelect(selected);
-                } else if (!activeModal.items || activeModal.items.length === 0) {
-                  dialogService.closeModal();
-                }
-                return;
-              }
-              if (key.ctrl && key.name === "e") {
-                const selected = filtered[modalSelectedIdx];
-                if (selected && activeModal.onAction) {
-                  void activeModal.onAction("export", selected);
-                }
-                return;
-              }
-              if ((key.ctrl && key.name === "d") || key.name === "delete") {
-                const selected = filtered[modalSelectedIdx];
-                if (selected && activeModal.onAction) {
-                  void activeModal.onAction("delete", selected);
-                }
-                return;
-              }
-              if (activeModal.searchable) {
-                if (key.name === "backspace") {
-                  if (modalQuery.length > 0) {
-                    const chars = [...modalQuery];
-                    chars.pop();
-                    modalQuery = chars.join("");
-                    modalSelectedIdx = 0;
-                    modalScrollOffset = 0;
-                    renderActiveModal();
-                  }
-                  return;
-                }
-                if (!key.ctrl && !key.meta && str && str.length > 0 && str >= " ") {
-                  modalQuery += str;
-                  modalSelectedIdx = 0;
-                  modalScrollOffset = 0;
-                  renderActiveModal();
-                }
-              }
+              syncDialogViewport();
+              dialogService.handleKey?.(str ?? "", key);
             },
             onMouse: (ev: SgrMouseEvent) => {
               const hit = renderer.hitTest(ev.x, ev.y);
-              if (dialogService.isModalOpen() && activeModal) {
-                const filtered = filterModalItems(activeModal, modalQuery);
+              if (dialogService.isModalOpen()) {
+                syncDialogViewport();
                 if (ev.kind === "wheel") {
                   const delta = ev.button === "wheelUp" ? -1 : 1;
-                  if (activeModal.lines && activeModal.lines.length > 0) {
-                    modalScrollOffset = Math.max(
-                      0,
-                      Math.min(renderer.getModalMaxScroll(), modalScrollOffset + delta)
-                    );
-                  } else if (filtered.length > 0) {
-                    modalSelectedIdx =
-                      (((modalSelectedIdx + delta) % filtered.length) + filtered.length) %
-                      filtered.length;
-                  }
-                  renderActiveModal();
+                  dialogService.handleScroll?.(delta);
                   return;
                 }
                 if (ev.kind === "press" && ev.button === "left") {
@@ -1020,16 +742,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                   } else if (hit.target === "modal_close" || hit.target === "outside") {
                     dialogService.closeModal();
                   } else if (hit.target === "modal_item") {
-                    modalSelectedIdx = hit.index;
-                    renderActiveModal();
-                    if (activeModal.onSelect) {
-                      void activeModal.onSelect(hit.item);
-                    }
+                    dialogService.handleSelectItem?.(hit.index, hit.item);
                   } else if (hit.target === "modal_action") {
-                    const selected = filtered[modalSelectedIdx];
-                    if (selected && activeModal.onAction) {
-                      void activeModal.onAction(hit.key, selected);
-                    }
+                    dialogService.handleAction?.(hit.key);
                   }
                 }
                 return;

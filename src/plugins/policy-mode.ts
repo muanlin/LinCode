@@ -18,7 +18,7 @@ import {
   type PermissionPolicyMode,
   type PolicyDecision
 } from "../contracts/services.ts";
-import { computeArgsHash } from "./policy-local.ts";
+import { computeArgsHash } from "../tools/approval-hash.ts";
 import { inspectShellCommand, evaluateDeleteTargets, type DeleteEvaluationResult } from "../tools/command-guard.ts";
 import { buildDeleteDiffPreview, buildFileDiffPreview } from "../tools/diff.ts";
 import { buildEditDiffPreview } from "../tools/files-edit.ts";
@@ -221,7 +221,7 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
             if (currentMode !== "build") {
               return {
                 decision: "deny",
-                reason: `策略拒绝: 当前处于 Plan 只读模式，禁止执行 '${toolName}'（请先通过 /mode build、/build 或 Tab 切换到 Build 模式）`
+                reason: `策略拒绝: 当前处于 Plan 只读模式，禁止执行 '${toolName}'（请先按 Tab 切换到 Build 模式）`
               };
             }
 

@@ -47,7 +47,7 @@ function createTestIo(): { io: SlashCommandIo; logs: string[] } {
 }
 
 describe("Plan / Build 模式、终端命令与插件构建功能", () => {
-  it("mode-manager 支持默认 build 模式、toggleMode 与 /mode /build /plan 命令", async () => {
+  it("mode-manager 支持默认 build 模式与 toggleMode，且已精简移除 /mode /build /plan 命令", async () => {
     const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
     await runtime.startAll([
       { plugin: createCommandsPlugin() },
@@ -61,17 +61,17 @@ describe("Plan / Build 模式、终端命令与插件构建功能", () => {
     const observed: string[] = [];
     const disposeListener = modeService.onChange((m) => observed.push(m));
 
-    const { io, logs } = createTestIo();
-    assert.equal(await commands.execute("/plan", process.cwd(), io), true);
+    modeService.setMode("plan");
     assert.equal(modeService.getMode(), "plan");
-
-    assert.equal(await commands.execute("/build", process.cwd(), io), true);
+    assert.equal(modeService.toggleMode(), "build");
     assert.equal(modeService.getMode(), "build");
-
-    assert.equal(await commands.execute("/mode toggle", process.cwd(), io), true);
-    assert.equal(modeService.getMode(), "plan");
+    assert.equal(modeService.toggleMode(), "plan");
     assert.deepEqual(observed, ["plan", "build", "plan"]);
-    assert.ok(logs.some((l) => l.includes("plan 模式")));
+
+    const { io } = createTestIo();
+    assert.equal(await commands.execute("/mode toggle", process.cwd(), io), false);
+    assert.equal(await commands.execute("/build", process.cwd(), io), false);
+    assert.equal(await commands.execute("/plan", process.cwd(), io), false);
 
     disposeListener();
     await runtime.shutdown();

@@ -15,7 +15,7 @@ LinCode 参考 [OpenCode](https://github.com/anomalyco/opencode) 的主模式隔
 
 ### 如何切换模式
 
-- 在 TUI 中：输入 `/mode build`、`/build`、`/mode plan`、`/plan`，或在 **未打开斜杠弹窗/模态框时按 `Tab`** 键快速切换。
+- 在 TUI 中：在**未打开斜杠弹窗/模态框时按 `Tab`** 键快速切换 Plan / Build 模式。
 - 状态栏与主题指示：Plan 模式采用科技蓝 (`38;5;75`) 呈现 `Plan` 标签与卡片/弹窗高亮；Build 模式切换为科技紫 (`38;5;141`) 呈现 `Build` 标签、卡片左边框与弹窗高亮。
 - 启动即进入 Build 模式：
 
@@ -187,7 +187,7 @@ OpenCode 的插件生态通常包含工具、事件钩子、斜杠命令以及 `
 
 当大模型在 Build 模式下协助用户构建、移植或修改插件时，应按以下顺序执行：
 
-- [ ] 确认当前处于 **Build 模式**（若处于 Agent 模式，提示用户通过 `/mode build` 或空输入按 `Tab` 切换）。
+- [ ] 确认当前处于 **Build 模式**（若处于 Plan 模式，提示用户按 `Tab` 切换）。
 - [ ] 调用 `inspect_plugin_contracts` 或阅读 [src/sdk.ts](../src/sdk.ts)，核对 `PLUGIN_API_VERSION` 与 `ServiceKey`。
 - [ ] 新建插件时优先使用 `scaffold_plugin` 生成骨架，再按需求填充业务逻辑与 `validateConfig`。
 - [ ] 核对所有外部资源/注册项均已通过 `ctx.onDispose(...)` 或 `ctx.effect(...)` 登记清理。

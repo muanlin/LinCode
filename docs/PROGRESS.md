@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-P0–P12 及 P13-1、P13-2 阶段已完成（当前发布 **v1.1.6**），下一步进入 **P13-3（多模型后端扩展）**，整体演进规划覆盖 P11–P15（见 [ROADMAP.md](ROADMAP.md)）：
+P0–P13 阶段已完成（当前发布 **v1.1.7**），下一步进入 **P14（Cordis 时空可组合内核升级与创造者模式）**，整体演进规划覆盖 P11–P15（见 [ROADMAP.md](ROADMAP.md)）：
 - **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
 - **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出；P10–P11 已完成工具输出折叠/展开（`Ctrl+O`）、Diff 预览、会话级审批记忆、快捷键面板（`Ctrl+K` / `F1` / `/keys`）以及右下角锚定权限浮层（`Ctrl+P` / `Shift+Tab` / `/perm`）。
 - **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`glob`、`grep`、`run_command`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
@@ -21,8 +21,9 @@ P0–P12 及 P13-1、P13-2 阶段已完成（当前发布 **v1.1.6**），下一
 - **P13 验收记录**：
   - [x] `P13-1` 可插拔执行沙箱（`SandboxServiceKey` 契约、`sandbox-local` L1 环境变量白名单/路径守卫/进程树回收、`sandbox-docker` L2 容器隔离适配器，`tool-shell` 解耦注入与默认配置装配）；配套完成提权强制弹窗审批、高危/未命中目录删除硬阻止、新建资产与中间产物免审自删、专用安全删除工具 `delete_path`（`tool-files-delete`）、工作区实时变化核验提示、每会话独立 `.jsonl` 延迟建档（首句发出后落盘）以及活跃会话确认删除（强打断输出、清理状态并返回欢迎页）。
   - [x] `P13-2` Append-only 会话分叉（`SessionService.forkSession` / `SessionManager.forkSession`、`/fork` 与 `/session fork` 节点选择弹窗、`session_fork` 工具、`buildForkSlice` 未配对 `toolCalls` 合成补齐）与执行轨迹视图（`agent:prompt:built` / `agent:step:end` / `policy:decision` 实时事件采集、`TrajectoryRecorder` 历史回放重建、`/trajectory` / `/trace` 分层详情弹窗）。
-- **下一步**：`P13-3` 多模型后端扩展（补充 Anthropic Messages API 等模型适配器插件）。
-- **验证状态**：`npm run typecheck` 与 `npm test`（127 项测试）全部通过。
+  - [x] `P13-3` 多模型后端扩展：抽离共享 HTTP/SSE 传输辅助 `src/model/http-transport.ts`，新增 Anthropic Messages API 协议适配器（`AnthropicMessagesProvider`）与 `model-anthropic` 插件；基于各平台官方文档封装 `DeepSeekProvider`、`GlmProvider` 与 `XfyunProvider`，支持 `reasoning_content` 解析并新增 `model-deepseek` / `model-glm` / `model-xfyun` 预设插件及对应配置；同时精简移除冗余命令并完成全插件零跨文件耦合重构：抽离独立 `dialog-selector`（`DialogServiceKey`）、`model-switcher`（`ModelSwitcherKey` + `/models`）、`trajectory`（`TrajectoryServiceKey` + `/trajectory`）插件，将 `session-manager` 拆分为 `helpers`/`modals`/`index` 子模块，将 `computeArgsHash`、`ApprovalUiEvent` 与 `DialogSelectorController` 下沉至共享层/契约层，并修复弹窗 ANSI 截断导致的背景黑块与列对齐问题。
+- **下一步**：`P14-1` Cordis 时空可组合内核升级（动态挂载/卸载、服务就绪自动激活与依赖缺失级联休眠）。
+- **验证状态**：`npm run typecheck` 与 `npm test`（共 144 项测试）全部通过。
 
 初始化结果：
 
@@ -59,7 +60,7 @@ P0–P12 及 P13-1、P13-2 阶段已完成（当前发布 **v1.1.6**），下一
 - [x] P8-3：验证外部/MCP 工具同样受统一策略管控与卸载清理。
 - [x] P9-1：整理可复现安装、类型检查、测试与 CLI 启动命令。
 - [x] P9-2：完成第一版完整场景端到端测试（检索 → 回答 → 批准写入 → 重启恢复）。
-- [x] P9-3：同步 README、CLAUDE.md 与 PROGRESS.md，确认无密钥泄露。
+- [x] P9-3：同步 README、GEMINI.md 与 PROGRESS.md，确认无密钥泄露。
 - [x] P9-4：由用户执行最终全量验证，并决定是否提交与推送。
 
 ## 每次学习记录模板

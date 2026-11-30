@@ -16,7 +16,12 @@ import {
   ToolExecutorKey,
   ToolRegistryKey
 } from "../contracts/services.ts";
-import type { ModelRequest, ModelResponse, ModelUsage } from "../contracts/model.ts";
+import type {
+  ModelProvider,
+  ModelRequest,
+  ModelResponse,
+  ModelUsage
+} from "../contracts/model.ts";
 import type { AgentTurnResult } from "../loop/agent-loop.ts";
 
 export interface AgentLoopPluginConfig {
@@ -49,16 +54,22 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
     },
 
     activate(ctx, config) {
-      const model = ctx.get(ModelProviderKey);
+      let model: ModelProvider = ctx.get(ModelProviderKey);
       const registry = ctx.get(ToolRegistryKey);
       const executor = ctx.get(ToolExecutorKey);
       const session = ctx.get(SessionServiceKey);
       const contextBuilder = ctx.get(ContextBuilderKey);
       const modeService = ctx.getOptional(ModeServiceKey);
 
+      ctx.on<{ provider?: ModelProvider }>("model:switched", (ev) => {
+        if (ev.provider) {
+          model = ev.provider;
+        }
+      });
+
       const PLAN_MODE_SYSTEM_PROMPT =
         "当前处于 LinCode Plan 模式（只读分析与规划）：仅可执行只读检索与契约查询工具，" +
-        "禁止修改文件、插件或执行终端命令。如需实施修改，请提示用户按 Tab 或执行 /build 切换到 Build 模式。";
+        "禁止修改文件、插件或执行终端命令。如需实施修改，请提示用户按 Tab 切换到 Build 模式。";
 
       const BUILD_MODE_SYSTEM_PROMPT =
         "当前处于 LinCode Build 模式：允许修改工作区代码、新建/修改本地插件、更新 configs/*.json、" +
