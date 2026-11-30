@@ -1,7 +1,8 @@
 /**
  * LinCode - CLI 交互插件 (cli)
  *
- * 全部服务激活完成后，在 start() 中启动非阻塞 REPL 循环，退出时触发回调停机。
+ * 全部服务激活完成后，在 start() 中启动非阻塞 REPL 循环；
+ * 若已装配命令管理器 (CommandRegistryKey)，自动注册基础命令并将 `/` 输入统一委托执行。
  */
 
 import { createInterface, type Interface } from "node:readline/promises";
@@ -9,8 +10,11 @@ import { stdin as input, stdout as output } from "node:process";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   AgentRunnerKey,
+  CommandRegistryKey,
   ModelProviderKey,
-  ToolRegistryKey
+  SessionServiceKey,
+  ToolRegistryKey,
+  type SlashCommandIo
 } from "../contracts/services.ts";
 
 export interface CliPluginOptions {
@@ -26,15 +30,68 @@ export function createCliPlugin(options: CliPluginOptions = {}): PluginDefinitio
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
     requires: [AgentRunnerKey, ModelProviderKey, ToolRegistryKey],
+    optionalRequires: [CommandRegistryKey, SessionServiceKey],
 
     activate(ctx) {
       const runner = ctx.get(AgentRunnerKey);
       const model = ctx.get(ModelProviderKey);
       const tools = ctx.get(ToolRegistryKey);
+      const commands = ctx.getOptional(CommandRegistryKey);
+      const session = ctx.getOptional(SessionServiceKey);
 
       ctx.on<{ callId: string; name: string }>("agent:tool:start", (ev) => {
         console.log(`  [工具] 正在执行 ${ev.name}...`);
       });
+
+      if (commands) {
+        if (!commands.get("/exit")) {
+          ctx.onDispose(
+            commands.register({
+              name: "/exit",
+              aliases: ["/quit"],
+              description: "退出 LinCode",
+              usage: "/exit",
+              category: "builtin",
+              execute: ({ io }) => {
+                io.info("再见！");
+                return "exit";
+              }
+            })
+          );
+        }
+        if (!commands.get("/tools")) {
+          ctx.onDispose(
+            commands.register({
+              name: "/tools",
+              description: "查看已装配工具",
+              usage: "/tools",
+              category: "builtin",
+              execute: ({ io }) => {
+                const list = tools.list();
+                io.raw(`已装配工具 (${list.length}):`);
+                for (const t of list) {
+                  io.raw(`  ${t.name} - ${t.description}`);
+                }
+              }
+            })
+          );
+        }
+        if (session && !commands.get("/clear")) {
+          ctx.onDispose(
+            commands.register({
+              name: "/clear",
+              description: "清空当前会话",
+              usage: "/clear",
+              category: "builtin",
+              execute: ({ io }) => {
+                session.clear();
+                io.info("会话历史已清空。");
+                return "clear";
+              }
+            })
+          );
+        }
+      }
 
       ctx.onDispose(() => {
         running = false;
@@ -48,6 +105,13 @@ export function createCliPlugin(options: CliPluginOptions = {}): PluginDefinitio
         console.log(`LinCode 已启动 [模型: ${model.name}] [已装配工具: ${toolNames}]`);
         console.log("提示：输入消息开始对话，输入 /exit 或按 Ctrl+C 退出。\n");
 
+        const io: SlashCommandIo = {
+          info: (msg) => console.log(msg),
+          warn: (msg) => console.warn(msg),
+          error: (msg) => console.error(`[错误] ${msg}`),
+          raw: (line) => console.log(line)
+        };
+
         void (async () => {
           try {
             while (running && !ctx.signal.aborted) {
@@ -56,9 +120,21 @@ export function createCliPlugin(options: CliPluginOptions = {}): PluginDefinitio
               if (trimmed === "") {
                 continue;
               }
-              if (trimmed === "/exit") {
-                console.log("再见！");
-                break;
+              if (trimmed.startsWith("/")) {
+                if (commands) {
+                  const res = await commands.executeWithResult(trimmed, process.cwd(), io);
+                  if (res.action === "exit") {
+                    break;
+                  }
+                  if (!res.handled) {
+                    io.warn(`未知命令 '${trimmed.split(/\s+/)[0]}'`);
+                  }
+                  continue;
+                }
+                if (trimmed === "/exit") {
+                  console.log("再见！");
+                  break;
+                }
               }
 
               const turnController = new AbortController();

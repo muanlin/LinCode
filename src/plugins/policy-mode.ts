@@ -12,6 +12,7 @@ import {
   ApprovalPortKey,
   ModeServiceKey,
   PermissionServiceKey,
+  PluginManagerKey,
   PolicyServiceKey,
   type ApprovalKind,
   type ApprovalPort,
@@ -37,7 +38,8 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "glob",
   "grep",
   "update_plan",
-  "inspect_plugin_contracts"
+  "inspect_plugin_contracts",
+  "validate_plugin"
 ];
 
 const DEFAULT_BUILD_TOOLS = [
@@ -45,6 +47,7 @@ const DEFAULT_BUILD_TOOLS = [
   "edit_file",
   "delete_path",
   "scaffold_plugin",
+  "mount_plugin",
   "run_command"
 ];
 
@@ -84,7 +87,7 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
     id: "policy-mode",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
-    optionalRequires: [ModeServiceKey, ApprovalPortKey, PermissionServiceKey],
+    optionalRequires: [ModeServiceKey, ApprovalPortKey, PermissionServiceKey, PluginManagerKey],
     provides: [PolicyServiceKey],
 
     validateConfig(raw: unknown): ModePolicyConfig {
@@ -105,6 +108,7 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
       const modeService = ctx.getOptional(ModeServiceKey);
       const approval = ctx.getOptional(ApprovalPortKey);
       const permissionService = ctx.getOptional(PermissionServiceKey);
+      const pluginManager = ctx.getOptional(PluginManagerKey);
       const sessionCreatedPaths = new Set<string>();
       const readOnlySet = new Set(config.readOnlyTools);
       const buildSet = new Set(config.buildTools);
@@ -359,6 +363,47 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
               });
             }
 
+            return { decision: "allow" };
+          }
+
+          const isDiscoveredCreatorTool =
+            pluginManager
+              ?.listPlugins()
+              .some(
+                (p) =>
+                  p.source === "discovered" &&
+                  p.state === "active" &&
+                  p.tools?.includes(toolName) === true
+              ) ?? false;
+
+          if (isDiscoveredCreatorTool) {
+            if (currentMode !== "build") {
+              return {
+                decision: "deny",
+                reason: `策略拒绝: 当前处于 Plan 只读模式，禁止执行自定义插件工具 '${toolName}'（请先按 Tab 切换到 Build 模式）`
+              };
+            }
+            const permMode: PermissionPolicyMode =
+              permissionService?.getPermissionMode() ??
+              (config.requireApprovalInBuild ? "ask" : "allow-all");
+            if (permMode === "deny-all") {
+              return {
+                decision: "deny",
+                reason: `权限拦截: 当前权限档位为「严格拦截 (deny-all)」，禁止执行 '${toolName}'`
+              };
+            }
+            if (permMode === "ask") {
+              return requestExplicitApproval({
+                approval,
+                toolName,
+                args,
+                targetScope: toolName,
+                summary: `Build 模式执行本地自定义插件工具 '${toolName}'`,
+                kind: "standard",
+                requireExplicitConfirm: false,
+                signal
+              });
+            }
             return { decision: "allow" };
           }
 

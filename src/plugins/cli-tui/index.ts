@@ -35,6 +35,7 @@ import {
   openFileDiffDetailModal,
   openFileDiffListModal,
   openShortcutsModal,
+  registerBuiltinSlashCommands,
   type SlashCommandItem
 } from "./commands.ts";
 import { RawTuiInput, type SgrMouseEvent } from "./input.ts";
@@ -135,6 +136,31 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         }
         renderer.setModelName(ev.name ?? model.name);
       });
+
+      const refreshVisibleTools = (): void => {
+        renderer.setToolNames(getVisibleTools(tools).map((t) => t.name));
+      };
+      ctx.on("plugins:changed", refreshVisibleTools);
+      ctx.on("runtime:plugin:activated", refreshVisibleTools);
+      ctx.on("runtime:plugin:unmounted", refreshVisibleTools);
+      ctx.on("runtime:plugin:dormant", refreshVisibleTools);
+
+      if (commands) {
+        const builtinDisposers = registerBuiltinSlashCommands(commands, () => ({
+          renderer,
+          model,
+          tools,
+          session,
+          commands,
+          dialog: tuiOut.isTTY ? dialogService : undefined,
+          taskPlan: taskPlanService,
+          mode: modeService?.getMode(),
+          cwd: process.cwd()
+        }));
+        for (const disposeCmd of builtinDisposers) {
+          ctx.onDispose(disposeCmd);
+        }
+      }
 
       if (modeService) {
         ctx.onDispose(
@@ -432,23 +458,28 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         }
 
         if (trimmed.startsWith("/")) {
-          if (trimmed.split(/\s+/)[0]?.toLowerCase() === "/clear") {
-            const sid = activeSid();
-            sessionAlwaysAllowed.clear();
-            sessionTokenTotals.delete(sid);
-            void ctx.emit("session:cleared", {}).catch(() => {});
-          }
-          const outcome = await handleSlashCommandAsync(trimmed, {
-            renderer,
-            model,
-            tools,
-            session,
-            commands,
-            dialog: tuiOut.isTTY ? dialogService : undefined,
-            taskPlan: taskPlanService,
-            mode: modeService?.getMode(),
-            cwd: process.cwd()
-          });
+          const outcome = await handleSlashCommandAsync(
+            trimmed,
+            {
+              renderer,
+              model,
+              tools,
+              session,
+              commands,
+              dialog: tuiOut.isTTY ? dialogService : undefined,
+              taskPlan: taskPlanService,
+              mode: modeService?.getMode(),
+              cwd: process.cwd()
+            },
+            {
+              onClear: () => {
+                const sid = activeSid();
+                sessionAlwaysAllowed.clear();
+                sessionTokenTotals.delete(sid);
+                void ctx.emit("session:cleared", {}).catch(() => {});
+              }
+            }
+          );
           return outcome === "exit" ? "exit" : "continue";
         }
 
@@ -556,14 +587,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               return;
             }
             const q = text.toLowerCase();
-            const all = listAllSlashCommands(commands);
-            const matched = all
-              .filter((item) => item.name.toLowerCase().includes(q))
-              .sort((a, b) => {
-                const aPrefix = a.name.toLowerCase().startsWith(q) ? 0 : 1;
-                const bPrefix = b.name.toLowerCase().startsWith(q) ? 0 : 1;
-                return aPrefix - bPrefix;
-              });
+            const matched = listAllSlashCommands(commands, q);
             popupItems = matched;
             if (textChanged) {
               popupSelectedIdx = 0;

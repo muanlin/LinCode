@@ -39,7 +39,13 @@ interface ManagedPlugin {
   state: PluginLifecycleState;
   error?: string | undefined;
   activationSeq: number;
+  started: boolean;
   pendingTasks: Promise<void>[];
+}
+
+export interface StartAllOptions {
+  /** 仅完成静态校验与 activate()，暂不执行 start()（留待追加动态插件后再调用 startDeferred()） */
+  skipStart?: boolean | undefined;
 }
 
 export interface ShutdownResult {
@@ -193,7 +199,10 @@ export class PluginRuntime {
   /**
    * 校验、拓扑排序、激活并启动全部插件（严格全有或全无启动）；任一环节失败时逆序回滚已取得资源。
    */
-  startAll(registrations: readonly PluginRegistration[]): Promise<void> {
+  startAll(
+    registrations: readonly PluginRegistration[],
+    options: StartAllOptions = {}
+  ): Promise<void> {
     return this.enqueueOperation(async () => {
       if (this.startedAll || this.managed.size > 0) {
         throw new Error("PluginRuntime 不支持重复调用 startAll()");
@@ -225,6 +234,7 @@ export class PluginRuntime {
           controller: undefined,
           state: "registered",
           activationSeq: 0,
+          started: false,
           pendingTasks: []
         };
         this.managed.set(plugin.id, entry);
@@ -249,14 +259,20 @@ export class PluginRuntime {
 
       this.startedAll = true;
 
+      if (options.skipStart) {
+        return;
+      }
+
       // 4. 全部激活后进入启动工作阶段
       for (const entry of activated) {
-        if (!entry.plugin.start) {
+        if (!entry.plugin.start || entry.started) {
           continue;
         }
         try {
+          entry.started = true;
           await entry.plugin.start();
         } catch (err: unknown) {
+          entry.started = false;
           const originalMsg = err instanceof Error ? err.message : String(err);
           entry.state = "failed";
           entry.error = originalMsg;
@@ -268,6 +284,35 @@ export class PluginRuntime {
               `插件 '${entry.plugin.id}' 启动失败: ${originalMsg}（回滚时另有错误: ${rbMsg}）`
             );
           }
+          throw new Error(`插件 '${entry.plugin.id}' 启动失败: ${originalMsg}`);
+        }
+      }
+    });
+  }
+
+  /**
+   * 对已处于 active 且尚未执行过 start() 的插件按拓扑激活顺序执行 start()（配合 startAll(..., { skipStart: true })）。
+   */
+  startDeferred(): Promise<void> {
+    return this.enqueueOperation(async () => {
+      if (this.shuttingDown) {
+        return;
+      }
+      const pending = Array.from(this.managed.values())
+        .filter((e) => e.state === "active" && !e.started && e.plugin.start)
+        .sort((a, b) => a.activationSeq - b.activationSeq);
+
+      for (const entry of pending) {
+        if (entry.state !== "active" || entry.started || !entry.plugin.start) {
+          continue;
+        }
+        try {
+          entry.started = true;
+          await entry.plugin.start();
+        } catch (err: unknown) {
+          entry.started = false;
+          const originalMsg = err instanceof Error ? err.message : String(err);
+          await this.suspendDependentsAndDispose(entry.plugin.id, "failed", originalMsg);
           throw new Error(`插件 '${entry.plugin.id}' 启动失败: ${originalMsg}`);
         }
       }
@@ -340,6 +385,7 @@ export class PluginRuntime {
           controller: undefined,
           state: "dormant",
           activationSeq: 0,
+          started: false,
           pendingTasks: []
         });
       }
@@ -514,6 +560,7 @@ export class PluginRuntime {
       controller: undefined,
       state: "dormant",
       activationSeq: 0,
+      started: false,
       pendingTasks: []
     };
 
@@ -621,12 +668,14 @@ export class PluginRuntime {
 
     // 全部就绪波次激活后按激活顺序调用 start()
     for (const entry of activatedEntries) {
-      if (entry.state !== "active" || !entry.plugin.start) {
+      if (entry.state !== "active" || entry.started || !entry.plugin.start) {
         continue;
       }
       try {
+        entry.started = true;
         await entry.plugin.start();
       } catch (err: unknown) {
+        entry.started = false;
         const msg = err instanceof Error ? err.message : String(err);
         await this.suspendDependentsAndDispose(entry.plugin.id, "failed", msg);
 
@@ -809,6 +858,7 @@ export class PluginRuntime {
     entry.controller = controller;
     entry.state = "activating";
     entry.error = undefined;
+    entry.started = false;
     entry.pendingTasks = [];
 
     const ctx = this.createContext(plugin, scope, controller.signal, undefined, entry.pendingTasks);
@@ -872,6 +922,7 @@ export class PluginRuntime {
       const result = entry.scope ? await entry.scope.dispose() : { errors: [] };
       entry.scope = undefined;
       entry.controller = undefined;
+      entry.started = false;
 
       for (const svc of ownedBefore) {
         if (!this.services.has(svc.serviceId)) {

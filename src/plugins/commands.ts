@@ -1,21 +1,56 @@
 /**
- * LinCode - 官方斜杠命令注册表插件 (commands)
+ * LinCode - 命令管理器插件 (commands / CommandManager)
  *
- * 与 tools 插件提供 ToolRegistryKey 对称，为各插件（如 session-manager、外部 DSH 插件）
- * 提供统一的斜杠命令注册与分发中心。
+ * 统一负责全部斜杠命令的注册、发现检索（支持主名、别名与描述匹配）、
+ * 规范化分发执行以及跨端控制动作（none / clear / exit）返回，
+ * 配合 PluginScope 与 ctx.onDispose 实现动态/外部插件命令的自动注册与卸载清理。
  */
 
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
+  type CommandExecutionResult,
   type CommandRegistry,
   type SlashCommandDefinition,
-  type SlashCommandIo
+  type SlashCommandIo,
+  type SlashCommandOutcomeAction
 } from "../contracts/services.ts";
 
 function normalizeCommandName(name: string): string {
   const trimmed = name.trim().toLowerCase();
   return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+}
+
+function scoreCommandMatch(cmd: SlashCommandDefinition, rawQuery: string): number {
+  const q = rawQuery.trim().toLowerCase();
+  if (q === "" || q === "/") {
+    return 1;
+  }
+  const normalizedQ = q.startsWith("/") ? q : `/${q}`;
+  const bareQ = normalizedQ.slice(1);
+
+  if (cmd.name === normalizedQ) {
+    return 100;
+  }
+  if ((cmd.aliases ?? []).some((a) => a === normalizedQ)) {
+    return 90;
+  }
+  if (cmd.name.startsWith(normalizedQ)) {
+    return 80;
+  }
+  if ((cmd.aliases ?? []).some((a) => a.startsWith(normalizedQ))) {
+    return 70;
+  }
+  if (cmd.name.includes(bareQ)) {
+    return 50;
+  }
+  if ((cmd.aliases ?? []).some((a) => a.includes(bareQ))) {
+    return 40;
+  }
+  if (cmd.description.toLowerCase().includes(bareQ)) {
+    return 20;
+  }
+  return 0;
 }
 
 export function createCommandsPlugin(): PluginDefinition {
@@ -72,6 +107,22 @@ export function createCommandsPlugin(): PluginDefinition {
           return Array.from(primary.values());
         },
 
+        search(query: string): SlashCommandDefinition[] {
+          const q = query.trim();
+          if (q === "" || q === "/") {
+            return Array.from(primary.values());
+          }
+          const scored: Array<{ cmd: SlashCommandDefinition; score: number }> = [];
+          for (const cmd of primary.values()) {
+            const score = scoreCommandMatch(cmd, q);
+            if (score > 0) {
+              scored.push({ cmd, score });
+            }
+          }
+          scored.sort((a, b) => b.score - a.score || a.cmd.name.localeCompare(b.cmd.name));
+          return scored.map((item) => item.cmd);
+        },
+
         get(name: string): SlashCommandDefinition | undefined {
           const norm = normalizeCommandName(name);
           const target = primary.get(norm);
@@ -82,10 +133,14 @@ export function createCommandsPlugin(): PluginDefinition {
           return resolved ? primary.get(resolved) : undefined;
         },
 
-        async execute(rawLine: string, cwd: string, io: SlashCommandIo): Promise<boolean> {
+        async executeWithResult(
+          rawLine: string,
+          cwd: string,
+          io: SlashCommandIo
+        ): Promise<CommandExecutionResult> {
           const trimmed = rawLine.trim();
           if (!trimmed.startsWith("/")) {
-            return false;
+            return { handled: false, action: "none" };
           }
           const spaceIdx = trimmed.search(/\s/);
           const cmdName = spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx);
@@ -94,11 +149,18 @@ export function createCommandsPlugin(): PluginDefinition {
 
           const cmd = registry.get(cmdName);
           if (!cmd) {
-            return false;
+            return { handled: false, action: "none" };
           }
 
-          await cmd.execute({ args, rawArgs, cwd, io });
-          return true;
+          const outcome = await cmd.execute({ args, rawArgs, cwd, io });
+          const action: SlashCommandOutcomeAction =
+            outcome === "exit" || outcome === "clear" ? outcome : "none";
+          return { handled: true, action };
+        },
+
+        async execute(rawLine: string, cwd: string, io: SlashCommandIo): Promise<boolean> {
+          const res = await registry.executeWithResult(rawLine, cwd, io);
+          return res.handled;
         }
       };
 

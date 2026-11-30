@@ -234,10 +234,10 @@
 - [x] **P13-2 Append-only 会话分叉 (`fork`) 与轨迹视图 (`Trajectory`)**：基于 `storage-jsonl` 支持 `/fork` 从指定节点分叉，并支持按步骤检视提示词、工具调用与审批轨迹。
 - [x] **P13-3 多模型后端扩展**：补充 Anthropic Messages API 等模型适配器插件。
 
-### P14：Cordis 时空可组合内核升级与创造者模式（进行中，对齐 DSH 核心）
+### P14：Cordis 时空可组合内核升级与创造者模式（已完成，对齐 DSH 核心）
 - [x] **P14-1 完整时空可组合性**：升级 `PluginRuntime` 支持运行时动态挂载/卸载、服务就绪自动激活与依赖缺失级联休眠，配合 `PluginScope` 与 `ctx.effect` 精确回收全部副作用。
-- [ ] **P14-2 YAML 配置与本地插件自动发现**：支持 YAML 配置文件与 `.lincode/plugins/*.ts` 显式扫描及开关管理。
-- [ ] **P14-3 创造者模式 (`Creator Mode`) 热加载闭环**：对话中用 `scaffold_plugin` 编写并校验插件后直接热挂载生效。
+- [x] **P14-2 YAML 配置与本地插件自动发现**：支持 YAML 配置文件与 `.lincode/plugins/*.ts` 显式扫描及开关管理。
+- [x] **P14-3 创造者模式 (`Creator Mode`) 热加载闭环**：对话中用 `scaffold_plugin` 编写并校验插件后直接热挂载生效。
 
 ### P15：多 Agent 协同、外部 Sub-agents 与插件生态
 - [ ] **P15-1 子代理编排服务 (`SubagentServiceKey`)**：支持隔离上下文、独立会话分叉、共享预算与父子取消传播。

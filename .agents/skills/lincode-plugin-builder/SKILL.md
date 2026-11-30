@@ -21,8 +21,8 @@ description: >-
 
 1. **核对契约**：调用 `inspect_plugin_contracts` 或查阅 [src/sdk.ts](../../src/sdk.ts) 与 [src/contracts/services.ts](../../src/contracts/services.ts)，确认 `PLUGIN_API_VERSION` 与所需 `ServiceKey`。
 2. **生成或编辑代码**：
-   - 新建插件优先调用 `scaffold_plugin`（指定 `targetPath`、`pluginId`、`style`、`kind`）。
+   - 新建插件优先调用 `scaffold_plugin`（指定 `targetPath`、`pluginId`、`style`、`kind`，可直接传 `autoMount: true` 一步热挂载，或在编辑完成后调用 `validate_plugin` + `mount_plugin` 热加载生效）。
    - 移植 DeepSeek Harness / Cordis 或 OpenCode 插件时，按需阅读 [迁移对照表](./references/migration-mapping.md)。
    - 修改内置插件（`src/plugins/*`）时，保持 `src/contracts/services.ts` 接口向后兼容；新增内置插件需同步注册到 `src/bootstrap.ts` 的 `createBuiltinCatalog`，并不得绕过 `PolicyServiceKey` 与 `path-guard`。
-3. **装配配置**：在目标 `configs/*.json` 的 `plugins` 数组注册插件；若注册了新工具，核对 `policy-readonly` / `policy-mode` 的工具白名单配置。
-4. **交付核验**：提醒或按授权执行 `npm.cmd run typecheck` 与 `npm.cmd test`。
+3. **装配与热加载**：放入 `.lincode/plugins/*.ts` 的插件可自动发现并通过 `validate_plugin` + `mount_plugin`（或 `/plugins`）在运行时热加载与开关；如需固定配置再写入 `configs/*.json` / `configs/*.yaml`。
+4. **交付核验**：执行 `npm.cmd run typecheck` 与 `npm.cmd test`。

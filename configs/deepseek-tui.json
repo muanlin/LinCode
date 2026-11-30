@@ -28,6 +28,7 @@
     { "id": "dialog-selector" },
     { "id": "model-switcher" },
     { "id": "trajectory" },
+    { "id": "plugin-manager" },
     { "id": "cli-tui" }
   ]
 }

@@ -4,7 +4,7 @@
  * 所有插件之间仅通过本文件中的 ServiceKey 与接口协作，不直接相互导入实现。
  */
 
-import { defineServiceKey, type Disposer } from "../contracts/plugin.ts";
+import { defineServiceKey, type Disposer, type PluginLifecycleState } from "../contracts/plugin.ts";
 import type {
   ChatMessage,
   ModelCatalogEntry,
@@ -104,20 +104,39 @@ export interface SlashCommandContextData {
   io: SlashCommandIo;
 }
 
+export type SlashCommandOutcomeAction = "none" | "clear" | "exit";
+
+export interface CommandExecutionResult {
+  handled: boolean;
+  action: SlashCommandOutcomeAction;
+}
+
 export interface SlashCommandDefinition {
   name: string;
   aliases?: readonly string[] | undefined;
   description: string;
   usage?: string | undefined;
-  execute(ctx: SlashCommandContextData): Promise<void> | void;
+  category?: string | undefined;
+  execute(
+    ctx: SlashCommandContextData
+  ): Promise<SlashCommandOutcomeAction | void> | SlashCommandOutcomeAction | void;
 }
 
 export interface CommandRegistry {
   register(command: SlashCommandDefinition): Disposer;
   list(): SlashCommandDefinition[];
+  search(query: string): SlashCommandDefinition[];
   get(name: string): SlashCommandDefinition | undefined;
   execute(rawLine: string, cwd: string, io: SlashCommandIo): Promise<boolean>;
+  executeWithResult(
+    rawLine: string,
+    cwd: string,
+    io: SlashCommandIo
+  ): Promise<CommandExecutionResult>;
 }
+
+/** 命令管理器契约别名（与 CommandRegistry 共享同一服务键） */
+export type CommandManager = CommandRegistry;
 
 export interface SessionSummary {
   sessionId: string;
@@ -377,9 +396,49 @@ export interface TrajectoryService {
   clearSession(sessionId?: string): void;
 }
 
+export type PluginSourceKind = "builtin" | "configured" | "discovered";
+
+export interface ManagedPluginRecord {
+  id: string;
+  version: string;
+  source: PluginSourceKind;
+  enabled: boolean;
+  state: PluginLifecycleState | "disabled" | "load_error";
+  modulePath?: string | undefined;
+  provides: readonly string[];
+  requires: readonly string[];
+  missingRequires: readonly string[];
+  tools?: readonly string[] | undefined;
+  error?: string | undefined;
+  protected?: boolean | undefined;
+}
+
+export interface PluginScanResult {
+  scannedDirs: readonly string[];
+  discoveredIds: readonly string[];
+  errors: readonly { path: string; error: string }[];
+}
+
+export interface PluginManagerService {
+  listPlugins(): readonly ManagedPluginRecord[];
+  getPlugin(id: string): ManagedPluginRecord | undefined;
+  enablePlugin(id: string): Promise<ManagedPluginRecord>;
+  disablePlugin(id: string): Promise<ManagedPluginRecord>;
+  togglePlugin(id: string): Promise<ManagedPluginRecord>;
+  reloadPlugin(id: string): Promise<ManagedPluginRecord>;
+  rescanLocalPlugins(): Promise<PluginScanResult>;
+  mountExternalPlugin(options: {
+    id: string;
+    modulePath: string;
+    config?: unknown;
+    reloadIfExists?: boolean | undefined;
+  }): Promise<ManagedPluginRecord>;
+}
+
 export const ModelProviderKey = defineServiceKey<ModelProvider>("model.provider");
 export const ModelSwitcherKey = defineServiceKey<ModelSwitcherService>("model.switcher");
 export const TrajectoryServiceKey = defineServiceKey<TrajectoryService>("agent.trajectory");
+export const PluginManagerKey = defineServiceKey<PluginManagerService>("plugin.manager");
 export const ApprovalPortKey = defineServiceKey<ApprovalPort>("approval.port");
 export const PolicyServiceKey = defineServiceKey<PolicyService>("policy.service");
 export const ToolRegistryKey = defineServiceKey<ToolRegistry>("tool.registry");
@@ -387,6 +446,7 @@ export const ToolExecutorKey = defineServiceKey<ToolExecutor>("tool.executor");
 export const SessionServiceKey = defineServiceKey<SessionService>("session.service");
 export const SessionManagerKey = defineServiceKey<SessionManager>("session.manager");
 export const CommandRegistryKey = defineServiceKey<CommandRegistry>("command.registry");
+export const CommandManagerKey = CommandRegistryKey;
 export const DialogServiceKey = defineServiceKey<DialogService>("ui.dialog");
 export const ContextBuilderKey = defineServiceKey<ContextBuilder>("context.builder");
 export const AgentRunnerKey = defineServiceKey<AgentRunner>("agent.runner");

@@ -76,9 +76,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
         "修改客户端代码以及通过 run_command 执行受控终端命令（如 npm run typecheck / npm test）。" +
         "重要事实核验原则：严禁仅凭历史对话记忆直接断言文件是否存在或内容是什么；每次回答文件是否存在、目录内容或确认用户关于文件增删的反馈前，必须先调用 list_files / read_file / glob 实时核对磁盘后再作答。" +
         "需要删除工作区文件或中间产物时，应优先使用结构化工具 delete_path 指定明确路径，禁止拼接 cd/未展开变量/通配符执行递归删除，且严禁在未经用户明确授权下尝试提权。" +
-        "构建或修改插件时必须严格遵守 LinCode 插件契约（参考 docs/PLUGIN_BUILDING_GUIDE.md 与 src/sdk.ts，" +
+        "构建或修改插件（Creator Mode）时必须严格遵守 LinCode 插件契约（参考 docs/PLUGIN_BUILDING_GUIDE.md 与 src/sdk.ts，" +
         "原生插件需声明 id/version/apiVersion/requires/provides/activate 并通过 ctx.onDispose 登记清理；" +
-        "DSH 风格插件需导出 name/inject/apply 并使用 ctx.effect）。可优先调用 inspect_plugin_contracts 或 scaffold_plugin。";
+        "DSH 风格插件需导出 name/inject/apply 并使用 ctx.effect）。" +
+        "推荐闭环流程：先调用 inspect_plugin_contracts 查询契约，用 scaffold_plugin 在 .lincode/plugins/ 下生成骨架并用 edit_file/write_file 定制逻辑，" +
+        "随后调用 validate_plugin 与 mount_plugin 直接完成类型/契约校验并热挂载生效（支持修改后事务性热重载与立即调用验证）。";
 
       const IGNORE_SNAPSHOT_ENTRIES = new Set([".git", ".lincode", "node_modules"]);
       let lastWorkspaceEntries: Set<string> | undefined;

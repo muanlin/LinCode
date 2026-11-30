@@ -347,6 +347,15 @@ export class TuiRenderer {
     }
   }
 
+  setToolNames(toolNames: readonly string[]): void {
+    if (this.bannerInfo) {
+      this.bannerInfo = { ...this.bannerInfo, toolNames: [...toolNames] };
+    }
+    if (this.out.isTTY) {
+      this.renderViewport();
+    }
+  }
+
   setPermissionMode(mode: PermissionPolicyMode): void {
     this.permissionMode = mode;
     if (this.bannerInfo) {

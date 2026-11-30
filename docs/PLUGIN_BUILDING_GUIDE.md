@@ -90,25 +90,29 @@ export default function createMyPlugin(): PluginDefinition<MyConfig> {
 | `PermissionServiceKey` | `permission.service` | `permission`, `permission.service` | 四档权限策略 (`ask` / `auto-safe` / `allow-all` / `deny-all`) 查询与切换 |
 | `TaskPlanServiceKey` | `task.plan` | `plan`, `task.plan` | 任务拆解步骤、进度状态与文件变更 Diff 汇总追踪 |
 | `SandboxServiceKey` | `sandbox.service` | `sandbox`, `sandbox.service` | 受控命令执行沙箱 (`sandbox-local` / `sandbox-docker`) |
+| `PluginManagerKey` | `plugin.manager` | `plugins`, `pluginManager` | 本地插件扫描、运行时开关管理与热挂载 |
 
 ---
 
 ## 3. 场景一：从零开始构建插件
 
-### 3.1 使用内置脚手架（推荐）
+### 3.1 使用内置脚手架与 Creator Mode 热加载（推荐）
 
-在 Build 模式下，大模型或开发者可直接调用 `plugin-builder` 提供的两个工具：
+在 Build 模式下，大模型或开发者可直接调用 `plugin-builder` 提供的创造者闭环工具：
 
 1. 先调用 `inspect_plugin_contracts` 获取当前 `PLUGIN_API_VERSION` 与全部 `ServiceKey`。
-2. 再调用 `scaffold_plugin` 生成符合契约的骨架代码：
+2. 调用 `scaffold_plugin` 生成符合契约的骨架代码（如需直接热挂载可传 `autoMount: true`）：
    - `targetPath`: 例如 `.lincode/plugins/hello-tool.ts` 或 `examples/04-external-plugin/hello-tool.ts`
    - `pluginId`: 例如 `hello-tool`
    - `style`: `"native"`（LinCode 原生）或 `"dsh"`（DeepSeek Harness 风格）
    - `kind`: `"tool"`（注册工具）、`"command"`（注册斜杠命令）或 `"service"`（提供自定义 `ServiceKey`）
+3. 如需定制逻辑，先用 `edit_file` / `write_file` 修改插件源码，再调用 `validate_plugin` 完成边界、TypeScript 类型与契约检查。
+4. 调用 `mount_plugin` 校验并事务性热挂载（或热重载）到当前运行中的 LinCode，无需重启即可在同一轮对话中直接调用新工具或新命令。
 
-### 3.2 装配与验证
+### 3.2 装配与持久化说明
 
-在目标配置文件（如 `configs/mock-tui.json` 或自定义配置）的 `plugins` 数组中添加：
+- 放入 `.lincode/plugins/*.ts` 的插件会在下次启动时自动扫描加载，并可通过 `/plugins` 命令或弹窗实时开关。
+- 如需在 `configs/*.json` 或 `configs/*.yaml` 中显式固定配置，可在 `plugins` 数组中添加：
 
 ```json
 {
@@ -124,9 +128,7 @@ npm.cmd run typecheck
 npm.cmd test
 ```
 
-> 注意：如果新插件注册了新工具且需要被允许执行，请确认当前使用的策略插件配置：
-> - `policy-readonly`：需在 `config.allowedTools` 中加入该工具名；
-> - `policy-mode`：可在 `config.readOnlyTools`（Agent/Build 均放行）或 `config.buildTools`（仅 Build 模式放行）中加入该工具名。
+> 权限说明：由 `.lincode/plugins/` 自动发现或 `mount_plugin` 热挂载的本地自定义工具，在 **Build 模式** 下会自动受 `policy-mode` 的权限档位管控（`ask` 询问 / `auto-safe` 与 `allow-all` 放行 / `deny-all` 拦截），在 **Plan 模式** 下仍严格禁止执行；若使用的是 `policy-readonly`，仍需在 `config.allowedTools` 中显式加入工具名。
 
 ---
 
@@ -158,7 +160,7 @@ OpenCode 的插件生态通常包含工具、事件钩子、斜杠命令以及 `
 
 | OpenCode 概念 | LinCode 对应机制 | 移植步骤 |
 | --- | --- | --- |
-| `.opencode/plugin/*.ts` 自动发现 | `configs/*.json` 中的 `modulePath` 显式声明 | 将插件文件放入 `.lincode/plugins/` 并在配置文件显式登记 |
+| `.opencode/plugin/*.ts` 自动发现 | `.lincode/plugins/*.ts` 自动发现或 `configs/*.json|yaml` 声明 | 放入 `.lincode/plugins/` 即可自动扫描（也可用 `/plugins` 开关或在配置中显式声明 `modulePath`） |
 | `tool({ description, args, execute })` | `ToolRegistryKey.register(ToolDefinition)` | 将 Zod/OpenCode schema 转为标准 `JsonSchemaObject`（`type: "object"`, `properties`, `required`, `additionalProperties: false`） |
 | `event` 钩子 (`session.idle`, `tool.execute.before`) | `ctx.on("agent:turn:end", ...)` / `PolicyServiceKey` | 观察型逻辑用 `ctx.on(...)`；权限拦截型逻辑必须放入 `PolicyServiceKey` 插件 |
 | 自定义 Agent / `build` vs `plan` 模式 | `ModeServiceKey` (`plan` / `build`) + `policy-mode` | 通过 `ModeServiceKey.getMode()` 区分只读规划与构建执行权限 |

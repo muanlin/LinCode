@@ -5,6 +5,7 @@
 import os from "node:os";
 import { resolve } from "node:path";
 import { PLUGIN_API_VERSION } from "../../contracts/plugin.ts";
+import type { Disposer } from "../../contracts/plugin.ts";
 import { APP_VERSION } from "../../version.ts";
 import type { ModelProvider } from "../../contracts/model.ts";
 import type {
@@ -49,12 +50,46 @@ export const BUILTIN_SLASH_COMMANDS: readonly SlashCommandItem[] = [
   { name: "/exit", description: "退出 LinCode", usage: "/exit" }
 ];
 
-export function listAllSlashCommands(commands?: CommandRegistry): SlashCommandItem[] {
+export function listAllSlashCommands(
+  commands?: CommandRegistry,
+  query?: string
+): SlashCommandItem[] {
+  if (commands && query !== undefined) {
+    const matched = commands.search(query);
+    const seen = new Set(matched.map((c) => c.name));
+    const result: SlashCommandItem[] = matched.map((ext) => ({
+      name: ext.name,
+      description: ext.description,
+      usage: ext.usage ?? ext.name
+    }));
+    const q = query.trim().toLowerCase();
+    for (const item of BUILTIN_SLASH_COMMANDS) {
+      if (!commands.get(item.name) && !seen.has(item.name)) {
+        if (q === "" || q === "/" || item.name.toLowerCase().includes(q)) {
+          seen.add(item.name);
+          result.push(item);
+        }
+      }
+    }
+    return result;
+  }
+
   const seen = new Set<string>();
   const result: SlashCommandItem[] = [];
   for (const item of BUILTIN_SLASH_COMMANDS) {
-    seen.add(item.name);
-    result.push(item);
+    const registered = commands?.get(item.name);
+    if (!seen.has(item.name)) {
+      seen.add(item.name);
+      result.push(
+        registered
+          ? {
+              name: registered.name,
+              description: registered.description,
+              usage: registered.usage ?? registered.name
+            }
+          : item
+      );
+    }
   }
   for (const ext of commands?.list() ?? []) {
     if (!seen.has(ext.name)) {
@@ -89,7 +124,9 @@ export const HIDDEN_CORE_TOOLS = new Set([
   "update_plan",
   "run_command",
   "inspect_plugin_contracts",
-  "scaffold_plugin"
+  "scaffold_plugin",
+  "validate_plugin",
+  "mount_plugin"
 ]);
 
 export function getVisibleTools(tools: ToolRegistry) {
@@ -109,6 +146,8 @@ const SYSTEM_TOOL_NAMES = new Set([
   "run_command",
   "inspect_plugin_contracts",
   "scaffold_plugin",
+  "validate_plugin",
+  "mount_plugin",
   "session_list",
   "session_search",
   "session_create",
@@ -131,6 +170,8 @@ const TOOL_SHORT_DESCRIPTIONS: Record<string, string> = {
   run_command: "执行受控终端命令",
   inspect_plugin_contracts: "查询插件契约与映射",
   scaffold_plugin: "生成插件脚手架",
+  validate_plugin: "校验插件类型与契约",
+  mount_plugin: "校验并热挂载插件",
   session_list: "列出所有会话",
   session_search: "按关键词查找会话",
   session_create: "新建唯一 ID 会话文件",
@@ -591,18 +632,207 @@ export function handleSlashCommand(
   }
 }
 
+export function registerBuiltinSlashCommands(
+  registry: CommandRegistry,
+  getCtx: () => SlashCommandContext
+): Disposer[] {
+  const disposers: Disposer[] = [];
+  const registerIfMissing = (def: Parameters<CommandRegistry["register"]>[0]): void => {
+    if (!registry.get(def.name)) {
+      disposers.push(registry.register(def));
+    }
+  };
+
+  registerIfMissing({
+    name: "/help",
+    description: "诊断与环境信息",
+    usage: "/help",
+    category: "builtin",
+    execute: ({ io }) => {
+      const ctx = getCtx();
+      if (ctx.dialog) {
+        const categories = buildHelpCategories(ctx);
+        ctx.dialog.openModal({
+          title: "诊断与帮助 (/help)",
+          searchable: true,
+          items: categories.map((c) => ({
+            id: c.id,
+            label: c.label,
+            description: c.description
+          })),
+          onSelect: (selected) => {
+            categories.find((c) => c.id === selected.id)?.openDetail();
+          }
+        });
+        return;
+      }
+      const sessionId = ctx.session.getSessionId?.() ?? "default";
+      const sessionDir =
+        ctx.session.getStorageDir?.() ?? resolve(ctx.cwd, ".lincode", "sessions");
+      const toolsList = ctx.tools.list();
+      const cmdList = listAllSlashCommands(ctx.commands);
+      const cmdColW = Math.max(22, ...cmdList.map((c) => displayWidth(c.usage ?? c.name) + 2));
+      io.raw("");
+      io.raw("LinCode 诊断与帮助:");
+      io.raw(`  软件版本 : LinCode v${APP_VERSION} (Plugin API v${PLUGIN_API_VERSION})`);
+      io.raw(`  本机信息 : ${os.platform()} ${os.release()} (${os.arch()}) · ${os.hostname()} · Node ${process.version}`);
+      io.raw(`  工作目录 : ${ctx.cwd}`);
+      io.raw(`  当前模型 : ${ctx.model.name}`);
+      io.raw(`  会话目录 : ${sessionDir} (当前会话: ${sessionId}, ${ctx.session.getHistory().length} 条消息)`);
+      io.raw("");
+      io.raw(`  工具目录 (${toolsList.length}):`);
+      if (toolsList.length === 0) {
+        io.raw("    (未装配工具)");
+      } else {
+        for (const t of toolsList) {
+          io.raw(`    ${padDisplayEnd(t.name, 19)}${t.description}`);
+        }
+      }
+      io.raw("");
+      io.raw(`  命令列表 (${cmdList.length}):`);
+      for (const c of cmdList) {
+        io.raw(`    ${padDisplayEnd(c.usage ?? c.name, cmdColW)}${c.description}`);
+      }
+      io.raw("");
+    }
+  });
+
+  registerIfMissing({
+    name: "/tools",
+    description: "查看已装配工具",
+    usage: "/tools",
+    category: "builtin",
+    execute: ({ io }) => {
+      const ctx = getCtx();
+      const list = ctx.tools.list();
+      if (ctx.dialog) {
+        ctx.dialog.openModal(buildToolsModalSpec(list, ctx.dialog, "已装配工具"));
+        return;
+      }
+      if (list.length === 0) {
+        io.info("当前未装配任何工具。");
+        return;
+      }
+      io.raw("");
+      io.raw(`已装配工具 (${list.length}):`);
+      for (const t of list) {
+        io.raw(`  ${t.name}  ${t.description}`);
+      }
+      io.raw("");
+    }
+  });
+
+  registerIfMissing({
+    name: "/keys",
+    aliases: ["/shortcuts"],
+    description: "查看快捷键面板",
+    usage: "/keys",
+    category: "builtin",
+    execute: ({ io }) => {
+      const ctx = getCtx();
+      if (ctx.dialog) {
+        openShortcutsModal(ctx.dialog, false);
+        return;
+      }
+      io.raw("");
+      io.raw("LinCode 快捷键面板:");
+      for (const line of buildShortcutsLines()) {
+        io.raw(line);
+      }
+      io.raw("");
+    }
+  });
+
+  registerIfMissing({
+    name: "/diff",
+    description: "查看文件变更 Diff",
+    usage: "/diff",
+    category: "builtin",
+    execute: ({ io }) => {
+      const ctx = getCtx();
+      const changes = ctx.taskPlan?.getFileChanges() ?? [];
+      if (ctx.dialog) {
+        openFileDiffListModal(ctx.dialog, changes);
+        return;
+      }
+      if (changes.length === 0) {
+        io.info("当前会话尚未修改或创建任何工作区文件。");
+        return;
+      }
+      io.raw("");
+      io.raw(`文件变更 Diff (${changes.length} 个文件):`);
+      for (const ch of [...changes].reverse()) {
+        io.raw(`  ${ch.path} (${ch.kind}, +${ch.addedLines} / -${ch.removedLines})`);
+        for (const line of ch.diffLines) {
+          io.raw(`    ${line}`);
+        }
+      }
+      io.raw("");
+    }
+  });
+
+  registerIfMissing({
+    name: "/clear",
+    description: "清空当前会话",
+    usage: "/clear",
+    category: "builtin",
+    execute: () => {
+      const ctx = getCtx();
+      ctx.session.clear();
+      return "clear";
+    }
+  });
+
+  registerIfMissing({
+    name: "/exit",
+    aliases: ["/quit"],
+    description: "退出 LinCode",
+    usage: "/exit",
+    category: "builtin",
+    execute: ({ io }) => {
+      io.info("再见！正在关闭 LinCode...");
+      return "exit";
+    }
+  });
+
+  return disposers;
+}
+
 export async function handleSlashCommandAsync(
   rawLine: string,
-  ctx: SlashCommandContext
+  ctx: SlashCommandContext,
+  hooks?: { onClear?: (() => void) | undefined }
 ): Promise<SlashCommandOutcome> {
   const parts = rawLine.trim().split(/\s+/);
   const cmd = (parts[0] ?? "").toLowerCase();
+
+  if (ctx.commands && ctx.commands.get(cmd)) {
+    const io: SlashCommandIo = {
+      info: (msg) => ctx.renderer.renderInfo(msg),
+      warn: (msg) => ctx.renderer.renderWarning(msg),
+      error: (msg) => ctx.renderer.renderError(msg),
+      raw: (line) => ctx.renderer.renderInfoRaw(line)
+    };
+    const res = await ctx.commands.executeWithResult(rawLine, ctx.cwd, io);
+    if (res.handled) {
+      if (res.action === "clear") {
+        hooks?.onClear?.();
+        ctx.renderer.clearScreen();
+        ctx.renderer.renderInfo("会话历史已清空。");
+      }
+      return res.action === "exit" ? "exit" : "handled";
+    }
+  }
+
   const isBuiltin =
     BUILTIN_SLASH_COMMANDS.some((item) => item.name === cmd) ||
     cmd === "/quit" ||
     cmd === "/shortcuts";
 
   if (isBuiltin) {
+    if (cmd === "/clear") {
+      hooks?.onClear?.();
+    }
     return handleSlashCommand(rawLine, ctx);
   }
 
@@ -613,9 +843,14 @@ export async function handleSlashCommandAsync(
       error: (msg) => ctx.renderer.renderError(msg),
       raw: (line) => ctx.renderer.renderInfoRaw(line)
     };
-    const executed = await ctx.commands.execute(rawLine, ctx.cwd, io);
-    if (executed) {
-      return "handled";
+    const res = await ctx.commands.executeWithResult(rawLine, ctx.cwd, io);
+    if (res.handled) {
+      if (res.action === "clear") {
+        hooks?.onClear?.();
+        ctx.renderer.clearScreen();
+        ctx.renderer.renderInfo("会话历史已清空。");
+      }
+      return res.action === "exit" ? "exit" : "handled";
     }
   }
 
