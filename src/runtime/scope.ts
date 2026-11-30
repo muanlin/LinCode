@@ -24,6 +24,7 @@ export class PluginScope {
   private readonly entries: ResourceEntry[] = [];
   private closed = false;
   private disposePromise: Promise<ScopeDisposeResult> | undefined;
+  private onManualDispose: (() => void) | undefined;
 
   constructor(ownerId: string) {
     this.ownerId = ownerId;
@@ -31,6 +32,16 @@ export class PluginScope {
 
   get isClosed(): boolean {
     return this.closed;
+  }
+
+  get activeCount(): number {
+    let count = 0;
+    for (const entry of this.entries) {
+      if (!entry.disposed) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   /**
@@ -63,6 +74,38 @@ export class PluginScope {
   }
 
   /**
+   * 创建绑定到当前 Scope 的子作用域；父 Scope 释放时会先逆序清理所有子作用域，
+   * 手动提前释放子作用域也会同步从父作用域中注销。
+   */
+  fork(ownerId = `${this.ownerId}:child`): PluginScope {
+    const child = new PluginScope(ownerId);
+    if (this.closed) {
+      void child.dispose();
+      return child;
+    }
+
+    const entry: ResourceEntry = {
+      disposer: async () => {
+        const res = await child.dispose();
+        if (res.errors.length === 1) {
+          throw res.errors[0]!;
+        }
+        if (res.errors.length > 1) {
+          throw new AggregateError(res.errors, `子作用域 '${child.ownerId}' 释放时发生多个错误`);
+        }
+      },
+      disposed: false
+    };
+    this.entries.push(entry);
+
+    child.onManualDispose = () => {
+      entry.disposed = true;
+    };
+
+    return child;
+  }
+
+  /**
    * 逆序释放所有未清理的资源。重复调用返回同一 Promise。
    */
   dispose(): Promise<ScopeDisposeResult> {
@@ -71,6 +114,7 @@ export class PluginScope {
     }
 
     this.closed = true;
+    this.onManualDispose?.();
     this.disposePromise = this.runDispose();
     return this.disposePromise;
   }
@@ -87,7 +131,13 @@ export class PluginScope {
       try {
         await entry.disposer();
       } catch (err: unknown) {
-        errors.push(err instanceof Error ? err : new Error(String(err)));
+        if (err instanceof AggregateError) {
+          for (const inner of err.errors) {
+            errors.push(inner instanceof Error ? inner : new Error(String(inner)));
+          }
+        } else {
+          errors.push(err instanceof Error ? err : new Error(String(err)));
+        }
       }
     }
 

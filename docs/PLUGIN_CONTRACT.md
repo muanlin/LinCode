@@ -51,18 +51,25 @@
 ```mermaid
 stateDiagram-v2
   [*] --> registered
+  registered --> dormant: 动态挂载且缺失必需服务
   registered --> activating: 依赖与配置有效
+  dormant --> activating: 所需服务全部就绪
+  dormant --> disposed: 显式卸载或停机
   activating --> active: 激活完成
   activating --> failed: 激活失败并回滚
-  active --> stopping: 停止接收新任务
+  active --> stopping: 卸载 / 依赖缺失级联停机
+  stopping --> dormant: 依赖缺失级联休眠（等待服务恢复）
   stopping --> disposed: 在途任务结束且清理完成
   stopping --> failed: 清理失败或超时
   disposed --> [*]
 ```
 
-`active` 表示服务可用；是否开始接收 CLI 输入由全部激活后的启动阶段控制。`failed` 需要记录原因和剩余资源情况，不作为「成功卸载」的别名。
+`active` 表示服务可用；是否开始接收 CLI 输入由全部激活后的启动阶段控制。`dormant` 表示插件已注册并完成配置校验，但因 `requires` 中的服务尚未就绪或已被卸载而处于休眠态，待提供者挂载后自动恢复激活。`failed` 需要记录原因和剩余资源情况，不作为「成功卸载」的别名。
 
-首轮运行中不提供任意热替换。插件的挂载/释放能力先用于启动、失败回滚、测试和整体停机。以后若暴露单插件移除，有依赖者或在途调用时必须拒绝或执行明确的级联停机策略。
+P14-1 起，微内核参考 DeepSeek Harness 与论文 [arXiv:2608.25512](https://arxiv.org/abs/2608.25512) 在保留 `startAll` 全有或全无静态装配契约的同时，提供完整时空可组合能力：
+- **时间可组合性（可逆副作用）**：`PluginScope.fork`、`ctx.effect`（支持同步/异步清理与独立 `AbortSignal`）与 `ctx.onDispose` 将每次变更的逆操作登记在作用域中，卸载、休眠或局部退场时按 LIFO 逆序精确回滚。
+- **空间可组合性（响应式协效应）**：支持插件级 `mount` / `mountAll` / `unmount`（强依赖缺失时逆拓扑序级联休眠，提供者恢复后波次自动激活），并支持在插件内部通过 `ctx.inject(keys, callback)` 声明局部响应式协效应子作用域及 `ctx.plugin(def, config)` 挂载作用域绑定的子插件。
+- **事务性热重载 (`reload`)**：先静态校验新插件定义、配置与依赖图，若新版本激活或启动失败则自动事务回滚至旧实例与原消费者。
 
 ## 5. Scope 的规则
 

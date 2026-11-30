@@ -157,4 +157,93 @@ describe("DSH (deepseek-harness / Cordis 风格) 插件兼容层", () => {
     assert.equal(adapted.requires?.length, 1);
     assert.equal(adapted.requires?.[0]?.id, "tool.registry");
   });
+
+  it("DSH 插件支持动态挂载与 apply 返回清理函数在卸载时自动回收", async () => {
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    let cleaned = false;
+
+    const dshConsumer = adaptDshPlugin({
+      name: "dsh-dynamic-tool",
+      inject: ["tools"],
+      apply(ctx) {
+        const unregister = ctx.tools.register(
+          defineTool({
+            name: "dyn_echo",
+            description: "动态 DSH 工具",
+            parameters: { type: "object", properties: {} },
+            async execute() {
+              return "dyn";
+            }
+          })
+        );
+        return () => {
+          unregister();
+          cleaned = true;
+        };
+      }
+    });
+
+    await runtime.mount(dshConsumer);
+    assert.equal(runtime.getState("dsh-dynamic-tool"), "dormant");
+
+    await runtime.mount(createReadOnlyPolicyPlugin());
+    await runtime.mount(createToolsPlugin());
+
+    assert.equal(runtime.getState("dsh-dynamic-tool"), "active");
+    assert.ok(runtime.getService(ToolRegistryKey).get("dyn_echo"));
+
+    await runtime.unmount("tools");
+    assert.equal(cleaned, true);
+    assert.equal(runtime.getState("dsh-dynamic-tool"), "dormant");
+
+    await runtime.shutdown();
+  });
+
+  it("DshContext 支持 injectEffect 局部协效应与 usePlugin 子插件", async () => {
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    const events: string[] = [];
+
+    const host = adaptDshPlugin({
+      name: "dsh-host",
+      apply(ctx) {
+        ctx.usePlugin({
+          name: "dsh-sub",
+          apply() {
+            events.push("sub:up");
+            return () => {
+              events.push("sub:down");
+            };
+          }
+        });
+        ctx.injectEffect(["tools"], (subCtx) => {
+          events.push("inject:up");
+          return subCtx.tools.register(
+            defineTool({
+              name: "dsh_scoped_tool",
+              description: "局部协效应工具",
+              parameters: { type: "object", properties: {} },
+              async execute() {
+                return "ok";
+              }
+            })
+          );
+        });
+      }
+    });
+
+    await runtime.mount(host);
+    assert.deepEqual(events, ["sub:up"]);
+
+    await runtime.mount(createReadOnlyPolicyPlugin());
+    await runtime.mount(createToolsPlugin());
+    assert.deepEqual(events, ["sub:up", "inject:up"]);
+    assert.ok(runtime.getService(ToolRegistryKey).get("dsh_scoped_tool"));
+
+    await runtime.unmount("dsh-host");
+    assert.equal(runtime.getState("dsh-sub"), "disposed");
+    assert.equal(runtime.getService(ToolRegistryKey).get("dsh_scoped_tool"), undefined);
+    assert.ok(events.includes("sub:down"));
+
+    await runtime.shutdown();
+  });
 });

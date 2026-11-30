@@ -4,7 +4,7 @@
 
 本项目参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的插件化思路与 [OpenCode](https://github.com/anomalyco/opencode) 的 TUI / Plan-Build 双模式设计，独立设计和实现。
 
-> 当前状态（v1.1.7）：已完成 P0–P13（插件化执行沙箱 `SandboxServiceKey`、提权与删除安全守卫 `delete_path`、Append-only 会话分叉 `/fork`、独立执行轨迹 `/trajectory`、多模型后端与 `/models` 运行时切换及独立弹窗选择器 `dialog-selector`），可运行 `npm.cmd test`（144 项测试）与 `npm.cmd run dev:tui` 体验完整 TUI。
+> 当前状态（v1.1.8）：已完成 P0–P13 与 P14-1（Cordis 时空可组合微内核：动态 `mount`/`unmount`、依赖缺失级联休眠与波次激活、局部协效应 `ctx.inject`、作用域子插件 `ctx.plugin` 及事务性热重载 `reload`），可运行 `npm.cmd test`（154 项测试）与 `npm.cmd run dev:tui` 体验完整 TUI。
 
 ## 项目目标
 

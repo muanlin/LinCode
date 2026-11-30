@@ -4,7 +4,7 @@
 
 ## 1. 参考项目基线
 
-- **DeepSeek Harness**：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)（固定参考提交：`22ddee3792402c3e70ec5f86a63c3e3e895a2f60`，[架构文档](https://github.com/deepseek-ai/deepseek-harness/blob/22ddee3792402c3e70ec5f86a63c3e3e895a2f60/docs/architecture.md)）。LinCode 的插件微内核与 `src/runtime/dsh-compat.ts` 兼容层借鉴其 Cordis `apply`/`inject`/`effect` 生命周期设计。
+- **DeepSeek Harness**：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)（固定参考提交：`22ddee3792402c3e70ec5f86a63c3e3e895a2f60`，[架构文档](https://github.com/deepseek-ai/deepseek-harness/blob/22ddee3792402c3e70ec5f86a63c3e3e895a2f60/docs/architecture.md)）及其支撑论文 [arXiv:2608.25512 — A Programming Paradigm for Spatiotemporal Composability](https://arxiv.org/abs/2608.25512)。LinCode 的插件微内核（可逆副作用 `PluginScope`/`ctx.effect`、响应式协效应 `requires`/`ctx.inject`、子树 `ctx.plugin` 与事务性热重载 `reload`）以及 `src/runtime/dsh-compat.ts` 兼容层均对齐其 Cordis 时空可组合模型。
 - **OpenCode**：[anomalyco/opencode](https://github.com/anomalyco/opencode)。LinCode 的全屏交互终端 `cli-tui`（Alternate Screen Buffer、命令弹窗、居中模态框）与 `Agent / Build` 双模式切换设计参考其交互与模式隔离模型。
 - 插件构建、移植与契约规范见 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
 

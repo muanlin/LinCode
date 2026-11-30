@@ -1,21 +1,29 @@
 /**
  * LinCode - 插件微内核运行时 (PluginRuntime)
  *
- * 职责：
- * 1. 配置校验与依赖图拓扑装配（全有或全无启动）
- * 2. 隔离的 PluginContext（受限的服务获取/提供、Scope 绑定、事件订阅）
- * 3. 激活失败逆序回滚与停机有序卸载（消费者先停、提供者后释放）
+ * 对齐 Cordis 与论文 arXiv:2608.25512《A Programming Paradigm for Spatiotemporal Composability》：
+ * 1. 时间可组合性 (Temporal Composability)：基于 PluginScope、ctx.effect、ctx.onDispose 与逆操作链精确回滚副作用
+ * 2. 空间可组合性 (Spatial Composability)：基于 requires 级联休眠/波次激活与 ctx.inject 局部响应式协效应作用域
+ * 3. 子树组合与事务性热重载：支持 ctx.plugin 作用域绑定子插件，以及 reload() 失败自动回滚旧版本
+ * 4. 静态全有或全无启动 (startAll) 与动态挂载/卸载 (mount / mountAll / unmount) 双模式兼容
  */
 
-import type {
-  Disposer,
-  PluginContext,
-  PluginDefinition,
-  PluginLifecycleState,
-  PluginLogger,
-  ServiceKey
+import { AsyncLocalStorage } from "node:async_hooks";
+import {
+  PLUGIN_API_VERSION,
+  type Disposer,
+  type PluginContext,
+  type PluginDefinition,
+  type PluginLifecycleState,
+  type PluginLogger,
+  type ServiceKey
 } from "../contracts/plugin.ts";
-import { resolveActivationOrder, type PluginRegistration } from "./dependency-graph.ts";
+import {
+  collectRequiredDependentIds,
+  resolveActivationOrder,
+  sortPluginsTopological,
+  type PluginRegistration
+} from "./dependency-graph.ts";
 import { PluginScope } from "./scope.ts";
 
 interface ServiceRecord {
@@ -25,21 +33,92 @@ interface ServiceRecord {
 
 interface ManagedPlugin {
   plugin: PluginDefinition;
-  scope: PluginScope;
-  controller: AbortController;
+  validatedConfig: unknown;
+  scope: PluginScope | undefined;
+  controller: AbortController | undefined;
   state: PluginLifecycleState;
+  error?: string | undefined;
+  activationSeq: number;
+  pendingTasks: Promise<void>[];
 }
 
 export interface ShutdownResult {
   errors: Error[];
 }
 
+export interface MountOptions {
+  /**
+   * 为 true 时若缺失必需服务则直接抛错；
+   * 默认 false：缺失必需服务时进入 dormant 休眠态，待依赖就绪后自动激活。
+   */
+  strict?: boolean | undefined;
+}
+
+export interface MountFailure {
+  id: string;
+  error: string;
+}
+
+export interface MountResult {
+  id: string;
+  state: PluginLifecycleState;
+  activated: string[];
+  dormant: string[];
+  failed: MountFailure[];
+}
+
+export interface MountAllResult {
+  activated: string[];
+  dormant: string[];
+  failed: MountFailure[];
+}
+
+export interface UnmountResult {
+  id: string;
+  unmounted: string[];
+  dormant: string[];
+  errors: Error[];
+}
+
+export interface PluginRuntimeInfo {
+  id: string;
+  version: string;
+  apiVersion: string;
+  state: PluginLifecycleState;
+  provides: string[];
+  requires: string[];
+  optionalRequires: string[];
+  missingRequires: string[];
+  error?: string | undefined;
+}
+
+function isPluginDefinition(value: unknown): value is PluginDefinition {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { id?: unknown }).id === "string" &&
+    typeof (value as { activate?: unknown }).activate === "function"
+  );
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof (value as PromiseLike<unknown>).then === "function"
+  );
+}
+
 export class PluginRuntime {
   private readonly services = new Map<string, ServiceRecord>();
   private readonly eventListeners = new Map<string, Set<(payload: unknown) => void | Promise<void>>>();
   private readonly managed = new Map<string, ManagedPlugin>();
-  private activationOrder: ManagedPlugin[] = [];
+  private startedAll = false;
+  private shuttingDown = false;
   private shutdownPromise: Promise<ShutdownResult> | undefined;
+  private seqCounter = 0;
+  private opQueue: Promise<void> = Promise.resolve();
+  private readonly opLockStorage = new AsyncLocalStorage<boolean>();
   private readonly loggerFactory: (pluginId: string) => PluginLogger;
 
   constructor(loggerFactory?: (pluginId: string) => PluginLogger) {
@@ -54,6 +133,35 @@ export class PluginRuntime {
 
   getState(pluginId: string): PluginLifecycleState | undefined {
     return this.managed.get(pluginId)?.state;
+  }
+
+  getPluginError(pluginId: string): string | undefined {
+    return this.managed.get(pluginId)?.error;
+  }
+
+  listPlugins(): PluginRuntimeInfo[] {
+    return Array.from(this.managed.values()).map((entry) => {
+      const requires = (entry.plugin.requires ?? []).map((k) => k.id);
+      const missingRequires = requires.filter((id) => !this.services.has(id));
+      return {
+        id: entry.plugin.id,
+        version: entry.plugin.version,
+        apiVersion: entry.plugin.apiVersion,
+        state: entry.state,
+        provides: (entry.plugin.provides ?? []).map((k) => k.id),
+        requires,
+        optionalRequires: (entry.plugin.optionalRequires ?? []).map((k) => k.id),
+        missingRequires,
+        error: entry.error
+      };
+    });
+  }
+
+  listServices(): Array<{ id: string; ownerId: string }> {
+    return Array.from(this.services.entries()).map(([id, record]) => ({
+      id,
+      ownerId: record.ownerId
+    }));
   }
 
   getService<T>(key: ServiceKey<T>): T {
@@ -72,115 +180,676 @@ export class PluginRuntime {
     return this.eventListeners.get(event)?.size ?? 0;
   }
 
-  /**
-   * 校验、拓扑排序、激活并启动全部插件；任一环节失败时逆序回滚已取得资源。
-   */
-  async startAll(registrations: readonly PluginRegistration[]): Promise<void> {
-    if (this.activationOrder.length > 0) {
-      throw new Error("PluginRuntime 不支持重复调用 startAll()");
-    }
-
-    // 1. 静态检查：ID、API 版本、服务唯一性、依赖图与拓扑排序
-    const ordered = resolveActivationOrder(registrations);
-
-    // 2. 启动前校验所有插件配置（尚未执行任何插件代码）
-    const validatedConfigs = new Map<string, unknown>();
-    for (const reg of ordered) {
-      const cfg = reg.plugin.validateConfig
-        ? reg.plugin.validateConfig(reg.config)
-        : reg.config;
-      validatedConfigs.set(reg.plugin.id, cfg);
-    }
-
-    // 3. 按拓扑序依次激活
-    const activated: ManagedPlugin[] = [];
-    for (const reg of ordered) {
-      const { plugin } = reg;
-      const scope = new PluginScope(plugin.id);
-      const controller = new AbortController();
-      const entry: ManagedPlugin = {
-        plugin,
-        scope,
-        controller,
-        state: "activating"
-      };
-      this.managed.set(plugin.id, entry);
-      activated.push(entry);
-
-      const ctx = this.createContext(plugin, scope, controller.signal);
-
-      try {
-        await plugin.activate(ctx, validatedConfigs.get(plugin.id));
-
-        // 核验所有声明的 provides 均已落实
-        for (const providedKey of plugin.provides ?? []) {
-          const rec = this.services.get(providedKey.id);
-          if (!rec || rec.ownerId !== plugin.id) {
-            throw new Error(
-              `插件 '${plugin.id}' 声明提供 '${providedKey.id}'，但 activate() 结束时未注册该服务`
-            );
-          }
-        }
-
-        entry.state = "active";
-      } catch (err: unknown) {
-        entry.state = "failed";
-        const originalMsg = err instanceof Error ? err.message : String(err);
-        const rollback = await this.disposeReverse(activated);
-        if (rollback.errors.length > 0) {
-          const rbMsg = rollback.errors.map((e) => e.message).join("; ");
-          throw new Error(
-            `插件 '${plugin.id}' 激活失败: ${originalMsg}（回滚时另有错误: ${rbMsg}）`
-          );
-        }
-        throw new Error(`插件 '${plugin.id}' 激活失败: ${originalMsg}`);
-      }
-    }
-
-    this.activationOrder = activated;
-
-    // 4. 全部激活后进入启动工作阶段
-    for (const entry of this.activationOrder) {
-      if (!entry.plugin.start) {
-        continue;
-      }
-      try {
-        await entry.plugin.start();
-      } catch (err: unknown) {
-        const originalMsg = err instanceof Error ? err.message : String(err);
-        const rollback = await this.shutdown();
-        if (rollback.errors.length > 0) {
-          const rbMsg = rollback.errors.map((e) => e.message).join("; ");
-          throw new Error(
-            `插件 '${entry.plugin.id}' 启动失败: ${originalMsg}（回滚时另有错误: ${rbMsg}）`
-          );
-        }
-        throw new Error(`插件 '${entry.plugin.id}' 启动失败: ${originalMsg}`);
-      }
-    }
+  private enqueueOperation<T>(task: () => Promise<T>): Promise<T> {
+    const exec = (): Promise<T> => this.opLockStorage.run(true, task);
+    const run = this.opQueue.then(exec, exec);
+    this.opQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
   }
 
   /**
-   * 有序停机：标记 stopping -> 触发取消信号 -> 逆序 stop() -> 逆序释放 Scope。
+   * 校验、拓扑排序、激活并启动全部插件（严格全有或全无启动）；任一环节失败时逆序回滚已取得资源。
+   */
+  startAll(registrations: readonly PluginRegistration[]): Promise<void> {
+    return this.enqueueOperation(async () => {
+      if (this.startedAll || this.managed.size > 0) {
+        throw new Error("PluginRuntime 不支持重复调用 startAll()");
+      }
+      if (this.shuttingDown) {
+        throw new Error("PluginRuntime 已停机，无法启动插件");
+      }
+
+      // 1. 静态检查：ID、API 版本、服务唯一性、依赖图与拓扑排序
+      const ordered = resolveActivationOrder(registrations);
+
+      // 2. 启动前校验所有插件配置（尚未执行任何插件代码）
+      const validatedConfigs = new Map<string, unknown>();
+      for (const reg of ordered) {
+        const cfg = reg.plugin.validateConfig
+          ? reg.plugin.validateConfig(reg.config)
+          : reg.config;
+        validatedConfigs.set(reg.plugin.id, cfg);
+      }
+
+      // 3. 按拓扑序依次激活
+      const activated: ManagedPlugin[] = [];
+      for (const reg of ordered) {
+        const { plugin } = reg;
+        const entry: ManagedPlugin = {
+          plugin,
+          validatedConfig: validatedConfigs.get(plugin.id),
+          scope: undefined,
+          controller: undefined,
+          state: "registered",
+          activationSeq: 0,
+          pendingTasks: []
+        };
+        this.managed.set(plugin.id, entry);
+        activated.push(entry);
+
+        try {
+          await this.activateEntry(entry);
+        } catch (err: unknown) {
+          entry.state = "failed";
+          const originalMsg = err instanceof Error ? err.message : String(err);
+          entry.error = originalMsg;
+          const rollback = await this.disposeEntriesReverse(activated);
+          if (rollback.errors.length > 0) {
+            const rbMsg = rollback.errors.map((e) => e.message).join("; ");
+            throw new Error(
+              `插件 '${plugin.id}' 激活失败: ${originalMsg}（回滚时另有错误: ${rbMsg}）`
+            );
+          }
+          throw new Error(`插件 '${plugin.id}' 激活失败: ${originalMsg}`);
+        }
+      }
+
+      this.startedAll = true;
+
+      // 4. 全部激活后进入启动工作阶段
+      for (const entry of activated) {
+        if (!entry.plugin.start) {
+          continue;
+        }
+        try {
+          await entry.plugin.start();
+        } catch (err: unknown) {
+          const originalMsg = err instanceof Error ? err.message : String(err);
+          entry.state = "failed";
+          entry.error = originalMsg;
+          this.shuttingDown = true;
+          const rollback = await this.runShutdown();
+          if (rollback.errors.length > 0) {
+            const rbMsg = rollback.errors.map((e) => e.message).join("; ");
+            throw new Error(
+              `插件 '${entry.plugin.id}' 启动失败: ${originalMsg}（回滚时另有错误: ${rbMsg}）`
+            );
+          }
+          throw new Error(`插件 '${entry.plugin.id}' 启动失败: ${originalMsg}`);
+        }
+      }
+    });
+  }
+
+  /**
+   * 动态挂载单个插件：
+   * - 依赖已就绪时立即激活并级联唤醒等待该服务的休眠插件；
+   * - 依赖暂缺且非 strict 模式时进入 dormant 休眠态，待服务就绪后自动激活。
+   */
+  mount<TConfig = unknown>(
+    registration: PluginRegistration<TConfig>,
+    options?: MountOptions
+  ): Promise<MountResult>;
+  mount<TConfig = unknown>(
+    plugin: PluginDefinition<TConfig>,
+    config?: unknown,
+    options?: MountOptions
+  ): Promise<MountResult>;
+  mount(
+    pluginOrReg: PluginDefinition | PluginRegistration,
+    configOrOptions?: unknown,
+    maybeOptions?: MountOptions
+  ): Promise<MountResult> {
+    const reg: PluginRegistration = isPluginDefinition(pluginOrReg)
+      ? { plugin: pluginOrReg, config: configOrOptions }
+      : pluginOrReg;
+    const options: MountOptions = isPluginDefinition(pluginOrReg)
+      ? (maybeOptions ?? {})
+      : ((configOrOptions as MountOptions | undefined) ?? {});
+
+    return this.enqueueOperation(() => this.runMount(reg, options));
+  }
+
+  /**
+   * 时空可组合批量挂载：允许缺失外部依赖的插件先以 dormant 状态注册，
+   * 并在同批或后续服务就绪时自动按拓扑顺序激活。
+   */
+  mountAll(registrations: readonly PluginRegistration[]): Promise<MountAllResult> {
+    return this.enqueueOperation(async () => {
+      if (this.shuttingDown) {
+        throw new Error("PluginRuntime 已停机，无法挂载插件");
+      }
+
+      const existingRegs = this.collectLiveRegistrations();
+      for (const reg of registrations) {
+        const existing = this.managed.get(reg.plugin.id);
+        if (existing && existing.state !== "disposed") {
+          throw new Error(
+            `插件 '${reg.plugin.id}' 已存在（当前状态: ${existing.state}），请先卸载或使用 reload()`
+          );
+        }
+      }
+      resolveActivationOrder([...existingRegs, ...registrations], { allowMissingRequires: true });
+
+      const validated = new Map<string, unknown>();
+      for (const reg of registrations) {
+        const cfg = reg.plugin.validateConfig
+          ? reg.plugin.validateConfig(reg.config)
+          : reg.config;
+        validated.set(reg.plugin.id, cfg);
+      }
+
+      for (const reg of registrations) {
+        this.managed.set(reg.plugin.id, {
+          plugin: reg.plugin,
+          validatedConfig: validated.get(reg.plugin.id),
+          scope: undefined,
+          controller: undefined,
+          state: "dormant",
+          activationSeq: 0,
+          pendingTasks: []
+        });
+      }
+
+      const wave = await this.activateReadyDormantWaves(new Set());
+      const dormant = Array.from(this.managed.values())
+        .filter((e) => e.state === "dormant")
+        .map((e) => e.plugin.id);
+
+      for (const id of dormant) {
+        if (registrations.some((r) => r.plugin.id === id)) {
+          await this.emitLifecycle("runtime:plugin:dormant", {
+            pluginId: id,
+            missingRequires: this.getMissingRequires(this.managed.get(id)!.plugin)
+          });
+        }
+      }
+
+      return {
+        activated: wave.activated,
+        dormant,
+        failed: wave.failed
+      };
+    });
+  }
+
+  /**
+   * 运行时动态卸载插件：
+   * 先将直接/间接强依赖它的活跃插件级联休眠（逆拓扑序 stop + Scope 回收），
+   * 再停止并释放目标插件自身全部资源与提供服务。
+   */
+  unmount(pluginId: string): Promise<UnmountResult> {
+    return this.enqueueOperation(() => this.runUnmount(pluginId));
+  }
+
+  /**
+   * 事务性原子热重载 (Transactional HMR)：
+   * 1. 先静态校验新定义、配置、依赖环路与服务冲突；
+   * 2. 卸载旧实例（级联休眠消费者）；
+   * 3. 挂载新实例并自动唤醒消费者；若新实例激活/启动失败，自动事务回滚至旧实例与原消费者。
+   */
+  reload<TConfig = unknown>(
+    registration: PluginRegistration<TConfig>,
+    options?: MountOptions
+  ): Promise<MountResult>;
+  reload<TConfig = unknown>(
+    plugin: PluginDefinition<TConfig>,
+    config?: unknown,
+    options?: MountOptions
+  ): Promise<MountResult>;
+  reload(
+    pluginOrReg: PluginDefinition | PluginRegistration,
+    configOrOptions?: unknown,
+    maybeOptions?: MountOptions
+  ): Promise<MountResult> {
+    const reg: PluginRegistration = isPluginDefinition(pluginOrReg)
+      ? { plugin: pluginOrReg, config: configOrOptions }
+      : pluginOrReg;
+    const options: MountOptions = isPluginDefinition(pluginOrReg)
+      ? (maybeOptions ?? {})
+      : ((configOrOptions as MountOptions | undefined) ?? {});
+
+    return this.enqueueOperation(async () => {
+      if (this.shuttingDown) {
+        throw new Error("PluginRuntime 已停机，无法重载插件");
+      }
+
+      // 先静态校验新定义与新配置，避免旧实例已被卸载后才发现新插件无效
+      const existingExcludingTarget = this.collectLiveRegistrations(reg.plugin.id);
+      resolveActivationOrder([...existingExcludingTarget, reg], { allowMissingRequires: true });
+      if (reg.plugin.validateConfig) {
+        reg.plugin.validateConfig(reg.config);
+      }
+
+      const prev = this.managed.get(reg.plugin.id);
+      const prevSnapshot =
+        prev && (prev.state === "active" || prev.state === "dormant")
+          ? { plugin: prev.plugin, config: prev.validatedConfig }
+          : undefined;
+
+      if (prev && prev.state !== "disposed") {
+        const unmountRes = await this.runUnmount(reg.plugin.id);
+        if (unmountRes.errors.length > 0) {
+          const errText = unmountRes.errors.map((e) => e.message).join("; ");
+          throw new Error(`热重载 '${reg.plugin.id}' 卸载旧实例时出错: ${errText}`);
+        }
+      }
+
+      try {
+        return await this.runMount(reg, options);
+      } catch (mountErr: unknown) {
+        const origMsg = mountErr instanceof Error ? mountErr.message : String(mountErr);
+        if (prevSnapshot) {
+          if (this.managed.get(reg.plugin.id)?.state === "failed") {
+            await this.runUnmount(reg.plugin.id);
+          }
+          try {
+            await this.runMount(
+              { plugin: prevSnapshot.plugin, config: prevSnapshot.config },
+              {}
+            );
+          } catch (rollbackErr: unknown) {
+            const rbMsg = rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr);
+            throw new Error(
+              `热重载 '${reg.plugin.id}' 失败: ${origMsg}（事务回滚旧实例也失败: ${rbMsg}）`
+            );
+          }
+          throw new Error(`热重载 '${reg.plugin.id}' 失败（已回滚至旧版本）: ${origMsg}`);
+        }
+        throw mountErr;
+      }
+    });
+  }
+
+  /**
+   * 有序停机：标记 stopping -> 触发取消信号 -> 逆拓扑序 stop() -> 逆拓扑序释放 Scope。
    */
   shutdown(): Promise<ShutdownResult> {
     if (this.shutdownPromise) {
       return this.shutdownPromise;
     }
-    this.shutdownPromise = this.disposeReverse(this.activationOrder);
+    this.shutdownPromise = this.enqueueOperation(async () => {
+      this.shuttingDown = true;
+      return this.runShutdown();
+    });
     return this.shutdownPromise;
   }
 
-  private async disposeReverse(entries: readonly ManagedPlugin[]): Promise<ShutdownResult> {
+  private collectLiveRegistrations(excludePluginId?: string): PluginRegistration[] {
+    const regs: PluginRegistration[] = [];
+    for (const entry of this.managed.values()) {
+      if (entry.plugin.id === excludePluginId) {
+        continue;
+      }
+      if (entry.state === "disposed" || entry.state === "failed") {
+        continue;
+      }
+      regs.push({ plugin: entry.plugin, config: entry.validatedConfig });
+    }
+    return regs;
+  }
+
+  private getMissingRequires(plugin: PluginDefinition): string[] {
+    return (plugin.requires ?? [])
+      .map((k) => k.id)
+      .filter((id) => !this.services.has(id));
+  }
+
+  private async runMount(reg: PluginRegistration, options: MountOptions): Promise<MountResult> {
+    if (this.shuttingDown) {
+      throw new Error("PluginRuntime 已停机，无法挂载插件");
+    }
+
+    const { plugin } = reg;
+    const existing = this.managed.get(plugin.id);
+    if (existing && existing.state !== "disposed") {
+      throw new Error(
+        `插件 '${plugin.id}' 已存在（当前状态: ${existing.state}），请先卸载或使用 reload()`
+      );
+    }
+
+    const liveRegs = this.collectLiveRegistrations();
+    resolveActivationOrder([...liveRegs, reg], { allowMissingRequires: true });
+
+    const validatedConfig = plugin.validateConfig ? plugin.validateConfig(reg.config) : reg.config;
+    const missing = this.getMissingRequires(plugin);
+
+    const entry: ManagedPlugin = {
+      plugin,
+      validatedConfig,
+      scope: undefined,
+      controller: undefined,
+      state: "dormant",
+      activationSeq: 0,
+      pendingTasks: []
+    };
+
+    if (missing.length > 0) {
+      if (options.strict) {
+        throw new Error(
+          `缺少必需服务: 插件 '${plugin.id}' 依赖 '${missing.join(", ")}'，但当前未注册`
+        );
+      }
+      this.managed.set(plugin.id, entry);
+      await this.emitLifecycle("runtime:plugin:dormant", {
+        pluginId: plugin.id,
+        missingRequires: missing
+      });
+      return {
+        id: plugin.id,
+        state: "dormant",
+        activated: [],
+        dormant: this.listDormantIds(),
+        failed: []
+      };
+    }
+
+    this.managed.set(plugin.id, entry);
+
+    const wave = await this.activateReadyDormantWaves(new Set([plugin.id]));
+    const current = this.managed.get(plugin.id)!;
+    if (current.state === "failed") {
+      throw new Error(current.error ?? `插件 '${plugin.id}' 激活失败`);
+    }
+
+    return {
+      id: plugin.id,
+      state: current.state,
+      activated: wave.activated,
+      dormant: this.listDormantIds(),
+      failed: wave.failed
+    };
+  }
+
+  private listDormantIds(): string[] {
+    return Array.from(this.managed.values())
+      .filter((e) => e.state === "dormant")
+      .map((e) => e.plugin.id);
+  }
+
+  private async activateReadyDormantWaves(
+    strictTargetIds: ReadonlySet<string>
+  ): Promise<{ activated: string[]; failed: MountFailure[] }> {
+    const activatedEntries: ManagedPlugin[] = [];
+    const failed: MountFailure[] = [];
+    const attemptedInCall = new Set<string>();
+
+    // 按波次激活：前一波注册的服务在下一波立即可见
+    while (true) {
+      const readyEntries = Array.from(this.managed.values()).filter(
+        (entry) =>
+          entry.state === "dormant" &&
+          !attemptedInCall.has(entry.plugin.id) &&
+          this.getMissingRequires(entry.plugin).length === 0
+      );
+      if (readyEntries.length === 0) {
+        break;
+      }
+
+      const ordered = sortPluginsTopological(readyEntries.map((e) => e.plugin));
+      for (const plugin of ordered) {
+        attemptedInCall.add(plugin.id);
+        const entry = this.managed.get(plugin.id)!;
+        if (this.getMissingRequires(plugin).length > 0) {
+          continue;
+        }
+
+        try {
+          await this.activateEntry(entry);
+          activatedEntries.push(entry);
+          await this.emitLifecycle("runtime:plugin:activated", { pluginId: plugin.id });
+          for (const key of plugin.provides ?? []) {
+            await this.emitLifecycle("runtime:service:ready", {
+              serviceId: key.id,
+              ownerId: plugin.id
+            });
+          }
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          entry.state = "failed";
+          entry.error = msg;
+          await this.disposeEntriesReverse([entry]);
+
+          if (strictTargetIds.has(plugin.id)) {
+            const targetMsg = `插件 '${plugin.id}' 激活失败: ${msg}`;
+            entry.error = targetMsg;
+            throw new Error(targetMsg);
+          }
+
+          failed.push({ id: plugin.id, error: msg });
+          this.loggerFactory(plugin.id).error(`自动激活失败: ${msg}`);
+          await this.emitLifecycle("runtime:plugin:failed", {
+            pluginId: plugin.id,
+            error: msg
+          });
+        }
+      }
+    }
+
+    // 全部就绪波次激活后按激活顺序调用 start()
+    for (const entry of activatedEntries) {
+      if (entry.state !== "active" || !entry.plugin.start) {
+        continue;
+      }
+      try {
+        await entry.plugin.start();
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await this.suspendDependentsAndDispose(entry.plugin.id, "failed", msg);
+
+        if (strictTargetIds.has(entry.plugin.id)) {
+          const targetMsg = `插件 '${entry.plugin.id}' 启动失败: ${msg}`;
+          entry.error = targetMsg;
+          throw new Error(targetMsg);
+        }
+
+        failed.push({ id: entry.plugin.id, error: msg });
+        this.loggerFactory(entry.plugin.id).error(`自动启动失败: ${msg}`);
+        await this.emitLifecycle("runtime:plugin:failed", {
+          pluginId: entry.plugin.id,
+          error: msg
+        });
+      }
+    }
+
+    return {
+      activated: activatedEntries
+        .filter((e) => e.state === "active")
+        .map((e) => e.plugin.id),
+      failed
+    };
+  }
+
+  private async runUnmount(pluginId: string): Promise<UnmountResult> {
+    const entry = this.managed.get(pluginId);
+    if (!entry || entry.state === "disposed") {
+      return { id: pluginId, unmounted: [], dormant: [], errors: [] };
+    }
+
+    if (entry.state === "dormant" || entry.state === "failed") {
+      const cleanupErrors: Error[] = [];
+      if (entry.scope && !entry.scope.isClosed) {
+        const res = await entry.scope.dispose();
+        cleanupErrors.push(...res.errors);
+      }
+      entry.scope = undefined;
+      entry.controller = undefined;
+      entry.state = "disposed";
+      entry.error = undefined;
+      await this.emitLifecycle("runtime:plugin:unmounted", { pluginId });
+      return {
+        id: pluginId,
+        unmounted: [pluginId],
+        dormant: [],
+        errors: cleanupErrors
+      };
+    }
+
+    const { suspendedIds, removedServices, errors } = await this.suspendDependentsAndDispose(
+      pluginId,
+      "disposed"
+    );
+
+    for (const svc of removedServices) {
+      await this.emitLifecycle("runtime:service:disposed", svc);
+    }
+    for (const depId of suspendedIds) {
+      const depEntry = this.managed.get(depId);
+      if (depEntry?.state === "dormant") {
+        await this.emitLifecycle("runtime:plugin:dormant", {
+          pluginId: depId,
+          missingRequires: this.getMissingRequires(depEntry.plugin)
+        });
+      }
+    }
+
+    const finalState = this.getState(pluginId);
+    if (finalState === "disposed") {
+      await this.emitLifecycle("runtime:plugin:unmounted", { pluginId });
+    } else if (finalState === "failed") {
+      await this.emitLifecycle("runtime:plugin:failed", {
+        pluginId,
+        error: this.getPluginError(pluginId) ?? "卸载清理失败"
+      });
+    }
+
+    return {
+      id: pluginId,
+      unmounted: finalState === "disposed" ? [pluginId] : [],
+      dormant: suspendedIds,
+      errors
+    };
+  }
+
+  private async suspendDependentsAndDispose(
+    rootPluginId: string,
+    rootTargetState: "disposed" | "failed",
+    rootError?: string
+  ): Promise<{
+    suspendedIds: string[];
+    removedServices: Array<{ serviceId: string; ownerId: string }>;
+    errors: Error[];
+  }> {
+    const activeEntries = Array.from(this.managed.values()).filter(
+      (e) => e.state === "active" || e.state === "activating"
+    );
+    const activePlugins = activeEntries.map((e) => e.plugin);
+    const dependentIds = collectRequiredDependentIds(rootPluginId, activePlugins);
+    const affectedSet = new Set<string>([rootPluginId, ...dependentIds]);
+    const affectedEntries = activeEntries.filter((e) => affectedSet.has(e.plugin.id));
+
+    const seqById = new Map(affectedEntries.map((e) => [e.plugin.id, e.activationSeq]));
+    const orderedForward = sortPluginsTopological(
+      affectedEntries.map((e) => e.plugin),
+      (a, b) => (seqById.get(a) ?? 0) - (seqById.get(b) ?? 0)
+    );
+    const orderedEntries = orderedForward.map((p) => this.managed.get(p.id)!);
+
+    // 卸载前先通知局部 ctx.inject 协效应作用域在服务销毁前收尾
+    for (const e of [...orderedEntries].reverse()) {
+      for (const svcKey of e.plugin.provides ?? []) {
+        if (this.services.get(svcKey.id)?.ownerId === e.plugin.id) {
+          await this.emitLifecycle("runtime:service:disposing", {
+            serviceId: svcKey.id,
+            ownerId: e.plugin.id
+          });
+        }
+      }
+    }
+
+    const targetStates = new Map<string, "disposed" | "dormant">();
+    for (const depId of dependentIds) {
+      targetStates.set(depId, "dormant");
+    }
+    if (rootTargetState === "disposed") {
+      targetStates.set(rootPluginId, "disposed");
+    }
+
+    const rootEntry = this.managed.get(rootPluginId);
+    if (rootEntry && rootTargetState === "failed") {
+      rootEntry.state = "failed";
+      rootEntry.error = rootError;
+    }
+
+    const { errors, removedServices } = await this.disposeEntriesReverse(
+      orderedEntries,
+      targetStates
+    );
+
+    const suspendedIds = [...orderedEntries]
+      .reverse()
+      .map((e) => e.plugin.id)
+      .filter((id) => id !== rootPluginId && this.managed.get(id)?.state === "dormant");
+
+    return { suspendedIds, removedServices, errors };
+  }
+
+  private async runShutdown(): Promise<ShutdownResult> {
+    const activeEntries = Array.from(this.managed.values()).filter(
+      (e) => e.state === "active" || e.state === "activating"
+    );
+    const seqById = new Map(activeEntries.map((e) => [e.plugin.id, e.activationSeq]));
+    const orderedForward = sortPluginsTopological(
+      activeEntries.map((e) => e.plugin),
+      (a, b) => (seqById.get(a) ?? 0) - (seqById.get(b) ?? 0)
+    );
+    const orderedEntries = orderedForward.map((p) => this.managed.get(p.id)!);
+
+    const result = await this.disposeEntriesReverse(orderedEntries);
+
+    for (const entry of this.managed.values()) {
+      if (entry.state === "dormant" || entry.state === "registered") {
+        entry.state = "disposed";
+        entry.scope = undefined;
+        entry.controller = undefined;
+      }
+    }
+
+    return { errors: result.errors };
+  }
+
+  private async activateEntry(entry: ManagedPlugin): Promise<void> {
+    const { plugin } = entry;
+    const scope = new PluginScope(plugin.id);
+    const controller = new AbortController();
+    entry.scope = scope;
+    entry.controller = controller;
+    entry.state = "activating";
+    entry.error = undefined;
+    entry.pendingTasks = [];
+
+    const ctx = this.createContext(plugin, scope, controller.signal, undefined, entry.pendingTasks);
+    await plugin.activate(ctx, entry.validatedConfig);
+
+    while (entry.pendingTasks.length > 0) {
+      const batch = entry.pendingTasks.splice(0, entry.pendingTasks.length);
+      await Promise.all(batch);
+    }
+
+    for (const providedKey of plugin.provides ?? []) {
+      const rec = this.services.get(providedKey.id);
+      if (!rec || rec.ownerId !== plugin.id) {
+        throw new Error(
+          `插件 '${plugin.id}' 声明提供 '${providedKey.id}'，但 activate() 结束时未注册该服务`
+        );
+      }
+    }
+
+    entry.state = "active";
+    this.seqCounter += 1;
+    entry.activationSeq = this.seqCounter;
+  }
+
+  private async disposeEntriesReverse(
+    entries: readonly ManagedPlugin[],
+    targetStates?: ReadonlyMap<string, "disposed" | "dormant">
+  ): Promise<{
+    errors: Error[];
+    removedServices: Array<{ serviceId: string; ownerId: string }>;
+  }> {
     const errors: Error[] = [];
+    const removedServices: Array<{ serviceId: string; ownerId: string }> = [];
     const reversed = [...entries].reverse();
 
-    // 1. 先向所有插件发出停止信号，拒绝新请求并取消在途任务
+    // 1. 先向所有待释放插件发出停止信号，拒绝新请求并取消在途任务
     for (const entry of reversed) {
       if (entry.state === "active" || entry.state === "activating") {
         entry.state = "stopping";
       }
-      entry.controller.abort();
+      entry.controller?.abort();
     }
 
     // 2. 消费者先、提供者后调用 stop()（此时依赖服务尚未销毁）
@@ -196,31 +865,66 @@ export class PluginRuntime {
 
     // 3. 消费者先、提供者后逆序释放 Scope 内资源
     for (const entry of reversed) {
-      const result = await entry.scope.dispose();
+      const ownedBefore = Array.from(this.services.entries())
+        .filter(([, rec]) => rec.ownerId === entry.plugin.id)
+        .map(([serviceId]) => ({ serviceId, ownerId: entry.plugin.id }));
+
+      const result = entry.scope ? await entry.scope.dispose() : { errors: [] };
+      entry.scope = undefined;
+      entry.controller = undefined;
+
+      for (const svc of ownedBefore) {
+        if (!this.services.has(svc.serviceId)) {
+          removedServices.push(svc);
+        }
+      }
+
+      const desired = targetStates?.get(entry.plugin.id) ?? "disposed";
       if (result.errors.length > 0) {
         errors.push(...result.errors);
         entry.state = "failed";
+        entry.error = result.errors.map((e) => e.message).join("; ");
       } else if (entry.state !== "failed") {
-        entry.state = "disposed";
+        entry.state = desired;
+        if (desired === "dormant") {
+          entry.error = undefined;
+        }
       }
     }
 
-    return { errors };
+    return { errors, removedServices };
+  }
+
+  private async emitLifecycle<TPayload>(event: string, payload: TPayload): Promise<void> {
+    const bucket = this.eventListeners.get(event);
+    if (!bucket || bucket.size === 0) {
+      return;
+    }
+    const snapshot = Array.from(bucket);
+    await Promise.allSettled(
+      snapshot.map((fn) => Promise.resolve().then(() => fn(payload)))
+    );
   }
 
   private createContext(
     plugin: PluginDefinition,
     scope: PluginScope,
-    signal: AbortSignal
+    signal: AbortSignal,
+    extraRequires?: readonly ServiceKey<unknown>[],
+    pendingTasks?: Promise<void>[]
   ): PluginContext {
-    const allowedRequires = new Set((plugin.requires ?? []).map((k) => k.id));
+    const allowedRequires = new Set([
+      ...(plugin.requires ?? []).map((k) => k.id),
+      ...(extraRequires ?? []).map((k) => k.id)
+    ]);
     const allowedOptional = new Set((plugin.optionalRequires ?? []).map((k) => k.id));
     const allowedProvides = new Set((plugin.provides ?? []).map((k) => k.id));
+    const logger = this.loggerFactory(plugin.id);
 
     return {
       pluginId: plugin.id,
       signal,
-      logger: this.loggerFactory(plugin.id),
+      logger,
 
       get: <T>(key: ServiceKey<T>): T => {
         if (!allowedRequires.has(key.id) && !allowedOptional.has(key.id)) {
@@ -251,6 +955,9 @@ export class PluginRuntime {
       },
 
       provide: <T>(key: ServiceKey<T>, implementation: T): Disposer => {
+        if (scope.isClosed) {
+          throw new Error(`插件 '${plugin.id}' 的作用域已关闭，禁止提供服务 '${key.id}'`);
+        }
         if (!allowedProvides.has(key.id)) {
           throw new Error(
             `插件 '${plugin.id}' 试图提供未在 provides 中声明的服务 '${key.id}'`
@@ -272,18 +979,271 @@ export class PluginRuntime {
         return scope.add(disposer);
       },
 
-      effect: (callback: () => Disposer | void): Disposer => {
-        const maybeDisposer = callback();
-        if (typeof maybeDisposer === "function") {
-          return scope.add(maybeDisposer);
+      effect: (
+        callback: (effectSignal: AbortSignal) => Disposer | void | Promise<Disposer | void>
+      ): Disposer => {
+        if (scope.isClosed) {
+          return () => {};
         }
-        return () => {};
+
+        const effectScope = scope.fork(`${plugin.id}:effect`);
+        const effectController = new AbortController();
+        const onParentAbort = (): void => {
+          effectController.abort();
+        };
+
+        if (signal.aborted) {
+          effectController.abort();
+        } else {
+          signal.addEventListener("abort", onParentAbort, { once: true });
+        }
+
+        effectScope.add(() => {
+          signal.removeEventListener("abort", onParentAbort);
+          effectController.abort();
+        });
+
+        let cancelled = false;
+        const stopEffect: Disposer = () => {
+          cancelled = true;
+          effectController.abort();
+          return effectScope.dispose().then((res) => {
+            for (const err of res.errors) {
+              logger.error(`ctx.effect 清理失败: ${err.message}`);
+            }
+          });
+        };
+
+        const result = callback(effectController.signal);
+        if (typeof result === "function") {
+          effectScope.add(result);
+        } else if (isPromiseLike(result)) {
+          Promise.resolve(result).then(
+            (lateDisposer) => {
+              if (typeof lateDisposer === "function") {
+                if (cancelled || effectScope.isClosed || scope.isClosed) {
+                  Promise.resolve()
+                    .then(() => lateDisposer())
+                    .catch((err: unknown) => {
+                      const msg = err instanceof Error ? err.message : String(err);
+                      logger.error(`ctx.effect 迟到清理失败: ${msg}`);
+                    });
+                } else {
+                  effectScope.add(lateDisposer);
+                }
+              }
+            },
+            (err: unknown) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              logger.error(`ctx.effect 异步执行失败: ${msg}`);
+            }
+          );
+        }
+
+        return stopEffect;
+      },
+
+      inject: (
+        keys: readonly ServiceKey<unknown>[],
+        callback: (subCtx: PluginContext) => Disposer | void | Promise<Disposer | void>
+      ): Disposer => {
+        if (scope.isClosed) {
+          return () => {};
+        }
+
+        const injectScope = scope.fork(`${plugin.id}:inject`);
+        const requiredIds = keys.map((k) => k.id);
+        const requiredSet = new Set(requiredIds);
+        const combinedExtra = [...(extraRequires ?? []), ...keys];
+
+        let activeBlockScope: PluginScope | undefined;
+        let activeBlockController: AbortController | undefined;
+        let disposed = false;
+        let blockQueue: Promise<void> = Promise.resolve();
+
+        const runSerial = (fn: () => Promise<void>): Promise<void> => {
+          const next = blockQueue.then(fn, fn);
+          blockQueue = next.then(
+            () => undefined,
+            () => undefined
+          );
+          return next;
+        };
+
+        const areAllReady = (): boolean => requiredIds.every((id) => this.services.has(id));
+
+        const teardownBlock = async (): Promise<void> => {
+          if (!activeBlockScope) {
+            return;
+          }
+          const blockScope = activeBlockScope;
+          const blockController = activeBlockController;
+          activeBlockScope = undefined;
+          activeBlockController = undefined;
+          blockController?.abort();
+          const res = await blockScope.dispose();
+          for (const err of res.errors) {
+            logger.error(`ctx.inject 作用域清理失败: ${err.message}`);
+          }
+        };
+
+        const activateBlock = async (): Promise<void> => {
+          if (disposed || injectScope.isClosed || scope.isClosed || activeBlockScope || !areAllReady()) {
+            return;
+          }
+          const blockScope = injectScope.fork(`${plugin.id}:inject:active`);
+          const blockController = new AbortController();
+          const onOuterAbort = (): void => {
+            blockController.abort();
+          };
+          if (signal.aborted) {
+            blockController.abort();
+          } else {
+            signal.addEventListener("abort", onOuterAbort, { once: true });
+          }
+          blockScope.add(() => {
+            signal.removeEventListener("abort", onOuterAbort);
+            blockController.abort();
+          });
+
+          activeBlockScope = blockScope;
+          activeBlockController = blockController;
+
+          const blockTasks: Promise<void>[] = [];
+          const subCtx = this.createContext(
+            plugin,
+            blockScope,
+            blockController.signal,
+            combinedExtra,
+            blockTasks
+          );
+
+          try {
+            const maybeDisposer = await callback(subCtx);
+            while (blockTasks.length > 0) {
+              const batch = blockTasks.splice(0, blockTasks.length);
+              await Promise.all(batch);
+            }
+            if (typeof maybeDisposer === "function") {
+              blockScope.add(maybeDisposer);
+            }
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err);
+            logger.error(`ctx.inject 局部激活失败: ${msg}`);
+            if (activeBlockScope === blockScope) {
+              activeBlockScope = undefined;
+              activeBlockController = undefined;
+            }
+            blockController.abort();
+            await blockScope.dispose();
+          }
+        };
+
+        const addInjectListener = <TPayload>(
+          eventName: string,
+          handler: (payload: TPayload) => void | Promise<void>
+        ): void => {
+          let bucket = this.eventListeners.get(eventName);
+          if (!bucket) {
+            bucket = new Set();
+            this.eventListeners.set(eventName, bucket);
+          }
+          const targetBucket = bucket;
+          const wrapped = handler as (payload: unknown) => void | Promise<void>;
+          targetBucket.add(wrapped);
+          injectScope.add(() => {
+            targetBucket.delete(wrapped);
+            if (targetBucket.size === 0) {
+              this.eventListeners.delete(eventName);
+            }
+          });
+        };
+
+        addInjectListener<{ serviceId: string }>("runtime:service:ready", (ev) => {
+          if (!requiredSet.has(ev.serviceId)) {
+            return;
+          }
+          return runSerial(activateBlock);
+        });
+
+        addInjectListener<{ serviceId: string }>("runtime:service:disposing", (ev) => {
+          if (!requiredSet.has(ev.serviceId)) {
+            return;
+          }
+          return runSerial(teardownBlock);
+        });
+
+        addInjectListener<{ serviceId: string }>("runtime:service:disposed", (ev) => {
+          if (!requiredSet.has(ev.serviceId)) {
+            return;
+          }
+          return runSerial(teardownBlock);
+        });
+
+        if (areAllReady()) {
+          const initPromise = runSerial(activateBlock);
+          if (pendingTasks && this.managed.get(plugin.id)?.state === "activating") {
+            pendingTasks.push(initPromise);
+          }
+        }
+
+        return () => {
+          disposed = true;
+          return runSerial(async () => {
+            await teardownBlock();
+            await injectScope.dispose();
+          });
+        };
+      },
+
+      plugin: <TConfig = unknown>(
+        definition: PluginDefinition<TConfig>,
+        config?: unknown
+      ): Disposer => {
+        if (scope.isClosed) {
+          return () => {};
+        }
+
+        const reg: PluginRegistration = {
+          plugin: definition as PluginDefinition,
+          config
+        };
+
+        const mountTask = (async (): Promise<void> => {
+          if (this.opLockStorage.getStore() === true) {
+            await this.runMount(reg, {});
+          } else {
+            await this.mount(reg, {});
+          }
+        })();
+
+        if (pendingTasks && this.managed.get(plugin.id)?.state === "activating") {
+          pendingTasks.push(mountTask);
+        } else {
+          mountTask.catch((err: unknown) => {
+            const msg = err instanceof Error ? err.message : String(err);
+            logger.error(`ctx.plugin 挂载子插件 '${definition.id}' 失败: ${msg}`);
+          });
+        }
+
+        return scope.add(async () => {
+          // 等待子插件挂起挂载流程结束后再执行级联卸载，避免竞态残留
+          await mountTask.catch(() => undefined);
+          if (this.opLockStorage.getStore() === true) {
+            await this.runUnmount(definition.id);
+          } else {
+            await this.unmount(definition.id);
+          }
+        });
       },
 
       on: <TPayload>(
         event: string,
         listener: (payload: TPayload) => void | Promise<void>
       ): Disposer => {
+        if (scope.isClosed) {
+          return () => {};
+        }
         let bucket = this.eventListeners.get(event);
         if (!bucket) {
           bucket = new Set();
@@ -302,14 +1262,7 @@ export class PluginRuntime {
       },
 
       emit: async <TPayload>(event: string, payload: TPayload): Promise<void> => {
-        const bucket = this.eventListeners.get(event);
-        if (!bucket || bucket.size === 0) {
-          return;
-        }
-        const snapshot = Array.from(bucket);
-        await Promise.allSettled(
-          snapshot.map((fn) => Promise.resolve().then(() => fn(payload)))
-        );
+        await this.emitLifecycle(event, payload);
       }
     };
   }

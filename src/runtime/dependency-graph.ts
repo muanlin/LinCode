@@ -16,8 +16,52 @@ export interface PluginRegistration<TConfig = unknown> {
   config?: unknown;
 }
 
+export interface ResolveOrderOptions {
+  /** 允许暂缺 requires 提供者（用于动态挂载/休眠模式，仅做静态冲突与环路校验） */
+  allowMissingRequires?: boolean | undefined;
+}
+
+function topoSortByIds(
+  ids: readonly string[],
+  depsOf: ReadonlyMap<string, readonly string[]>
+): string[] {
+  const visitState = new Map<string, 0 | 1 | 2>();
+  const stack: string[] = [];
+  const orderedIds: string[] = [];
+
+  const dfs = (id: string): void => {
+    const state = visitState.get(id) ?? 0;
+    if (state === 2) {
+      return;
+    }
+    if (state === 1) {
+      const cycleStart = stack.indexOf(id);
+      const cycleChain = [...stack.slice(cycleStart), id].join(" -> ");
+      throw new Error(`检测到插件循环依赖: ${cycleChain}`);
+    }
+
+    visitState.set(id, 1);
+    stack.push(id);
+
+    for (const depId of depsOf.get(id) ?? []) {
+      dfs(depId);
+    }
+
+    stack.pop();
+    visitState.set(id, 2);
+    orderedIds.push(id);
+  };
+
+  for (const id of ids) {
+    dfs(id);
+  }
+
+  return orderedIds;
+}
+
 export function resolveActivationOrder(
-  registrations: readonly PluginRegistration[]
+  registrations: readonly PluginRegistration[],
+  options: ResolveOrderOptions = {}
 ): PluginRegistration[] {
   const byId = new Map<string, PluginRegistration>();
   const providerByService = new Map<string, string>();
@@ -56,6 +100,9 @@ export function resolveActivationOrder(
     for (const req of reg.plugin.requires ?? []) {
       const owner = providerByService.get(req.id);
       if (owner === undefined) {
+        if (options.allowMissingRequires) {
+          continue;
+        }
         throw new Error(
           `缺少必需服务: 插件 '${id}' 依赖 '${req.id}'，但没有任何已注册插件提供该服务`
         );
@@ -83,37 +130,89 @@ export function resolveActivationOrder(
     depsOf.set(id, deps);
   }
 
-  // 3. DFS 拓扑排序与环检测（0 = 未访问, 1 = 访问中, 2 = 已完成）
-  const visitState = new Map<string, 0 | 1 | 2>();
-  const stack: string[] = [];
-  const orderedIds: string[] = [];
+  // 3. DFS 拓扑排序与环检测
+  const orderedIds = topoSortByIds(sortedIds, depsOf);
+  return orderedIds.map((id) => byId.get(id)!);
+}
 
-  const dfs = (id: string): void => {
-    const state = visitState.get(id) ?? 0;
-    if (state === 2) {
-      return;
+/**
+ * 对给定插件子集做拓扑排序（提供者在前、消费者在后），可传入 tieBreaker 保持稳定顺序。
+ */
+export function sortPluginsTopological(
+  plugins: readonly PluginDefinition[],
+  tieBreaker?: (a: string, b: string) => number
+): PluginDefinition[] {
+  const byId = new Map<string, PluginDefinition>();
+  const providerByService = new Map<string, string>();
+  for (const plugin of plugins) {
+    byId.set(plugin.id, plugin);
+    for (const service of plugin.provides ?? []) {
+      providerByService.set(service.id, plugin.id);
     }
-    if (state === 1) {
-      const cycleStart = stack.indexOf(id);
-      const cycleChain = [...stack.slice(cycleStart), id].join(" -> ");
-      throw new Error(`检测到插件循环依赖: ${cycleChain}`);
-    }
-
-    visitState.set(id, 1);
-    stack.push(id);
-
-    for (const depId of depsOf.get(id) ?? []) {
-      dfs(depId);
-    }
-
-    stack.pop();
-    visitState.set(id, 2);
-    orderedIds.push(id);
-  };
-
-  for (const id of sortedIds) {
-    dfs(id);
   }
 
+  const ids = Array.from(byId.keys()).sort(tieBreaker ?? ((a, b) => a.localeCompare(b)));
+  const depsOf = new Map<string, string[]>();
+  for (const id of ids) {
+    const plugin = byId.get(id)!;
+    const deps: string[] = [];
+    for (const key of [...(plugin.requires ?? []), ...(plugin.optionalRequires ?? [])]) {
+      const owner = providerByService.get(key.id);
+      if (owner !== undefined && owner !== id && !deps.includes(owner)) {
+        deps.push(owner);
+      }
+    }
+    deps.sort(tieBreaker ?? ((a, b) => a.localeCompare(b)));
+    depsOf.set(id, deps);
+  }
+
+  const orderedIds = topoSortByIds(ids, depsOf);
   return orderedIds.map((id) => byId.get(id)!);
+}
+
+/**
+ * 收集直接或间接强依赖 (requires) 目标插件所提供服务的全部消费者插件 ID（不含目标自身）。
+ */
+export function collectRequiredDependentIds(
+  rootPluginId: string,
+  plugins: readonly PluginDefinition[]
+): string[] {
+  const providerByService = new Map<string, string>();
+  for (const plugin of plugins) {
+    for (const service of plugin.provides ?? []) {
+      providerByService.set(service.id, plugin.id);
+    }
+  }
+
+  const reverseDeps = new Map<string, Set<string>>();
+  for (const plugin of plugins) {
+    for (const req of plugin.requires ?? []) {
+      const owner = providerByService.get(req.id);
+      if (owner !== undefined && owner !== plugin.id) {
+        let consumers = reverseDeps.get(owner);
+        if (!consumers) {
+          consumers = new Set();
+          reverseDeps.set(owner, consumers);
+        }
+        consumers.add(plugin.id);
+      }
+    }
+  }
+
+  const visited = new Set<string>([rootPluginId]);
+  const queue: string[] = [rootPluginId];
+  const dependents: string[] = [];
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const consumerId of reverseDeps.get(current) ?? []) {
+      if (!visited.has(consumerId)) {
+        visited.add(consumerId);
+        dependents.push(consumerId);
+        queue.push(consumerId);
+      }
+    }
+  }
+
+  return dependents;
 }

@@ -72,6 +72,14 @@ export interface DshContext extends PluginContext {
   readonly approval: ApprovalPort;
   readonly context: ContextBuilder;
   set<T>(keyOrName: string | ServiceKey<T>, implementation: T): Disposer;
+  injectEffect(
+    keys: readonly (string | ServiceKey<unknown>)[],
+    callback: (ctx: DshContext) => Disposer | void | Promise<Disposer | void>
+  ): Disposer;
+  usePlugin<TConfig = unknown>(
+    specOrPlugin: PluginDefinition<TConfig> | DshPluginSpec<TConfig>,
+    config?: unknown
+  ): Disposer;
 }
 
 export interface DshPluginSpec<TConfig = unknown> {
@@ -82,7 +90,7 @@ export interface DshPluginSpec<TConfig = unknown> {
   readonly provide?: readonly (string | ServiceKey<unknown>)[] | undefined;
   readonly validateConfig?: ((raw: unknown) => TConfig) | undefined;
   readonly schema?: ((raw: unknown) => TConfig) | undefined;
-  apply(ctx: DshContext, config: TConfig): Promise<void> | void;
+  apply(ctx: DshContext, config: TConfig): Promise<Disposer | void> | Disposer | void;
   start?: (() => Promise<void> | void) | undefined;
   stop?: (() => Promise<void> | void) | undefined;
 }
@@ -187,6 +195,28 @@ export function createDshContext(
     },
     onDispose: ctx.onDispose.bind(ctx),
     effect: ctx.effect.bind(ctx),
+    inject: ctx.inject.bind(ctx),
+    plugin: ctx.plugin.bind(ctx),
+    injectEffect: (
+      keys: readonly (string | ServiceKey<unknown>)[],
+      callback: (subCtx: DshContext) => Disposer | void | Promise<Disposer | void>
+    ): Disposer => {
+      const resolvedKeys = keys.map((item) => resolveDshServiceKey(item));
+      const resolvedIds = new Set(resolvedKeys.map((k) => k.id));
+      const subOptionalIds = new Set([...optionalIds].filter((id) => !resolvedIds.has(id)));
+      return ctx.inject(resolvedKeys, (innerCtx) =>
+        callback(createDshContext(innerCtx, subOptionalIds))
+      );
+    },
+    usePlugin: <TConfig = unknown>(
+      specOrPlugin: PluginDefinition<TConfig> | DshPluginSpec<TConfig>,
+      config?: unknown
+    ): Disposer => {
+      const def = isLinCodePluginDefinition(specOrPlugin)
+        ? specOrPlugin
+        : adaptDshPlugin(specOrPlugin);
+      return ctx.plugin(def, config);
+    },
     on: ctx.on.bind(ctx),
     emit: ctx.emit.bind(ctx)
   };
@@ -240,7 +270,10 @@ export function adaptDshPlugin<TConfig = unknown>(
     provides: provides.length > 0 ? provides : undefined,
     async activate(ctx, config) {
       const dshCtx = createDshContext(ctx, optionalIds);
-      await spec.apply(dshCtx, config);
+      const maybeDisposer = (await spec.apply(dshCtx, config)) as unknown;
+      if (typeof maybeDisposer === "function") {
+        ctx.onDispose(maybeDisposer as Disposer);
+      }
     }
   };
   if (validator) {
@@ -327,7 +360,7 @@ export function adaptPluginModule(
           provide: fn.provide,
           validateConfig: fn.validateConfig,
           schema: fn.schema,
-          apply: fn as (ctx: DshContext, config: unknown) => Promise<void> | void,
+          apply: fn as (ctx: DshContext, config: unknown) => Promise<Disposer | void> | Disposer | void,
           start: fn.start,
           stop: fn.stop
         },
@@ -361,7 +394,7 @@ export function adaptPluginModule(
           typeof mod["schema"] === "function"
             ? (mod["schema"] as (raw: unknown) => unknown)
             : undefined,
-        apply: mod["apply"] as (ctx: DshContext, config: unknown) => Promise<void> | void,
+        apply: mod["apply"] as (ctx: DshContext, config: unknown) => Promise<Disposer | void> | Disposer | void,
         start: typeof mod["start"] === "function" ? (mod["start"] as () => Promise<void> | void) : undefined,
         stop: typeof mod["stop"] === "function" ? (mod["stop"] as () => Promise<void> | void) : undefined
       },

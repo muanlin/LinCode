@@ -9,6 +9,7 @@ export const PLUGIN_API_VERSION = "1.0";
 
 export type PluginLifecycleState =
   | "registered"
+  | "dormant"
   | "activating"
   | "active"
   | "stopping"
@@ -42,7 +43,24 @@ export interface PluginContext {
   getOptional<T>(key: ServiceKey<T>): T | undefined;
   provide<T>(key: ServiceKey<T>, implementation: T): Disposer;
   onDispose(disposer: Disposer): Disposer;
-  effect(callback: () => Disposer | void): Disposer;
+  effect(
+    callback: (signal: AbortSignal) => Disposer | void | Promise<Disposer | void>
+  ): Disposer;
+  /**
+   * 空间可组合性（Reactive Coeffects）：声明局部服务依赖子作用域。
+   * 当所需服务全部就绪时激活回调；任一依赖卸载时立即回滚该子作用域副作用，待恢复后重新激活。
+   */
+  inject(
+    keys: readonly ServiceKey<unknown>[],
+    callback: (ctx: PluginContext) => Disposer | void | Promise<Disposer | void>
+  ): Disposer;
+  /**
+   * 在当前插件作用域内挂载子插件；父插件卸载或休眠时自动级联卸载该子插件。
+   */
+  plugin<TConfig = unknown>(
+    definition: PluginDefinition<TConfig>,
+    config?: unknown
+  ): Disposer;
   on<TPayload>(
     event: string,
     listener: (payload: TPayload) => void | Promise<void>
