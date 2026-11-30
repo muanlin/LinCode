@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-P0–P14 阶段已全部完成（当前发布 **v1.1.9**，含 P14 完整时空可组合微内核、YAML/本地插件自动发现、Creator Mode 热加载与统一命令管理器），下一步进入 **P15（多 Agent 协同、外部 Sub-agents 与插件生态）**，整体演进规划覆盖 P11–P15（见 [ROADMAP.md](ROADMAP.md)）：
+P0–P14 阶段已全部完成（当前发布 **v1.1.10**，含 P14 完整时空可组合微内核、YAML/本地插件自动发现、Creator Mode 热加载与统一命令管理器），下一步进入 **P15（多 Agent 协同、外部 Sub-agents 与插件生态）**，整体演进规划覆盖 P11–P15（见 [ROADMAP.md](ROADMAP.md)）：
 - **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
 - **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出；P10–P11 已完成工具输出折叠/展开（`Ctrl+O`）、Diff 预览、会话级审批记忆、快捷键面板（`Ctrl+K` / `F1` / `/keys`）以及右下角锚定权限浮层（`Ctrl+P` / `Shift+Tab` / `/perm`）。
 - **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`glob`、`grep`、`run_command`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
@@ -26,8 +26,11 @@ P0–P14 阶段已全部完成（当前发布 **v1.1.9**，含 P14 完整时空�
   - [x] `P14-1` Cordis 时空可组合内核升级（参考 `deepseek-ai/deepseek-harness` 与论文 `arXiv:2608.25512`）：`PluginLifecycleState` 新增 `dormant` 状态；`PluginContext` 新增 `ctx.inject`（局部响应式协效应子作用域）与 `ctx.plugin`（作用域绑定子插件挂载），并扩展 `ctx.effect` 支持 `AbortSignal` 与异步清理；`PluginScope` 新增 `fork` 子作用域与 `activeCount`；`src/runtime/dependency-graph.ts` 抽出 `allowMissingRequires` 校验、`sortPluginsTopological` 与 `collectRequiredDependentIds`；`PluginRuntime` 新增异步队列 + `AsyncLocalStorage` 可重入锁保护的 `mount` / `mountAll` / `unmount` / 事务性 `reload`（失败自动回滚旧版本）/ `listPlugins` / `listServices` / `getPluginError`，支持服务就绪波次自动激活、依赖缺失逆拓扑序级联休眠及 `runtime:service:*` / `runtime:plugin:*` 生命周期事件；`dsh-compat` 支持 `apply` 返回清理函数、`injectEffect` 与 `usePlugin`；补充 `tests/contracts/plugin-runtime.test.ts`（用例 11–18）与 `tests/unit/dsh-compat.test.ts` 测试。
   - [x] `P14-2` YAML 配置与本地插件自动发现及开关管理：新增零依赖 YAML 解析器 `src/config/yaml-parser.ts` 与统一配置模块 `src/config/app-config.ts`（支持 `.json` / `.yaml` / `.yml` 与 `autoDiscover` 配置块）及示例配置 `configs/mock-tui.yaml`；新增 `src/runtime/plugin-discovery.ts` 自动扫描 `.lincode/plugins/*.ts` 及子目录 `index.ts`，支持 `autoDiscover.disabled` 与显式配置覆盖及 `.lincode/plugins-state.json` 开关懒落盘；新增 `PluginManagerKey`（`src/contracts/services.ts`、`src/sdk.ts`、`src/runtime/dsh-compat.ts`、`src/plugins/plugin-builder.ts`）与 `src/plugins/plugin-manager.ts`（支持 `/plugins` 分组弹窗与命令行开关/热重载/重扫、核心插件保护及 `mountExternalPlugin`）；`PluginRuntime` 新增 `startAll(..., { skipStart: true })` + `startDeferred()` 确保发现工具同步进入 `cli-tui` 状态栏与欢迎页；补充 `tests/unit/yaml-config.test.ts` 与 `tests/unit/plugin-discovery.test.ts`。
   - [x] `P14-3` 创造者模式 (`Creator Mode`) 热加载闭环：新增 `src/runtime/plugin-validator.ts`（工作区路径守卫、隔离边界静态检查、`tsc --noEmit` 单文件严格类型校验、模块契约与服务冲突检查）；升级 `src/plugins/plugin-builder.ts` 新增 `validate_plugin`（只读）与 `mount_plugin`（校验 + 事务性热挂载/热重载），并为 `scaffold_plugin` 增加 `autoMount` 一步热挂载与 `TaskPlanServiceKey` 新建路径/Diff 联动；扩展 `PluginManagerService`（`ManagedPluginRecord.tools` 追踪）与 `src/plugins/policy-mode.ts`，使动态挂载的本地插件工具在 `Build` 模式下受 `ask`/`auto-safe`/`allow-all`/`deny-all` 权限档位统一管控（`Plan` 模式仍严格拦截）；升级 `commands` 插件为统一「命令管理器」（`CommandManager` / `CommandManagerKey` 别名，`search` 主名/别名/描述检索、`executeWithResult` 返回 `"none" | "clear" | "exit"` 动作，并在 `cli-tui` 与 `cli` 中统一收口命令注册与执行动作）；同步更新 `src/plugins/agent-loop.ts` 提示词与 `src/plugins/cli-tui/commands.ts` 工具目录，并新增 `tests/unit/creator-mode.test.ts` 与 `tests/unit/command-manager.test.ts`。
+- **可靠性补强（2026-11-30）**：修复同批工具调用取消/执行器异常时 `toolCalls` 与结果不配对、JSONL 恢复仅补齐最后一条 assistant 的部分工具结果、JSONL 半行尾部恢复后追加导致文件损坏、写链单次失败后永久拒绝后续写入、`SessionService.deleteSession` 未校验会话 ID 的路径穿越风险、`session-manager` 创建显式 ID 时未检查内存中已存在会话，以及 `run_command` 通过 `cmd /c`、`powershell -Command`、`bash -c` 等 shell 包装器绕过删除审计的问题；补充对应回归测试。
+- **执行前参数校验（2026-11-30）**：工具执行流水线在策略评估前增加轻量 JSON Schema 结构校验（`type` / `required` / `additionalProperties` / `enum` / `items`），非法参数不再进入审批或工具实现。
+- **守卫与资源收尾补强（2026-11-30）**：`run_command` 增加 `env`/`nohup`/`wsl`/`timeout` 等外层包装器递归审计；Windows 本地沙箱在 `taskkill` 非零退出时回退单进程终止；运行时停机兜底释放激活失败插件残留的 scope。
 - **下一步**：推进 `P15-1` 子代理编排服务 (`SubagentServiceKey`)。
-- **验证状态**：`npm.cmd run typecheck` 与 `npm.cmd test`（共 165 项测试）全部通过。
+- **验证状态**：`npm.cmd run typecheck` 与 `npm.cmd test`（共 174 项测试）全部通过。
 
 初始化结果：
 

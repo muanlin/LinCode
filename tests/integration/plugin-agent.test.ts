@@ -5,7 +5,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { startFromAppConfig, type AppConfig } from "../../src/bootstrap.ts";
-import { AgentRunnerKey, ToolExecutorKey, ToolRegistryKey } from "../../src/contracts/services.ts";
+import { PLUGIN_API_VERSION, type PluginDefinition } from "../../src/contracts/plugin.ts";
+import type { JsonSchemaObject } from "../../src/contracts/tool.ts";
+import {
+  AgentRunnerKey,
+  PolicyServiceKey,
+  SessionServiceKey,
+  ToolExecutorKey,
+  ToolRegistryKey
+} from "../../src/contracts/services.ts";
+import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
+import { createAgentLoopPlugin } from "../../src/plugins/agent-loop.ts";
+import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
+import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
+import { createMockModelPlugin } from "../../src/plugins/model-mock.ts";
+import { createToolsPlugin } from "../../src/plugins/tools.ts";
 
 test("P5 能力插件化与配置装配集成测试", async (t) => {
   await t.test("1. 通过插件配置装配后完整执行 2+3 计算工具链", async () => {
@@ -93,5 +107,159 @@ test("P5 能力插件化与配置装配集成测试", async (t) => {
       () => startFromAppConfig(config, { includeCli: false, silentLogger: true }),
       /缺少必需服务.*policy\.service/
     );
+  });
+});
+
+function createAllowAllPolicyPlugin(): PluginDefinition {
+  return {
+    id: "test-allow-all-policy",
+    version: "1.0.0",
+    apiVersion: PLUGIN_API_VERSION,
+    provides: [PolicyServiceKey],
+    activate(ctx) {
+      ctx.provide(PolicyServiceKey, {
+        async evaluate() {
+          return { decision: "allow" as const };
+        }
+      });
+    }
+  };
+}
+
+function createAbortToolPlugin(controller: AbortController): PluginDefinition {
+  return {
+    id: "test-abort-tool",
+    version: "1.0.0",
+    apiVersion: PLUGIN_API_VERSION,
+    requires: [ToolRegistryKey],
+    activate(ctx) {
+      ctx.get(ToolRegistryKey).register({
+        name: "abort_tool",
+        description: "测试工具：执行时中止父取消信号",
+        parameters: { type: "object", properties: {} },
+        async execute() {
+          controller.abort();
+          return "已中止";
+        }
+      });
+    }
+  };
+}
+
+function createThrowingExecutorPlugin(): PluginDefinition {
+  return {
+    id: "test-throwing-executor",
+    version: "1.0.0",
+    apiVersion: PLUGIN_API_VERSION,
+    provides: [ToolRegistryKey, ToolExecutorKey],
+    activate(ctx) {
+      const parameters: JsonSchemaObject = { type: "object", properties: {} };
+      const tool = {
+        name: "boom",
+        description: "测试工具：执行器直接抛错",
+        parameters,
+        async execute() {
+          return "";
+        }
+      };
+      ctx.provide(ToolRegistryKey, {
+        register: () => () => {},
+        list: () => [tool],
+        listSpecs: () => [{ name: tool.name, description: tool.description, parameters }],
+        get: (name: string) => (name === tool.name ? tool : undefined)
+      });
+      ctx.provide(ToolExecutorKey, {
+        async execute(call) {
+          throw new Error(`执行器内部崩溃: ${call.name}`);
+        }
+      });
+    }
+  };
+}
+
+test("agent-loop 在取消或执行器异常时补齐同一批 toolCalls 的结果", async (t) => {
+  await t.test("取消发生在同批工具调用中途时，为剩余调用补取消结果", async () => {
+    const controller = new AbortController();
+    const runtime = new PluginRuntime();
+    try {
+      await runtime.startAll([
+        {
+          plugin: createMockModelPlugin(),
+          config: {
+            replies: [
+              {
+                content: "",
+                finishReason: "tool_calls",
+                toolCalls: [
+                  { id: "a1", name: "abort_tool", rawArguments: "{}" },
+                  { id: "a2", name: "abort_tool", rawArguments: "{}" }
+                ]
+              },
+              { content: "不应到达", finishReason: "stop" }
+            ]
+          }
+        },
+        { plugin: createMemorySessionPlugin(), config: { systemPrompt: "" } },
+        { plugin: createBasicContextPlugin() },
+        { plugin: createToolsPlugin() },
+        { plugin: createAllowAllPolicyPlugin() },
+        { plugin: createAgentLoopPlugin(), config: { maxSteps: 4, maxToolCalls: 10 } },
+        { plugin: createAbortToolPlugin(controller) }
+      ]);
+
+      const runner = runtime.getService(AgentRunnerKey);
+      const result = await runner.runTurn("触发同批工具调用中途取消", controller.signal);
+      assert.equal(result.status, "cancelled");
+
+      const history = runtime.getService(SessionServiceKey).getHistory();
+      const toolMessages = history.filter((m) => m.role === "tool");
+      assert.equal(toolMessages.length, 2);
+      assert.deepEqual(toolMessages.map((m) => m.toolCallId), ["a1", "a2"]);
+      assert.match(toolMessages[1]?.content ?? "", /取消/);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  await t.test("工具执行器抛错时转为结构化 tool 结果，不破坏历史配对", async () => {
+    const runtime = new PluginRuntime();
+    try {
+      await runtime.startAll([
+        {
+          plugin: createMockModelPlugin(),
+          config: {
+            replies: [
+              {
+                content: "",
+                finishReason: "tool_calls",
+                toolCalls: [
+                  { id: "b1", name: "boom", rawArguments: "{}" },
+                  { id: "b2", name: "boom", rawArguments: "{}" }
+                ]
+              },
+              { content: "已收到错误并停止", finishReason: "stop" }
+            ]
+          }
+        },
+        { plugin: createMemorySessionPlugin(), config: { systemPrompt: "" } },
+        { plugin: createBasicContextPlugin() },
+        { plugin: createThrowingExecutorPlugin() },
+        { plugin: createAgentLoopPlugin(), config: { maxSteps: 4, maxToolCalls: 10 } }
+      ]);
+
+      const runner = runtime.getService(AgentRunnerKey);
+      const result = await runner.runTurn("触发执行器异常");
+      assert.equal(result.status, "completed");
+      assert.equal(result.reply, "已收到错误并停止");
+
+      const history = runtime.getService(SessionServiceKey).getHistory();
+      const toolMessages = history.filter((m) => m.role === "tool");
+      assert.equal(toolMessages.length, 2);
+      assert.deepEqual(toolMessages.map((m) => m.toolCallId), ["b1", "b2"]);
+      assert.match(toolMessages[0]?.content ?? "", /工具执行异常/);
+      assert.match(toolMessages[1]?.content ?? "", /工具执行异常/);
+    } finally {
+      await runtime.shutdown();
+    }
   });
 });

@@ -840,6 +840,14 @@ export class PluginRuntime {
     const result = await this.disposeEntriesReverse(orderedEntries);
 
     for (const entry of this.managed.values()) {
+      if (entry.state === "failed" && entry.scope) {
+        // 失败插件可能仍持有激活过程中登记的资源；停机时兜底释放，避免 scope 泄漏。
+        entry.controller?.abort();
+        const cleanup = await entry.scope.dispose();
+        result.errors.push(...cleanup.errors);
+        entry.scope = undefined;
+        entry.controller = undefined;
+      }
       if (entry.state === "dormant" || entry.state === "registered") {
         entry.state = "disposed";
         entry.scope = undefined;

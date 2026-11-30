@@ -103,7 +103,7 @@ describe("独立执行轨迹插件与采集器 (Trajectory)", () => {
             replies: [
               {
                 content: "",
-                toolCalls: [{ id: "tc_calc", name: "calculator", rawArguments: '{"expression":"2+3"}' }]
+                toolCalls: [{ id: "tc_calc", name: "calculator", rawArguments: '{"op":"add","a":2,"b":3}' }]
               },
               "2+3=5"
             ]

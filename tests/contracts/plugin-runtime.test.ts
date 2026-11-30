@@ -835,4 +835,26 @@ test("P14-1 Cordis 时空可组合内核契约测试", async (t) => {
 
     await runtime.shutdown();
   });
+
+  await t.test("19. 激活失败插件在 startAll 失败后释放已登记资源", async () => {
+    const runtime = new PluginRuntime(silentLogger);
+    let cleaned = false;
+
+    const broken: PluginDefinition = {
+      id: "broken-cleanup",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      activate(ctx) {
+        ctx.onDispose(() => {
+          cleaned = true;
+        });
+        throw new Error("激活失败");
+      }
+    };
+
+    await assert.rejects(() => runtime.startAll([{ plugin: broken }]), /激活失败/);
+    assert.equal(cleaned, true);
+    assert.equal(runtime.getState("broken-cleanup"), "failed");
+    await runtime.shutdown();
+  });
 });

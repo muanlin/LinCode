@@ -118,6 +118,8 @@ Scope 是一组资源的所有者，不是垃圾回收器。每个资源包含�
   → 停机时等待在途调用结束，再撤销注册
 ```
 
+`ToolExecutor` 会在策略评估前做轻量参数 schema 校验（`type` / `required` / `additionalProperties` / `enum` / `items`），非法参数不会进入审批或执行函数。
+
 模型插件的最小流程：
 
 ```text

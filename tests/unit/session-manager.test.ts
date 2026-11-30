@@ -211,6 +211,12 @@ describe("官方会话管理插件 (session-manager)", () => {
       await manager.switchSession("demo-session");
       session.append({ role: "user", content: "第二段演示会话" });
 
+      // 显式 ID 已存在于内存但尚未落盘时，也必须拒绝“新建”并提示切换。
+      await assert.rejects(
+        () => manager.createSession!("demo-session"),
+        /已存在.*\/session switch/
+      );
+
       const list = await manager.listSessions();
       assert.equal(list.length, 2);
       assert.ok(list.some((s) => s.sessionId === "demo-session" && s.active));

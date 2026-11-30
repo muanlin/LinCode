@@ -65,7 +65,18 @@ test("allow-all 模式下硬阻止未命中目录/父目录/通配符/变量展�
       "cd src; rm -rf app.ts",
       "rm -rf does-not-exist-dir",
       "find . -name '*.ts' -delete",
-      "rm -rf .env"
+      "rm -rf .env",
+      "cmd /c del .env",
+      "cmd.exe /c rd /s /q ..",
+      "powershell -Command \"Remove-Item -Recurse -Force .env\"",
+      "pwsh -EncodedCommand ZgBvAG8A",
+      "bash -c \"rm -rf .\"",
+      "bash -c \"rm -rf *\"",
+      "sh -c \"rm -rf /\"",
+      "env bash -c \"rm -rf .\"",
+      "nohup sh -c \"rm -rf /\"",
+      "wsl bash -c \"rm -rf *\"",
+      "timeout 5 rm -rf ."
     ];
 
     for (const cmd of dangerousCommands) {
@@ -223,11 +234,18 @@ test("allow-all 模式下尝试提权必须弹窗向用户申请授权", async (
     assert.equal(requests[0]!.kind, "escalation");
     assert.equal(requests[0]!.requireExplicitConfirm, true);
 
+    const envSudoDenied = await policy.evaluate("run_command", {
+      command: "env sudo npm install -g demo"
+    });
+    assert.equal(envSudoDenied.decision, "deny");
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1]!.kind, "escalation");
+
     allowEscalation = true;
     const runasAllowed = await policy.evaluate("run_command", { command: "runas /user:Administrator cmd" });
     assert.equal(runasAllowed.decision, "allow");
-    assert.equal(requests.length, 2);
-    assert.equal(requests[1]!.kind, "escalation");
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2]!.kind, "escalation");
   } finally {
     await runtime.shutdown();
     rmSync(rootDir, { recursive: true, force: true });

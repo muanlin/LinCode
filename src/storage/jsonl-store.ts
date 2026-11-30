@@ -82,19 +82,48 @@ function validateEvent(raw: unknown, expectedSessionId: string, expectedSeq: num
 
 /**
  * 若恢复的历史结尾存在未配对的 assistant toolCalls，补齐合成错误结果，绝不自动重放。
+ *
+ * 崩溃可能发生在同一批工具调用执行到一半时，此时历史以部分 tool 结果结尾。
+ * 因此需要找到最后一条带 toolCalls 的 assistant，并以其后已有的 toolCallId 为基准补齐缺失项。
+ * 若该 assistant 之后已经出现非 tool 消息，说明历史已经继续推进，不再回填，避免破坏正常顺序。
  */
 function repairUnfinishedToolCalls(messages: ChatMessage[]): number {
-  let repaired = 0;
-  const last = messages[messages.length - 1];
-  if (last && last.role === "assistant" && last.toolCalls && last.toolCalls.length > 0) {
-    for (const tc of last.toolCalls) {
-      messages.push({
-        role: "tool",
-        toolCallId: tc.id,
-        content: "[恢复提示] 上次运行在工具调用完成前中断，执行效果未知（未自动重放）。"
-      });
-      repaired += 1;
+  let assistantIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const candidate = messages[i];
+    if (candidate && candidate.role === "assistant" && candidate.toolCalls && candidate.toolCalls.length > 0) {
+      assistantIndex = i;
+      break;
     }
+  }
+  if (assistantIndex === -1) {
+    return 0;
+  }
+
+  const tail = messages.slice(assistantIndex + 1);
+  if (tail.some((message) => message.role !== "tool")) {
+    return 0;
+  }
+
+  const answered = new Set<string>();
+  for (const message of tail) {
+    if (message.toolCallId) {
+      answered.add(message.toolCallId);
+    }
+  }
+
+  let repaired = 0;
+  for (const tc of messages[assistantIndex]!.toolCalls ?? []) {
+    if (answered.has(tc.id)) {
+      continue;
+    }
+    messages.push({
+      role: "tool",
+      toolCallId: tc.id,
+      content: "[恢复提示] 上次运行在工具调用完成前中断，执行效果未知（未自动重放）。"
+    });
+    answered.add(tc.id);
+    repaired += 1;
   }
   return repaired;
 }
@@ -104,6 +133,8 @@ export class JsonlSessionStore {
   readonly filePath: string;
   private lastSeq = 0;
   private writeChain: Promise<void> = Promise.resolve();
+  /** recover() 发现尾部半行时，在下一次写入前先把文件截断到最后一个完整事件。 */
+  private pendingTruncateContent: string | undefined;
 
   constructor(dir: string, sessionId: string) {
     if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
@@ -137,6 +168,7 @@ export class JsonlSessionStore {
     }
 
     const messages: ChatMessage[] = [];
+    const validLines: string[] = [];
     let seq = 0;
     let truncatedTail = false;
 
@@ -165,9 +197,15 @@ export class JsonlSessionStore {
       const event = validateEvent(parsed, this.sessionId, seq + 1);
       seq = event.seq;
       messages.push(event.message);
+      validLines.push(line);
     }
 
     this.lastSeq = seq;
+    this.pendingTruncateContent = truncatedTail
+      ? validLines.length > 0
+        ? `${validLines.join("\n")}\n`
+        : ""
+      : undefined;
     const unfinishedToolCallsRecovered = repairUnfinishedToolCalls(messages);
 
     return {
@@ -179,35 +217,50 @@ export class JsonlSessionStore {
   }
 
   appendMessage(message: ChatMessage): Promise<void> {
-    this.lastSeq += 1;
-    const event: SessionEvent = {
-      formatVersion: SESSION_FORMAT_VERSION,
-      sessionId: this.sessionId,
-      seq: this.lastSeq,
-      timestamp: new Date().toISOString(),
-      type: "message",
-      message
-    };
-    const line = `${JSON.stringify(event)}\n`;
-
-    this.writeChain = this.writeChain.then(async () => {
+    // 序号与事件在写入队列内分配，确保失败时不会留下空洞。
+    const write = this.writeChain.then(async () => {
       await mkdir(dirname(this.filePath), { recursive: true });
-      await appendFile(this.filePath, line, "utf-8");
+      if (this.pendingTruncateContent !== undefined) {
+        await writeFile(this.filePath, this.pendingTruncateContent, "utf-8");
+        this.pendingTruncateContent = undefined;
+      }
+      const nextSeq = this.lastSeq + 1;
+      const event: SessionEvent = {
+        formatVersion: SESSION_FORMAT_VERSION,
+        sessionId: this.sessionId,
+        seq: nextSeq,
+        timestamp: new Date().toISOString(),
+        type: "message",
+        message
+      };
+      await appendFile(this.filePath, `${JSON.stringify(event)}\n`, "utf-8");
+      this.lastSeq = nextSeq;
     });
 
-    return this.writeChain;
+    // 单个写入失败不能让后续写入永久卡死；调用方仍会从 write 收到原始错误。
+    this.writeChain = write.then(
+      () => undefined,
+      () => undefined
+    );
+    return write;
   }
 
   async clear(): Promise<void> {
-    this.lastSeq = 0;
-    this.writeChain = this.writeChain.then(async () => {
+    const write = this.writeChain.then(async () => {
       await mkdir(dirname(this.filePath), { recursive: true });
       await writeFile(this.filePath, "", "utf-8");
+      this.pendingTruncateContent = undefined;
+      this.lastSeq = 0;
     });
-    await this.writeChain;
+    this.writeChain = write.then(
+      () => undefined,
+      () => undefined
+    );
+    await write;
   }
 
   async flush(): Promise<void> {
+    // 只等待队列排空；历史写入错误已由 appendMessage/clear 的调用方处理。
     await this.writeChain;
   }
 }

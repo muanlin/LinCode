@@ -10,7 +10,7 @@
  * - 会话子命令管理 (/session list|find|switch|fork|export|delete)
  */
 
-import { access, mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { ChatMessage } from "../../contracts/model.ts";
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../../contracts/plugin.ts";
@@ -88,15 +88,6 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
       const sessionDir =
         config.dir ?? session.getStorageDir?.() ?? resolve(process.cwd(), ".lincode", "sessions");
 
-      const fileExists = async (targetId: string): Promise<boolean> => {
-        try {
-          await access(resolve(sessionDir, `${targetId}.jsonl`));
-          return true;
-        } catch {
-          return false;
-        }
-      };
-
       const loadSessionMessages = async (targetId: string): Promise<ChatMessage[]> => {
         const currentId = session.getSessionId?.() ?? "default";
         if (targetId === currentId) {
@@ -152,12 +143,14 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
             throw new Error("当前会话存储插件不支持创建并切换会话");
           }
           const allIds = await readAllSessionIds();
+          const explicitId = sessionId?.trim();
           const targetId =
-            sessionId && sessionId.trim() !== ""
-              ? validateSessionId(sessionId)
+            explicitId && explicitId !== ""
+              ? validateSessionId(explicitId)
               : createUniqueSessionId(allIds);
 
-          if (sessionId && sessionId.trim() !== "" && (await fileExists(targetId))) {
+          // 必须同时检查内存与磁盘中的会话，避免显式 ID 命中尚未落盘的内存会话时被误报为“新建”。
+          if (explicitId && explicitId !== "" && allIds.has(targetId)) {
             throw new Error(`会话 '${targetId}' 已存在，如需切换请使用 /session switch ${targetId}`);
           }
 

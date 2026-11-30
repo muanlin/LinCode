@@ -15,6 +15,7 @@ import {
 } from "../contracts/services.ts";
 import type { ModelToolSpec } from "../contracts/model.ts";
 import type { ToolCall, ToolDefinition, ToolResult } from "../contracts/tool.ts";
+import { validateToolArguments } from "../tools/schema-validator.ts";
 
 export interface ToolsPluginConfig {
   toolTimeoutMs: number;
@@ -104,6 +105,7 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
 
           try {
             const args = parseArgs(call.rawArguments);
+            validateToolArguments(tool.parameters, args);
             const decision = await policy.evaluate(call.name, args, signal);
             if (decision.decision === "deny") {
               return {

@@ -4,7 +4,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JsonlSessionStore, SESSION_FORMAT_VERSION } from "../../src/storage/jsonl-store.ts";
@@ -98,6 +98,86 @@ test("P6 JSONL 会话持久化与恢复测试", async (t) => {
     assert.equal(report.messages[2]?.role, "tool");
     assert.equal(report.messages[2]?.toolCallId, "call-crash");
     assert.match(report.messages[2]?.content ?? "", /未自动重放/);
+  });
+
+  await t.test("4b. 同一批工具调用只完成一部分时，仅补齐缺失的 tool 结果", async () => {
+    const store = new JsonlSessionStore(dir, "s-partial-tools");
+    await store.appendMessage({ role: "user", content: "执行两个工具" });
+    await store.appendMessage({
+      role: "assistant",
+      content: "",
+      toolCalls: [
+        { id: "call-a", name: "calculator", rawArguments: "{}" },
+        { id: "call-b", name: "read_file", rawArguments: "{}" }
+      ]
+    });
+    await store.appendMessage({ role: "tool", toolCallId: "call-a", content: "第一个结果" });
+    await store.flush();
+
+    const report = await new JsonlSessionStore(dir, "s-partial-tools").recover();
+    assert.equal(report.unfinishedToolCallsRecovered, 1);
+    assert.equal(report.messages.length, 4);
+    assert.equal(report.messages[2]?.toolCallId, "call-a");
+    assert.equal(report.messages[2]?.content, "第一个结果");
+    assert.equal(report.messages[3]?.toolCallId, "call-b");
+    assert.match(report.messages[3]?.content ?? "", /未自动重放/);
+  });
+
+  await t.test("4c. 尾部半行恢复后继续写入：下一次追加前截断损坏尾部，避免永久损坏会话", async () => {
+    const store = new JsonlSessionStore(dir, "s-truncate-append");
+    await store.appendMessage({ role: "user", content: "第一句" });
+    await store.flush();
+    await appendFile(store.filePath, '{"formatVersion":1,"seq":2,"broken', "utf-8");
+
+    const recoveredStore = new JsonlSessionStore(dir, "s-truncate-append");
+    const report = await recoveredStore.recover();
+    assert.equal(report.truncatedTail, true);
+
+    await recoveredStore.appendMessage({ role: "assistant", content: "恢复后继续" });
+    await recoveredStore.flush();
+
+    const again = await new JsonlSessionStore(dir, "s-truncate-append").recover();
+    assert.equal(again.truncatedTail, false);
+    assert.equal(again.messages.length, 2);
+    assert.equal(again.messages[1]?.content, "恢复后继续");
+  });
+
+  await t.test("4d. 单次写入失败不会永久毒化写链，后续追加仍可成功且序号不跳空", async () => {
+    const store = new JsonlSessionStore(dir, "s-write-chain");
+    // 用同名目录制造 appendFile 失败，验证失败后 writeChain 仍可继续。
+    await mkdir(store.filePath, { recursive: true });
+    await assert.rejects(() => store.appendMessage({ role: "user", content: "不会写入" }));
+    await rm(store.filePath, { recursive: true, force: true });
+
+    await store.appendMessage({ role: "user", content: "失败后写入" });
+    await store.flush();
+
+    const report = await new JsonlSessionStore(dir, "s-write-chain").recover();
+    assert.equal(report.messages.length, 1);
+    assert.equal(report.messages[0]?.content, "失败后写入");
+    assert.equal(report.lastSeq, 1);
+  });
+
+  await t.test("4e. deleteSession 拒绝非法 sessionId，防止路径穿越删除文件", async () => {
+    const safeDir = await mkdtemp(join(tmpdir(), "lincode-delete-guard-"));
+    try {
+      const { createJsonlSessionPlugin } = await import("../../src/plugins/storage-jsonl.ts");
+      const { PluginRuntime } = await import("../../src/runtime/plugin-runtime.ts");
+      const rt = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+      await rt.startAll([
+        {
+          plugin: createJsonlSessionPlugin(),
+          config: { dir: safeDir, sessionId: "safe-session", systemPrompt: "" }
+        }
+      ]);
+      const session = rt.getService(SessionServiceKey);
+      await assert.rejects(async () => {
+        await session.deleteSession!("../escape");
+      }, /非法/);
+      await rt.shutdown();
+    } finally {
+      await rm(safeDir, { recursive: true, force: true });
+    }
   });
 
   await t.test("5. 插件化替换：storage-jsonl 替换 session-memory，重启后延续历史", async () => {

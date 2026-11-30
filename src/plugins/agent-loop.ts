@@ -22,6 +22,7 @@ import type {
   ModelResponse,
   ModelUsage
 } from "../contracts/model.ts";
+import type { ToolResult } from "../contracts/tool.ts";
 import type { AgentTurnResult } from "../loop/agent-loop.ts";
 
 export interface AgentLoopPluginConfig {
@@ -253,14 +254,25 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               });
             }
 
-            let hitBudget = false;
-            for (const call of response.toolCalls) {
-              if (signal?.aborted || ctx.signal.aborted) {
+            const toolCalls = response.toolCalls;
+            const appendCancelledResults = (startIndex: number): void => {
+              // 取消时必须为同一 assistant 消息中尚未处理的每个 toolCall 补齐结果，
+              // 否则历史会留下不配对的 toolCalls，导致下一次模型请求失败。
+              for (let i = startIndex; i < toolCalls.length; i += 1) {
+                const pending = toolCalls[i]!;
                 session.append({
                   role: "tool",
-                  toolCallId: call.id,
+                  toolCallId: pending.id,
                   content: "错误: 执行已取消"
                 });
+              }
+            };
+
+            let hitBudget = false;
+            for (let callIndex = 0; callIndex < toolCalls.length; callIndex += 1) {
+              const call = toolCalls[callIndex]!;
+              if (signal?.aborted || ctx.signal.aborted) {
+                appendCancelledResults(callIndex);
                 return finishTurn({ status: "cancelled", reply: "", steps, toolCallsExecuted });
               }
 
@@ -280,7 +292,19 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 name: call.name,
                 rawArguments: call.rawArguments
               });
-              const result = await executor.execute(call, signal);
+              let result: ToolResult;
+              try {
+                result = await executor.execute(call, signal);
+              } catch (err: unknown) {
+                // 执行器异常也必须转成结构化 tool 结果，保证 assistant toolCalls 成对闭合。
+                const message = err instanceof Error ? err.message : String(err);
+                result = {
+                  callId: call.id,
+                  toolName: call.name,
+                  ok: false,
+                  output: `错误: 工具执行异常: ${message}`
+                };
+              }
               await ctx.emit("agent:tool:end", {
                 callId: result.callId,
                 name: result.toolName,

@@ -146,11 +146,23 @@ export function killProcessTree(child: ChildProcess): void {
         stdio: "ignore",
         windowsHide: true
       });
-      killer.on("error", () => {
+      let fallbackDone = false;
+      const fallbackKill = (): void => {
+        if (fallbackDone) {
+          return;
+        }
+        fallbackDone = true;
         try {
           child.kill();
         } catch {
           // 忽略已退出进程的 kill 异常
+        }
+      };
+      killer.on("error", fallbackKill);
+      killer.on("close", (code) => {
+        // taskkill 不存在、权限不足或目标已退出时可能返回非 0，回退到单进程 kill
+        if (code !== 0) {
+          fallbackKill();
         }
       });
       return;

@@ -57,7 +57,7 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
       let store = new JsonlSessionStore(config.dir, currentSessionId);
       const report = await store.recover();
       const messages: ChatMessage[] = [...report.messages];
-      let persistedCount = report.messages.length;
+      let persistedCount = report.messages.length - report.unfinishedToolCallsRecovered;
 
       if (report.truncatedTail) {
         ctx.logger.warn(`检测到会话 '${currentSessionId}' 尾部存在未完整写入的半行，已安全忽略`);
@@ -66,6 +66,12 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
         ctx.logger.warn(
           `恢复时发现 ${report.unfinishedToolCallsRecovered} 个未完成工具调用，已标记效果未知`
         );
+        // 合成结果必须落盘，否则下次恢复时若历史已继续推进，未配对的 toolCalls 将无法再被补齐。
+        for (const msg of report.messages.slice(persistedCount)) {
+          await store.appendMessage(msg);
+        }
+        await store.flush();
+        persistedCount = report.messages.length;
       }
 
       const seedSystemPrompt = (): void => {
@@ -136,11 +142,12 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
           return targetReport.messages.length > 0 ? targetReport.messages : undefined;
         },
         async deleteSession(targetSessionId: string) {
-          if (targetSessionId === currentSessionId) {
+          const validId = assertValidSessionId(targetSessionId);
+          if (validId === currentSessionId) {
             return false;
           }
           try {
-            await unlink(resolve(config.dir, `${targetSessionId}.jsonl`));
+            await unlink(resolve(config.dir, `${validId}.jsonl`));
             return true;
           } catch (err: unknown) {
             if (err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT") {
