@@ -25,11 +25,8 @@ import {
   type PluginRegistration
 } from "./dependency-graph.ts";
 import { PluginScope } from "./scope.ts";
-
-interface ServiceRecord {
-  ownerId: string;
-  implementation: unknown;
-}
+import { RuntimeEventBus } from "./event-bus.ts";
+import { RuntimeServiceRegistry } from "./service-registry.ts";
 
 interface ManagedPlugin {
   plugin: PluginDefinition;
@@ -116,8 +113,8 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
 }
 
 export class PluginRuntime {
-  private readonly services = new Map<string, ServiceRecord>();
-  private readonly eventListeners = new Map<string, Set<(payload: unknown) => void | Promise<void>>>();
+  private readonly services = new RuntimeServiceRegistry();
+  private readonly eventBus = new RuntimeEventBus();
   private readonly managed = new Map<string, ManagedPlugin>();
   private startedAll = false;
   private shuttingDown = false;
@@ -164,18 +161,11 @@ export class PluginRuntime {
   }
 
   listServices(): Array<{ id: string; ownerId: string }> {
-    return Array.from(this.services.entries()).map(([id, record]) => ({
-      id,
-      ownerId: record.ownerId
-    }));
+    return this.services.list().map((r) => ({ id: r.serviceId, ownerId: r.ownerId }));
   }
 
   getService<T>(key: ServiceKey<T>): T {
-    const record = this.services.get(key.id);
-    if (!record) {
-      throw new Error(`服务 '${key.id}' 未注册或已卸载`);
-    }
-    return record.implementation as T;
+    return this.services.get(key);
   }
 
   hasService(key: ServiceKey<unknown>): boolean {
@@ -183,7 +173,7 @@ export class PluginRuntime {
   }
 
   listenerCount(event: string): number {
-    return this.eventListeners.get(event)?.size ?? 0;
+    return this.eventBus.listenerCount(event);
   }
 
   private enqueueOperation<T>(task: () => Promise<T>): Promise<T> {
@@ -790,7 +780,7 @@ export class PluginRuntime {
     // 卸载前先通知局部 ctx.inject 协效应作用域在服务销毁前收尾
     for (const e of [...orderedEntries].reverse()) {
       for (const svcKey of e.plugin.provides ?? []) {
-        if (this.services.get(svcKey.id)?.ownerId === e.plugin.id) {
+        if (this.services.getOwner(svcKey.id) === e.plugin.id) {
           await this.emitLifecycle("runtime:service:disposing", {
             serviceId: svcKey.id,
             ownerId: e.plugin.id
@@ -878,8 +868,7 @@ export class PluginRuntime {
     }
 
     for (const providedKey of plugin.provides ?? []) {
-      const rec = this.services.get(providedKey.id);
-      if (!rec || rec.ownerId !== plugin.id) {
+      if (this.services.getOwner(providedKey.id) !== plugin.id) {
         throw new Error(
           `插件 '${plugin.id}' 声明提供 '${providedKey.id}'，但 activate() 结束时未注册该服务`
         );
@@ -923,9 +912,9 @@ export class PluginRuntime {
 
     // 3. 消费者先、提供者后逆序释放 Scope 内资源
     for (const entry of reversed) {
-      const ownedBefore = Array.from(this.services.entries())
-        .filter(([, rec]) => rec.ownerId === entry.plugin.id)
-        .map(([serviceId]) => ({ serviceId, ownerId: entry.plugin.id }));
+      const ownedBefore = this.services
+        .listIdsByOwner(entry.plugin.id)
+        .map((serviceId) => ({ serviceId, ownerId: entry.plugin.id }));
 
       const result = entry.scope ? await entry.scope.dispose() : { errors: [] };
       entry.scope = undefined;
@@ -955,14 +944,7 @@ export class PluginRuntime {
   }
 
   private async emitLifecycle<TPayload>(event: string, payload: TPayload): Promise<void> {
-    const bucket = this.eventListeners.get(event);
-    if (!bucket || bucket.size === 0) {
-      return;
-    }
-    const snapshot = Array.from(bucket);
-    await Promise.allSettled(
-      snapshot.map((fn) => Promise.resolve().then(() => fn(payload)))
-    );
+    await this.eventBus.emit(event, payload);
   }
 
   private createContext(
@@ -1022,16 +1004,8 @@ export class PluginRuntime {
             `插件 '${plugin.id}' 试图提供未在 provides 中声明的服务 '${key.id}'`
           );
         }
-        if (this.services.has(key.id)) {
-          throw new Error(`服务 '${key.id}' 已被注册，禁止重复提供`);
-        }
-        this.services.set(key.id, { ownerId: plugin.id, implementation });
-        return scope.add(() => {
-          const current = this.services.get(key.id);
-          if (current?.ownerId === plugin.id) {
-            this.services.delete(key.id);
-          }
-        });
+        const disposer = this.services.register(key, plugin.id, implementation);
+        return scope.add(disposer);
       },
 
       onDispose: (disposer: Disposer): Disposer => {
@@ -1202,20 +1176,7 @@ export class PluginRuntime {
           eventName: string,
           handler: (payload: TPayload) => void | Promise<void>
         ): void => {
-          let bucket = this.eventListeners.get(eventName);
-          if (!bucket) {
-            bucket = new Set();
-            this.eventListeners.set(eventName, bucket);
-          }
-          const targetBucket = bucket;
-          const wrapped = handler as (payload: unknown) => void | Promise<void>;
-          targetBucket.add(wrapped);
-          injectScope.add(() => {
-            targetBucket.delete(wrapped);
-            if (targetBucket.size === 0) {
-              this.eventListeners.delete(eventName);
-            }
-          });
+          injectScope.add(this.eventBus.subscribe(eventName, handler));
         };
 
         addInjectListener<{ serviceId: string }>("runtime:service:ready", (ev) => {
@@ -1303,21 +1264,7 @@ export class PluginRuntime {
         if (scope.isClosed) {
           return () => {};
         }
-        let bucket = this.eventListeners.get(event);
-        if (!bucket) {
-          bucket = new Set();
-          this.eventListeners.set(event, bucket);
-        }
-        const targetBucket = bucket;
-        const wrapped = listener as (payload: unknown) => void | Promise<void>;
-        targetBucket.add(wrapped);
-
-        return scope.add(() => {
-          targetBucket.delete(wrapped);
-          if (targetBucket.size === 0) {
-            this.eventListeners.delete(event);
-          }
-        });
+        return scope.add(this.eventBus.subscribe(event, listener));
       },
 
       emit: async <TPayload>(event: string, payload: TPayload): Promise<void> => {

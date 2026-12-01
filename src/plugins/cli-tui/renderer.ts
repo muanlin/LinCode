@@ -8,11 +8,9 @@
  * - 非 TTY 模式下自动降级为线性输出，保证测试与管道场景可用
  */
 
-import type { ChatMessage, ModelUsage } from "../../contracts/model.ts";
+import type { ChatMessage } from "../../contracts/model.ts";
 import type {
-  DialogActionButton,
   DialogOption,
-  DialogRenderState,
   FileChangeDiffRecord,
   PermissionPolicyMode,
   RuntimeMode,
@@ -27,225 +25,58 @@ import {
   ANSI_EXIT_ALT_SCREEN,
   ANSI_HIDE_CURSOR,
   ANSI_SHOW_CURSOR,
-  BG_PANEL_CODE,
   BUILD_THEME_COLOR,
   PLAN_THEME_COLOR,
   createAnsiStyle,
   displayWidth,
   moveTo,
-  padDisplayEnd,
   setTerminalTitle,
-  wrapDisplayLines,
   type AnsiStyle
 } from "./ansi.ts";
 import type { SlashCommandItem } from "./commands.ts";
+import {
+  PERMISSION_MENU_OPTIONS,
+  formatArgsPreview,
+  formatModelDisplayName,
+  truncatePlain,
+  type BannerInfo,
+  type HitTestResult,
+  type InputHitbox,
+  type ModalHitbox,
+  type ModalRenderState,
+  type PermPopupHitbox,
+  type PermissionMenuOption,
+  type PopupHitbox,
+  type SidebarHitbox,
+  type TranscriptEntry,
+  type TuiOutput,
+  type TurnSummary
+} from "./renderer-types.ts";
+import { renderRightSidebar } from "./render-sidebar.ts";
+import {
+  renderCenteredModal,
+  renderPermissionPopup,
+  renderSlashPopup
+} from "./render-modal.ts";
+import {
+  buildBigLogoLines,
+  buildBoxBannerText,
+  buildInputCardLines,
+  buildTranscriptLines,
+  formatTurnSummaryLine,
+  summarizeSessionTitle
+} from "./render-transcript.ts";
 
-export interface TuiOutput {
-  readonly isTTY: boolean;
-  readonly columns: number;
-  readonly rows?: number | undefined;
-  write(text: string): void;
-}
-
-export interface BannerInfo {
-  modelName: string;
-  cwd: string;
-  toolNames: readonly string[];
-  sessionCount: number;
-  mode?: RuntimeMode | undefined;
-  permissionMode?: PermissionPolicyMode | undefined;
-}
-
-const KNOWN_MODEL_TOKENS: Record<string, string> = {
-  deepseek: "DeepSeek",
-  openai: "OpenAI",
-  qwen: "Qwen",
-  claude: "Claude",
-  gemini: "Gemini",
-  gpt: "GPT",
-  glm: "GLM"
-};
-
-/**
- * 将 `XfyunSpark:spark-x2.6-4b` 等原始模型标识简化为易读展示名称，例如 `Spark X2.6 4b`。
- */
-export function formatModelDisplayName(rawName: string): string {
-  const trimmed = rawName.trim();
-  if (trimmed.length === 0) {
-    return "LinCode";
-  }
-  const colonIdx = trimmed.indexOf(":");
-  const core = colonIdx !== -1 ? trimmed.slice(colonIdx + 1).trim() : trimmed;
-  if (core.length === 0) {
-    return trimmed;
-  }
-  return core
-    .split(/[-_]+/)
-    .filter(Boolean)
-    .map((part) => {
-      const lower = part.toLowerCase();
-      if (KNOWN_MODEL_TOKENS[lower]) {
-        return KNOWN_MODEL_TOKENS[lower];
-      }
-      if (/^\d/.test(part)) {
-        return part;
-      }
-      return part.charAt(0).toUpperCase() + part.slice(1);
-    })
-    .join(" ");
-}
-
-export interface PermissionMenuOption {
-  mode: PermissionPolicyMode;
-  icon: string;
-  label: string;
-  badge?: string | undefined;
-  description: string;
-}
-
-export const PERMISSION_MENU_OPTIONS: readonly PermissionMenuOption[] = [
-  {
-    mode: "ask",
-    icon: "⚑",
-    label: "每次询问",
-    badge: "默认",
-    description: "写入与命令均弹窗确认"
-  },
-  {
-    mode: "auto-safe",
-    icon: "◈",
-    label: "自动审批",
-    description: "安全写入与只读命令自动放行"
-  },
-  {
-    mode: "allow-all",
-    icon: "▲",
-    label: "全部允许",
-    description: "除高危命令外自动放行"
-  },
-  {
-    mode: "deny-all",
-    icon: "⊘",
-    label: "严格拦截",
-    description: "仅放行只读工具，拦截修改"
-  }
-];
-
-export interface TurnSummary {
-  status: "completed" | "budget_exhausted" | "cancelled";
-  steps: number;
-  toolCallsExecuted: number;
-  usage?: ModelUsage | undefined;
-  mode?: RuntimeMode | undefined;
-}
-
-export type ModalRenderState = DialogRenderState;
-
-export type HitTestResult =
-  | { target: "modal_back" }
-  | { target: "modal_close" }
-  | { target: "modal_action"; key: string }
-  | { target: "modal_item"; index: number; item: DialogOption }
-  | { target: "modal_box" }
-  | { target: "popup_item"; index: number; item: SlashCommandItem }
-  | { target: "popup_box" }
-  | { target: "perm_item"; index: number; mode: PermissionPolicyMode }
-  | { target: "perm_box" }
-  | { target: "sidebar_file"; index: number; path: string }
-  | { target: "sidebar_diff" }
-  | { target: "sidebar_box" }
-  | { target: "input_permission" }
-  | { target: "input"; cursorIndex: number }
-  | { target: "outside" };
-
-interface ModalActionHitbox {
-  key: string;
-  left: number;
-  right: number;
-  row: number;
-}
-
-interface ModalHitbox {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  backLeft?: number | undefined;
-  backRight?: number | undefined;
-  closeLeft: number;
-  closeRight: number;
-  closeRow: number;
-  itemStartRow: number;
-  startIdx: number;
-  visibleItems: readonly DialogOption[];
-  actions: readonly ModalActionHitbox[];
-}
-
-interface PopupHitbox {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  itemStartRow: number;
-  startIdx: number;
-  visibleItems: readonly SlashCommandItem[];
-}
-
-interface PermPopupHitbox {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  itemStartRow: number;
-  rowsPerItem: number;
-  options: readonly PermissionMenuOption[];
-}
-
-interface InputHitbox {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  textStartCol: number;
-  permLeft?: number | undefined;
-  permRight?: number | undefined;
-  permRow?: number | undefined;
-}
-
-interface SidebarHitbox {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  fileRows: Array<{ row: number; index: number; path: string }>;
-  diffStartRow?: number | undefined;
-  diffEndRow?: number | undefined;
-}
-
-type TranscriptEntry =
-  | { kind: "user"; text: string }
-  | { kind: "thinking"; step: number }
-  | { kind: "assistant"; text: string }
-  | {
-      kind: "tool";
-      callId: string;
-      name: string;
-      argsPreview: string;
-      status: "running" | "ok" | "error";
-      resultPreview?: string | undefined;
-      fullOutput?: string | undefined;
-      collapsed?: boolean | undefined;
-      elapsedMs?: number | undefined;
-    }
-  | { kind: "turn_summary"; summary: TurnSummary; elapsedSec: string }
-  | { kind: "info"; text: string }
-  | { kind: "warning"; text: string }
-  | { kind: "error"; text: string }
-  | { kind: "raw"; text: string };
-
-const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
-const BG_MODAL_SURFACE = "\x1b[48;5;234m";
-const BG_MODAL_SELECTED = "\x1b[48;2;38;51;71m";
+export {
+  PERMISSION_MENU_OPTIONS,
+  formatModelDisplayName,
+  type BannerInfo,
+  type HitTestResult,
+  type ModalRenderState,
+  type PermissionMenuOption,
+  type TuiOutput,
+  type TurnSummary
+} from "./renderer-types.ts";
 
 export class TuiRenderer {
   private readonly out: TuiOutput;
@@ -952,7 +783,7 @@ export class TuiRenderer {
         this.out.write("\n");
         this.hasStreamedTextInSegment = false;
       }
-      this.out.write(this.formatTurnSummaryLine(frozenSummary, elapsedSec) + "\n\n");
+      this.out.write(formatTurnSummaryLine(this.style, frozenSummary, elapsedSec) + "\n\n");
       return;
     }
 
@@ -1251,541 +1082,34 @@ export class TuiRenderer {
     sidebarW: number,
     panelHeight: number
   ): void {
-    const s = this.style;
-    const innerW = Math.max(20, sidebarW - 4);
-    const totalRows = Math.max(4, panelHeight);
-    const bodySlots = totalRows - 2; // 顶部留白(1) + 底部留白(1)
-
-    interface SidebarRowSpec {
-      text: string;
-      bg?: string | undefined;
-      selectedBar?: boolean | undefined;
-      fileIndex?: number | undefined;
-      filePath?: string | undefined;
-      isDiff?: boolean | undefined;
-    }
-
-    const contentRows: SidebarRowSpec[] = [];
-    const pushText = (text: string): void => {
-      contentRows.push({ text });
-    };
-
-    // 1. 会话头部（标题从主区移至侧边栏顶部 + Context 汇总，不重复 Mode）
-    const sessionName = truncateByDisplayWidth(this.sessionTitle || "New Session", innerW);
-    pushText(s.bold(s.brightWhite(sessionName)));
-    const toolCount = this.bannerInfo?.toolNames.length ?? 0;
-    pushText(
-      `${s.light(`${this.lastTokens} tokens`)} ${s.muted("·")} ${s.muted(`${toolCount} tools`)}`
-    );
-    pushText("");
-
-    // 2. 任务拆解与进度预览（P12-2）
-    const steps = this.taskPlan.steps;
-    const doneSteps = steps.filter((st) => st.status === "done").length;
-    const failedSteps = steps.filter((st) => st.status === "failed").length;
-    const taskTitle = s.bold(this.themeText("▼ 任务规划"));
-    const pct = steps.length > 0 ? Math.round((doneSteps / steps.length) * 100) : 0;
-    const taskCount =
-      steps.length > 0 ? s.light(`${doneSteps}/${steps.length} · ${pct}%`) : s.muted("0");
-    const taskGap = Math.max(1, innerW - displayWidth(taskTitle) - displayWidth(taskCount));
-    pushText(`${taskTitle}${" ".repeat(taskGap)}${taskCount}`);
-
-    if (steps.length === 0) {
-      pushText(s.muted("  暂无任务拆解"));
-    } else {
-      const barW = Math.max(10, Math.min(22, innerW - 8));
-      const filled = Math.round((doneSteps / steps.length) * barW);
-      const bar = `${this.themeText("━".repeat(filled))}${s.muted("─".repeat(barW - filled))}`;
-      const statusSuffix = failedSteps > 0 ? ` ${s.red(`${failedSteps} failed`)}` : "";
-      pushText(`  ${bar}${statusSuffix}`);
-
-      if (this.taskPlan.goal) {
-        pushText(
-          `  ${s.brightWhite(truncateByDisplayWidth(this.taskPlan.goal, Math.max(10, innerW - 2)))}`
-        );
-      }
-
-      const reservedForFiles =
-        this.fileChanges.length > 0
-          ? Math.min(10, 4 + Math.min(4, this.fileChanges.length))
-          : 3;
-      const maxStepLines = Math.max(3, bodySlots - contentRows.length - reservedForFiles);
-
-      let focusIdx = steps.findIndex((st) => st.status === "in_progress");
-      if (focusIdx === -1) {
-        focusIdx = steps.findIndex((st) => st.status === "failed" || st.status === "pending");
-      }
-      if (focusIdx === -1) {
-        focusIdx = Math.max(0, steps.length - 1);
-      }
-
-      const maxVisibleSteps = Math.max(2, Math.min(steps.length, maxStepLines - 2));
-      let winStart = Math.max(0, focusIdx - Math.floor(maxVisibleSteps / 2));
-      if (winStart + maxVisibleSteps > steps.length) {
-        winStart = Math.max(0, steps.length - maxVisibleSteps);
-      }
-      const winEnd = Math.min(steps.length, winStart + maxVisibleSteps);
-
-      if (winStart > 0) {
-        pushText(s.muted(`  ↑ 还有 ${winStart} 项已完成/前置`));
-      }
-
-      for (let i = winStart; i < winEnd; i++) {
-        const st = steps[i]!;
-        const icon =
-          st.status === "done"
-            ? s.green("✓")
-            : st.status === "in_progress"
-              ? this.themeText("▸")
-              : st.status === "failed"
-                ? s.red("✗")
-                : st.status === "skipped"
-                  ? s.muted("–")
-                  : s.light("○");
-        const titleMax = Math.max(10, innerW - 4);
-        const title = truncateByDisplayWidth(st.title, titleMax);
-        const styledTitle =
-          st.status === "in_progress"
-            ? s.bold(s.brightWhite(title))
-            : st.status === "failed"
-              ? s.red(title)
-              : st.status === "done" || st.status === "skipped"
-                ? s.muted(title)
-                : s.light(title);
-        pushText(`  ${icon} ${styledTitle}`);
-
-        if ((st.status === "in_progress" || st.status === "failed") && st.preview) {
-          const previewLines = wrapDisplayLines(st.preview, Math.max(12, innerW - 4)).slice(0, 2);
-          for (const pLine of previewLines) {
-            pushText(`    ${s.light(pLine)}`);
-          }
-        }
-      }
-
-      if (winEnd < steps.length) {
-        pushText(s.muted(`  ↓ 还有 ${steps.length - winEnd} 项待执行`));
-      }
-    }
-    pushText("");
-
-    // 3. 文件变更与行级 Diff 预览（P12-3）
-    const orderedFiles = this.getOrderedFileChanges();
-    const filesTitle = s.bold(this.themeText("▼ 文件变更"));
-    const filesCount =
-      orderedFiles.length > 0 ? s.light(`${orderedFiles.length}`) : s.muted("0");
-    const filesGap = Math.max(1, innerW - displayWidth(filesTitle) - displayWidth(filesCount));
-    pushText(`${filesTitle}${" ".repeat(filesGap)}${filesCount}`);
-
-    if (orderedFiles.length === 0) {
-      pushText(s.muted("  暂无文件修改"));
-    } else {
-      const selectedIdx = Math.max(0, Math.min(orderedFiles.length - 1, this.selectedFileIndex));
-      const maxFilesShown = Math.min(orderedFiles.length, 4);
-      let fileWinStart = Math.max(0, selectedIdx - Math.floor(maxFilesShown / 2));
-      if (fileWinStart + maxFilesShown > orderedFiles.length) {
-        fileWinStart = Math.max(0, orderedFiles.length - maxFilesShown);
-      }
-      const fileWinEnd = Math.min(orderedFiles.length, fileWinStart + maxFilesShown);
-
-      for (let i = fileWinStart; i < fileWinEnd; i++) {
-        const ch = orderedFiles[i]!;
-        const isSel = i === selectedIdx;
-        const statText = `${s.green(`+${ch.addedLines}`)} ${s.red(`-${ch.removedLines}`)}`;
-        const nameMax = Math.max(8, innerW - displayWidth(statText) - 4);
-        const shortName = truncateByDisplayWidth(ch.path, nameMax);
-        const pointer = isSel ? this.themeText("▸") : " ";
-        const label = isSel ? s.bold(s.brightWhite(shortName)) : s.light(shortName);
-        const gap = Math.max(1, innerW - 3 - displayWidth(shortName) - displayWidth(statText));
-        contentRows.push({
-          text: ` ${pointer} ${label}${" ".repeat(gap)}${statText}`,
-          bg: isSel ? BG_MODAL_SELECTED : BG_MODAL_SURFACE,
-          selectedBar: isSel,
-          fileIndex: i,
-          filePath: ch.path
-        });
-      }
-
-      const selectedFile = orderedFiles[selectedIdx];
-      const remaining = bodySlots - contentRows.length;
-      if (selectedFile && remaining >= 3) {
-        pushText("");
-        const diffTitle = truncateByDisplayWidth(`Diff · ${selectedFile.path}`, innerW);
-        contentRows.push({
-          text: s.bold(this.themeText(diffTitle)),
-          isDiff: true
-        });
-        const maxDiffLines = Math.max(1, bodySlots - contentRows.length - (remaining >= 5 ? 1 : 0));
-        for (const dLine of selectedFile.diffLines.slice(0, maxDiffLines)) {
-          const clipped = truncateByDisplayWidth(dLine, Math.max(12, innerW - 2));
-          const styled = dLine.startsWith("+ ")
-            ? s.green(clipped)
-            : dLine.startsWith("- ")
-              ? s.red(clipped)
-              : dLine.startsWith("@@ ")
-                ? s.cyan(clipped)
-                : s.light(clipped);
-          contentRows.push({
-            text: ` ${styled}`,
-            isDiff: true
-          });
-        }
-        if (selectedFile.diffLines.length > maxDiffLines && contentRows.length < bodySlots) {
-          contentRows.push({
-            text: s.muted(` … 点击或 /diff 查看完整 (${selectedFile.diffLines.length} 行)`),
-            isDiff: true
-          });
-        }
-      }
-    }
-
-    const fileRows: Array<{ row: number; index: number; path: string }> = [];
-    let diffStartRow: number | undefined;
-    let diffEndRow: number | undefined;
-
-    frameParts.push(moveTo(1, sidebarLeft) + this.paintSurfaceRow("", innerW, BG_MODAL_SURFACE));
-    for (let i = 0; i < bodySlots; i++) {
-      const rowNum = 2 + i;
-      const spec = contentRows[i];
-      if (spec?.fileIndex !== undefined && spec.filePath !== undefined) {
-        fileRows.push({ row: rowNum, index: spec.fileIndex, path: spec.filePath });
-      }
-      if (spec?.isDiff) {
-        if (diffStartRow === undefined) {
-          diffStartRow = rowNum;
-        }
-        diffEndRow = rowNum;
-      }
-      frameParts.push(
-        moveTo(rowNum, sidebarLeft) +
-          this.paintSurfaceRow(
-            spec?.text ?? "",
-            innerW,
-            spec?.bg ?? BG_MODAL_SURFACE,
-            spec?.selectedBar ?? false
-          )
-      );
-    }
-    frameParts.push(
-      moveTo(totalRows, sidebarLeft) + this.paintSurfaceRow("", innerW, BG_MODAL_SURFACE)
-    );
-
-    this.lastSidebarHitbox = {
-      left: sidebarLeft,
-      top: 1,
-      width: sidebarW,
-      height: totalRows,
-      fileRows,
-      diffStartRow,
-      diffEndRow
-    };
-  }
-
-  private paintSurfaceRow(
-    rawInner: string,
-    innerW: number,
-    bgCode = BG_MODAL_SURFACE,
-    selectedBar = false
-  ): string {
-    const padded = padDisplayEnd(truncateStyled(rawInner, innerW), innerW);
-    if (!this.style.enabled) {
-      const prefix = selectedBar ? "▌ " : "  ";
-      return `${prefix}${padded}  `;
-    }
-    const preserved = padded.replaceAll("\x1b[0m", `\x1b[0m${bgCode}`);
-    const leftPrefix = selectedBar
-      ? `\x1b[${this.themeBarCode()}m${bgCode}▌\x1b[0m${bgCode} `
-      : `${bgCode}  `;
-    return `${leftPrefix}${preserved}  \x1b[0m`;
+    this.lastSidebarHitbox = renderRightSidebar(frameParts, {
+      style: this.style,
+      themeBarCode: this.themeBarCode(),
+      themeText: (text) => this.themeText(text),
+      sessionTitle: this.sessionTitle,
+      lastTokens: this.lastTokens,
+      toolCount: this.bannerInfo?.toolNames.length ?? 0,
+      taskPlan: this.taskPlan,
+      orderedFiles: this.getOrderedFileChanges(),
+      selectedFileIndex: this.selectedFileIndex,
+      sidebarLeft,
+      sidebarW,
+      panelHeight
+    });
   }
 
   private appendCenteredModal(frameParts: string[], cols: number, rows: number): void {
-    const modal = this.modalState;
-    if (!modal) {
-      this.lastModalHitbox = undefined;
-      this.modalMaxScroll = 0;
-      return;
-    }
-
-    const s = this.style;
-    const modalW = Math.max(46, Math.min(cols - 8, Math.floor(cols * 0.66)));
-    const innerW = modalW - 4; // 左右各 2 列内边距
-
-    const hasLines = modal.lines !== undefined && modal.lines.length > 0;
-    const displayLines = hasLines
-      ? modal.lines!.flatMap((line) => (line === "" ? [""] : wrapDisplayLines(line, innerW)))
-      : [];
-    const rawItems = modal.items ?? [];
-    const hasItems = rawItems.length > 0;
-    const maxBodyRows = Math.max(4, rows - 12);
-    this.modalBodyRows = maxBodyRows;
-
-    let linesRows = 0;
-    let itemsRows = 0;
-    if (hasLines && hasItems) {
-      itemsRows = Math.min(rawItems.length, Math.max(2, Math.floor(maxBodyRows / 2)));
-      linesRows = Math.min(displayLines.length, Math.max(2, maxBodyRows - itemsRows - 1));
-    } else if (hasLines) {
-      linesRows = Math.min(displayLines.length, maxBodyRows);
-    } else if (hasItems) {
-      itemsRows = Math.min(rawItems.length, maxBodyRows);
-    }
-    const bodyCount =
-      hasLines && hasItems
-        ? linesRows + 1 + itemsRows
-        : hasLines
-          ? linesRows
-          : Math.max(1, itemsRows);
-
-    const hasFooterRow = Boolean(
-      modal.statusMessage ||
-        (modal.actions && modal.actions.length > 0) ||
-        modal.footerHint ||
-        (hasLines && displayLines.length > bodyCount)
-    );
-    const overhead =
-      2 + // 顶部与底部各 1 行留白
-      2 + // 标题行 + 标题下方 1 行留白
-      (modal.searchable ? 2 : 0) + // 可选搜索行 + 下方 1 行留白
-      (modal.subtitle ? 1 : 0) +
-      (hasFooterRow ? 2 : 0); // 上方 1 行留白 + 页脚/操作行
-
-    const modalH = Math.min(rows - 2, bodyCount + overhead);
-    const left = Math.max(2, Math.floor((cols - modalW) / 2) + 1);
-    const top = Math.max(2, Math.floor((rows - modalH) / 2) + 1);
-
-    const paintRow = (
-      rawInner: string,
-      bgCode = BG_MODAL_SURFACE,
-      selectedBar = false
-    ): string => this.paintSurfaceRow(rawInner, innerW, bgCode, selectedBar);
-
-    let curRow = top;
-
-    // 1. 顶部留白
-    frameParts.push(moveTo(curRow, left) + paintRow(""));
-    curRow += 1;
-
-    // 2. 加粗蓝色标题行 + 右对齐 [← back] esc
-    const escLabel = "esc";
-    const backLabel = modal.canGoBack ? "← back" : "";
-    const rightControlsText = backLabel ? `${backLabel}  ${escLabel}` : escLabel;
-    const rightControlsStyled = backLabel
-      ? `${this.themeText(backLabel)}  ${s.dim(escLabel)}`
-      : s.dim(escLabel);
-    const titleRaw = modal.title;
-    const maxTitleW = Math.max(12, innerW - displayWidth(rightControlsText) - 2);
-    const titleTrunc = truncateByDisplayWidth(titleRaw, maxTitleW);
-    const titleStyled = s.bold(this.themeText(titleTrunc));
-    const headerGap = Math.max(1, innerW - displayWidth(titleTrunc) - displayWidth(rightControlsText));
-    frameParts.push(
-      moveTo(curRow, left) +
-        paintRow(`${titleStyled}${" ".repeat(headerGap)}${rightControlsStyled}`)
-    );
-    const controlsStart = left + 2 + displayWidth(titleTrunc) + headerGap;
-    const backLeft = backLabel ? controlsStart : undefined;
-    const backRight = backLabel ? controlsStart + displayWidth(backLabel) - 1 : undefined;
-    const closeLeft = backLabel ? controlsStart + displayWidth(backLabel) + 2 : controlsStart;
-    const closeRight = closeLeft + escLabel.length - 1;
-    const closeRow = curRow;
-    curRow += 1;
-
-    // 3. 标题下方固定空一行
-    frameParts.push(moveTo(curRow, left) + paintRow(""));
-    curRow += 1;
-
-    // 4. 可选搜索输入行（下方空一行）
-    let searchCursorPos: { row: number; col: number } | undefined;
-    if (modal.searchable) {
-      const searchText =
-        modal.query.length > 0 ? s.brightWhite(modal.query) : s.muted("Type to filter...");
-      frameParts.push(moveTo(curRow, left) + paintRow(`${this.themeText(">")} ${searchText}`));
-      searchCursorPos = {
-        row: curRow,
-        col: left + 4 + displayWidth(modal.query)
-      };
-      curRow += 1;
-      frameParts.push(moveTo(curRow, left) + paintRow(""));
-      curRow += 1;
-    }
-
-    // 5. 可选分组副标题
-    if (modal.subtitle) {
-      frameParts.push(moveTo(curRow, left) + paintRow(s.light(modal.subtitle)));
-      curRow += 1;
-    }
-
-    // 6. 主体列表或文本行（支持同时展示文本预览 + 可选操作项）
-    let itemStartRow = curRow;
-    let startIdx = 0;
-    let lineStartIdx = 0;
-    let visibleItems: readonly DialogOption[] = [];
-
-    const styleModalLine = (line: string): string => {
-      if (line.startsWith("+ ")) {
-        return s.green(line);
-      }
-      if (line.startsWith("- ")) {
-        return s.red(line);
-      }
-      if (line.startsWith("@@ ") && line.endsWith("@@")) {
-        return s.cyan(line);
-      }
-      return s.light(line);
-    };
-
-    if (hasLines) {
-      this.modalMaxScroll = Math.max(0, displayLines.length - linesRows);
-      lineStartIdx = Math.max(0, Math.min(modal.scrollOffset, this.modalMaxScroll));
-      const slice = displayLines.slice(lineStartIdx, lineStartIdx + linesRows);
-      for (const line of slice) {
-        frameParts.push(moveTo(curRow, left) + paintRow(styleModalLine(line)));
-        curRow += 1;
-      }
-      if (hasItems) {
-        frameParts.push(moveTo(curRow, left) + paintRow(""));
-        curRow += 1;
-      }
-    }
-
-    if (!hasLines && !hasItems) {
-      this.modalMaxScroll = 0;
-      frameParts.push(moveTo(curRow, left) + paintRow(s.dim("No matching items")));
-      curRow += 1;
-    } else if (hasItems) {
-      itemStartRow = curRow;
-      if (hasLines) {
-        const itemMaxScroll = Math.max(0, rawItems.length - itemsRows);
-        startIdx = Math.max(
-          0,
-          Math.min(itemMaxScroll, modal.selectedIndex - Math.floor(itemsRows / 2))
-        );
-      } else {
-        this.modalMaxScroll = Math.max(0, rawItems.length - itemsRows);
-        startIdx = Math.max(0, Math.min(modal.scrollOffset, this.modalMaxScroll));
-      }
-      visibleItems = rawItems.slice(startIdx, startIdx + itemsRows);
-      const labelColW = Math.min(26, Math.max(16, Math.floor(innerW * 0.34)));
-
-      for (let i = 0; i < visibleItems.length; i++) {
-        const item = visibleItems[i]!;
-        if (item.isHeader) {
-          frameParts.push(
-            moveTo(curRow, left) + paintRow(s.bold(this.themeText(item.label)), BG_MODAL_SURFACE, false)
-          );
-          curRow += 1;
-          continue;
-        }
-        const absIdx = startIdx + i;
-        const isSelected = absIdx === modal.selectedIndex;
-        const rowBg = isSelected ? BG_MODAL_SELECTED : BG_MODAL_SURFACE;
-
-        const selectDot = isSelected ? ` ${s.bold(this.themeText("•"))} ` : "   ";
-        const labelPlain = truncateByDisplayWidth(item.label, labelColW);
-        const labelPadded = padDisplayEnd(labelPlain, labelColW);
-        const labelStyled = isSelected
-          ? s.bold(this.themeText(labelPadded))
-          : this.themeText(labelPadded);
-
-        const badgePlain = item.badge ? truncateByDisplayWidth(item.badge, 24) : "";
-        const badgeW = displayWidth(badgePlain);
-        const badgeStyled = !badgePlain
-          ? ""
-          : badgePlain.startsWith("需 ")
-            ? s.yellow(badgePlain)
-            : badgePlain.startsWith("✓") || badgePlain === "就绪" || badgePlain === "最新"
-              ? s.green(badgePlain)
-              : s.cyan(badgePlain);
-
-        const leftWidth = 3 + labelColW + 2;
-        const rightReserve = badgeW > 0 ? badgeW + 2 : 0;
-        const descMaxW = Math.max(0, innerW - leftWidth - rightReserve);
-        const descPlain =
-          descMaxW >= 4 && item.description
-            ? truncateByDisplayWidth(item.description, descMaxW)
-            : "";
-        const descStyled = descPlain
-          ? isSelected
-            ? s.brightWhite(descPlain)
-            : s.light(descPlain)
-          : "";
-
-        const gapW = Math.max(0, innerW - leftWidth - displayWidth(descPlain) - badgeW);
-        const rowContent =
-          badgeStyled.length > 0
-            ? `${selectDot}${labelStyled}  ${descStyled}${" ".repeat(gapW)}${badgeStyled}`
-            : `${selectDot}${labelStyled}  ${descStyled}`;
-
-        frameParts.push(
-          moveTo(curRow, left) + paintRow(rowContent, rowBg, isSelected)
-        );
-        curRow += 1;
-      }
-    }
-
-    // 6. 页脚与可点击操作栏
-    const actionHitboxes: ModalActionHitbox[] = [];
-    if (hasFooterRow) {
-      frameParts.push(moveTo(curRow, left) + paintRow(""));
-      curRow += 1;
-
-      if (modal.statusMessage) {
-        frameParts.push(moveTo(curRow, left) + paintRow(modal.statusMessage));
-        curRow += 1;
-      } else if (modal.actions && modal.actions.length > 0) {
-        let colCursor = left + 2;
-        const parts: string[] = [];
-        for (const act of modal.actions) {
-          const btnText = act.label;
-          const w = displayWidth(btnText);
-          actionHitboxes.push({
-            key: act.key,
-            left: colCursor,
-            right: colCursor + w - 1,
-            row: curRow
-          });
-          parts.push(s.dim(btnText), "   ");
-          colCursor += w + 3;
-        }
-        frameParts.push(moveTo(curRow, left) + paintRow(parts.join("")));
-        curRow += 1;
-      } else if (modal.footerHint || (hasLines && displayLines.length > linesRows)) {
-        const rangeInfo =
-          hasLines && displayLines.length > linesRows
-            ? `${lineStartIdx + 1}-${Math.min(displayLines.length, lineStartIdx + linesRows)}/${displayLines.length}`
-            : "";
-        const hintText = [modal.footerHint ?? "", rangeInfo].filter(Boolean).join(" · ");
-        if (hintText) {
-          frameParts.push(moveTo(curRow, left) + paintRow(s.light(hintText)));
-          curRow += 1;
-        }
-      }
-    }
-
-    // 7. 底部留白
-    frameParts.push(moveTo(curRow, left) + paintRow(""));
-    curRow += 1;
-
-    this.lastModalHitbox = {
-      left,
-      top,
-      width: modalW,
-      height: curRow - top,
-      backLeft,
-      backRight,
-      closeLeft,
-      closeRight,
-      closeRow,
-      itemStartRow,
-      startIdx,
-      visibleItems,
-      actions: actionHitboxes
-    };
-
-    if (searchCursorPos) {
-      frameParts.push(
-        moveTo(searchCursorPos.row, searchCursorPos.col) + ANSI_SHOW_CURSOR
-      );
-    }
+    const res = renderCenteredModal(frameParts, {
+      style: this.style,
+      themeBarCode: this.themeBarCode(),
+      themeText: (text) => this.themeText(text),
+      modal: this.modalState,
+      cols,
+      rows
+    });
+    this.lastModalHitbox = res.hitbox;
+    this.modalMaxScroll = res.maxScroll;
+    this.modalBodyRows = res.bodyRows;
   }
 
   private appendPermissionPopup(
@@ -1796,101 +1120,21 @@ export class TuiRenderer {
     rows: number,
     cardHeight: number
   ): void {
-    if (this.isBusy || !this.permPopupOpen || this.modalState) {
-      this.lastPermPopupHitbox = undefined;
-      return;
-    }
-
-    const s = this.style;
-    const boxW = Math.min(40, Math.max(32, cardW - 2));
-    const innerW = boxW - 4;
-    const left = Math.max(2, cardLeft + cardW - boxW);
-    const spaceAbove = cardTop - 2;
-    const compact = spaceAbove < 12;
-    const rowsPerItem = compact ? 1 : 2;
-    // 顶部留白(1) + 标题行(1) + 标题下方空行(1) + 选项块(4 * rowsPerItem) + 底部留白(1)
-    const boxH = 4 + PERMISSION_MENU_OPTIONS.length * rowsPerItem;
-    const placeAbove = spaceAbove >= boxH || cardTop + cardHeight + boxH > rows;
-    const top = placeAbove ? Math.max(2, cardTop - boxH) : cardTop + cardHeight;
-
-    const paintRow = (
-      rawInner: string,
-      bgCode = BG_MODAL_SURFACE,
-      selectedBar = false
-    ): string => this.paintSurfaceRow(rawInner, innerW, bgCode, selectedBar);
-
-    let curRow = top;
-    // 1. 上边距
-    frameParts.push(moveTo(curRow, left) + paintRow(""));
-    curRow += 1;
-
-    // 2. 主题色标题行（右对齐 esc）
-    const titleLeft = s.bold(this.themeText("权限策略"));
-    const titleRight = s.muted("esc");
-    const titleGap = Math.max(1, innerW - displayWidth(titleLeft) - displayWidth(titleRight));
-    frameParts.push(
-      moveTo(curRow, left) + paintRow(`${titleLeft}${" ".repeat(titleGap)}${titleRight}`)
-    );
-    curRow += 1;
-
-    // 3. 标题下方空一行
-    frameParts.push(moveTo(curRow, left) + paintRow(""));
-    curRow += 1;
-
-    const itemStartRow = curRow;
-    const activePerm = this.bannerInfo?.permissionMode ?? this.permissionMode;
-
-    for (let i = 0; i < PERMISSION_MENU_OPTIONS.length; i++) {
-      const opt = PERMISSION_MENU_OPTIONS[i]!;
-      const isSelected = i === this.permPopupSelectedIdx;
-      const isActive = opt.mode === activePerm;
-      const rowBg = isSelected ? BG_MODAL_SELECTED : BG_MODAL_SURFACE;
-
-      const labelRaw = `${opt.icon} ${opt.label}`;
-      const labelStyled = isSelected
-        ? s.bold(this.themeText(labelRaw))
-        : this.themeText(labelRaw);
-      const badgePart = opt.badge ? ` ${s.light(opt.badge)}` : "";
-      const checkPart = isActive ? this.themeText("✓") : "";
-      const leftText = ` ${labelStyled}${badgePart}`;
-
-      if (compact) {
-        const rightText = checkPart;
-        const gap = Math.max(1, innerW - displayWidth(leftText) - displayWidth(rightText) - 1);
-        frameParts.push(
-          moveTo(curRow, left) +
-            paintRow(`${leftText}${" ".repeat(gap)}${rightText} `, rowBg, isSelected)
-        );
-        curRow += 1;
-      } else {
-        const gap = Math.max(1, innerW - displayWidth(leftText) - displayWidth(checkPart) - 1);
-        frameParts.push(
-          moveTo(curRow, left) +
-            paintRow(`${leftText}${" ".repeat(gap)}${checkPart} `, rowBg, isSelected)
-        );
-        curRow += 1;
-        const descText = `   ${truncateByDisplayWidth(opt.description, Math.max(12, innerW - 4))}`;
-        frameParts.push(
-          moveTo(curRow, left) +
-            paintRow(isSelected ? s.brightWhite(descText) : s.light(descText), rowBg, isSelected)
-        );
-        curRow += 1;
-      }
-    }
-
-    // 4. 底部边距
-    frameParts.push(moveTo(curRow, left) + paintRow(""));
-    curRow += 1;
-
-    this.lastPermPopupHitbox = {
-      left,
-      top,
-      width: boxW,
-      height: curRow - top,
-      itemStartRow,
-      rowsPerItem,
-      options: PERMISSION_MENU_OPTIONS
-    };
+    this.lastPermPopupHitbox = renderPermissionPopup(frameParts, {
+      style: this.style,
+      themeBarCode: this.themeBarCode(),
+      themeText: (text) => this.themeText(text),
+      isBusy: this.isBusy,
+      permPopupOpen: this.permPopupOpen,
+      hasModal: Boolean(this.modalState),
+      activePerm: this.bannerInfo?.permissionMode ?? this.permissionMode,
+      selectedIdx: this.permPopupSelectedIdx,
+      cardTop,
+      cardLeft,
+      cardW,
+      rows,
+      cardHeight
+    });
   }
 
   private appendSlashPopup(
@@ -1901,240 +1145,24 @@ export class TuiRenderer {
     rows: number,
     cardHeight: number
   ): void {
-    if (this.isBusy || this.popupItems.length === 0) {
-      this.lastPopupHitbox = undefined;
-      return;
-    }
-
-    const s = this.style;
-    const spaceAbove = cardTop - 2;
-    const maxAllowedAbove = Math.max(3, spaceAbove - 4);
-    const maxVisible = Math.min(8, maxAllowedAbove, this.popupItems.length);
-    // 顶部留白(1) + 标题行(1) + 标题下方留白(1) + 列表(maxVisible) + 底部留白(1)
-    const boxH = maxVisible + 4;
-    const boxW = cardW;
-    const innerW = boxW - 4;
-
-    const placeAbove = spaceAbove >= boxH || cardTop + cardHeight + boxH > rows;
-    const top = placeAbove ? Math.max(2, cardTop - boxH) : cardTop + cardHeight;
-
-    const startIdx = Math.max(
-      0,
-      Math.min(this.popupScrollOffset, Math.max(0, this.popupItems.length - maxVisible))
-    );
-    const visibleItems = this.popupItems.slice(startIdx, startIdx + maxVisible);
-    const cmdColW = Math.min(24, Math.max(14, Math.floor(innerW * 0.34)));
-
-    let curRow = top;
-    // 1. 上边界留白
-    frameParts.push(moveTo(curRow, cardLeft) + this.paintSurfaceRow("", innerW));
-    curRow += 1;
-
-    // 2. 加粗蓝色标题行
-    const titleLeft = s.bold(this.themeText("Commands"));
-    const titleRight = s.muted(`${this.popupSelectedIdx + 1}/${this.popupItems.length} · esc`);
-    const titleGap = Math.max(1, innerW - displayWidth(titleLeft) - displayWidth(titleRight));
-    frameParts.push(
-      moveTo(curRow, cardLeft) +
-        this.paintSurfaceRow(`${titleLeft}${" ".repeat(titleGap)}${titleRight}`, innerW)
-    );
-    curRow += 1;
-
-    // 3. 标题与候选内容空一行
-    frameParts.push(moveTo(curRow, cardLeft) + this.paintSurfaceRow("", innerW));
-    curRow += 1;
-
-    const itemStartRow = curRow;
-    for (let i = 0; i < visibleItems.length; i++) {
-      const item = visibleItems[i]!;
-      const absIdx = startIdx + i;
-      const isSelected = absIdx === this.popupSelectedIdx;
-      const rowBg = isSelected ? BG_MODAL_SELECTED : BG_MODAL_SURFACE;
-
-      const labelRaw = truncateByDisplayWidth(item.usage ?? item.name, cmdColW);
-      const labelPadded = padDisplayEnd(labelRaw, cmdColW);
-      const labelStyled = isSelected
-        ? s.bold(this.themeText(labelPadded))
-        : this.themeText(labelPadded);
-
-      const descMaxW = Math.max(8, innerW - cmdColW - 2);
-      const descTrunc = truncateByDisplayWidth(item.description, descMaxW);
-      const descStyled = isSelected ? s.brightWhite(descTrunc) : s.light(descTrunc);
-
-      frameParts.push(
-        moveTo(curRow, cardLeft) +
-          this.paintSurfaceRow(`${labelStyled}  ${descStyled}`, innerW, rowBg, isSelected)
-      );
-      curRow += 1;
-    }
-
-    // 5. 下边界留白
-    frameParts.push(moveTo(curRow, cardLeft) + this.paintSurfaceRow("", innerW));
-    curRow += 1;
-
-    this.lastPopupHitbox = {
-      left: cardLeft,
-      top,
-      width: boxW,
-      height: curRow - top,
-      itemStartRow,
-      startIdx,
-      visibleItems
-    };
+    this.lastPopupHitbox = renderSlashPopup(frameParts, {
+      style: this.style,
+      themeBarCode: this.themeBarCode(),
+      themeText: (text) => this.themeText(text),
+      isBusy: this.isBusy,
+      popupItems: this.popupItems,
+      popupSelectedIdx: this.popupSelectedIdx,
+      popupScrollOffset: this.popupScrollOffset,
+      cardTop,
+      cardLeft,
+      cardW,
+      rows,
+      cardHeight
+    });
   }
 
-  /**
-   * OpenCode 风格两段式大写 3D 阴影像素方块 Logo：LIN (浅灰+暗影) + CODE (亮白+暗影)
-   * 所有字符统一为 6×8 像素点阵（6 列宽 × 4 终端行高），比例舒展、笔画与内腔留白均衡。
-   */
   private buildBigLogoLines(): string[] {
-    const linGlyphs = [
-      // L (6x8)
-      [
-        "MM....",
-        "MM....",
-        "MM....",
-        "MM....",
-        "MM....",
-        "MM....",
-        "MMSSSS",
-        "MMMMMM"
-      ],
-      // I (6x8)
-      [
-        "MMMMMM",
-        "SSMMSS",
-        "..MM..",
-        "..MM..",
-        "..MM..",
-        "..MM..",
-        "SSMMSS",
-        "MMMMMM"
-      ],
-      // N (6x8)
-      [
-        "MM..MM",
-        "MMM.MM",
-        "MMMMMM",
-        "MM.MMM",
-        "MM..MM",
-        "MM..MM",
-        "MM..MM",
-        "MM..MM"
-      ]
-    ];
-
-    const codeGlyphs = [
-      // C (6x8)
-      [
-        "MMMMMM",
-        "MMSSSS",
-        "MM....",
-        "MM....",
-        "MM....",
-        "MM....",
-        "MMSSSS",
-        "MMMMMM"
-      ],
-      // O (6x8)
-      [
-        "MMMMMM",
-        "MMSSMM",
-        "MM..MM",
-        "MM..MM",
-        "MM..MM",
-        "MM..MM",
-        "MMSSMM",
-        "MMMMMM"
-      ],
-      // D (6x8)
-      [
-        "MMMMM.",
-        "MMSSMM",
-        "MM..MM",
-        "MM..MM",
-        "MM..MM",
-        "MM..MM",
-        "MMSSMM",
-        "MMMMM."
-      ],
-      // E (6x8)
-      [
-        "MMMMMM",
-        "MMSSSS",
-        "MM....",
-        "MMMMM.",
-        "MMSSSS",
-        "MM....",
-        "MMSSSS",
-        "MMMMMM"
-      ]
-    ];
-
-    const renderGroup = (glyphs: string[][], fgMain: string): string[] => {
-      const fgShadow = "38;5;238";
-      const bgShadow = "48;5;238";
-      const rows: string[] = ["", "", "", ""];
-
-      for (let g = 0; g < glyphs.length; g++) {
-        const bitmap = glyphs[g]!;
-        const w = bitmap[0]!.length;
-        for (let tr = 0; tr < 4; tr++) {
-          const topRow = bitmap[tr * 2]!;
-          const botRow = bitmap[tr * 2 + 1]!;
-          let seg = "";
-          for (let c = 0; c < w; c++) {
-            const t = topRow[c]!;
-            const b = botRow[c]!;
-            if (t === "M" && b === "M") {
-              seg += this.style.pixel(fgMain, null, "█");
-            } else if (t === "S" && b === "S") {
-              seg += this.style.pixel(fgShadow, null, "█");
-            } else if (t === "M" && b === "S") {
-              seg += this.style.pixel(fgMain, bgShadow, "▀");
-            } else if (t === "S" && b === "M") {
-              seg += this.style.pixel(fgMain, bgShadow, "▄");
-            } else if (t === "M" && b === ".") {
-              seg += this.style.pixel(fgMain, null, "▀");
-            } else if (t === "." && b === "M") {
-              seg += this.style.pixel(fgMain, null, "▄");
-            } else if (t === "S" && b === ".") {
-              seg += this.style.pixel(fgShadow, null, "▀");
-            } else if (t === "." && b === "S") {
-              seg += this.style.pixel(fgShadow, null, "▄");
-            } else {
-              seg += " ";
-            }
-          }
-          rows[tr] += (g > 0 ? " " : "") + seg;
-        }
-      }
-      return rows;
-    };
-
-    const leftRows = renderGroup(linGlyphs, "38;5;246");
-    const rightRows = renderGroup(codeGlyphs, "97");
-    return [0, 1, 2, 3].map((i) => `${leftRows[i]!} ${rightRows[i]!}`);
-  }
-
-  private formatPermissionBadge(): string {
-    const s = this.style;
-    const perm = this.bannerInfo?.permissionMode ?? this.permissionMode;
-    const opt = PERMISSION_MENU_OPTIONS.find((o) => o.mode === perm) ?? PERMISSION_MENU_OPTIONS[0]!;
-    const caret = this.permPopupOpen ? "▴" : "▾";
-    if (this.permPopupOpen) {
-      return this.themeText(`${opt.icon} ${opt.label} ${caret}`);
-    }
-    switch (perm) {
-      case "ask":
-        return `${s.dim(opt.icon)} ${s.brightWhite(opt.label)} ${s.dim(caret)}`;
-      case "auto-safe":
-        return `${s.green(opt.icon)} ${s.brightWhite(opt.label)} ${s.dim(caret)}`;
-      case "allow-all":
-        return `${s.yellow(opt.icon)} ${s.brightWhite(opt.label)} ${s.dim(caret)}`;
-      case "deny-all":
-        return `${s.dim(`${opt.icon} ${opt.label} ${caret}`)}`;
-    }
+    return buildBigLogoLines(this.style);
   }
 
   private buildInputCardLines(
@@ -2147,325 +1175,35 @@ export class TuiRenderer {
     permOffset?: number | undefined;
     permWidth: number;
   } {
-    const s = this.style;
-    const innerWidth = Math.max(20, cardWidth - 3);
-
-    let row2Content = "";
-    let cursorColOffset = 3; // '▎'(1) + ' '(1) + ' '(1)
-
-    if (this.isBusy) {
-      row2Content = ` ${s.dim("生成中... 按 Ctrl+C 取消")}`;
-    } else if (this.inputText.length === 0) {
-      row2Content = ` ${s.dim(placeholderText)}`;
-    } else {
-      const maxInputWidth = Math.max(10, innerWidth - 2);
-      const beforeCursor = this.inputText.slice(0, this.inputCursor);
-      const afterCursor = this.inputText.slice(this.inputCursor);
-      let displayInput = this.inputText;
-      let displayBefore = beforeCursor;
-
-      if (displayWidth(displayInput) > maxInputWidth) {
-        const tail = afterCursor.slice(0, 8);
-        displayBefore = sliceTailByWidth(
-          beforeCursor,
-          Math.max(4, maxInputWidth - displayWidth(tail))
-        );
-        displayInput = displayBefore + tail;
-      }
-
-      row2Content = ` ${s.brightWhite(displayInput)}`;
-      cursorColOffset = 3 + displayWidth(displayBefore);
-    }
-
-    const modelName = formatModelDisplayName(info?.modelName ?? "LinCode");
-    const toolCount = info?.toolNames.length ?? 0;
-    const barColor = this.themeBarCode();
-    const modeLabel = this.themeText(this.isBuildMode() ? "Build" : "Plan");
-    const showToolInCard = !this.isSidebarVisible();
-    const metaLeft = showToolInCard
-      ? ` ${modeLabel} ${s.gray("·")} ${s.brightWhite(modelName)} ${s.gray("·")} ${s.accent(`${toolCount} tools`)}`
-      : ` ${modeLabel} ${s.gray("·")} ${s.brightWhite(modelName)}`;
-
-    const permBadge = this.formatPermissionBadge();
-    const permWidth = displayWidth(permBadge);
-    const metaLeftWidth = displayWidth(metaLeft);
-    let metaContent = metaLeft;
-    let permOffset: number | undefined;
-
-    if (metaLeftWidth + 2 + permWidth + 1 <= innerWidth) {
-      const gap = innerWidth - metaLeftWidth - permWidth - 1;
-      metaContent = `${metaLeft}${" ".repeat(gap)}${permBadge} `;
-      // cardRow 输出 `▌ ` (2 列) + content
-      permOffset = 2 + metaLeftWidth + gap;
-    }
-
-    return {
-      cardLines: [
-        s.cardHalfTop(innerWidth, barColor),
-        s.cardRow(barColor, row2Content, innerWidth),
-        s.cardRow(barColor, "", innerWidth),
-        s.cardRow(barColor, metaContent, innerWidth),
-        s.cardHalfBottom(innerWidth, barColor)
-      ],
-      cursorColOffset,
-      permOffset,
-      permWidth
-    };
+    return buildInputCardLines({
+      style: this.style,
+      cardWidth,
+      info,
+      placeholderText,
+      isBusy: this.isBusy,
+      inputText: this.inputText,
+      inputCursor: this.inputCursor,
+      isBuildMode: this.isBuildMode(),
+      themeBarCode: this.themeBarCode(),
+      themeText: (text) => this.themeText(text),
+      sidebarVisible: this.isSidebarVisible(),
+      permissionMode: this.permissionMode,
+      permPopupOpen: this.permPopupOpen
+    });
   }
 
   private buildTranscriptLines(maxWidth: number): string[] {
-    const s = this.style;
-    const lines: string[] = [];
-
-    for (const entry of this.entries) {
-      switch (entry.kind) {
-        case "user": {
-          const panelInner = Math.max(20, maxWidth - 3);
-          const wrapped = wrapDisplayLines(entry.text, panelInner - 1);
-          const barColor = this.themeBarCode();
-          lines.push(s.cardHalfTop(panelInner, barColor));
-          for (const wLine of wrapped) {
-            lines.push(s.cardRow(barColor, ` ${s.brightWhite(wLine)}`, panelInner));
-          }
-          lines.push(s.cardHalfBottom(panelInner, barColor));
-          lines.push("");
-          break;
-        }
-        case "thinking": {
-          const frame = SPINNER_FRAMES[this.spinnerFrame % SPINNER_FRAMES.length]!;
-          const sec = Math.max(0, Math.floor((Date.now() - this.thinkingStartMs) / 1000));
-          const label = entry.step > 1 ? `Thinking (step ${entry.step})...` : "Thinking...";
-          lines.push(`${s.accent(frame)} ${s.dim(`${label} ${sec}s`)}`);
-          lines.push("");
-          break;
-        }
-        case "assistant": {
-          const wrapped = wrapDisplayLines(entry.text, maxWidth - 3);
-          for (let i = 0; i < wrapped.length; i++) {
-            const prefix = i === 0 ? `${s.accent("◆")} ` : "  ";
-            lines.push(prefix + wrapped[i]!);
-          }
-          break;
-        }
-        case "tool": {
-          const header = entry.argsPreview
-            ? `${s.cyan(entry.name)}${s.dim(`(${entry.argsPreview})`)}`
-            : s.cyan(entry.name);
-          lines.push(`  ${s.gray("╭─")} ${s.cyan("⚙")} ${header}`);
-          if (entry.status === "running") {
-            lines.push(`  ${s.gray("╰─")} ${s.yellow("⟳")} ${s.dim("running...")}`);
-          } else {
-            const icon = entry.status === "ok" ? s.green("✓") : s.red("✗");
-            const elapsedText =
-              entry.elapsedMs !== undefined ? ` ${s.gray(`(${entry.elapsedMs}ms)`)}` : "";
-            const isExpandable = Boolean(
-              entry.fullOutput && (entry.fullOutput.includes("\n") || entry.fullOutput.length > 72)
-            );
-            if (isExpandable && entry.collapsed === false && entry.fullOutput) {
-              const rawLines = entry.fullOutput.replace(/\r\n/g, "\n").split("\n");
-              const maxExpandedLines = 40;
-              const bodyLines = rawLines
-                .slice(0, maxExpandedLines)
-                .flatMap((l) => (l === "" ? [""] : wrapDisplayLines(l, Math.max(20, maxWidth - 8))));
-              lines.push(
-                `  ${s.gray("├─")} ${icon}${elapsedText} ${s.gray("[Ctrl+O 收起]")}`
-              );
-              for (const bLine of bodyLines) {
-                const styled = entry.status === "ok" ? s.dim(bLine) : s.red(bLine);
-                lines.push(`  ${s.gray("│")}  ${styled}`);
-              }
-              const tailNote =
-                rawLines.length > maxExpandedLines
-                  ? `... (共 ${rawLines.length} 行，已截断)`
-                  : "end";
-              lines.push(`  ${s.gray("╰─")} ${s.gray(tailNote)}`);
-            } else {
-              const previewStyled =
-                entry.status === "ok"
-                  ? s.dim(entry.resultPreview ?? "done")
-                  : s.red(entry.resultPreview ?? "failed");
-              const toggleHint = isExpandable ? ` ${s.gray("[Ctrl+O 展开]")}` : "";
-              lines.push(`  ${s.gray("╰─")} ${icon} ${previewStyled}${elapsedText}${toggleHint}`);
-            }
-          }
-          break;
-        }
-        case "turn_summary": {
-          lines.push("");
-          lines.push(this.formatTurnSummaryLine(entry.summary, entry.elapsedSec));
-          lines.push("");
-          break;
-        }
-        case "info": {
-          for (const line of wrapDisplayLines(entry.text, maxWidth - 3)) {
-            lines.push(`${s.cyan("ℹ")} ${line}`);
-          }
-          break;
-        }
-        case "warning": {
-          for (const line of wrapDisplayLines(entry.text, maxWidth - 3)) {
-            lines.push(`${s.yellow("⚠")} ${s.yellow(line)}`);
-          }
-          break;
-        }
-        case "error": {
-          for (const line of wrapDisplayLines(entry.text, maxWidth - 8)) {
-            lines.push(`${s.red("✗ 错误:")} ${line}`);
-          }
-          lines.push("");
-          break;
-        }
-        case "raw": {
-          lines.push(entry.text);
-          break;
-        }
-      }
-    }
-
-    return lines;
-  }
-
-  private formatTurnSummaryLine(summary: TurnSummary, elapsedSec: string): string {
-    const s = this.style;
-    const modeBadge =
-      summary.mode === "plan" ? s.blue("Plan") : s.purple("Build");
-    const statusBadge =
-      summary.status === "completed"
-        ? modeBadge
-        : summary.status === "cancelled"
-          ? s.yellow("⚠ cancelled")
-          : s.yellow("⚠ budget exhausted");
-
-    const parts = [
-      statusBadge,
-      s.dim(`${summary.steps} step${summary.steps === 1 ? "" : "s"}`),
-      s.dim(`${summary.toolCallsExecuted} tool${summary.toolCallsExecuted === 1 ? "" : "s"}`)
-    ];
-    if (summary.usage) {
-      parts.push(s.dim(`${summary.usage.totalTokens} tokens`));
-    }
-    parts.push(s.dim(`${elapsedSec}s`));
-    return `  ${parts.join(s.gray(" · "))}`;
+    return buildTranscriptLines({
+      style: this.style,
+      entries: this.entries,
+      maxWidth,
+      themeBarCode: this.themeBarCode(),
+      spinnerFrame: this.spinnerFrame,
+      thinkingStartMs: this.thinkingStartMs
+    });
   }
 
   private writeBoxBanner(info: BannerInfo): void {
-    const s = this.style;
-    const w = Math.max(54, Math.min(82, this.getCols() - 2));
-    const inner = w - 4;
-    const titleSegment = `${s.accent("◆")} ${s.bold("LinCode")} ${s.dim(`v${APP_VERSION} · Interactive CLI`)}`;
-    const topFill = Math.max(2, w - 5 - displayWidth(titleSegment));
-    const topBorder = `${s.gray("╭─")} ${titleSegment} ${s.gray("─".repeat(topFill) + "╮")}`;
-
-    const toolsText = info.toolNames.length > 0 ? info.toolNames.join(", ") : "(无)";
-    const rows = [
-      `${s.dim("Model   ")} ${s.cyan(info.modelName)}`,
-      `${s.dim("CWD     ")} ${info.cwd}`,
-      `${s.dim("Tools   ")} ${toolsText}`,
-      `${s.dim("Session ")} ${info.sessionCount} messages`,
-      `${s.dim("Commands")} ${s.cyan("/help")}  ${s.cyan("/tools")}  ${s.cyan("/clear")}  ${s.cyan("/exit")}  ${s.gray("· Ctrl+C cancel")}`
-    ];
-
-    const lines = [topBorder];
-    for (const row of rows) {
-      const padded = padDisplayEnd(truncateStyled(row, inner), inner);
-      lines.push(`${s.gray("│")} ${padded} ${s.gray("│")}`);
-    }
-    lines.push(s.gray(`╰${"─".repeat(w - 2)}╯`));
-    this.out.write(lines.join("\n") + "\n\n");
+    this.out.write(buildBoxBannerText(this.style, this.getCols(), info));
   }
-}
-
-function summarizeSessionTitle(rawInput: string): string {
-  const normalized = rawInput.replace(/\s+/g, " ").trim();
-  if (normalized === "") {
-    return "New Session";
-  }
-  return truncateByDisplayWidth(normalized, 40);
-}
-
-function truncateByDisplayWidth(text: string, maxWidth: number): string {
-  if (text.includes("\x1b")) {
-    return truncateStyled(text, maxWidth);
-  }
-  if (displayWidth(text) <= maxWidth) {
-    return text;
-  }
-  if (maxWidth <= 3) {
-    return text.slice(0, Math.max(0, maxWidth));
-  }
-  let acc = "";
-  let w = 0;
-  for (const ch of text) {
-    const cw = displayWidth(ch);
-    if (w + cw > maxWidth - 3) {
-      return `${acc}...`;
-    }
-    acc += ch;
-    w += cw;
-  }
-  return acc;
-}
-
-function formatArgsPreview(rawArguments?: string): string {
-  if (!rawArguments) {
-    return "";
-  }
-  const compact = rawArguments.replace(/\s+/g, " ").trim();
-  if (compact === "{}" || compact === "") {
-    return "";
-  }
-  return compact.length > 56 ? `${compact.slice(0, 53)}...` : compact;
-}
-
-function truncatePlain(text: string, maxWidth: number): string {
-  if (text.length <= maxWidth) {
-    return text;
-  }
-  return `...${text.slice(-(maxWidth - 3))}`;
-}
-
-function sliceTailByWidth(text: string, maxWidth: number): string {
-  const chars = [...text];
-  let acc = "";
-  let w = 0;
-  for (let i = chars.length - 1; i >= 0; i--) {
-    const ch = chars[i]!;
-    const cw = displayWidth(ch);
-    if (w + cw > maxWidth) {
-      break;
-    }
-    acc = ch + acc;
-    w += cw;
-  }
-  return acc;
-}
-
-function truncateStyled(text: string, maxWidth: number): string {
-  if (displayWidth(text) <= maxWidth) {
-    return text;
-  }
-  let acc = "";
-  let w = 0;
-  let inEscape = false;
-  for (const ch of text) {
-    if (ch === "\x1b") {
-      inEscape = true;
-      acc += ch;
-      continue;
-    }
-    if (inEscape) {
-      acc += ch;
-      if (ch === "m") {
-        inEscape = false;
-      }
-      continue;
-    }
-    const cw = displayWidth(ch);
-    if (w + cw > maxWidth - 3) {
-      return acc + "...\x1b[0m";
-    }
-    acc += ch;
-    w += cw;
-  }
-  return acc;
 }
