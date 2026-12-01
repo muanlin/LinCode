@@ -1,182 +1,62 @@
-# LinCode 架构设计
+# LinCode 基础架构与板块索引
 
-状态：已实现并持续演进（对应 `src/` 全量微内核、插件与配置）。
+状态：已实现（对应 `src/` 微内核、36 个内置插件与 `configs/` 装配）。
+
+> **按需阅读原则**：日常开发某个功能时，**不要通读全仓代码**。请先通过下表定位目标板块，只阅读对应板块文档及其列出的代码白名单。
 
 ## 1. 设计边界
 
-首轮目标是单机、单用户、CLI、文本任务、可信本地插件。先顺序处理一个会话的 turn，工具默认串行；多个会话并发放在状态隔离验证之后。
+LinCode 是面向单机单用户的本地 TypeScript Agent（Node.js >= 24）。
 
-「一切皆插件」在本项目的可检验定义：模型提供者、工具注册与执行、会话存储、提示/上下文策略、权限策略、Agent 循环和 CLI 都能通过配置替换；替换一个实现不需要修改调用它的业务代码。
-
-运行时只负责生命周期机制、服务容器、依赖装配、资源 Scope 和有限事件设施。它不认识 DeepSeek、不保存聊天历史，也不直接执行文件工具。
+「一切皆插件」的可检验定义：**模型、工具、沙箱、会话存储、上下文策略、权限审批、Agent 循环、子代理与交互界面均通过配置替换；插件之间禁止互相导入实现，所有业务协作仅通过 [services.ts](file:///e:/LinCode/src/contracts/services.ts) 中的 `ServiceKey` 与事件总线完成。**
 
 ## 2. 总体结构
 
 ```mermaid
 flowchart TD
-  Boot[启动入口与配置校验] --> Runtime[插件运行时]
-  Runtime --> CLI[CLI 插件]
-  Runtime --> Loop[Agent 循环插件]
-  Runtime --> Provider[模型插件]
-  Runtime --> Context[提示与上下文插件]
-  Runtime --> Tools[工具服务插件]
-  Runtime --> Policy[权限策略插件]
-  Runtime --> Session[会话服务插件]
-  Runtime --> Storage[存储插件]
-  CLI --> Loop
-  Loop --> Provider
-  Loop --> Context
-  Loop --> Tools
-  Loop --> Session
-  Session --> Storage
-  Tools --> Policy
-  Read[读取工具插件] --> Tools
-  Write[写入工具插件] --> Tools
-  MCP[MCP 适配插件] --> Tools
+  Boot["启动入口 (bootstrap.ts / bin/lincode.ts)"] --> Config["配置解析 (src/config)"]
+  Boot --> Runtime["微内核运行时 (src/runtime)"]
+  Runtime --> Bus["ServiceKey 服务总线与事件总线"]
+  Bus --> UI["TUI / CLI / 命令 / 弹窗"]
+  Bus --> Loop["Agent 循环 / 上下文 / 轨迹"]
+  Bus --> Models["模型提供商与热切换"]
+  Bus --> Tools["工具执行 / 沙箱 / MCP"]
+  Bus --> Policy["权限策略 / 模式 / 审批"]
+  Bus --> Session["会话管理 / JSONL 存储"]
+  Bus --> Subagent["子代理编排 / 外部 CLI"]
+  Bus --> PluginMgr["插件发现 / 校验 / Creator Mode"]
 ```
 
-图中的启动入口只负责读取配置、选择显式插件清单、启动与停机。CLI 的交互属于插件；配置文件和 Node 进程入口不必为了口号继续拆成插件。
+## 3. 十大独立开发板块
 
-## 3. 计划目录与职责
+| 编号 | 板块名称 | 职责摘要 | 板块开发文档 |
+| :--- | :--- | :--- | :--- |
+| 01 | **微内核与运行时** | 生命周期状态机、拓扑排序、Scope、热重载、`sdk.ts`、`bootstrap.ts` | [01-runtime.md](file:///e:/LinCode/docs/modules/01-runtime.md) |
+| 02 | **配置解析与装配** | JSON / 零依赖 YAML 解析、配置校验、`configs/` 预设 | [02-config.md](file:///e:/LinCode/docs/modules/02-config.md) |
+| 03 | **插件管理与热挂载** | `.lincode/plugins` 发现、npm 加载、`/plugins`、Creator Mode 校验 | [03-plugin-management.md](file:///e:/LinCode/docs/modules/03-plugin-management.md) |
+| 04 | **模型接入与切换** | Mock / OpenAI / Anthropic / DeepSeek / GLM / 讯飞、SSE、`/models` | [04-models.md](file:///e:/LinCode/docs/modules/04-models.md) |
+| 05 | **循环、上下文与轨迹** | 多轮 turn 控制、历史裁剪、`update_plan`、`/trajectory` | [05-agent-loop-and-context.md](file:///e:/LinCode/docs/modules/05-agent-loop-and-context.md) |
+| 06 | **工具、沙箱与 MCP** | `ToolRegistry`/`ToolExecutor`、Schema 校验、读写删搜、Shell 沙箱、MCP | [06-tools-and-sandbox.md](file:///e:/LinCode/docs/modules/06-tools-and-sandbox.md) |
+| 07 | **权限策略与审批** | `Plan`/`Build` 模式、4 档权限策略、`ApprovalPort` 审批交互 | [07-policy-and-approval.md](file:///e:/LinCode/docs/modules/07-policy-and-approval.md) |
+| 08 | **会话管理与存储** | 内存/JSONL 懒落盘、多会话切换与导出、Append-only 会话分叉 | [08-session-and-storage.md](file:///e:/LinCode/docs/modules/08-session-and-storage.md) |
+| 09 | **TUI、CLI 与命令** | 全屏 TUI（边栏/鼠标/快捷键）、基础 CLI、命令管理器、弹窗服务 | [09-tui-cli-and-commands.md](file:///e:/LinCode/docs/modules/09-tui-cli-and-commands.md) |
+| 10 | **子代理与外部适配** | `SubagentServiceKey` 编排、预算与上下文隔离、外部 CLI 适配器 | [10-subagents.md](file:///e:/LinCode/docs/modules/10-subagents.md) |
 
-以下是逐步形成的目标目录，不是当前已有内容：
+## 4. 一个 Turn 的核心执行流
 
 ```text
-src/
-  bootstrap.ts              # 组合根：读取 JSON/YAML 配置、发现本地插件、创建运行时
-  sdk.ts                    # 外部插件公共 SDK 出口
-  contracts/                # Plugin、ModelProvider、Tool、Session 与 ServiceKey 公共契约
-  runtime/                  # PluginRuntime (mount/unmount/reload/ctx.inject)、发现、校验与 DSH 兼容
-  model/                    # Mock、DeepSeek、GLM、讯飞星辰与共享 HTTP/SSE 传输层
-  storage/                  # JSONL 会话存储、分叉切片与执行轨迹记录器
-  tools/                    # 路径守卫、命令审计、L1 本地沙箱、轻量 Schema 校验
-  plugins/                  # 36 个内置插件（cli-tui、agent-loop、policy-mode、sandbox-*、mcp-client 等）
-configs/                    # 不含密钥的显式组合示例 (JSON / YAML)
-examples/                   # 学习练习与示例外部插件 / Mock MCP 服务
-tests/
-  unit/
-  contracts/
-  integration/
-  fixtures/                 # 仅合成输入与会话
+用户输入 → 记录到 SessionService → 创建 Turn 预算与 AbortSignal
+  → ContextBuilder 生成本轮消息与可见工具快照
+  → ModelProvider 请求模型（支持流式与取消）
+      ├─ 仅文本：记录并结束 (completed)
+      └─ 工具调用：ToolExecutor 逐个执行 [Schema校验 → Policy评估 → Approval审批 → 执行 → 输出截断]
+            ├─ 未超预算：回填结果并进入下一轮请求
+            └─ 已超预算 / 取消 / 异常：收尾并进入对应终态
 ```
 
-先保持单包，只在真正有独立发布或依赖隔离需求时拆包。插件不必等于 npm 包。
+核心状态机：`idle → requesting → executing → requesting ... → completed | failed | cancelled | budget_exhausted`。
 
-## 4. 核心契约
+## 5. 跨板块通用契约与参考文档
 
-| 契约 | 负责的操作 | 关键约束 |
-| --- | --- | --- |
-| `ModelProvider` | 接收规范化消息/工具声明，返回文本或调用 | 接受取消信号；厂商协议只在适配器内 |
-| `ToolRegistry` | 注册定义、查询本轮可见工具 | 名称唯一；返回注销句柄；执行时仍复核 |
-| `ToolExecutor` | 校验→审批→执行→限制输出→返回结果 | 所有模型工具经过同一入口 |
-| `PolicyService` | 对操作给出 allow / deny / ask | 缺失或异常时拒绝，不由模型授予权限 |
-| `ContextBuilder` | 从历史构造本轮输入与工具 schema | 记录裁剪/摘要策略，不破坏调用结果配对 |
-| `SessionService` | 追加事件、构造历史、管理会话 | 会话状态隔离；序号单调递增 |
-| `SessionStore` | 保存/加载带版本的事件 | 单会话单写者；恢复不执行副作用 |
-| `AgentRunner` | 推进 turn、控制预算和停止 | 可替换；不导入具体模型/工具实现 |
-| `ApprovalPort` | 将待批准操作交给人类交互入口 | CLI 可实现；无交互入口时 ask 变成拒绝 |
-
-`ApprovalPort` 由 CLI 注册，策略使用它；CLI 激活时只注册交互端口，不等待 Agent。全部服务激活后才启动输入循环，避免「CLI 等 Agent、Agent 等策略、策略又等 CLI」的依赖环。
-
-前期可以把工具注册与执行放在同一插件里，将会话服务与内存存储放在相邻模块里；出现真实替换需求时再分离。契约命名可随实现调整，但调整后同步文档与调用方。
-
-## 5. 一个 turn 怎样运行
-
-```text
-接收用户输入并记录
-  → 创建 turn 预算和取消信号
-  → 生成本轮消息与可用工具快照
-  → 请求模型
-      → 最终文本：记录并结束
-      → 工具调用：逐个校验、审批、执行、记录结果
-          → 未超预算：进入下一步模型请求
-          → 已超预算：记录停止原因并结束
-      → 错误/取消：收尾并记录终态
-```
-
-模型回应可同时带文本和工具调用；有待处理调用时，文本不自动代表 turn 已完成。空响应、格式损坏和工具参数不完整必须走显式错误路径。
-
-规划状态：`idle → requesting → executing → requesting ... → completed | failed | cancelled | budget_exhausted`。审批等待可作为 `executing` 的子状态；每个终态只进入一次，之后不再派发新任务。
-
-模型适配器负责把内部消息映射为对应 API 格式。若未来支持思考内容或厂商扩展字段，应显式设计保存与回传规则，不假设所有「兼容接口」完全一致。
-
-## 6. 统一工具执行入口
-
-固定顺序：
-
-1. 从本轮允许列表与当前注册表核对工具，生成内部调用标识。
-2. 完整解析并运行时校验参数，拒绝未知字段或不支持类型。
-3. 计算真实资源范围，如规范化后的文件目标和操作类型。
-4. 查询策略；若需要审批，展示实际目标和参数摘要，等待本次决策。
-5. 执行前再次确认资源范围、审批绑定、取消状态与预算。
-6. 在输出/时间限制内执行，返回成功、失败、拒绝或取消结果。
-7. 记录结果与耗时，将有限、可序列化的结果交还模型。
-
-插件不能通过额外的「快速调用」路径绕过工具入口。已装载的同进程插件仍是可信代码，此约束通过设计与审查保证，不能声称抵御恶意插件。
-
-文件写入先显示具体差异；不能拿「允许写文件」的一次批准无限复用。副作用发生后响应丢失要记为不确定，不直接重试同一操作。
-
-## 7. 两类事件与一个决策通道
-
-| 类别 | 示例 | 是否持久 | 语义 |
-| --- | --- | --- | --- |
-| 业务记录 | 用户输入、模型完成、工具调用/结果、turn 终止 | 是 | 有顺序，可用于恢复逻辑历史 |
-| 观察通知 | 输出增量、插件状态、耗时采样 | 默认否 | 不作为权限决策，不保证重放 |
-| 必须等待的决策 | 工具审批、执行前策略 | 按需记录最终决定 | 通过显式异步服务调用返回结果 |
-
-首轮不实现复杂的可变事件瀑布。重要操作通过类型化服务直接调用，通知只做观察；有真实拦截需求时再定义清楚顺序、短路和错误传播。
-
-## 8. 会话、历史与恢复
-
-P2–P5 先用内存历史；P6 再引入事件记录，迁移期间保持 P3 确定性行为。
-
-每条持久事件至少包含 `formatVersion`、`sessionId`、递增 `seq`、`type`、`timestamp` 和对应负载；涉及操作时关联 `turnId` / `stepId` / `callId`。具体字段由实现契约确定。
-
-JSONL 第一版采用单进程、单会话单写者。写事件完成后再向后续逻辑确认已记录；追加写成功不等于断电级持久化，是否逐次同步磁盘要单独权衡并记录。
-
-恢复规则：
-
-- 按序读取并验证 schema、版本与调用对应关系。
-- 最后一条未完整写入可标记为中断并保留原始文件；中间损坏或未知新版本拒绝继续写入。
-- 有调用开始而没有结果，标记「未完成/效果未知」，不重跑工具。
-- 不把进程退出时正在生成的半段文本当作完整助手消息。
-- 保存或引用模型输入快照、模型标识、有效配置和上下文策略，帮助解释当时行为。
-
-重建历史只能重现记录的输入与状态，不保证再次请求在线模型得到同样答案。
-
-## 9. 上下文管理
-
-先实现长度/预算限制与工具输出截断，再考虑摘要和检索。保留系统约束、当前问题和完整的调用/结果组；不能在中间切断一组工具交互。
-
-摘要是一种有损视图，不能替换原始事件。记录摘要覆盖的序号范围、生成方式和版本；必要时回看原始记录。知识检索、长期记忆、会话历史是不同问题，不在 P2 一起实现。
-
-## 10. 配置与装配
-
-初期使用 JSON 配置，只接受明确允许的插件标识和相对路径。优先级建议为：默认值 → 指定配置文件 → 命令行显式覆盖；密钥通过独立环境变量引用，不混进可打印配置。
-
-配置至少能表达：启用哪些插件、每个插件配置、模型选择、工作目录、步数/时间/输出限制、存储位置。配置 schema 在启动时校验，错误发生在开始调用模型之前。
-
-不执行 YAML/JSON 中的任意代码表达式，不根据模型返回内容安装或加载包。外部插件的显式加载只在 P8 加入。
-
-## 11. 隔离与信任边界
-
-- 模型输出、文件内容、MCP 工具描述均为不可信数据，不是提升权限的指令来源。
-- 工具读文件前校验真实目标，默认拒绝工作目录外目标和敏感本地配置。
-- 路径字符串前缀不能作为唯一边界判断；需考虑路径分隔符、大小写、盘符、真实路径与链接目标。
-- 应用路径检查仍可能受并发文件替换等竞态影响；面对恶意本地进程或不可信插件，需要操作系统级隔离。
-- 同进程插件默认可信；权限清单、TypeScript 类型、Promise 超时都不构成安全沙箱。
-- 本项目首轮不开放公网服务；终端命令统一通过 `run_command` 经由 `policy-mode` 审计与 L1/L2 沙箱受控执行。新增执行能力必须有单独的设计与验收。
-
-## 12. 架构决策记录
-
-| 决策 | 采用方案 | 代价与重新评估时机 |
-| --- | --- | --- |
-| 主语言 | JS 入门 + TS 主开发 | 需学习异步；有利于读参考项目和描述插件契约 |
-| 从零范围 | 自写微内核并演进至 Cordis 风格作用域 | P14 已实现 `mount`/`unmount`/`reload` 与 `ctx.inject` |
-| 工程结构 | 单包，显式插件清单 + `src/sdk.ts` | P15 将评估独立 npm 包插件加载 |
-| 工具执行 | 默认串行 + AbortSignal 竞态与输出截断 | 吞吐有限；多任务并行交由 P15 子代理编排 |
-| 存储 | 内存与 JSONL 持久化 + 会话分叉 | 不支持多进程并发写；有查询需求再评估数据库 |
-| 热重载 | 事务性热重载 (`reload`) | 支持激活失败自动回滚至旧版本 |
-| 前端交互 | 全屏分栏 TUI (`cli-tui`) | 支持流式输出、右侧边栏 Diff 预览与模态审批 |
-
-参考依据与版本见 [REFERENCES.md](REFERENCES.md)。以上接口是 LinCode 的设计提案，不是对上游 API 的复刻。
+- **公共契约源码**：[plugin.ts](file:///e:/LinCode/src/contracts/plugin.ts)、[services.ts](file:///e:/LinCode/src/contracts/services.ts)、[model.ts](file:///e:/LinCode/src/contracts/model.ts)、[tool.ts](file:///e:/LinCode/src/contracts/tool.ts)
+- **进阶规范**：[插件契约](file:///e:/LinCode/docs/PLUGIN_CONTRACT.md) | [插件构建指引](file:///e:/LinCode/docs/PLUGIN_BUILDING_GUIDE.md) | [测试与验证](file:///e:/LinCode/docs/TESTING.md)

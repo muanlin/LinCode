@@ -1,0 +1,48 @@
+# 09 · TUI、CLI、命令管理器与弹窗
+
+## 1. 职责与边界
+
+- **负责**：基础非交互/行式 CLI（`cli.ts`、`chat.ts`）、全屏交互终端 TUI（`cli-tui/`：Alternate Screen Buffer、SGR 1006 鼠标、自适应右侧边栏、快捷键与权限浮层）、统一命令管理器（`CommandRegistryKey` / `CommandManagerKey`）以及居中模态弹窗控制器（`DialogServiceKey`、`dialog-controller.ts`）。
+- **不负责**：具体命令内部业务逻辑（如 `/models`、`/plugins`、`/session` 由各自板块通过 `CommandRegistryKey` 注册）。
+
+## 2. 代码与测试白名单
+
+开发本板块时，**仅需按需读取以下文件**：
+
+- **UI 与 CLI 基础设施**：
+  - [dialog-controller.ts](file:///e:/LinCode/src/ui/dialog-controller.ts)（`DialogSelectorController` 状态机）
+  - [chat.ts](file:///e:/LinCode/src/cli/chat.ts)（基础 REPL 辅助）
+- **插件实现**：
+  - [commands.ts](file:///e:/LinCode/src/plugins/commands.ts)（`CommandRegistryKey` / `CommandManagerKey` 实现、`search`、`executeWithResult`）
+  - [dialog-selector.ts](file:///e:/LinCode/src/plugins/dialog-selector.ts)（`DialogServiceKey` 实现）
+  - [cli.ts](file:///e:/LinCode/src/plugins/cli.ts)（基础 CLI 入口）
+  - `src/plugins/cli-tui/`：
+    - [index.ts](file:///e:/LinCode/src/plugins/cli-tui/index.ts)（TUI 插件装配、事件订阅与主循环）
+    - [renderer.ts](file:///e:/LinCode/src/plugins/cli-tui/renderer.ts)（视口、消息流、右侧边栏、浮层与弹窗渲染）
+    - [input.ts](file:///e:/LinCode/src/plugins/cli-tui/input.ts)（按键、SGR 鼠标与快捷键解析）
+    - [commands.ts](file:///e:/LinCode/src/plugins/cli-tui/commands.ts)（TUI 内置命令与工具目录展示）
+    - [ansi.ts](file:///e:/LinCode/src/plugins/cli-tui/ansi.ts)（ANSI 宽度计算与安全截断）
+- **测试文件**：
+  - [cli-tui.test.ts](file:///e:/LinCode/tests/unit/cli-tui.test.ts)
+  - [command-manager.test.ts](file:///e:/LinCode/tests/unit/command-manager.test.ts)
+  - [dialog-selector.test.ts](file:///e:/LinCode/tests/unit/dialog-selector.test.ts)
+
+## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
+
+- **提供**：
+  - `CommandRegistryKey` / `CommandManagerKey`（L490–L491），接口 `CommandRegistry`（L125–L139）
+  - `DialogServiceKey`（L492），接口 `DialogService`（L236–L250）
+- **消费**：`AgentRunnerKey`、`SessionServiceKey`、`ModeServiceKey`、`PermissionServiceKey`、`TaskPlanServiceKey`、`PluginManagerKey`（可选，状态栏展示）。
+
+## 4. 核心机制与不变量
+
+1. **激活期不阻塞**：`cli` 与 `cli-tui` 在 `activate()` 中仅注册服务和事件监听，输入循环必须放在 `start()`（由 `startDeferred()` 触发），防止启动死锁。
+2. **ANSI 宽字符安全截断**：所有弹窗、侧边栏与行截断必须走 `ansi.ts` 的显示宽度裁剪并闭合重置转义序列，避免终端背景色溢出或列错位。
+3. **命令动作收口**：斜杠命令统一通过 `executeWithResult` 返回 `"none" | "clear" | "exit"`，由 `cli` / `cli-tui` 统一处理清屏或退出。
+
+## 5. 局部验证命令
+
+```powershell
+node --test tests/unit/cli-tui.test.ts tests/unit/command-manager.test.ts tests/unit/dialog-selector.test.ts
+npm.cmd run typecheck
+```

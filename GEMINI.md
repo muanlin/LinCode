@@ -9,17 +9,28 @@
 - **插件隔离边界**：业务协作仅通过 [src/contracts/services.ts](src/contracts/services.ts) 的 `ServiceKey` 与 [src/sdk.ts](src/sdk.ts) 完成，禁止插件之间互相导入实现；不为了抽象引入无消费者的接口或大量占位文件。
 - **学习与改动风格**：遵循周围 TypeScript 代码的既有命名、严格类型习惯与注释密度（边界输入用 `unknown` 运行时校验，注释说明原因与资源所有权）；每次聚焦一个可验收小任务，按需使用 `.agents/skills/` 中的对应 Skill。
 
-## 按需阅读路由
+## 按需阅读路由（板块隔离，避免通读全仓）
 
-先按当前任务范围选一份主文档阅读，再按依赖扩大范围：
+开发具体功能时，**先读对应板块文档，再按其「代码与测试白名单」读取源码**，无需加载其他板块：
 
-| 任务范围 | 首选主文档 | 必要时补充 |
-| --- | --- | --- |
-| 当前阶段、下一步、范围判断 | [进度](docs/PROGRESS.md) | [路线](docs/ROADMAP.md) |
-| 环境与首次练习 | [入门](docs/GETTING_STARTED.md) | [知识地图](docs/LEARNING_GUIDE.md) |
-| 模型、循环、会话、工具、上下文 | [架构](docs/ARCHITECTURE.md) | [验证](docs/TESTING.md) |
-| 插件加载、依赖、事件、资源释放 | [插件契约](docs/PLUGIN_CONTRACT.md) | [架构](docs/ARCHITECTURE.md) |
-| 新建、移植、修改插件 | [插件构建指引](docs/PLUGIN_BUILDING_GUIDE.md) | [插件契约](docs/PLUGIN_CONTRACT.md) |
-| 测试设计、失败处理、权限 | [验证](docs/TESTING.md) | 对应能力的架构章节 |
-| 参考源码与外部资料 | [资料索引](docs/REFERENCES.md) | 当前阶段任务 |
-| 文档与协作约定 | [贡献指南](CONTRIBUTING.md) | [路线](docs/ROADMAP.md) |
+| 开发板块 | 适用任务范围 | 必读板块文档 | 核心源码范围（白名单入口） |
+| :--- | :--- | :--- | :--- |
+| **微内核与运行时** | 生命周期、依赖图、热重载、`sdk`、`bootstrap` | [01-runtime.md](docs/modules/01-runtime.md) | `src/runtime/{plugin-runtime,dependency-graph,scope,dsh-compat,plugin-manifest}.ts`, `src/contracts/plugin.ts`, `src/sdk.ts`, `src/bootstrap.ts` |
+| **配置解析与装配** | JSON / YAML 解析、配置校验、`configs/` | [02-config.md](docs/modules/02-config.md) | `src/config/*`, `configs/*` |
+| **插件管理与热挂载** | 插件发现、npm 加载、`/plugins`、Creator Mode | [03-plugin-management.md](docs/modules/03-plugin-management.md) | `src/runtime/{plugin-discovery,package-loader,plugin-validator}.ts`, `src/plugins/{plugin-manager,plugin-builder}.ts` |
+| **模型接入与切换** | 模型提供商、SSE 流式、`/models` 热切换 | [04-models.md](docs/modules/04-models.md) | `src/model/*`, `src/contracts/model.ts`, `src/plugins/model-*.ts` |
+| **循环、上下文与轨迹** | Agent 循环、历史裁剪、`update_plan`、`/trajectory` | [05-agent-loop-and-context.md](docs/modules/05-agent-loop-and-context.md) | `src/loop/*`, `src/storage/trajectory-recorder.ts`, `src/plugins/{agent-loop,context-basic,task-plan,trajectory}.ts` |
+| **工具、沙箱与 MCP** | 工具执行流水线、文件/Shell/搜索工具、沙箱、MCP | [06-tools-and-sandbox.md](docs/modules/06-tools-and-sandbox.md) | `src/tools/*`, `src/contracts/tool.ts`, `src/plugins/{tools,tool-*,sandbox-*,mcp-client}.ts` |
+| **权限策略与审批** | `Plan`/`Build` 模式、4 档权限、交互审批端口 | [07-policy-and-approval.md](docs/modules/07-policy-and-approval.md) | `src/plugins/{mode-manager,policy-*,approval-*}.ts`, `src/tools/approval-hash.ts` |
+| **会话管理与存储** | 内存/JSONL 存储、多会话管理、会话分叉 | [08-session-and-storage.md](docs/modules/08-session-and-storage.md) | `src/storage/{jsonl-store,fork-helper}.ts`, `src/plugins/{session-memory,storage-jsonl,session-manager*}.ts` |
+| **TUI、CLI 与命令** | 全屏 TUI、基础 CLI、命令管理器、弹窗服务 | [09-tui-cli-and-commands.md](docs/modules/09-tui-cli-and-commands.md) | `src/ui/*`, `src/cli/*`, `src/plugins/{cli,cli-tui/*,commands,dialog-selector}.ts` |
+| **子代理与外部适配** | 子代理编排、预算隔离、外部 CLI 适配器 | [10-subagents.md](docs/modules/10-subagents.md) | `src/subagent/*`, `src/plugins/{subagent,subagent-external}.ts` |
+
+### 全局与阶段辅助文档（仅在对应场景按需读取）
+
+| 场景 | 文档 | 说明 |
+| :--- | :--- | :--- |
+| 了解全局架构与 Turn 流程 | [架构索引](docs/ARCHITECTURE.md) | 顶层设计边界与模块关系总览 |
+| 新建或移植外部插件 | [插件构建指引](docs/PLUGIN_BUILDING_GUIDE.md) | 配合 [插件契约](docs/PLUGIN_CONTRACT.md) 使用 |
+| 阶段复盘、验收或规划 | [进度](docs/PROGRESS.md) / [路线](docs/ROADMAP.md) | 日常编码无需加载 |
+| 测试规范 / 参考资料 / 贡献 | [验证](docs/TESTING.md) / [资料](docs/REFERENCES.md) / [贡献](CONTRIBUTING.md) | 按需查阅 |

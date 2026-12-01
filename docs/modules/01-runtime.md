@@ -1,0 +1,43 @@
+# 01 · 微内核与插件运行时
+
+## 1. 职责与边界
+
+- **负责**：插件生命周期状态机（`registered` → `activating` → `active` → `dormant` → `disposed` / `failed`）、拓扑依赖图排序与逆序卸载、资源 `PluginScope` 与 `ctx.effect` / `ctx.inject` / `ctx.plugin`、事务性热重载（`reload` 失败自动回滚）、`dsh-compat` 兼容层、公共 `sdk.ts` 导出及组合根 `bootstrap.ts`。
+- **不负责**：具体业务逻辑（模型、工具、会话、TUI 均在插件层）、配置文件解析（见 `02-config.md`）、本地/npm 插件发现与安全校验实现（见 `03-plugin-management.md`）。
+
+## 2. 代码与测试白名单
+
+开发本板块时，**仅需按需读取以下文件**：
+
+- **核心契约与 SDK**：
+  - [plugin.ts](file:///e:/LinCode/src/contracts/plugin.ts)（`PluginDefinition`、`PluginContext`、`ServiceKey`、`PluginLifecycleState`）
+  - [sdk.ts](file:///e:/LinCode/src/sdk.ts)（外部插件公共入口）
+  - [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts)（内置插件目录 `createBuiltinCatalog` 与应用启动装配）
+- **运行时内核**：
+  - [plugin-runtime.ts](file:///e:/LinCode/src/runtime/plugin-runtime.ts)（`PluginRuntime`：`mount` / `mountAll` / `unmount` / `reload` / `startAll` / `startDeferred`）
+  - [dependency-graph.ts](file:///e:/LinCode/src/runtime/dependency-graph.ts)（`sortPluginsTopological`、`collectRequiredDependentIds`、`allowMissingRequires`）
+  - [scope.ts](file:///e:/LinCode/src/runtime/scope.ts)（`PluginScope`：`fork`、`activeCount`、LIFO 释放）
+  - [dsh-compat.ts](file:///e:/LinCode/src/runtime/dsh-compat.ts)（`adaptDshPlugin`、`apply`/`inject`/`provide` 兼容）
+  - [plugin-manifest.ts](file:///e:/LinCode/src/runtime/plugin-manifest.ts)（插件清单/元数据辅助）
+- **测试文件**：
+  - [plugin-runtime.test.ts](file:///e:/LinCode/tests/contracts/plugin-runtime.test.ts)
+  - [dsh-compat.test.ts](file:///e:/LinCode/tests/unit/dsh-compat.test.ts)
+
+## 3. 契约接口与事件
+
+- **不消费业务 `ServiceKey`**，仅提供容器与服务注册表：`provideService`、`getService`、`hasService`、`getOptionalService`。
+- **生命周期事件**：`runtime:service:registered`、`runtime:service:unregistered`、`runtime:plugin:activated`、`runtime:plugin:dormant`、`runtime:plugin:unmounted`、`runtime:plugin:failed`。
+
+## 4. 核心机制与不变量
+
+1. **可重入串行队列**：`mount` / `unmount` / `reload` 通过异步队列 + `AsyncLocalStorage` 锁保护；插件 `activate` 内部调用 `ctx.plugin` 时可安全重入当前队列。
+2. **级联休眠与波次激活**：缺失必选依赖时，插件进入 `dormant`；依赖服务就绪后自动触发波次激活；卸载服务时按逆拓扑序使下游 `dormant` 并清理其 `PluginScope`。
+3. **启动顺序防死锁**：`bootstrap.ts` 使用 `startAll(..., { skipStart: true })` 先完成全部服务注册，再调用 `startDeferred()` 启动交互入口（CLI/TUI），避免「CLI 等 Agent、Agent 等策略、策略等审批」环。
+4. **失败兜底释放**：插件 `activate` 或 `start` 抛错时，必须释放该插件已创建的 `scope`（含 `ctx.inject` 子作用域）。
+
+## 5. 局部验证命令
+
+```powershell
+node --test tests/contracts/plugin-runtime.test.ts tests/unit/dsh-compat.test.ts
+npm.cmd run typecheck
+```
