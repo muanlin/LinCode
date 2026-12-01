@@ -613,10 +613,13 @@ export interface RagSearchHit {
   matchedTerms: readonly string[];
 }
 
+export type RagSearchMode = "hybrid" | "bm25" | "vector";
+
 export interface RagSearchOptions {
   topK?: number | undefined;
   pathPrefix?: string | undefined;
   maxSnippetChars?: number | undefined;
+  mode?: RagSearchMode | undefined;
 }
 
 export interface RagIndexStats {

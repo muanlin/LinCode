@@ -179,6 +179,10 @@ export class Bm25Index {
     return { ...this.stats };
   }
 
+  getChunks(): readonly RagChunk[] {
+    return this.chunks;
+  }
+
   async rebuild(): Promise<RagIndexStats> {
     const realRoot = await realpath(this.rootDir);
     const collectedPaths: Array<{ absPath: string; relPath: string }> = [];

@@ -13,11 +13,12 @@ import {
   ToolRegistryKey,
   type RagIndexStats,
   type RagSearchHit,
+  type RagSearchMode,
   type RagSearchOptions,
   type RagService,
   type SlashCommandContextData
 } from "../contracts/services.ts";
-import { Bm25Index } from "../rag/bm25-index.ts";
+import { HybridRagIndex } from "../rag/hybrid-index.ts";
 
 export interface RagBasicPluginConfig {
   rootDir: string;
@@ -26,10 +27,15 @@ export interface RagBasicPluginConfig {
   chunkLines: number;
   overlapLines: number;
   defaultTopK: number;
+  defaultMode: RagSearchMode;
 }
 
 function positiveInt(raw: unknown, fallback: number): number {
   return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback;
+}
+
+function parseSearchMode(raw: unknown, fallback: RagSearchMode): RagSearchMode {
+  return raw === "hybrid" || raw === "bm25" || raw === "vector" ? raw : fallback;
 }
 
 export function createRagBasicPlugin(): PluginDefinition<RagBasicPluginConfig> {
@@ -53,7 +59,8 @@ export function createRagBasicPlugin(): PluginDefinition<RagBasicPluginConfig> {
         maxFileBytes: positiveInt(r["maxFileBytes"], 256 * 1024),
         chunkLines: positiveInt(r["chunkLines"], 40),
         overlapLines: positiveInt(r["overlapLines"], 8),
-        defaultTopK: positiveInt(r["defaultTopK"], 5)
+        defaultTopK: positiveInt(r["defaultTopK"], 5),
+        defaultMode: parseSearchMode(r["defaultMode"], "hybrid")
       };
     },
 
@@ -61,7 +68,7 @@ export function createRagBasicPlugin(): PluginDefinition<RagBasicPluginConfig> {
       const registry = ctx.get(ToolRegistryKey);
       const commands = ctx.getOptional(CommandRegistryKey);
 
-      const index = new Bm25Index({
+      const index = new HybridRagIndex({
         rootDir: config.rootDir,
         maxFiles: config.maxFiles,
         maxFileBytes: config.maxFileBytes,
@@ -96,7 +103,8 @@ export function createRagBasicPlugin(): PluginDefinition<RagBasicPluginConfig> {
           return index.search(query, {
             topK: options?.topK ?? config.defaultTopK,
             pathPrefix: options?.pathPrefix,
-            maxSnippetChars: options?.maxSnippetChars
+            maxSnippetChars: options?.maxSnippetChars,
+            mode: options?.mode ?? config.defaultMode
           });
         },
         async reindex(): Promise<RagIndexStats> {
@@ -115,14 +123,19 @@ export function createRagBasicPlugin(): PluginDefinition<RagBasicPluginConfig> {
         registry.register({
           name: "rag_search",
           description:
-            "使用 BM25 相关性检索工作区代码与文档片段（支持中英文与代码标识符），返回最相关的文件路径、行号范围与代码/文本摘录。",
+            "使用混合检索（BM25 + 向量相似度 + RRF 融合）检索工作区代码与文档片段，返回最相关的文件路径、行号范围与摘录。",
           parameters: {
             type: "object",
             properties: {
               query: { type: "string", description: "检索关键词或自然语言问题" },
               topK: { type: "number", description: "返回最相关片段数量（默认 5，上限 20）" },
               pathPrefix: { type: "string", description: "可选路径前缀过滤，如 src/plugins/" },
-              maxSnippetChars: { type: "number", description: "单条片段最大字符数（默认 800）" }
+              maxSnippetChars: { type: "number", description: "单条片段最大字符数（默认 800）" },
+              mode: {
+                type: "string",
+                enum: ["hybrid", "bm25", "vector"],
+                description: "检索模式：hybrid（默认融合）/ bm25（词法）/ vector（语义向量）"
+              }
             },
             required: ["query"],
             additionalProperties: false
@@ -137,11 +150,18 @@ export function createRagBasicPlugin(): PluginDefinition<RagBasicPluginConfig> {
               typeof args["pathPrefix"] === "string" ? args["pathPrefix"] : undefined;
             const maxSnippetChars =
               typeof args["maxSnippetChars"] === "number" ? args["maxSnippetChars"] : undefined;
+            const mode = parseSearchMode(args["mode"], config.defaultMode);
 
-            const hits = await service.search(query, { topK, pathPrefix, maxSnippetChars });
+            const hits = await service.search(query, {
+              topK,
+              pathPrefix,
+              maxSnippetChars,
+              mode
+            });
             return JSON.stringify(
               {
                 query,
+                mode,
                 stats: service.getStats(),
                 hits
               },

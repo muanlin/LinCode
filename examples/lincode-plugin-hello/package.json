@@ -1,0 +1,20 @@
+{
+  "name": "lincode-plugin-hello",
+  "version": "1.0.0",
+  "description": "LinCode 独立 npm 插件包示例（只读工具与斜杠命令）",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json"
+  },
+  "lincode": {
+    "apiVersion": "1.0",
+    "pluginId": "hello-npm",
+    "entry": "./index.mjs",
+    "permissionTier": "readonly",
+    "displayName": "Hello NPM Plugin",
+    "description": "演示独立分发的 LinCode npm 插件，提供 hello_npm_plugin 工具与 /hello-npm 命令。",
+    "tags": ["example", "readonly", "npm-plugin"]
+  }
+}
