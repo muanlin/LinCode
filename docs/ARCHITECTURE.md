@@ -1,6 +1,6 @@
 # LinCode 基础架构与板块索引
 
-状态：已实现（对应 `src/` 微内核、36 个内置插件与 `configs/` 装配）。
+状态：已实现（对应 `src/` 微内核、40 个内置插件与 `configs/` 装配）。
 
 > **按需阅读原则**：日常开发某个功能时，**不要通读全仓代码**。请先通过下表定位目标板块，只阅读对应板块文档及其列出的代码白名单。
 
@@ -18,6 +18,7 @@ flowchart TD
   Boot --> Runtime["微内核运行时 (src/runtime)"]
   Runtime --> Bus["ServiceKey 服务总线与事件总线"]
   Bus --> UI["TUI / CLI / 命令 / 弹窗"]
+  Bus --> WebUI["Web UI / HTTP·SSE 控制面"]
   Bus --> Loop["Agent 循环 / 上下文 / 轨迹"]
   Bus --> Models["模型提供商与热切换"]
   Bus --> Tools["工具执行 / 沙箱 / MCP"]
@@ -27,7 +28,7 @@ flowchart TD
   Bus --> PluginMgr["插件发现 / 校验 / Creator Mode"]
 ```
 
-## 3. 十大独立开发板块
+## 3. 十一大独立开发板块
 
 | 编号 | 板块名称 | 职责摘要 | 板块开发文档 |
 | :--- | :--- | :--- | :--- |
@@ -41,6 +42,7 @@ flowchart TD
 | 08 | **会话管理与存储** | 内存/JSONL 懒落盘、多会话切换与导出、Append-only 会话分叉 | [08-session-and-storage.md](file:///e:/LinCode/docs/modules/08-session-and-storage.md) |
 | 09 | **TUI、CLI 与命令** | 全屏 TUI（边栏/鼠标/快捷键）、基础 CLI、命令管理器、弹窗服务 | [09-tui-cli-and-commands.md](file:///e:/LinCode/docs/modules/09-tui-cli-and-commands.md) |
 | 10 | **子代理与外部适配** | `SubagentServiceKey` 编排、预算与上下文隔离、外部 CLI 适配器 | [10-subagents.md](file:///e:/LinCode/docs/modules/10-subagents.md) |
+| 11 | **Web UI 与控制面** | 浏览器三栏工作台、REST + SSE 实时事件流、令牌/Origin 防护与 Web 审批桥接 | [11-web-ui.md](file:///e:/LinCode/docs/modules/11-web-ui.md) |
 
 ## 4. 一个 Turn 的核心执行流
 

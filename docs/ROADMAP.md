@@ -209,7 +209,7 @@
 
 **验收**：另一位只有基础编程经验的人能按文档运行 Mock 演示；维护者能独立写一个插件，并解释失败清理过程。
 
-## 12. P10–P15 实用化演进与 DSH 架构对齐路线
+## 12. P10–P16 实用化演进与 DSH 架构对齐路线
 
 在完成 P0–P10 核心微内核与全屏 TUI 基础后，LinCode 按「**底座工具与权限粒度 → TUI 分栏侧边栏 → 插件化沙箱与轨迹分叉 → Cordis 时空可组合内核与创造者模式 → 多 Agent 与生态**」的顺序稳步推进：
 
@@ -244,11 +244,18 @@
 - [x] **P15-2 外部编码 Agent 子代理接入**：将 Claude Code、Codex 或其他 CLI Agent 作为受控子代理接入编排工作流。
 - [x] **P15-3 独立 npm 包插件加载与声明式插件市场清单**：`configs/*.json|yaml` 支持 npm 包名导入、API 版本校验与权限分级清单。
 
+### P16：本地 Web UI 与 HTTP/SSE 控制面（已完成）
+- [x] **P16-0 契约扩展**：新增 `WebServerServiceKey` / `WebServerService` / `WebServerInfo` 并经 `src/sdk.ts` 导出。
+- [x] **P16-1 Web 基础设施**：`src/web/{security,sse-hub,approval-bridge,api-router}.ts`（恒定时间令牌比对、Origin/Host 防护、一次性 SSE 票据、限流 Body、SSE 连接池与心跳、审批挂起桥接、依赖注入 REST 路由）。
+- [x] **P16-2 插件与前端 SPA**：`web-ui` 插件（activate 不 listen / start 监听 / 幂等停机清理）、原生 ESM 三栏工作台（流式对话、任务/变更/轨迹/子代理/插件面板、审批模态框、textContent 安全渲染）、`configs/{mock-web,deepseek-web}.yaml` 与 `npm.cmd run dev:web`。
+- [x] **P16-3 测试套件**：`web-security` / `web-approval-bridge` 单测与 `web-ui-e2e` 真实 HTTP+SSE 端到端测试（审批写入、会话分叉、干净停机释放端口），全量 223 项测试通过。
+- [x] **P16-4 文档同步**：新增 `docs/modules/11-web-ui.md`，架构索引升级为十一大板块。
+
 ## 13. 后续选修：一次只选一项
 
 | 方向 | 解决的问题 | 开始前需要的能力 |
 | --- | --- | --- |
-| Web UI | 可视化会话、配置和审批 | P6 事件流；认证、请求来源与网络暴露设计 |
+| ~~Web UI~~（P16 已落地） | 可视化会话、配置和审批 | 已交付：`web-ui` 插件 + `src/web/` 控制面 |
 | RAG / 检索 | 大量资料的相关片段选择 | 检索基线与评测数据；先做关键词检索 |
 | 多 Agent | 需要并行或不同能力的任务 | 单 Agent 稳定；共享预算、取消、状态隔离 |
 | 热重载 | 开发时替换插件而不重启 | 在途任务静默、依赖级联与状态迁移 |

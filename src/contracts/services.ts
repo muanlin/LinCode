@@ -605,3 +605,20 @@ export interface SubagentService {
 }
 
 export const SubagentServiceKey = defineServiceKey<SubagentService>("agent.subagent");
+
+/** P16: 本地 Web UI HTTP/SSE 控制面运行信息（不含任何敏感令牌） */
+export interface WebServerInfo {
+  host: string;
+  port: number;
+  url: string;
+  running: boolean;
+  connectedClients: number;
+}
+
+/** P16: Web 控制面服务契约；getAuthToken 仅供进程内测试/集成方读取，严禁写入日志 */
+export interface WebServerService {
+  getInfo(): WebServerInfo;
+  getAuthToken(): string;
+}
+
+export const WebServerServiceKey = defineServiceKey<WebServerService>("ui.web.server");

@@ -1,0 +1,542 @@
+/**
+ * LinCode - P16 REST 路由与静态资源分发 (api-router)
+ *
+ * 控制器风格纯函数路由：所有协作服务通过 WebApiDeps 依赖注入，
+ * 不导入任何插件实现，便于独立单元测试。
+ * 边界输入（Body / Query / 路径参数）一律以 unknown 接收并运行时收窄。
+ */
+
+import { readFile } from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
+import type {
+  AgentRunner,
+  ManagedPluginRecord,
+  ModeService,
+  ModelSwitcherService,
+  PermissionPolicyMode,
+  PermissionService,
+  PluginManagerService,
+  RuntimeMode,
+  SessionManager,
+  SessionService,
+  SessionSummary,
+  SubagentService,
+  TaskPlanService,
+  TrajectoryService
+} from "../contracts/services.ts";
+import type { ChatMessage as ModelChatMessage } from "../contracts/model.ts";
+import { APP_VERSION } from "../version.ts";
+import type { WebApprovalBridge } from "./approval-bridge.ts";
+import {
+  HttpError,
+  readJsonBody,
+  validateOriginAndHost,
+  verifyBearerToken,
+  type SseTicketStore
+} from "./security.ts";
+import type { SseHub } from "./sse-hub.ts";
+
+export interface WebApiDeps {
+  agentRunner: AgentRunner;
+  sessionService: SessionService;
+  sessionManager?: SessionManager | undefined;
+  modeService?: ModeService | undefined;
+  permissionService?: PermissionService | undefined;
+  taskPlanService?: TaskPlanService | undefined;
+  modelSwitcher?: ModelSwitcherService | undefined;
+  trajectoryService?: TrajectoryService | undefined;
+  pluginManager?: PluginManagerService | undefined;
+  subagentService?: SubagentService | undefined;
+  sseHub: SseHub;
+  approvalBridge: WebApprovalBridge;
+  ticketStore: SseTicketStore;
+  authToken: string;
+  maxBodyBytes: number;
+  publicDir: string;
+  hostCheck: { host: string; port: number; allowRemote: boolean };
+  /** 异步 Turn 失败时的脱敏日志出口（不含令牌） */
+  onTurnError?: ((message: string) => void) | undefined;
+  /** Turn 控制器变化通知：插件停机时据此中止进行中的回合 */
+  onTurnController?: ((controller: AbortController | undefined) => void) | undefined;
+}
+
+/** 与 storage 层会话 ID 规则保持一致的本地校验（避免导入存储实现） */
+const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+const SSE_TICKET_TTL_MS = 30_000;
+
+/** 静态资源固定白名单：严禁拼接用户输入路径访问文件系统 */
+const STATIC_FILES: Readonly<Record<string, { file: string; contentType: string }>> = {
+  "/": { file: "index.html", contentType: "text/html; charset=utf-8" },
+  "/index.html": { file: "index.html", contentType: "text/html; charset=utf-8" },
+  "/styles.css": { file: "styles.css", contentType: "text/css; charset=utf-8" },
+  "/app.js": { file: "app.js", contentType: "text/javascript; charset=utf-8" }
+};
+
+function asRecord(raw: unknown): Record<string, unknown> {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {};
+}
+
+function assertSessionId(raw: string): string {
+  if (!SESSION_ID_PATTERN.test(raw)) {
+    throw new HttpError(400, "非法的 sessionId，仅允许字母、数字、下划线与连字符");
+  }
+  return raw;
+}
+
+function isRuntimeMode(value: unknown): value is RuntimeMode {
+  return value === "plan" || value === "build";
+}
+
+function isPermissionMode(value: unknown): value is PermissionPolicyMode {
+  return value === "ask" || value === "auto-safe" || value === "allow-all" || value === "deny-all";
+}
+
+function sendJson(res: ServerResponse, statusCode: number, data: unknown): void {
+  const body = JSON.stringify(data);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+  });
+  res.end(body);
+}
+
+export function createWebApiHandler(
+  deps: WebApiDeps
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  // 单实例 Turn 控制器：防止并发 runTurn 污染同一会话
+  let activeTurnController: AbortController | undefined;
+
+  const isTurnRunning = (): boolean => activeTurnController !== undefined;
+
+  const assertIdle = (): void => {
+    if (isTurnRunning()) {
+      throw new HttpError(409, "当前已有运行中的对话回合，请先等待完成或取消");
+    }
+  };
+
+  const currentSessionId = (): string =>
+    deps.sessionManager?.getCurrentSessionId() ?? deps.sessionService.getSessionId?.() ?? "";
+
+  const requireService = <T>(service: T | undefined, name: string): T => {
+    if (service === undefined) {
+      throw new HttpError(501, `当前配置未装配 ${name} 服务`);
+    }
+    return service;
+  };
+
+  const handleChatTurn = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+    const input = body["input"];
+    if (typeof input !== "string" || input.trim() === "") {
+      throw new HttpError(400, "input 必须是非空字符串");
+    }
+    assertIdle();
+
+    const controller = new AbortController();
+    activeTurnController = controller;
+    deps.onTurnController?.(controller);
+    const sessionId = currentSessionId();
+    sendJson(res, 202, { accepted: true, sessionId });
+
+    // 异步执行 Turn，过程事件由 agent-loop 经 SSE 推送；此处只负责生命周期收尾
+    void deps.agentRunner
+      .runTurn(input, controller.signal)
+      .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        deps.onTurnError?.(message);
+      })
+      .finally(() => {
+        if (activeTurnController === controller) {
+          activeTurnController = undefined;
+          deps.onTurnController?.(undefined);
+        }
+      });
+  };
+
+  const handleSessionCreate = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+    const rawId = body["sessionId"];
+    if (rawId !== undefined && typeof rawId !== "string") {
+      throw new HttpError(400, "sessionId 必须是字符串");
+    }
+    assertIdle();
+    const manager = deps.sessionManager;
+    if (rawId !== undefined) {
+      const sessionId = assertSessionId(rawId);
+      const result = manager
+        ? await manager.switchSession(sessionId)
+        : await requireService(deps.sessionService.switchSession?.bind(deps.sessionService), "会话切换")(sessionId);
+      sendJson(res, 200, { sessionId: result.sessionId, created: result.created });
+      return;
+    }
+    const createSession = requireService(manager?.createSession?.bind(manager), "会话创建");
+    const result = await createSession();
+    sendJson(res, 200, { sessionId: result.sessionId, created: result.created });
+  };
+
+  const handleSessionFork = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    sessionId: string
+  ): Promise<void> => {
+    const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+    const upToIndex = body["upToIndex"];
+    const newSessionId = body["newSessionId"];
+    if (upToIndex !== undefined && (typeof upToIndex !== "number" || !Number.isInteger(upToIndex) || upToIndex < 0)) {
+      throw new HttpError(400, "upToIndex 必须是非负整数");
+    }
+    if (newSessionId !== undefined) {
+      if (typeof newSessionId !== "string") {
+        throw new HttpError(400, "newSessionId 必须是字符串");
+      }
+      assertSessionId(newSessionId);
+    }
+    assertIdle();
+    if (sessionId !== currentSessionId()) {
+      throw new HttpError(400, "仅支持分叉当前活跃会话，请先切换到目标会话");
+    }
+    if (deps.sessionManager?.forkSession) {
+      const result = await deps.sessionManager.forkSession({ upToIndex, newSessionId });
+      sendJson(res, 200, result);
+      return;
+    }
+    const fork = requireService(deps.sessionService.forkSession?.bind(deps.sessionService), "会话分叉");
+    const result = await fork(
+      typeof newSessionId === "string" ? newSessionId : `fork-${Date.now()}`,
+      upToIndex
+    );
+    sendJson(res, 200, result);
+  };
+
+  const listSessionSummaries = async (): Promise<SessionSummary[]> => {
+    if (deps.sessionManager) {
+      return deps.sessionManager.listSessions();
+    }
+    // 未装配 SessionManager 时回退到 SessionService 的轻量列表
+    const listIds = deps.sessionService.listSessionIds?.bind(deps.sessionService);
+    if (!listIds) {
+      return [];
+    }
+    const ids = await listIds();
+    const active = currentSessionId();
+    return ids.map((id) => ({
+      sessionId: id,
+      messageCount: 0,
+      updatedAt: "",
+      preview: "",
+      active: id === active
+    }));
+  };
+
+  const getSessionMessages = async (sessionId: string): Promise<ModelChatMessage[] | undefined> => {
+    const getter = deps.sessionService.getSessionMessages?.bind(deps.sessionService);
+    if (!getter) {
+      return undefined;
+    }
+    return getter(sessionId);
+  };
+
+  const handleApi = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    pathname: string
+  ): Promise<void> => {
+    const method = req.method ?? "GET";
+
+    // 免鉴权探活端点
+    if (method === "GET" && pathname === "/api/health") {
+      sendJson(res, 200, { ok: true, version: APP_VERSION });
+      return;
+    }
+
+    // SSE 事件流：一次性票据认证（EventSource 无法携带 Authorization 头，
+    // 因此该端点必须在 Bearer 校验之前分流）
+    if (method === "GET" && pathname === "/api/events") {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const ticket = url.searchParams.get("ticket") ?? "";
+      if (ticket === "" || !deps.ticketStore.consume(ticket)) {
+        throw new HttpError(401, "SSE 票据无效或已过期");
+      }
+      deps.sseHub.addClient(res);
+      return;
+    }
+
+    if (!verifyBearerToken(req.headers.authorization, deps.authToken)) {
+      throw new HttpError(401, "缺少或非法的认证令牌");
+    }
+
+    if (method === "POST" && pathname === "/api/auth/sse-ticket") {
+      const ticket = deps.ticketStore.issue(SSE_TICKET_TTL_MS);
+      sendJson(res, 200, { ticket, expiresInMs: SSE_TICKET_TTL_MS });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/state") {
+      sendJson(res, 200, {
+        sessionId: currentSessionId(),
+        mode: deps.modeService?.getMode() ?? null,
+        permissionMode: deps.permissionService?.getPermissionMode() ?? null,
+        isRunning: isTurnRunning(),
+        model: deps.modelSwitcher ? { name: deps.modelSwitcher.getCurrentModel().name } : null,
+        taskPlan: deps.taskPlanService?.getPlan() ?? null,
+        fileDiffs: deps.taskPlanService?.getFileChanges() ?? [],
+        pendingApprovals: deps.approvalBridge.listPending(),
+        subagents: deps.subagentService?.listRuns() ?? [],
+        plugins: deps.pluginManager?.listPlugins() ?? []
+      });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/chat/turn") {
+      await handleChatTurn(req, res);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/chat/cancel") {
+      const controller = activeTurnController;
+      if (controller) {
+        controller.abort();
+      }
+      sendJson(res, 200, { cancelled: controller !== undefined });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/sessions") {
+      sendJson(res, 200, {
+        currentSessionId: currentSessionId(),
+        sessions: await listSessionSummaries()
+      });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/sessions") {
+      await handleSessionCreate(req, res);
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/trajectory") {
+      sendJson(res, 200, { turns: deps.trajectoryService?.getTurns() ?? [] });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/mode") {
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+      const mode = body["mode"];
+      if (!isRuntimeMode(mode)) {
+        throw new HttpError(400, "mode 仅支持 'plan' 或 'build'");
+      }
+      requireService(deps.modeService, "运行模式").setMode(mode);
+      sendJson(res, 200, { mode });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/permission") {
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+      const permissionMode = body["permissionMode"];
+      if (!isPermissionMode(permissionMode)) {
+        throw new HttpError(400, "permissionMode 仅支持 ask | auto-safe | allow-all | deny-all");
+      }
+      requireService(deps.permissionService, "权限档位").setPermissionMode(permissionMode);
+      sendJson(res, 200, { permissionMode });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/models") {
+      sendJson(res, 200, {
+        current: deps.modelSwitcher ? { name: deps.modelSwitcher.getCurrentModel().name } : null,
+        presets: deps.modelSwitcher?.listEntries() ?? []
+      });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/models/switch") {
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+      const presetId = body["presetId"];
+      if (typeof presetId !== "string" || presetId.trim() === "") {
+        throw new HttpError(400, "presetId 必须是非空字符串");
+      }
+      assertIdle();
+      const switcher = requireService(deps.modelSwitcher, "模型切换");
+      try {
+        const result = switcher.switchModel(presetId);
+        sendJson(res, 200, {
+          switched: true,
+          current: { name: result.provider.name, entry: result.entry }
+        });
+      } catch (err: unknown) {
+        throw new HttpError(400, err instanceof Error ? err.message : "模型切换失败");
+      }
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/plugins") {
+      const plugins: readonly ManagedPluginRecord[] = deps.pluginManager?.listPlugins() ?? [];
+      sendJson(res, 200, { plugins });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/subagents") {
+      sendJson(res, 200, {
+        runs: deps.subagentService?.listRuns() ?? [],
+        backends: deps.subagentService?.listBackends() ?? []
+      });
+      return;
+    }
+
+    // 参数化路由：/api/approvals/:id/decision、/api/sessions/:id[/action]、
+    // /api/plugins/:id/action、/api/subagents/:id/cancel
+    const segments = pathname.split("/").filter((s) => s !== "");
+    if (segments[0] === "api" && segments.length >= 3) {
+      const [, resource, rawId, action] = segments;
+
+      if (method === "POST" && resource === "approvals" && action === "decision" && segments.length === 4) {
+        const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+        const approved = body["approved"];
+        if (typeof approved !== "boolean") {
+          throw new HttpError(400, "approved 必须是布尔值");
+        }
+        const approvalId = rawId!;
+        if (!deps.approvalBridge.resolve(approvalId, approved)) {
+          throw new HttpError(404, "审批不存在或已过期");
+        }
+        sendJson(res, 200, { ok: true, approvalId, approved });
+        return;
+      }
+
+      if (resource === "sessions") {
+        const sessionId = assertSessionId(rawId!);
+        if (method === "GET" && action === "messages" && segments.length === 4) {
+          const messages = await getSessionMessages(sessionId);
+          if (messages === undefined) {
+            throw new HttpError(404, `会话 '${sessionId}' 不存在或存储未装配`);
+          }
+          sendJson(res, 200, { sessionId, messages });
+          return;
+        }
+        if (method === "POST" && action === "switch" && segments.length === 4) {
+          assertIdle();
+          const manager = deps.sessionManager;
+          const result = manager
+            ? await manager.switchSession(sessionId)
+            : await requireService(
+                deps.sessionService.switchSession?.bind(deps.sessionService),
+                "会话切换"
+              )(sessionId);
+          sendJson(res, 200, { sessionId: result.sessionId, messages: result.messages });
+          return;
+        }
+        if (method === "POST" && action === "fork" && segments.length === 4) {
+          await handleSessionFork(req, res, sessionId);
+          return;
+        }
+        if (method === "DELETE" && action === undefined && segments.length === 3) {
+          if (deps.sessionManager) {
+            await deps.sessionManager.deleteSession(sessionId);
+            sendJson(res, 200, { deleted: true });
+            return;
+          }
+          const deleter = deps.sessionService.deleteSession?.bind(deps.sessionService);
+          const deleted = deleter ? await deleter(sessionId) : false;
+          sendJson(res, 200, { deleted });
+          return;
+        }
+      }
+
+      if (resource === "plugins" && segments.length === 4 && method === "POST") {
+        const pluginId = rawId!;
+        const manager = requireService(deps.pluginManager, "插件管理");
+        if (action === "toggle") {
+          const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+          const enabled = body["enabled"];
+          if (typeof enabled !== "boolean") {
+            throw new HttpError(400, "enabled 必须是布尔值");
+          }
+          try {
+            if (enabled) {
+              await manager.enablePlugin(pluginId);
+            } else {
+              await manager.disablePlugin(pluginId);
+            }
+          } catch (err: unknown) {
+            throw new HttpError(400, err instanceof Error ? err.message : "插件开关操作失败");
+          }
+          sendJson(res, 200, { ok: true, pluginId, enabled });
+          return;
+        }
+        if (action === "reload") {
+          try {
+            await manager.reloadPlugin(pluginId);
+          } catch (err: unknown) {
+            throw new HttpError(400, err instanceof Error ? err.message : "插件热重载失败");
+          }
+          sendJson(res, 200, { ok: true, pluginId });
+          return;
+        }
+      }
+
+      if (method === "POST" && resource === "subagents" && action === "cancel" && segments.length === 4) {
+        const cancelled = deps.subagentService?.cancelRun(rawId!) ?? false;
+        sendJson(res, 200, { cancelled });
+        return;
+      }
+    }
+
+    throw new HttpError(404, `未知 API 端点: ${method} ${pathname}`);
+  };
+
+  const serveStatic = async (res: ServerResponse, pathname: string): Promise<void> => {
+    const entry = STATIC_FILES[pathname];
+    if (!entry) {
+      throw new HttpError(404, "资源不存在");
+    }
+    // 固定白名单文件名，绝不拼接用户输入路径
+    const content = await readFile(join(deps.publicDir, entry.file));
+    res.writeHead(200, {
+      "Content-Type": entry.contentType,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Content-Security-Policy":
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'"
+    });
+    res.end(content);
+  };
+
+  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    try {
+      const check = validateOriginAndHost(req, deps.hostCheck);
+      if (!check.ok) {
+        throw new HttpError(403, check.reason ?? "来源校验失败");
+      }
+
+      const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+      if (pathname.startsWith("/api/")) {
+        await handleApi(req, res, pathname);
+        return;
+      }
+      await serveStatic(res, pathname);
+    } catch (err: unknown) {
+      if (res.headersSent) {
+        // SSE 等已提交响应头的连接无法再改写状态码，只能销毁
+        try {
+          res.destroy();
+        } catch {
+          // 忽略销毁异常
+        }
+        return;
+      }
+      if (err instanceof HttpError) {
+        sendJson(res, err.statusCode, { error: err.message });
+        return;
+      }
+      // 未知错误统一 500 并脱敏，不泄露内部路径或令牌
+      sendJson(res, 500, { error: "服务器内部错误" });
+    }
+  };
+}

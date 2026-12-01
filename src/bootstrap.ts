@@ -66,6 +66,7 @@ import { createAgentLoopPlugin } from "./plugins/agent-loop.ts";
 import { createMcpClientPlugin } from "./plugins/mcp-client.ts";
 import { createCliPlugin } from "./plugins/cli.ts";
 import { createCliTuiPlugin } from "./plugins/cli-tui/index.ts";
+import { createWebUiPlugin } from "./plugins/web-ui.ts";
 import { createDialogSelectorPlugin } from "./plugins/dialog-selector.ts";
 import { createModelSwitcherPlugin } from "./plugins/model-switcher.ts";
 import { createTrajectoryPlugin } from "./plugins/trajectory.ts";
@@ -138,6 +139,9 @@ export function createBuiltinCatalog(
   catalog.set("subagent", () => createSubagentPlugin() as PluginDefinition<unknown>);
   catalog.set("subagent-external", () => createExternalSubagentPlugin() as PluginDefinition<unknown>);
   catalog.set("cli-tui", () => createCliTuiPlugin({ onExit: onCliExit }));
+  // P16: Web UI 仅在配置显式装配时启动；includeCli === false 只过滤 cli/cli-tui，
+  // 不影响显式配置的 web-ui（无头/测试场景可与 Web 控制面共存）
+  catalog.set("web-ui", () => createWebUiPlugin() as PluginDefinition<unknown>);
   return catalog;
 }
 

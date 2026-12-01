@@ -25,6 +25,7 @@
 | **会话管理与存储** | 内存/JSONL 存储、多会话管理、会话分叉 | [08-session-and-storage.md](docs/modules/08-session-and-storage.md) | `src/storage/{jsonl-store,fork-helper}.ts`, `src/plugins/{session-memory,storage-jsonl,session-manager*}.ts` |
 | **TUI、CLI 与命令** | 全屏 TUI、基础 CLI、命令管理器、弹窗服务 | [09-tui-cli-and-commands.md](docs/modules/09-tui-cli-and-commands.md) | `src/ui/*`, `src/cli/*`, `src/plugins/{cli,cli-tui/*,commands,dialog-selector}.ts` |
 | **子代理与外部适配** | 子代理编排、预算隔离、外部 CLI 适配器 | [10-subagents.md](docs/modules/10-subagents.md) | `src/subagent/*`, `src/plugins/{subagent,subagent-external}.ts` |
+| **Web UI 与控制面** | 浏览器工作台、HTTP REST / SSE、令牌与来源防护、Web 审批桥接 | [11-web-ui.md](docs/modules/11-web-ui.md) | `src/web/*`, `src/web/public/*`, `src/plugins/web-ui.ts` |
 
 ### 全局与阶段辅助文档（仅在对应场景按需读取）
 

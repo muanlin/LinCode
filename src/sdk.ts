@@ -44,6 +44,7 @@ export {
   ToolExecutorKey,
   ToolRegistryKey,
   TrajectoryServiceKey,
+  WebServerServiceKey,
   type AgentRunner,
   type ApprovalKind,
   type ApprovalPort,
@@ -110,7 +111,9 @@ export {
   type TrajectoryService,
   type TrajectoryStepView,
   type TrajectoryToolEntryView,
-  type TrajectoryTurnView
+  type TrajectoryTurnView,
+  type WebServerInfo,
+  type WebServerService
 } from "./contracts/services.ts";
 
 export {

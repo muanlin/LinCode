@@ -1,10 +1,10 @@
 # 学习与开发进度
 
-最后更新：2026-11-30。
+最后更新：2026-12-01。
 
 ## 当前状态
 
-P0–P15 阶段已全部完成（当前发布 **v1.1.12**，含 P14 完整时空可组合微内核与 P15 多 Agent 子代理编排、外部 CLI 子代理及 npm 包插件生态），整体演进规划覆盖 P11–P15（见 [ROADMAP.md](ROADMAP.md)）：
+P0–P16 阶段已全部完成（当前版本 **v1.2.0**，含 P14 完整时空可组合微内核、P15 多 Agent 子代理编排、外部 CLI 子代理及 npm 包插件生态，以及 P16 本地 Web UI 与 HTTP/SSE 控制面），整体演进规划覆盖 P11–P16（见 [ROADMAP.md](ROADMAP.md)）：
 - **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
 - **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出；P10–P11 已完成工具输出折叠/展开（`Ctrl+O`）、Diff 预览、会话级审批记忆、快捷键面板（`Ctrl+K` / `F1` / `/keys`）以及右下角锚定权限浮层（`Ctrl+P` / `Shift+Tab` / `/perm`）。
 - **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`glob`、`grep`、`run_command`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
@@ -29,8 +29,14 @@ P0–P15 阶段已全部完成（当前发布 **v1.1.12**，含 P14 完整时空
 - **可靠性补强（2026-11-30）**：修复同批工具调用取消/执行器异常时 `toolCalls` 与结果不配对、JSONL 恢复仅补齐最后一条 assistant 的部分工具结果、JSONL 半行尾部恢复后追加导致文件损坏、写链单次失败后永久拒绝后续写入、`SessionService.deleteSession` 未校验会话 ID 的路径穿越风险、`session-manager` 创建显式 ID 时未检查内存中已存在会话，以及 `run_command` 通过 `cmd /c`、`powershell -Command`、`bash -c` 等 shell 包装器绕过删除审计的问题；补充对应回归测试。
 - **执行前参数校验（2026-11-30）**：工具执行流水线在策略评估前增加轻量 JSON Schema 结构校验（`type` / `required` / `additionalProperties` / `enum` / `items`），非法参数不再进入审批或工具实现。
 - **守卫与资源收尾补强（2026-11-30）**：`run_command` 增加 `env`/`nohup`/`wsl`/`timeout` 等外层包装器递归审计；Windows 本地沙箱在 `taskkill` 非零退出时回退单进程终止；运行时停机兜底释放激活失败插件残留的 scope。
-- **下一步**：推进 `P15-1` 子代理编排服务 (`SubagentServiceKey`)。
-- **验证状态**：`npm.cmd run typecheck` 与 `npm.cmd test`（共 174 项测试）全部通过。
+- **P16 验收记录（2026-12-01）**：
+  - [x] `P16-0` 契约扩展：`WebServerServiceKey` / `WebServerService` / `WebServerInfo`（`src/contracts/services.ts` + `src/sdk.ts` 导出）。
+  - [x] `P16-1` Web 基础设施：`src/web/security.ts`（Bearer 恒定时间比对、Origin/Host 防 CSRF 与 DNS Rebinding、一次性 SSE 票据、限流 JSON Body）、`sse-hub.ts`（连接池、递增事件 ID、心跳 unref、优雅关闭）、`approval-bridge.ts`（`ui:approval:request` 挂起 Promise 契约、超时/中止/dispose 幂等结案）、`api-router.ts`（依赖注入 REST 路由、单实例 Turn 控制器、静态资源固定白名单、统一脱敏错误）。
+  - [x] `P16-2` `web-ui` 插件与原生 ESM 前端 SPA：activate 仅注册服务与事件订阅、`start()` 监听（支持 `port: 0`）、停机幂等清理零句柄残留；三栏工作台（会话管理、流式对话与工具折叠卡片、任务/变更/轨迹/子代理/插件面板）、全局审批模态框（Diff 高亮与超时倒计时）、`textContent` 安全渲染防 XSS；`model:switched` 事件脱敏广播；新增 `configs/mock-web.yaml` / `configs/deepseek-web.yaml` 与 `dev:web` 脚本；`web-ui` 仅在配置显式装配时启动，不受 `includeCli: false` 过滤影响。
+  - [x] `P16-3` 测试：`tests/unit/web-security.test.ts`、`tests/unit/web-approval-bridge.test.ts`、`tests/integration/web-ui-e2e.test.ts`（真实 HTTP + SSE：401/403 边界、一次性票据、`write_file` 审批闭环写盘、`/api/state` Diff 聚合、会话分叉、活跃 SSE 连接下快速干净停机并释放端口）。
+  - [x] `P16-4` 文档：新增 `docs/modules/11-web-ui.md`，`ARCHITECTURE.md` 升级为十一大板块（内置插件总数修正为 40），`GEMINI.md` 路由表新增 Web UI 行，`ROADMAP.md` 追加 P16 验收项。
+- **下一步**：P17（预留）工作区代码索引（RAG / BM25 关键词检索）与长上下文自动压缩（`ContextBuilderKey` 增强）。
+- **验证状态**：`npm.cmd run typecheck` 与 `npm.cmd test`（共 223 项测试，Node v24.22.1）全部通过，进程自动退出无句柄挂起。注意：需使用 Node >= 24 运行测试（Node 22 下 `AbortSignal.timeout` 计时器不保持事件循环，会导致超时类用例被误判挂起）。
 
 初始化结果：
 
@@ -61,10 +67,11 @@ P0–P15 阶段已全部完成（当前发布 **v1.1.12**，含 P14 完整时空
 | P13 沙箱、会话分叉、轨迹与多模型 | 已验收 | 2026-11-30 | L1/L2 沙箱、`/fork` 会话分叉、执行轨迹采集与多模型动态切换通过 |
 | P14 时空可组合内核与 Creator Mode | 已验收 | 2026-11-30 | `mount`/`unmount`/`reload`、`ctx.inject`/`ctx.plugin`、YAML 配置与自动发现通过 |
 | P15 多 Agent 与插件生态 | 已验收 | 2026-12-01 | `SubagentServiceKey`、`subagent-external`、npm 包插件加载与声明式市场清单全部通过（203 项测试全绿） |
+| P16 本地 Web UI 与 HTTP/SSE 控制面 | 已验收 | 2026-12-01 | `web-ui` 插件、REST+SSE 控制面、Web 审批闭环与干净停机通过（223 项测试全绿） |
 
 阶段状态可用：未开始、学习中、实现中、待验收、已验收、存在阻碍。存在阻碍时记录具体问题，不将后续任务自动标为完成。
 
-## 当前任务：P0–P15 全部完成（待后续选修规划）
+## 当前任务：P0–P16 全部完成（待后续选修规划）
 
 - [x] P8-1：导出最小插件 SDK，实现独立示例外部插件并通过配置路径加载。
 - [x] P8-2：实现本地 MCP stdio JSON-RPC 客户端插件与测试服务。

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LinCode</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- 令牌缺失时的引导层：令牌仅存 sessionStorage，不进地址栏与日志 -->
+  <div id="token-gate" class="token-gate hidden">
+    <div class="token-card">
+      <div class="token-brand">
+        <span class="brand-mark">◆</span>
+        <h2>LinCode</h2>
+      </div>
+      <p>请粘贴启动横幅中的访问令牌（<code>#token=</code> 后的字符串）。令牌仅保存在当前标签页的 <code>sessionStorage</code> 中。</p>
+      <input id="token-input" type="password" placeholder="输入访问令牌…" autocomplete="off" />
+      <button id="token-submit" class="btn primary">连接工作台</button>
+      <p id="token-error" class="error-text"></p>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <!-- 左侧边栏：Antigravity 风格 -->
+    <aside id="sessions-panel" class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">
+          <span class="brand-mark">◆</span>
+          <span class="brand-name">LinCode</span>
+        </div>
+        <button id="toggle-sessions" class="icon-btn" title="折叠/展开侧栏" aria-label="折叠或展开侧栏">◧</button>
+      </div>
+
+      <div class="sidebar-actions">
+        <button id="new-session" class="new-chat-btn">
+          <span>＋</span>
+          <span>New Conversation</span>
+        </button>
+      </div>
+
+      <div class="sidebar-section-label">Conversations</div>
+      <ul id="session-list" class="session-list"></ul>
+
+      <div class="sidebar-footer">
+        <span class="conn-pill">
+          <span id="conn-dot" class="conn-dot offline" title="SSE 连接状态"></span>
+          <span id="conn-text" class="conn-text">未连接</span>
+        </span>
+        <span id="status-line" class="status-line">就绪</span>
+      </div>
+    </aside>
+
+    <!-- 中间主对话区 -->
+    <main class="main-stage">
+      <header class="stage-header">
+        <div class="breadcrumb">
+          <button id="open-sessions-btn" class="icon-btn show-when-collapsed" title="展开侧栏" aria-label="展开侧栏">◧</button>
+          <span class="crumb-root">LinCode</span>
+          <span class="crumb-sep">/</span>
+          <span id="current-session-title" class="crumb-current">新会话</span>
+        </div>
+        <div class="stage-header-right">
+          <button id="review-diffs-btn" class="review-pill hidden" title="查看文件变更 Diff">
+            <span id="review-diffs-text"></span>
+            <span class="review-tag">Review</span>
+          </button>
+          <button id="toggle-workspace" class="icon-btn" title="折叠/展开右侧工作台" aria-label="折叠或展开右侧工作台">◨</button>
+        </div>
+      </header>
+
+      <div id="timeline" class="timeline"></div>
+
+      <!-- 底部悬浮圆角输入卡片（Antigravity 风格） -->
+      <div class="composer-dock">
+        <div class="composer-card">
+          <textarea id="chat-input" rows="2" placeholder="Ask anything, Enter to send, Shift+Enter for newline"></textarea>
+          <div class="composer-toolbar">
+            <div class="toolbar-left">
+              <button id="mode-toggle" class="mode-pill" title="切换 Plan / Build 模式">
+                <span class="mode-dot"></span>
+                <span id="mode-label">--</span>
+              </button>
+              <select id="model-select" class="ghost-select" title="模型热切换"></select>
+            </div>
+            <div class="toolbar-right">
+              <span id="token-usage-pill" class="token-usage-pill hidden"></span>
+              <select id="permission-select" class="ghost-select" title="权限档位">
+                <option value="ask">ask</option>
+                <option value="auto-safe">auto-safe</option>
+                <option value="allow-all">allow-all</option>
+                <option value="deny-all">deny-all</option>
+              </select>
+              <button id="send-btn" class="send-circle-btn" title="发送 / 停止" aria-label="发送或停止">↑</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- 右侧辅助工作台（任务 / 变更 / 轨迹 / 子代理 / 插件） -->
+    <aside id="workspace-panel" class="workspace-panel">
+      <nav class="tabs">
+        <button class="tab active" data-tab="plan">任务</button>
+        <button class="tab" data-tab="diffs">变更</button>
+        <button class="tab" data-tab="trajectory">轨迹</button>
+        <button class="tab" data-tab="subagents">子代理</button>
+        <button class="tab" data-tab="plugins">插件</button>
+      </nav>
+      <div id="tab-plan" class="tab-body active"></div>
+      <div id="tab-diffs" class="tab-body"></div>
+      <div id="tab-trajectory" class="tab-body"></div>
+      <div id="tab-subagents" class="tab-body"></div>
+      <div id="tab-plugins" class="tab-body"></div>
+    </aside>
+  </div>
+
+  <!-- 全局审批模态框 -->
+  <div id="approval-modal" class="modal-overlay hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <span class="modal-badge">需要审批</span>
+        <h3 id="approval-title">工具执行审批</h3>
+      </div>
+      <div class="approval-meta">
+        <div><span class="meta-label">工具</span><span id="approval-tool" class="mono"></span></div>
+        <div><span class="meta-label">目标</span><span id="approval-target" class="mono"></span></div>
+        <div><span class="meta-label">说明</span><span id="approval-summary"></span></div>
+        <div id="approval-explicit" class="explicit-warn hidden">⚠ 高危操作：请仔细核对变更后再明确确认</div>
+      </div>
+      <pre id="approval-diff" class="diff-view"></pre>
+      <div class="modal-actions">
+        <span id="approval-countdown" class="countdown"></span>
+        <div class="modal-btns">
+          <button id="approval-deny" class="btn danger">拒绝</button>
+          <button id="approval-approve" class="btn primary">批准执行</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
