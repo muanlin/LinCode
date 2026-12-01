@@ -6,6 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DeepSeekProvider } from "../../src/model/deepseek-provider.ts";
+import { sendJsonPost } from "../../src/model/http-transport.ts";
 
 const FAKE_SECRET = "sk-test-secret-do-not-leak";
 
@@ -124,6 +125,76 @@ test("DeepSeekProvider 适配器与异常边界测试", async (t) => {
     await assert.rejects(
       () => badJsonProvider.complete({ messages: [{ role: "user", content: "hi" }] }),
       /不是合法的 JSON/
+    );
+  });
+
+  await t.test("sendJsonPost 支持 429/503 有限重试与 Retry-After，且 401 绝不重试", async () => {
+    // 1. 429 + 503 后第 3 次成功
+    let retryCalls = 0;
+    const { response } = await sendJsonPost({
+      url: "https://example.test/v1/chat/completions",
+      headers: {},
+      payload: {},
+      timeoutMs: 5_000,
+      providerLabel: "MockProvider",
+      apiKeyEnvName: "MOCK_API_KEY",
+      maxRetries: 2,
+      baseRetryDelayMs: 5,
+      maxRetryDelayMs: 20,
+      fetchImpl: async () => {
+        retryCalls += 1;
+        if (retryCalls === 1) {
+          return new Response("rate limit", { status: 429, headers: { "retry-after": "0" } });
+        }
+        if (retryCalls === 2) {
+          return new Response("unavailable", { status: 503 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+    });
+    assert.equal(retryCalls, 3);
+    assert.equal(response.status, 200);
+
+    // 2. 401 绝不重试
+    let authCalls = 0;
+    await assert.rejects(
+      () =>
+        sendJsonPost({
+          url: "https://example.test/v1/chat/completions",
+          headers: {},
+          payload: {},
+          timeoutMs: 5_000,
+          providerLabel: "MockProvider",
+          apiKeyEnvName: "MOCK_API_KEY",
+          maxRetries: 3,
+          baseRetryDelayMs: 5,
+          fetchImpl: async () => {
+            authCalls += 1;
+            return new Response("unauthorized", { status: 401 });
+          }
+        }),
+      /认证失败 \(HTTP 401\)/
+    );
+    assert.equal(authCalls, 1);
+
+    // 3. 退避等待期间收到取消信号立即中止
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 15);
+    await assert.rejects(
+      () =>
+        sendJsonPost({
+          url: "https://example.test/v1/chat/completions",
+          headers: {},
+          payload: {},
+          timeoutMs: 5_000,
+          signal: ac.signal,
+          providerLabel: "MockProvider",
+          apiKeyEnvName: "MOCK_API_KEY",
+          maxRetries: 2,
+          baseRetryDelayMs: 2_000,
+          fetchImpl: async () => new Response("rate limit", { status: 429 })
+        }),
+      /已被用户取消/
     );
   });
 });

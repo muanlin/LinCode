@@ -28,6 +28,35 @@ export interface JsonlSessionConfig {
   systemPrompt: string;
 }
 
+async function recoverAndPersistSession(
+  store: JsonlSessionStore,
+  sessionId: string,
+  logger: { warn(message: string): void }
+): Promise<{ messages: ChatMessage[]; persistedCount: number }> {
+  const report = await store.recover();
+  let persistedCount = report.messages.length - report.unfinishedToolCallsRecovered;
+
+  if (report.truncatedTail) {
+    logger.warn(`检测到会话 '${sessionId}' 尾部存在未完整写入的半行，已安全忽略`);
+  }
+  if (report.unfinishedToolCallsRecovered > 0) {
+    logger.warn(
+      `恢复时发现 ${report.unfinishedToolCallsRecovered} 个未完成工具调用，已标记效果未知`
+    );
+    // 合成结果必须落盘，否则下次恢复时若历史已继续推进，未配对的 toolCalls 将无法再被补齐。
+    for (const msg of report.messages.slice(persistedCount)) {
+      await store.appendMessage(msg);
+    }
+    await store.flush();
+    persistedCount = report.messages.length;
+  }
+
+  return {
+    messages: [...report.messages],
+    persistedCount
+  };
+}
+
 export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig> {
   return {
     id: "storage-jsonl",
@@ -55,24 +84,9 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
     async activate(ctx, config) {
       let currentSessionId = config.sessionId;
       let store = new JsonlSessionStore(config.dir, currentSessionId);
-      const report = await store.recover();
-      const messages: ChatMessage[] = [...report.messages];
-      let persistedCount = report.messages.length - report.unfinishedToolCallsRecovered;
-
-      if (report.truncatedTail) {
-        ctx.logger.warn(`检测到会话 '${currentSessionId}' 尾部存在未完整写入的半行，已安全忽略`);
-      }
-      if (report.unfinishedToolCallsRecovered > 0) {
-        ctx.logger.warn(
-          `恢复时发现 ${report.unfinishedToolCallsRecovered} 个未完成工具调用，已标记效果未知`
-        );
-        // 合成结果必须落盘，否则下次恢复时若历史已继续推进，未配对的 toolCalls 将无法再被补齐。
-        for (const msg of report.messages.slice(persistedCount)) {
-          await store.appendMessage(msg);
-        }
-        await store.flush();
-        persistedCount = report.messages.length;
-      }
+      const initial = await recoverAndPersistSession(store, currentSessionId, ctx.logger);
+      const messages: ChatMessage[] = initial.messages;
+      let persistedCount = initial.persistedCount;
 
       const seedSystemPrompt = (): void => {
         if (messages.length === 0 && config.systemPrompt.trim() !== "") {
@@ -159,14 +173,14 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
         async switchSession(targetSessionId: string) {
           await store.flush();
           const nextStore = new JsonlSessionStore(config.dir, targetSessionId);
-          const nextReport = await nextStore.recover();
-          const created = nextReport.messages.length === 0;
+          const recovered = await recoverAndPersistSession(nextStore, targetSessionId, ctx.logger);
+          const created = recovered.messages.length === 0;
 
           store = nextStore;
           currentSessionId = targetSessionId;
           messages.length = 0;
-          messages.push(...nextReport.messages);
-          persistedCount = nextReport.messages.length;
+          messages.push(...recovered.messages);
+          persistedCount = recovered.persistedCount;
           seedSystemPrompt();
 
           return {

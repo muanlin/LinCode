@@ -131,10 +131,13 @@ test("P13-1: buildDockerRunArgs 与 sandbox-docker 插件构造安全的容器�
       env: { FOO: "bar" }
     });
 
-    assert.deepEqual(args.slice(0, 9), [
+    assert.deepEqual(args.slice(0, 12), [
       "run",
       "--rm",
       "--init",
+      "--pids-limit",
+      "128",
+      "--cap-drop=ALL",
       "--network",
       "none",
       "--memory",

@@ -58,4 +58,31 @@ test("P6-4 上下文裁剪与工具输出截断测试", async (t) => {
 
     await runtime.shutdown();
   });
+
+  await t.test("maxTotalChars 预算生效且至少保留最新一组对话", async () => {
+    const rt = await startFromAppConfig(
+      {
+        plugins: [
+          {
+            id: "context-basic",
+            config: { maxMessages: 20, maxToolOutputChars: 1000, maxTotalChars: 50 }
+          }
+        ]
+      },
+      { includeCli: false, silentLogger: true }
+    );
+    const builder = rt.getService(ContextBuilderKey);
+    const view = builder.buildMessages([
+      { role: "system", content: "sys" },
+      { role: "user", content: "旧问题".padEnd(30, "a") },
+      { role: "assistant", content: "旧回答".padEnd(30, "b") },
+      { role: "user", content: "最新问题".padEnd(30, "c") }
+    ]);
+
+    assert.equal(view.length, 2);
+    assert.equal(view[0]?.role, "system");
+    assert.match(view[1]?.content ?? "", /^最新问题/);
+
+    await rt.shutdown();
+  });
 });

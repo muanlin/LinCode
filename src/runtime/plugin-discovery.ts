@@ -6,7 +6,7 @@
  */
 
 import { access, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PluginDefinition } from "../contracts/plugin.ts";
 import { adaptPluginModule } from "./dsh-compat.ts";
@@ -47,9 +47,22 @@ function isSupportedPluginFile(name: string): string | undefined {
   return (SUPPORTED_EXTS as readonly string[]).includes(ext) ? ext : undefined;
 }
 
-function assertInsideRoot(realRoot: string, realTarget: string, rawDir: string): void {
+function isPathInsideRoot(realRoot: string, realTarget: string): boolean {
   const rel = relative(realRoot, realTarget);
-  if (rel.startsWith("..") || isAbsolute(rel)) {
+  if (rel === "") {
+    return true;
+  }
+  return (
+    rel !== ".." &&
+    !rel.startsWith(`..${sep}`) &&
+    !rel.startsWith("../") &&
+    !rel.startsWith("..\\") &&
+    !isAbsolute(rel)
+  );
+}
+
+function assertInsideRoot(realRoot: string, realTarget: string, rawDir: string): void {
+  if (!isPathInsideRoot(realRoot, realTarget)) {
     throw new Error(`自动发现目录 '${rawDir}' 超出工作区根目录边界`);
   }
 }
@@ -90,20 +103,29 @@ export async function scanLocalPluginFiles(options: {
         continue;
       }
 
-      if (entry.isFile()) {
+      if (entry.isFile() || entry.isSymbolicLink()) {
         const ext = isSupportedPluginFile(entry.name);
         if (!ext) {
           continue;
         }
         const absPath = resolve(realDir, entry.name);
-        if (seenAbsPaths.has(absPath)) {
+        let realEntry: string;
+        try {
+          realEntry = await realpath(absPath);
+        } catch {
           continue;
         }
-        seenAbsPaths.add(absPath);
+        if (!isPathInsideRoot(realRoot, realEntry)) {
+          continue;
+        }
+        if (seenAbsPaths.has(realEntry)) {
+          continue;
+        }
+        seenAbsPaths.add(realEntry);
         candidates.push({
           fallbackId: basename(entry.name, ext),
-          absPath,
-          relPath: relative(realRoot, absPath).replace(/\\/g, "/"),
+          absPath: realEntry,
+          relPath: relative(realRoot, realEntry).replace(/\\/g, "/"),
           dir: rawDir
         });
         continue;
@@ -115,12 +137,16 @@ export async function scanLocalPluginFiles(options: {
           const indexPath = resolve(subDir, `index${ext}`);
           try {
             await access(indexPath);
-            if (!seenAbsPaths.has(indexPath)) {
-              seenAbsPaths.add(indexPath);
+            const realEntry = await realpath(indexPath);
+            if (!isPathInsideRoot(realRoot, realEntry)) {
+              break;
+            }
+            if (!seenAbsPaths.has(realEntry)) {
+              seenAbsPaths.add(realEntry);
               candidates.push({
                 fallbackId: entry.name,
-                absPath: indexPath,
-                relPath: relative(realRoot, indexPath).replace(/\\/g, "/"),
+                absPath: realEntry,
+                relPath: relative(realRoot, realEntry).replace(/\\/g, "/"),
                 dir: rawDir
               });
             }

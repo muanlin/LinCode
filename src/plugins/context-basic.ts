@@ -15,10 +15,22 @@ import type { ChatMessage } from "../contracts/model.ts";
 export interface BasicContextConfig {
   maxMessages: number;
   maxToolOutputChars: number;
+  maxTotalChars: number;
 }
 
 const DEFAULT_MAX_MESSAGES = 24;
 const DEFAULT_MAX_TOOL_OUTPUT_CHARS = 4_000;
+const DEFAULT_MAX_TOTAL_CHARS = 64_000;
+
+function estimateMessageChars(msg: ChatMessage): number {
+  let chars = msg.content.length;
+  if (msg.toolCalls) {
+    for (const tc of msg.toolCalls) {
+      chars += tc.name.length + tc.rawArguments.length;
+    }
+  }
+  return chars;
+}
 
 function projectMessage(msg: ChatMessage, maxToolOutputChars: number): ChatMessage {
   if (msg.role === "tool" && msg.content.length > maxToolOutputChars) {
@@ -74,7 +86,11 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
         typeof r["maxToolOutputChars"] === "number" && r["maxToolOutputChars"] > 0
           ? r["maxToolOutputChars"]
           : DEFAULT_MAX_TOOL_OUTPUT_CHARS;
-      return { maxMessages, maxToolOutputChars };
+      const maxTotalChars =
+        typeof r["maxTotalChars"] === "number" && r["maxTotalChars"] > 0
+          ? r["maxTotalChars"]
+          : DEFAULT_MAX_TOTAL_CHARS;
+      return { maxMessages, maxToolOutputChars, maxTotalChars };
     },
 
     activate(ctx, config) {
@@ -93,17 +109,24 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
           }
 
           const budget = Math.max(1, config.maxMessages - systemMsgs.length);
+          const systemChars = systemMsgs.reduce((sum, m) => sum + estimateMessageChars(m), 0);
           const groups = groupAtomicMessages(dialogMsgs);
           const kept: ChatMessage[][] = [];
           let used = 0;
+          let usedChars = systemChars;
 
           for (let i = groups.length - 1; i >= 0; i -= 1) {
             const group = groups[i]!;
-            if (used + group.length > budget && kept.length > 0) {
+            const groupChars = group.reduce((sum, m) => sum + estimateMessageChars(m), 0);
+            if (
+              kept.length > 0 &&
+              (used + group.length > budget || usedChars + groupChars > config.maxTotalChars)
+            ) {
               break;
             }
             kept.unshift(group);
             used += group.length;
+            usedChars += groupChars;
           }
 
           return [...systemMsgs, ...kept.flat()];

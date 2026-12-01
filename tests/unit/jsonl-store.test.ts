@@ -278,4 +278,43 @@ test("P6 JSONL 会话持久化与恢复测试", async (t) => {
       await rm(freshDir, { recursive: true, force: true });
     }
   });
+
+  await t.test("8. switchSession 切换到含未完成 toolCalls 的会话时将合成结果持久化", async () => {
+    const switchDir = await mkdtemp(join(tmpdir(), "lincode-switch-recover-"));
+    try {
+      const { createJsonlSessionPlugin } = await import("../../src/plugins/storage-jsonl.ts");
+      const { PluginRuntime } = await import("../../src/runtime/plugin-runtime.ts");
+
+      // 先在目标会话写入一条未闭合的 assistant toolCalls 记录
+      const targetStore = new JsonlSessionStore(switchDir, "broken-target");
+      await targetStore.appendMessage({ role: "user", content: "检查文件" });
+      await targetStore.appendMessage({
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "tc_lost", name: "read_file", rawArguments: "{}" }]
+      });
+      await targetStore.flush();
+
+      const rt = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+      await rt.startAll([
+        { plugin: createJsonlSessionPlugin(), config: { dir: switchDir, sessionId: "main-s" } }
+      ]);
+      const session = rt.getService(SessionServiceKey);
+      const switched = await session.switchSession!("broken-target");
+      assert.equal(switched.created, false);
+      assert.equal(switched.messages.length, 3);
+      assert.equal(switched.messages[2]?.role, "tool");
+      assert.equal(switched.messages[2]?.toolCallId, "tc_lost");
+      await rt.shutdown();
+
+      // 再次从磁盘恢复，合成 tool 结果应当已持久化，不再重复生成且保持闭合
+      const report = await new JsonlSessionStore(switchDir, "broken-target").recover();
+      assert.equal(report.unfinishedToolCallsRecovered, 0);
+      assert.equal(report.messages.length, 3);
+      assert.equal(report.messages[2]?.role, "tool");
+      assert.equal(report.messages[2]?.toolCallId, "tc_lost");
+    } finally {
+      await rm(switchDir, { recursive: true, force: true });
+    }
+  });
 });

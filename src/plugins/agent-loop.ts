@@ -28,6 +28,7 @@ import type { AgentTurnResult } from "../loop/agent-loop.ts";
 export interface AgentLoopPluginConfig {
   maxSteps: number;
   maxToolCalls: number;
+  rootDir: string;
 }
 
 export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig> {
@@ -51,7 +52,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
         typeof r["maxSteps"] === "number" && r["maxSteps"] > 0 ? r["maxSteps"] : 8;
       const maxToolCalls =
         typeof r["maxToolCalls"] === "number" && r["maxToolCalls"] > 0 ? r["maxToolCalls"] : 16;
-      return { maxSteps, maxToolCalls };
+      const rootDir =
+        typeof r["rootDir"] === "string" && r["rootDir"].trim() !== ""
+          ? r["rootDir"]
+          : process.cwd();
+      return { maxSteps, maxToolCalls, rootDir };
     },
 
     activate(ctx, config) {
@@ -89,7 +94,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
       const snapshotWorkspaceTopLevel = async (): Promise<Set<string> | undefined> => {
         try {
-          const items = await readdir(process.cwd());
+          const items = await readdir(config.rootDir);
           return new Set(items.filter((name) => !IGNORE_SNAPSHOT_ENTRIES.has(name)));
         } catch {
           return undefined;
@@ -152,7 +157,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let totalCompletionTokens = 0;
           let hasUsage = false;
 
-          const finishTurn = async (result: AgentTurnResult): Promise<AgentTurnResult> => {
+          const emitTurnEnd = async (payload: {
+            status: AgentTurnResult["status"] | "error";
+            steps: number;
+            toolCallsExecuted: number;
+            error?: string | undefined;
+          }): Promise<void> => {
             lastWorkspaceEntries = await snapshotWorkspaceTopLevel();
             const usage: ModelUsage | undefined = hasUsage
               ? {
@@ -162,11 +172,16 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 }
               : undefined;
             await ctx.emit("agent:turn:end", {
-              status: result.status,
-              steps: result.steps,
-              toolCallsExecuted: result.toolCallsExecuted,
-              usage
+              status: payload.status,
+              steps: payload.steps,
+              toolCallsExecuted: payload.toolCallsExecuted,
+              usage,
+              ...(payload.error !== undefined ? { error: payload.error } : {})
             });
+          };
+
+          const finishTurn = async (result: AgentTurnResult): Promise<AgentTurnResult> => {
+            await emitTurnEnd(result);
             return result;
           };
 
@@ -192,6 +207,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             return res;
           };
 
+          try {
           while (steps < config.maxSteps) {
             if (signal?.aborted || ctx.signal.aborted) {
               return finishTurn({ status: "cancelled", reply: "", steps, toolCallsExecuted });
@@ -335,6 +351,19 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             steps,
             toolCallsExecuted
           });
+          } catch (err: unknown) {
+            if (signal?.aborted || ctx.signal.aborted) {
+              return finishTurn({ status: "cancelled", reply: "", steps, toolCallsExecuted });
+            }
+            const errMsg = err instanceof Error ? err.message : String(err);
+            await emitTurnEnd({
+              status: "error",
+              steps,
+              toolCallsExecuted,
+              error: errMsg
+            });
+            throw err;
+          }
         }
       });
     }

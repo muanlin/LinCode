@@ -8,10 +8,13 @@ import { createJsonlSessionPlugin } from "../../src/plugins/storage-jsonl.ts";
 import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createCommandsPlugin } from "../../src/plugins/commands.ts";
 import { createReadOnlyPolicyPlugin } from "../../src/plugins/policy-readonly.ts";
+import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
+import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { createSessionManagerPlugin } from "../../src/plugins/session-manager.ts";
 import {
   CommandRegistryKey,
+  ModeServiceKey,
   SessionManagerKey,
   SessionServiceKey,
   ToolExecutorKey
@@ -143,6 +146,56 @@ describe("Append-only 会话分叉 (/fork)", () => {
       assert.equal(toolRes.ok, true);
       assert.equal(manager.getCurrentSessionId(), "custom_fork_2");
       assert.equal(session.getHistory().length, 2);
+    } finally {
+      await runtime.shutdown();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("policy-mode 在 Plan 与 Build 模式下均允许调用 session_fork", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-fork-mode-"));
+    const sessionDir = join(dir, "sessions");
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+
+    try {
+      await runtime.startAll([
+        {
+          plugin: createJsonlSessionPlugin(),
+          config: { dir: sessionDir, sessionId: "origin", systemPrompt: "sys" }
+        },
+        { plugin: createModeManagerPlugin(), config: { defaultMode: "plan" } },
+        { plugin: createModePolicyPlugin(), config: { rootDir: dir } },
+        { plugin: createToolsPlugin() },
+        {
+          plugin: createSessionManagerPlugin(),
+          config: { dir: sessionDir, exportDir: join(dir, "exports") }
+        }
+      ]);
+
+      const session = runtime.getService(SessionServiceKey);
+      const mode = runtime.getService(ModeServiceKey);
+      const executor = runtime.getService(ToolExecutorKey);
+
+      session.append({ role: "user", content: "step-1" });
+      session.append({ role: "assistant", content: "reply-1" });
+
+      // Plan 模式下允许 session_fork
+      assert.equal(mode.getMode(), "plan");
+      const planRes = await executor.execute({
+        id: "call_fork_plan",
+        name: "session_fork",
+        rawArguments: JSON.stringify({ upToIndex: 1, newSessionId: "fork_plan" })
+      });
+      assert.equal(planRes.ok, true, planRes.output);
+
+      // Build 模式下同样允许 session_fork
+      mode.setMode("build");
+      const buildRes = await executor.execute({
+        id: "call_fork_build",
+        name: "session_fork",
+        rawArguments: JSON.stringify({ upToIndex: 1, newSessionId: "fork_build" })
+      });
+      assert.equal(buildRes.ok, true, buildRes.output);
     } finally {
       await runtime.shutdown();
       await rm(dir, { recursive: true, force: true });

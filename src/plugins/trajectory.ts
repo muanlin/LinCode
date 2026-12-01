@@ -229,9 +229,12 @@ export function createTrajectoryPlugin(): PluginDefinition {
       ctx.on<{ callId: string; ok: boolean; outputPreview: string }>("agent:tool:end", (ev) => {
         recorder.onToolEnd(activeSid(), ev);
       });
-      ctx.on<{ status: "completed" | "cancelled" | "budget_exhausted" }>("agent:turn:end", (ev) => {
-        recorder.onTurnEnd(activeSid(), ev.status);
-      });
+      ctx.on<{ status: "completed" | "cancelled" | "budget_exhausted" | "error" }>(
+        "agent:turn:end",
+        (ev) => {
+          recorder.onTurnEnd(activeSid(), ev.status);
+        }
+      );
       ctx.on<{ sourceSessionId: string; sessionId: string }>("session:forked", (ev) => {
         recorder.forkSession(ev.sourceSessionId, ev.sessionId);
       });

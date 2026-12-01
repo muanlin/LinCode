@@ -43,26 +43,16 @@ flowchart TD
 
 ```text
 src/
-  bootstrap.ts              # 组合根：读取配置、创建运行时、连接退出信号
-  contracts/                # Plugin、ModelProvider、Tool、Session 等公共契约
-  runtime/                  # registry、scope、dependency-graph、event-bus
-  plugins/
-    cli/
-    agent-loop/
-    model-mock/
-    model-deepseek/
-    tools/
-    tool-calculator/
-    tool-files-read/
-    tool-files-write/
-    policy-local/
-    context-basic/
-    session/
-    storage-memory/
-    storage-jsonl/
-    mcp-client/
-configs/                    # 不含密钥的显式组合示例
-examples/                   # 学习练习与示例外部插件
+  bootstrap.ts              # 组合根：读取 JSON/YAML 配置、发现本地插件、创建运行时
+  sdk.ts                    # 外部插件公共 SDK 出口
+  contracts/                # Plugin、ModelProvider、Tool、Session 与 ServiceKey 公共契约
+  runtime/                  # PluginRuntime (mount/unmount/reload/ctx.inject)、发现、校验与 DSH 兼容
+  model/                    # Mock、DeepSeek、GLM、讯飞星辰与共享 HTTP/SSE 传输层
+  storage/                  # JSONL 会话存储、分叉切片与执行轨迹记录器
+  tools/                    # 路径守卫、命令审计、L1 本地沙箱、轻量 Schema 校验
+  plugins/                  # 36 个内置插件（cli-tui、agent-loop、policy-mode、sandbox-*、mcp-client 等）
+configs/                    # 不含密钥的显式组合示例 (JSON / YAML)
+examples/                   # 学习练习与示例外部插件 / Mock MCP 服务
 tests/
   unit/
   contracts/
@@ -175,18 +165,18 @@ JSONL 第一版采用单进程、单会话单写者。写事件完成后再向�
 - 路径字符串前缀不能作为唯一边界判断；需考虑路径分隔符、大小写、盘符、真实路径与链接目标。
 - 应用路径检查仍可能受并发文件替换等竞态影响；面对恶意本地进程或不可信插件，需要操作系统级隔离。
 - 同进程插件默认可信；权限清单、TypeScript 类型、Promise 超时都不构成安全沙箱。
-- 本项目首轮不开放公网服务，也不启用任意 shell。新增执行能力必须有单独的设计与验收。
+- 本项目首轮不开放公网服务；终端命令统一通过 `run_command` 经由 `policy-mode` 审计与 L1/L2 沙箱受控执行。新增执行能力必须有单独的设计与验收。
 
 ## 12. 架构决策记录
 
 | 决策 | 采用方案 | 代价与重新评估时机 |
 | --- | --- | --- |
 | 主语言 | JS 入门 + TS 主开发 | 需学习异步；有利于读参考项目和描述插件契约 |
-| 从零范围 | 自写小运行时与业务循环 | 只保证教学范围；P9 评估 Cordis 迁移 |
-| 工程结构 | 单包，显式插件清单 | 暂无包隔离；出现独立发布需求时拆包 |
-| 工具执行 | 默认串行 | 吞吐有限；先证明状态与取消正确再加并发 |
-| 存储 | 内存后 JSONL | 不支持多进程并发写；有查询需求再评估数据库 |
-| 热重载 | 延后 | 配置变化先重启，减少复杂生命周期组合 |
-| 首个前端 | CLI | 可视化有限；复用事件流再扩展 UI |
+| 从零范围 | 自写微内核并演进至 Cordis 风格作用域 | P14 已实现 `mount`/`unmount`/`reload` 与 `ctx.inject` |
+| 工程结构 | 单包，显式插件清单 + `src/sdk.ts` | P15 将评估独立 npm 包插件加载 |
+| 工具执行 | 默认串行 + AbortSignal 竞态与输出截断 | 吞吐有限；多任务并行交由 P15 子代理编排 |
+| 存储 | 内存与 JSONL 持久化 + 会话分叉 | 不支持多进程并发写；有查询需求再评估数据库 |
+| 热重载 | 事务性热重载 (`reload`) | 支持激活失败自动回滚至旧版本 |
+| 前端交互 | 全屏分栏 TUI (`cli-tui`) | 支持流式输出、右侧边栏 Diff 预览与模态审批 |
 
 参考依据与版本见 [REFERENCES.md](REFERENCES.md)。以上接口是 LinCode 的设计提案，不是对上游 API 的复刻。

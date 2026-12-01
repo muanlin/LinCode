@@ -76,4 +76,14 @@ test("P3-3 只读文件工具与路径越界防御测试", async (t) => {
     const toolMsg = history.find((m) => m.role === "tool");
     assert.match(toolMsg?.content ?? "", /超时/);
   });
+
+  await t.test("允许工作区内 ..meta.json 等双点开头文件名，且大小写不敏感拦截 .GIT/config", async () => {
+    await writeFile(join(workDir, "..meta.json"), '{"ok":true}', "utf-8");
+    const metaOut = await readTool.execute({ path: "..meta.json" });
+    assert.match(metaOut, /"ok":true/);
+
+    await mkdir(join(workDir, ".GIT"), { recursive: true });
+    await writeFile(join(workDir, ".GIT", "config"), "[core]", "utf-8");
+    await assert.rejects(() => readTool.execute({ path: ".GIT/config" }), /敏感路径/);
+  });
 });

@@ -11,24 +11,30 @@
  */
 
 import { realpath } from "node:fs/promises";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 export function isInsideRoot(realRoot: string, target: string): boolean {
   const rel = relative(realRoot, target);
   if (rel === "") {
     return true;
   }
-  return !rel.startsWith("..") && !isAbsolute(rel);
+  return (
+    rel !== ".." &&
+    !rel.startsWith(`..${sep}`) &&
+    !rel.startsWith("../") &&
+    !rel.startsWith("..\\") &&
+    !isAbsolute(rel)
+  );
 }
 
 export function isSensitivePath(realRoot: string, target: string): boolean {
   const rel = relative(realRoot, target).replace(/\\/g, "/");
   const segments = rel.split("/").filter(Boolean);
-  if (segments.includes(".git")) {
+  if (segments.some((s) => s.toLowerCase() === ".git" || s.toLowerCase() === ".ssh")) {
     return true;
   }
   const file = basename(target).toLowerCase();
-  if (file === ".env" || (file.startsWith(".env.") && file !== ".env.example")) {
+  if (file === ".env" || file === ".npmrc" || (file.startsWith(".env.") && file !== ".env.example")) {
     return true;
   }
   return false;

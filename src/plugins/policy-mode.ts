@@ -29,6 +29,7 @@ export interface ModePolicyConfig {
   readOnlyTools: string[];
   buildTools: string[];
   requireApprovalInBuild: boolean;
+  allowExternalToolsInBuild: boolean;
 }
 
 const DEFAULT_READ_ONLY_TOOLS = [
@@ -39,7 +40,8 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "grep",
   "update_plan",
   "inspect_plugin_contracts",
-  "validate_plugin"
+  "validate_plugin",
+  "session_fork"
 ];
 
 const DEFAULT_BUILD_TOOLS = [
@@ -100,7 +102,8 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
         rootDir,
         readOnlyTools: parseStringList(r["readOnlyTools"], DEFAULT_READ_ONLY_TOOLS),
         buildTools: parseStringList(r["buildTools"], DEFAULT_BUILD_TOOLS),
-        requireApprovalInBuild: r["requireApprovalInBuild"] === true
+        requireApprovalInBuild: r["requireApprovalInBuild"] === true,
+        allowExternalToolsInBuild: r["allowExternalToolsInBuild"] !== false
       };
     },
 
@@ -210,6 +213,10 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
           signal: params.signal
         });
       };
+
+      const resolveEffectivePermMode = (): PermissionPolicyMode =>
+        permissionService?.getPermissionMode() ??
+        (config.requireApprovalInBuild ? "ask" : "allow-all");
 
       const evaluateInner = async (
         toolName: string,
@@ -383,9 +390,7 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
                 reason: `策略拒绝: 当前处于 Plan 只读模式，禁止执行自定义插件工具 '${toolName}'（请先按 Tab 切换到 Build 模式）`
               };
             }
-            const permMode: PermissionPolicyMode =
-              permissionService?.getPermissionMode() ??
-              (config.requireApprovalInBuild ? "ask" : "allow-all");
+            const permMode = resolveEffectivePermMode();
             if (permMode === "deny-all") {
               return {
                 decision: "deny",
@@ -407,6 +412,48 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
             return { decision: "allow" };
           }
 
+          const isConfiguredOrMcpTool =
+            config.allowExternalToolsInBuild &&
+            (toolName.startsWith("mcp_") ||
+              (pluginManager
+                ?.listPlugins()
+                .some(
+                  (p) =>
+                    p.source === "configured" &&
+                    p.state === "active" &&
+                    p.tools?.includes(toolName) === true
+                ) ??
+                false));
+
+          if (isConfiguredOrMcpTool) {
+            if (currentMode !== "build") {
+              return {
+                decision: "deny",
+                reason: `策略拒绝: 当前处于 Plan 只读模式，禁止执行外部/MCP 工具 '${toolName}'（请先按 Tab 切换到 Build 模式）`
+              };
+            }
+            const permMode = resolveEffectivePermMode();
+            if (permMode === "deny-all") {
+              return {
+                decision: "deny",
+                reason: `权限拦截: 当前权限档位为「严格拦截 (deny-all)」，禁止执行 '${toolName}'`
+              };
+            }
+            if (permMode === "ask" || permMode === "auto-safe") {
+              return requestExplicitApproval({
+                approval,
+                toolName,
+                args,
+                targetScope: toolName,
+                summary: `Build 模式执行外部/MCP 工具 '${toolName}'`,
+                kind: "standard",
+                requireExplicitConfirm: false,
+                signal
+              });
+            }
+            return { decision: "allow" };
+          }
+
           return {
             decision: "deny",
             reason: `策略拒绝: 默认禁止执行未授权工具 '${toolName}'`
@@ -420,9 +467,7 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
           signal?: AbortSignal
         ): Promise<PolicyDecision> {
           const result = await evaluateInner(toolName, args, signal);
-          const permMode =
-            permissionService?.getPermissionMode() ??
-            (config.requireApprovalInBuild ? "ask" : "auto-safe");
+          const permMode = resolveEffectivePermMode();
           await ctx.emit("policy:decision", {
             toolName,
             mode: modeService?.getMode() ?? "plan",

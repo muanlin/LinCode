@@ -181,14 +181,23 @@ export async function runAgentTurn(
       };
     }
 
-    let hitCallBudget = false;
-    for (const call of response.toolCalls) {
-      if (signal?.aborted) {
+    const toolCalls = response.toolCalls;
+    const appendCancelledResults = (startIndex: number): void => {
+      for (let i = startIndex; i < toolCalls.length; i += 1) {
+        const pending = toolCalls[i]!;
         history.push({
           role: "tool",
-          toolCallId: call.id,
+          toolCallId: pending.id,
           content: "错误: 执行已取消"
         });
+      }
+    };
+
+    let hitCallBudget = false;
+    for (let callIndex = 0; callIndex < toolCalls.length; callIndex += 1) {
+      const call = toolCalls[callIndex]!;
+      if (signal?.aborted) {
+        appendCancelledResults(callIndex);
         return {
           status: "cancelled",
           reply: "",

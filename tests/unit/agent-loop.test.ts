@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ChatMessage } from "../../src/contracts/model.ts";
+import type { ToolDefinition } from "../../src/contracts/tool.ts";
 import { MockModelProvider } from "../../src/model/mock-provider.ts";
 import { calculatorTool } from "../../src/tools/calculator.ts";
 import { runAgentTurn } from "../../src/loop/agent-loop.ts";
@@ -99,5 +100,39 @@ test("P3 最小 Agent 循环与计算工具测试", async (t) => {
     const res = await runAgentTurn(provider, [calculatorTool], [], "被取消的任务", {}, controller.signal);
     assert.equal(res.status, "cancelled");
     assert.equal(res.steps, 0);
+  });
+
+  await t.test("同批多个 toolCalls 执行中途取消时为所有剩余调用补齐 tool 结果", async () => {
+    const controller = new AbortController();
+    const abortingTool: ToolDefinition = {
+      name: "abort_on_first",
+      description: "触发取消的工具",
+      parameters: { type: "object", properties: {}, required: [] },
+      async execute() {
+        controller.abort();
+        return "first-ok";
+      }
+    };
+    const provider = new MockModelProvider([
+      {
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [
+          { id: "c1", name: "abort_on_first", rawArguments: "{}" },
+          { id: "c2", name: "abort_on_first", rawArguments: "{}" }
+        ]
+      }
+    ]);
+
+    const history: ChatMessage[] = [];
+    const res = await runAgentTurn(provider, [abortingTool], history, "批量取消", {}, controller.signal);
+    assert.equal(res.status, "cancelled");
+    const toolMsgs = history.filter((m) => m.role === "tool");
+    assert.equal(toolMsgs.length, 2);
+    assert.deepEqual(
+      toolMsgs.map((m) => m.toolCallId),
+      ["c1", "c2"]
+    );
+    assert.match(toolMsgs[1]?.content ?? "", /已取消/);
   });
 });

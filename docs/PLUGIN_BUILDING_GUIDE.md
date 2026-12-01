@@ -10,8 +10,8 @@ LinCode 参考 [OpenCode](https://github.com/anomalyco/opencode) 的主模式隔
 
 | 模式 | 定位 | 允许的工具能力 | 适用场景 |
 | --- | --- | --- | --- |
-| **Plan 模式** | 只读分析与方案规划 | `calculator`、`list_files`、`read_file`、`inspect_plugin_contracts` | 日常问答、代码阅读、方案设计、契约查询（禁止修改文件、插件或执行终端命令） |
-| **Build 模式**（默认） | 开发与构建模式 | 以上全部 + `write_file`、`scaffold_plugin`、`run_command`（仍受 `path-guard` 与高危命令拦截保护） | 修改业务代码、从零新建/移植/修改插件、更新 `configs/*.json` 与客户端源码、运行 `typecheck`/`test` |
+| **Plan 模式** | 只读分析与方案规划 | `calculator`、`list_files`、`read_file`、`glob`、`grep`、`update_plan`、`inspect_plugin_contracts`、`validate_plugin`、`session_fork` | 日常问答、代码阅读、方案设计、契约查询（禁止修改文件、插件或执行终端命令） |
+| **Build 模式**（默认） | 开发与构建模式 | 以上全部 + `write_file`、`edit_file`、`delete_path`、`scaffold_plugin`、`mount_plugin`、`run_command`（仍受 `path-guard` 与高危命令拦截保护） | 修改业务代码、从零新建/移植/修改插件、更新 `configs/*.json` 与客户端源码、运行 `typecheck`/`test` |
 
 ### 如何切换模式
 
@@ -91,6 +91,9 @@ export default function createMyPlugin(): PluginDefinition<MyConfig> {
 | `TaskPlanServiceKey` | `task.plan` | `plan`, `task.plan` | 任务拆解步骤、进度状态与文件变更 Diff 汇总追踪 |
 | `SandboxServiceKey` | `sandbox.service` | `sandbox`, `sandbox.service` | 受控命令执行沙箱 (`sandbox-local` / `sandbox-docker`) |
 | `PluginManagerKey` | `plugin.manager` | `plugins`, `pluginManager` | 本地插件扫描、运行时开关管理与热挂载 |
+| `ModelSwitcherKey` | `model.switcher` | `modelSwitcher`, `model.switcher` | 运行时模型预设枚举与动态切换 |
+| `TrajectoryServiceKey` | `agent.trajectory` | `trajectory`, `agent.trajectory` | 执行轨迹采集与历史回放重建 |
+| `CommandManagerKey` | `command.registry` | `commands`, `commandRegistry` | `CommandRegistryKey` 兼容别名 |
 
 ---
 
@@ -152,7 +155,7 @@ DSH 移植对照表：
 | `ctx.tools.register(...)` / `ctx.commands.register(...)` | 原生支持 | 建议包裹在 `ctx.effect(() => ...)` 中以保证自动释放 |
 | `ctx.effect(() => disposer)` | 原生支持 | 映射到 `ctx.onDispose(disposer)` |
 | `ctx.set('my.service', impl)` + `provide: ['my.service']` | 原生支持 | 自动生成或复用 `ServiceKey` |
-| 动态热重载 / `ctx.middleware` / Cordis 子树隔离 | **不支持** | LinCode 采用启动前静态拓扑装配；需改用显式事件 `ctx.on(...)` 或契约服务 |
+| 动态热重载 / `ctx.middleware` / Cordis 子树隔离 | **已部分支持** | 支持事务性热重载 (`reload`)、局部响应式子作用域 (`ctx.inject` / `ctx.plugin`) 与自动清理；事件拦截仍推荐显式事件 `ctx.on(...)` 或策略服务 |
 
 ### 4.2 移植 OpenCode (`anomalyco/opencode`) 插件与扩展
 

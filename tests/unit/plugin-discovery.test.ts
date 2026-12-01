@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -288,6 +288,38 @@ describe("P14-2 本地插件自动发现与开关管理", () => {
       await rt2.shutdown();
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("允许工作区内 ..plugins 目录并跳过指向工作区外的符号链接插件", async () => {
+    const { scanLocalPluginFiles } = await import("../../src/runtime/plugin-discovery.ts");
+    const dir = await mkdtemp(join(tmpdir(), "lincode-disc-sec-"));
+    const outsideDir = await mkdtemp(join(tmpdir(), "lincode-disc-out-"));
+    try {
+      const doubleDotDir = join(dir, "..plugins");
+      await mkdir(doubleDotDir, { recursive: true });
+      await writeFile(join(doubleDotDir, "valid.ts"), "export default {};", "utf-8");
+      await writeFile(join(outsideDir, "evil.ts"), "export default {};", "utf-8");
+
+      let symlinkCreated = false;
+      try {
+        await symlink(join(outsideDir, "evil.ts"), join(doubleDotDir, "evil-link.ts"));
+        symlinkCreated = true;
+      } catch {
+        // Windows 非管理员/未开启开发者模式时可能返回 EPERM，跳过符号链接子断言
+      }
+
+      const result = await scanLocalPluginFiles({ rootDir: dir, dirs: ["..plugins"] });
+      assert.ok(result.candidates.some((c) => c.fallbackId === "valid"));
+      if (symlinkCreated) {
+        assert.equal(
+          result.candidates.some((c) => c.fallbackId === "evil-link"),
+          false
+        );
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+      await rm(outsideDir, { recursive: true, force: true });
     }
   });
 });

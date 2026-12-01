@@ -9,6 +9,7 @@ import { PLUGIN_API_VERSION, type PluginDefinition } from "../../src/contracts/p
 import type { JsonSchemaObject } from "../../src/contracts/tool.ts";
 import {
   AgentRunnerKey,
+  ModelProviderKey,
   PolicyServiceKey,
   SessionServiceKey,
   ToolExecutorKey,
@@ -258,6 +259,58 @@ test("agent-loop 在取消或执行器异常时补齐同一批 toolCalls 的结�
       assert.deepEqual(toolMessages.map((m) => m.toolCallId), ["b1", "b2"]);
       assert.match(toolMessages[0]?.content ?? "", /工具执行异常/);
       assert.match(toolMessages[1]?.content ?? "", /工具执行异常/);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  await t.test("6. 模型调用抛出异常时仍发射 agent:turn:end (status: error)", async () => {
+    const turnEndEvents: Array<{ status: string; steps: number; error?: string }> = [];
+
+    const createFailingModelPlugin = (): PluginDefinition => ({
+      id: "failing-model",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      provides: [ModelProviderKey],
+      activate(ctx) {
+        ctx.provide(ModelProviderKey, {
+          name: "failing-mock",
+          async complete() {
+            throw new Error("模拟 503 服务不可用");
+          }
+        });
+      }
+    });
+
+    const createObserverPlugin = (): PluginDefinition => ({
+      id: "turn-end-observer",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      activate(ctx) {
+        ctx.on<{ status: string; steps: number; error?: string }>("agent:turn:end", (ev) => {
+          turnEndEvents.push(ev);
+        });
+      }
+    });
+
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    try {
+      await runtime.startAll([
+        { plugin: createFailingModelPlugin() },
+        { plugin: createMemorySessionPlugin(), config: { systemPrompt: "" } },
+        { plugin: createBasicContextPlugin() },
+        { plugin: createThrowingExecutorPlugin() },
+        { plugin: createAgentLoopPlugin(), config: { maxSteps: 3, maxToolCalls: 5 } },
+        { plugin: createObserverPlugin() }
+      ]);
+
+      const runner = runtime.getService(AgentRunnerKey);
+      await assert.rejects(() => runner.runTurn("触发模型异常"), /模拟 503 服务不可用/);
+
+      assert.equal(turnEndEvents.length, 1);
+      assert.equal(turnEndEvents[0]?.status, "error");
+      assert.equal(turnEndEvents[0]?.steps, 1);
+      assert.match(turnEndEvents[0]?.error ?? "", /模拟 503 服务不可用/);
     } finally {
       await runtime.shutdown();
     }

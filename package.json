@@ -1,9 +1,13 @@
 {
   "name": "lincode",
-  "version": "1.1.10",
+  "version": "1.1.11",
   "private": true,
   "description": "从零学习并实现一切皆插件的本地 Agent CLI",
   "type": "module",
+  "exports": {
+    ".": "./src/sdk.ts",
+    "./sdk": "./src/sdk.ts"
+  },
   "bin": {
     "lincode": "./bin/lincode.ts",
     "lin": "./bin/lincode.ts"
@@ -17,7 +21,7 @@
     "dev:tasks": "node examples/02-task-list/task-manager.ts",
     "dev:chat": "node src/cli/chat.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test examples/02-task-list/task-manager.test.ts examples/03-async-events/event-bus.test.ts tests/unit/mock-chat.test.ts tests/unit/deepseek-provider.test.ts tests/unit/anthropic-provider.test.ts tests/unit/model-presets.test.ts tests/unit/models-command.test.ts tests/unit/agent-loop.test.ts tests/unit/files-read.test.ts tests/contracts/plugin-runtime.test.ts tests/integration/plugin-agent.test.ts tests/unit/jsonl-store.test.ts tests/unit/context-basic.test.ts tests/unit/files-write-approval.test.ts tests/integration/external-and-mcp.test.ts tests/integration/e2e-full-scenario.test.ts tests/unit/streaming-provider.test.ts tests/unit/dialog-selector.test.ts tests/unit/cli-tui.test.ts tests/unit/dsh-compat.test.ts tests/unit/session-manager.test.ts tests/unit/build-mode.test.ts tests/unit/dev-tools.test.ts tests/unit/sandbox.test.ts tests/unit/command-guard.test.ts tests/unit/session-fork.test.ts tests/unit/trajectory.test.ts tests/unit/yaml-config.test.ts tests/unit/plugin-discovery.test.ts tests/unit/creator-mode.test.ts tests/unit/command-manager.test.ts tests/unit/tool-schema.test.ts"
+    "test": "node --test examples/02-task-list/task-manager.test.ts examples/03-async-events/event-bus.test.ts tests/unit/mock-chat.test.ts tests/unit/deepseek-provider.test.ts tests/unit/anthropic-provider.test.ts tests/unit/model-presets.test.ts tests/unit/models-command.test.ts tests/unit/agent-loop.test.ts tests/unit/files-read.test.ts tests/contracts/plugin-runtime.test.ts tests/integration/plugin-agent.test.ts tests/unit/jsonl-store.test.ts tests/unit/context-basic.test.ts tests/unit/files-write-approval.test.ts tests/integration/external-and-mcp.test.ts tests/integration/e2e-full-scenario.test.ts tests/unit/streaming-provider.test.ts tests/unit/dialog-selector.test.ts tests/unit/cli-tui.test.ts tests/unit/dsh-compat.test.ts tests/unit/session-manager.test.ts tests/unit/build-mode.test.ts tests/unit/dev-tools.test.ts tests/unit/sandbox.test.ts tests/unit/command-guard.test.ts tests/unit/session-fork.test.ts tests/unit/trajectory.test.ts tests/unit/yaml-config.test.ts tests/unit/plugin-discovery.test.ts tests/unit/creator-mode.test.ts tests/unit/command-manager.test.ts tests/unit/tool-schema.test.ts tests/unit/tools-executor.test.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

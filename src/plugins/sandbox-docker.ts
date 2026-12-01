@@ -59,6 +59,9 @@ export function buildDockerRunArgs(input: DockerRunArgsInput): string[] {
     "run",
     "--rm",
     "--init",
+    "--pids-limit",
+    "128",
+    "--cap-drop=ALL",
     "--network",
     input.networkEnabled ? "bridge" : "none"
   ];
@@ -98,7 +101,7 @@ export function buildDockerRunArgs(input: DockerRunArgsInput): string[] {
  * 创建 L2 容器沙箱服务实例。
  */
 export function createDockerSandboxService(config: DockerSandboxPluginConfig): SandboxService {
-  const image = config.image ?? "node:22-alpine";
+  const image = config.image ?? "node:24-alpine";
   const dockerBinary = config.dockerBinary ?? "docker";
   const networkEnabled = config.networkEnabled ?? false;
   const memoryLimit = config.memoryLimit ?? "512m";

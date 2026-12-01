@@ -19,6 +19,71 @@ import { validateToolArguments } from "../tools/schema-validator.ts";
 
 export interface ToolsPluginConfig {
   toolTimeoutMs: number;
+  maxOutputChars: number;
+}
+
+const DEFAULT_TOOL_TIMEOUT_MS = 10_000;
+const DEFAULT_MAX_OUTPUT_CHARS = 32_000;
+
+function truncateToolOutput(output: string, maxChars: number): string {
+  if (output.length <= maxChars) {
+    return output;
+  }
+  const notice = `\n...[输出已截断，原长 ${output.length} 字符，上限 ${maxChars} 字符]`;
+  const keep = Math.max(0, maxChars - notice.length);
+  return `${output.slice(0, keep)}${notice}`;
+}
+
+async function executeWithAbortRace(
+  tool: ToolDefinition,
+  args: Record<string, unknown>,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<string> {
+  if (signal?.aborted) {
+    throw new Error("工具执行已取消");
+  }
+
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+
+  return await new Promise<string>((resolve, reject) => {
+    let settled = false;
+    const onAbort = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      reject(
+        new Error(
+          timeoutSignal.aborted
+            ? `工具 '${tool.name}' 执行超时 (${timeoutMs}ms)`
+            : `工具 '${tool.name}' 执行已取消`
+        )
+      );
+    };
+
+    combined.addEventListener("abort", onAbort, { once: true });
+    Promise.resolve()
+      .then(() => tool.execute(args, combined))
+      .then((res) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        resolve(res);
+      })
+      .catch((err: unknown) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        reject(err);
+      })
+      .finally(() => {
+        combined.removeEventListener("abort", onAbort);
+      });
+  });
 }
 
 function parseArgs(raw: string): Record<string, unknown> {
@@ -43,13 +108,18 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
     provides: [ToolRegistryKey, ToolExecutorKey],
 
     validateConfig(raw: unknown): ToolsPluginConfig {
-      if (typeof raw === "object" && raw !== null && "toolTimeoutMs" in raw) {
-        const ms = (raw as { toolTimeoutMs: unknown }).toolTimeoutMs;
-        if (typeof ms === "number" && ms > 0) {
-          return { toolTimeoutMs: ms };
+      let toolTimeoutMs = DEFAULT_TOOL_TIMEOUT_MS;
+      let maxOutputChars = DEFAULT_MAX_OUTPUT_CHARS;
+      if (typeof raw === "object" && raw !== null) {
+        const r = raw as Record<string, unknown>;
+        if (typeof r["toolTimeoutMs"] === "number" && r["toolTimeoutMs"] > 0) {
+          toolTimeoutMs = r["toolTimeoutMs"];
+        }
+        if (typeof r["maxOutputChars"] === "number" && r["maxOutputChars"] > 0) {
+          maxOutputChars = Math.floor(r["maxOutputChars"]);
         }
       }
-      return { toolTimeoutMs: 10_000 };
+      return { toolTimeoutMs, maxOutputChars };
     },
 
     activate(ctx, config) {
@@ -116,9 +186,8 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
               };
             }
 
-            const timeoutSignal = AbortSignal.timeout(config.toolTimeoutMs);
-            const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-            const output = await tool.execute(args, combined);
+            const rawOutput = await executeWithAbortRace(tool, args, config.toolTimeoutMs, signal);
+            const output = truncateToolOutput(rawOutput, config.maxOutputChars);
             return {
               callId: call.id,
               toolName: call.name,
