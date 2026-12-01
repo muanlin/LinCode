@@ -1,6 +1,6 @@
 {
   "name": "lincode",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "private": true,
   "description": "从零学习并实现一切皆插件的本地 Agent CLI",
   "type": "module",

@@ -107,6 +107,7 @@ const state = {
   isRunning: false,
   models: [],
   currentModel: null,
+  sessions: [],
   eventSource: null,
   reconnectTimer: null,
   currentApproval: null,
@@ -120,7 +121,10 @@ const state = {
 function renderMode() {
   document.body.classList.toggle("mode-plan", state.mode === "plan");
   document.body.classList.toggle("mode-build", state.mode === "build");
-  $("mode-label").textContent = state.mode === "plan" ? "Plan" : state.mode === "build" ? "Build" : "--";
+  const modeText = state.mode === "plan" ? "Plan" : state.mode === "build" ? "Build" : "--";
+  $("mode-label").textContent = modeText;
+  const headerChip = $("header-mode-chip");
+  if (headerChip) headerChip.textContent = modeText;
 }
 
 function renderPermission() {
@@ -266,11 +270,57 @@ function clearWelcomeCard() {
   if (card) card.remove();
 }
 
+function createLinCodeLogoSvg(className) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 49 8");
+  svg.setAttribute("class", className);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "LinCode");
+
+  const linGlyphs = [
+    ["MM....", "MM....", "MM....", "MM....", "MM....", "MM....", "MMSSSS", "MMMMMM"],
+    ["MMMMMM", "SSMMSS", "..MM..", "..MM..", "..MM..", "..MM..", "SSMMSS", "MMMMMM"],
+    ["MM..MM", "MMM.MM", "MMMMMM", "MM.MMM", "MM..MM", "MM..MM", "MM..MM", "MM..MM"]
+  ];
+  const codeGlyphs = [
+    ["MMMMMM", "MMSSSS", "MM....", "MM....", "MM....", "MM....", "MMSSSS", "MMMMMM"],
+    ["MMMMMM", "MMSSMM", "MM..MM", "MM..MM", "MM..MM", "MM..MM", "MMSSMM", "MMMMMM"],
+    ["MMMMM.", "MMSSMM", "MM..MM", "MM..MM", "MM..MM", "MM..MM", "MMSSMM", "MMMMM."],
+    ["MMMMMM", "MMSSSS", "MM....", "MMMMM.", "MMSSSS", "MM....", "MMSSSS", "MMMMMM"]
+  ];
+
+  const drawGroup = (glyphs, startX, mainColor) => {
+    let offsetX = startX;
+    for (const bitmap of glyphs) {
+      for (let y = 0; y < bitmap.length; y++) {
+        const row = bitmap[y];
+        for (let x = 0; x < row.length; x++) {
+          const ch = row[x];
+          if (ch !== "M" && ch !== "S") continue;
+          const rect = document.createElementNS(ns, "rect");
+          rect.setAttribute("x", String(offsetX + x));
+          rect.setAttribute("y", String(y));
+          rect.setAttribute("width", "1");
+          rect.setAttribute("height", "1");
+          rect.setAttribute("fill", ch === "M" ? mainColor : "#46464f");
+          svg.append(rect);
+        }
+      }
+      offsetX += 7;
+    }
+  };
+
+  drawGroup(linGlyphs, 0, "#94949c");
+  drawGroup(codeGlyphs, 22, "#f4f4f6");
+  return svg;
+}
+
 function renderWelcomeState() {
   const timeline = $("timeline");
   if (timeline.children.length > 0) return;
   const card = el("div", "welcome-card");
-  card.append(el("div", "welcome-icon", "◆"));
+  card.append(createLinCodeLogoSvg("lincode-logo-hero"));
   card.append(el("h2", "", "欢迎使用 LinCode Web 工作台"));
   card.append(el("p", "", "支持 Plan 只读分析与 Build 受控构建，所有工具调用与文件变更均受策略保护。"));
   const chips = el("div", "prompt-chips");
@@ -357,7 +407,9 @@ function appendToolCard(callId, name, rawArguments) {
   clearWelcomeCard();
   const card = el("details", "tool-card");
   const summary = el("summary");
-  summary.append(el("span", "tool-name", `🔧 ${name}`));
+  summary.append(el("span", "tool-prefix", ">_"));
+  summary.append(el("span", "tool-name", name));
+  summary.append(el("span", "tool-dot", "·"));
   const statusNode = el("span", "tool-status running", "执行中…");
   summary.append(statusNode);
   card.append(summary);
@@ -388,12 +440,28 @@ function setRunning(running) {
   btn.classList.toggle("running", running);
 }
 
+function openWorkspaceTab(tabName) {
+  if (!tabName) return;
+  document.body.classList.remove("collapse-right");
+  for (const t of document.querySelectorAll(".tab")) t.classList.remove("active");
+  for (const b of document.querySelectorAll(".tab-body")) b.classList.remove("active");
+  document.querySelector(`.tab[data-tab="${tabName}"]`)?.classList.add("active");
+  $(`tab-${tabName}`)?.classList.add("active");
+  if (tabName === "trajectory") refreshTrajectory();
+  if (tabName === "subagents") refreshSubagents();
+  if (tabName === "plugins") refreshPlugins();
+}
+
 // ── 右栏：任务计划 ───────────────────────────────────────────────
 function renderPlan(plan) {
   const body = $("tab-plan");
   body.replaceChildren();
   if (!plan || !plan.steps || plan.steps.length === 0) {
-    body.append(el("div", "empty-hint", "暂无任务计划"));
+    const empty = el("div", "empty-hint");
+    empty.append(el("div", "launcher-hero-icon", "◈"));
+    empty.append(el("div", "", "暂无任务计划"));
+    empty.append(el("div", "launcher-card-sub", "执行多步任务时，Agent 会自动同步计划步骤与进度"));
+    body.append(empty);
     return;
   }
   if (plan.goal) body.append(el("div", "plan-goal", plan.goal));
@@ -453,38 +521,58 @@ function renderDiffs(diffs) {
   }
 }
 
-// ── 右栏：执行轨迹 ───────────────────────────────────────────────
+// ── 右栏 & 中央子视图：执行轨迹 ──────────────────────────────────
+function renderTrajectoryInto(body, data) {
+  if (!body) return;
+  body.replaceChildren();
+  if (!data.turns || data.turns.length === 0) {
+    body.append(el("div", "empty-hint", "暂无执行轨迹"));
+    return;
+  }
+  for (const turn of data.turns) {
+    const card = el("div", "record-card");
+    const title = el("div", "record-title");
+    title.append(el("span", "", `回合 #${turn.turnIndex}`));
+    title.append(el("span", "spacer"));
+    title.append(el("span", `status-chip ${turn.status}`, turn.status));
+    card.append(title);
+    card.append(el("div", "record-sub", turn.userInput.slice(0, 100)));
+    for (const step of turn.steps) {
+      const usage = step.usage
+        ? `tokens ${step.usage.totalTokens}（prompt ${step.usage.promptTokens} / completion ${step.usage.completionTokens}）`
+        : "无用量信息";
+      card.append(el("div", "record-sub", `step ${step.step}: ${usage}，工具 ${step.tools.length} 次`));
+      for (const tool of step.tools) {
+        const policy = tool.policy ? ` [${tool.policy.decision}]` : "";
+        card.append(el("div", "record-sub", `  >_ ${tool.name}${policy}`));
+      }
+    }
+    body.append(card);
+  }
+}
+
 async function refreshTrajectory() {
   const body = $("tab-trajectory");
+  const stageBody = $("stage-trajectory-view");
   try {
     const data = await api("/api/trajectory");
-    body.replaceChildren();
-    if (!data.turns || data.turns.length === 0) {
-      body.append(el("div", "empty-hint", "暂无执行轨迹"));
-      return;
-    }
-    for (const turn of data.turns) {
-      const card = el("div", "record-card");
-      const title = el("div", "record-title");
-      title.append(el("span", "", `回合 #${turn.turnIndex}`));
-      title.append(el("span", "spacer"));
-      title.append(el("span", `status-chip ${turn.status}`, turn.status));
-      card.append(title);
-      card.append(el("div", "record-sub", turn.userInput.slice(0, 100)));
-      for (const step of turn.steps) {
-        const usage = step.usage
-          ? `tokens ${step.usage.totalTokens}（prompt ${step.usage.promptTokens} / completion ${step.usage.completionTokens}）`
-          : "无用量信息";
-        card.append(el("div", "record-sub", `step ${step.step}: ${usage}，工具 ${step.tools.length} 次`));
-        for (const tool of step.tools) {
-          const policy = tool.policy ? ` [${tool.policy.decision}]` : "";
-          card.append(el("div", "record-sub", `  🔧 ${tool.name}${policy}`));
-        }
-      }
-      body.append(card);
+    renderTrajectoryInto(body, data);
+    if (stageBody && !stageBody.classList.contains("hidden")) {
+      renderTrajectoryInto(stageBody, data);
     }
   } catch (err) {
     body.replaceChildren(el("div", "empty-hint", `轨迹加载失败: ${err.message}`));
+  }
+}
+
+async function refreshStageTrajectory() {
+  const stageBody = $("stage-trajectory-view");
+  if (!stageBody) return;
+  try {
+    const data = await api("/api/trajectory");
+    renderTrajectoryInto(stageBody, data);
+  } catch (err) {
+    stageBody.replaceChildren(el("div", "empty-hint", `轨迹加载失败: ${err.message}`));
   }
 }
 
@@ -602,53 +690,72 @@ async function refreshPlugins() {
 }
 
 // ── 左栏：会话管理 ───────────────────────────────────────────────
+function renderSessions() {
+  const list = $("session-list");
+  const keyword = ($("session-filter")?.value ?? "").trim().toLowerCase();
+  list.replaceChildren();
+  const filtered = keyword
+    ? state.sessions.filter(
+        (s) =>
+          s.sessionId.toLowerCase().includes(keyword) ||
+          (s.preview ?? "").toLowerCase().includes(keyword)
+      )
+    : state.sessions;
+
+  if (filtered.length === 0) {
+    list.append(el("li", "empty-hint", keyword ? "无匹配会话" : "暂无历史会话"));
+    return;
+  }
+
+  for (const session of filtered) {
+    const item = el("li", `session-item${session.active ? " active" : ""}`);
+    item.append(el("div", "session-id", session.sessionId));
+    item.append(el("div", "session-preview", session.preview || `${session.messageCount} 条消息`));
+    item.addEventListener("click", () => switchSession(session.sessionId));
+    const actions = el("div", "session-actions");
+    const fork = el("button", "btn small", "分叉");
+    fork.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      try {
+        if (!session.active) await post(`/api/sessions/${encodeURIComponent(session.sessionId)}/switch`);
+        const result = await post(`/api/sessions/${encodeURIComponent(session.sessionId)}/fork`, {});
+        appendNote(`已分叉出新会话 ${result.sessionId}`);
+        showToast(`已分叉新会话 ${result.sessionId}`);
+        await refreshSessions();
+        await reloadCurrentMessages();
+      } catch (err) {
+        showToast(`会话分叉失败: ${err.message}`, "error");
+      }
+    });
+    const del = el("button", "btn small danger", "删除");
+    del.disabled = session.active;
+    del.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      try {
+        await api(`/api/sessions/${encodeURIComponent(session.sessionId)}`, { method: "DELETE" });
+        showToast(`已删除会话 ${session.sessionId}`);
+        await refreshSessions();
+      } catch (err) {
+        showToast(`会话删除失败: ${err.message}`, "error");
+      }
+    });
+    actions.append(fork, del);
+    item.append(actions);
+    list.append(item);
+  }
+}
+
 async function refreshSessions() {
   try {
     const data = await api("/api/sessions");
     state.sessionId = data.currentSessionId;
-    const activeSession = data.sessions.find((s) => s.active);
+    state.sessions = data.sessions ?? [];
+    const activeSession = state.sessions.find((s) => s.active);
     const titleNode = $("current-session-title");
     if (titleNode) {
       titleNode.textContent = activeSession?.preview || state.sessionId || "新会话";
     }
-    const list = $("session-list");
-    list.replaceChildren();
-    for (const session of data.sessions) {
-      const item = el("li", `session-item${session.active ? " active" : ""}`);
-      item.append(el("div", "session-id", session.sessionId));
-      item.append(el("div", "session-preview", session.preview || `${session.messageCount} 条消息`));
-      item.addEventListener("click", () => switchSession(session.sessionId));
-      const actions = el("div", "session-actions");
-      const fork = el("button", "btn small", "分叉");
-      fork.addEventListener("click", async (ev) => {
-        ev.stopPropagation();
-        try {
-          if (!session.active) await post(`/api/sessions/${encodeURIComponent(session.sessionId)}/switch`);
-          const result = await post(`/api/sessions/${encodeURIComponent(session.sessionId)}/fork`, {});
-          appendNote(`已分叉出新会话 ${result.sessionId}`);
-          showToast(`已分叉新会话 ${result.sessionId}`);
-          await refreshSessions();
-          await reloadCurrentMessages();
-        } catch (err) {
-          showToast(`会话分叉失败: ${err.message}`, "error");
-        }
-      });
-      const del = el("button", "btn small danger", "删除");
-      del.disabled = session.active;
-      del.addEventListener("click", async (ev) => {
-        ev.stopPropagation();
-        try {
-          await api(`/api/sessions/${encodeURIComponent(session.sessionId)}`, { method: "DELETE" });
-          showToast(`已删除会话 ${session.sessionId}`);
-          await refreshSessions();
-        } catch (err) {
-          showToast(`会话删除失败: ${err.message}`, "error");
-        }
-      });
-      actions.append(fork, del);
-      item.append(actions);
-      list.append(item);
-    }
+    renderSessions();
   } catch (err) {
     setStatus(`会话列表加载失败: ${err.message}`);
   }
@@ -952,12 +1059,28 @@ function bindInteractions() {
     document.body.classList.toggle("collapse-right");
   });
   $("review-diffs-btn")?.addEventListener("click", () => {
-    document.body.classList.remove("collapse-right");
-    for (const t of document.querySelectorAll(".tab")) t.classList.remove("active");
-    for (const b of document.querySelectorAll(".tab-body")) b.classList.remove("active");
-    document.querySelector('.tab[data-tab="diffs"]')?.classList.add("active");
-    $("tab-diffs").classList.add("active");
+    openWorkspaceTab("diffs");
   });
+
+  $("quick-rag-btn")?.addEventListener("click", () => {
+    const input = $("chat-input");
+    input.value = "使用 rag_search 检索：";
+    autoResizeInput();
+    input.focus();
+  });
+
+  $("session-filter")?.addEventListener("input", renderSessions);
+
+  for (const subtab of document.querySelectorAll(".subtab[data-stage-view]")) {
+    subtab.addEventListener("click", () => {
+      for (const s of document.querySelectorAll(".subtab[data-stage-view]")) s.classList.remove("active");
+      subtab.classList.add("active");
+      const showTrajectory = subtab.dataset.stageView === "trajectory";
+      $("timeline").classList.toggle("hidden", showTrajectory);
+      $("stage-trajectory-view")?.classList.toggle("hidden", !showTrajectory);
+      if (showTrajectory) refreshStageTrajectory();
+    });
+  }
 
   $("mode-toggle").addEventListener("click", async () => {
     const next = state.mode === "plan" ? "build" : "plan";
@@ -1002,15 +1125,7 @@ function bindInteractions() {
   $("approval-deny").addEventListener("click", () => submitApproval(false));
 
   for (const tab of document.querySelectorAll(".tab")) {
-    tab.addEventListener("click", () => {
-      for (const t of document.querySelectorAll(".tab")) t.classList.remove("active");
-      for (const b of document.querySelectorAll(".tab-body")) b.classList.remove("active");
-      tab.classList.add("active");
-      $(`tab-${tab.dataset.tab}`).classList.add("active");
-      if (tab.dataset.tab === "trajectory") refreshTrajectory();
-      if (tab.dataset.tab === "subagents") refreshSubagents();
-      if (tab.dataset.tab === "plugins") refreshPlugins();
-    });
+    tab.addEventListener("click", () => openWorkspaceTab(tab.dataset.tab));
   }
 
   $("token-submit").addEventListener("click", async () => {
@@ -1035,6 +1150,10 @@ async function bootstrap() {
   await connectSse();
 }
 
+const brandLogoHost = $("brand-logo");
+if (brandLogoHost) {
+  brandLogoHost.replaceChildren(createLinCodeLogoSvg("lincode-logo"));
+}
 bindInteractions();
 if (!token) {
   $("token-gate").classList.remove("hidden");

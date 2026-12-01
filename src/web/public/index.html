@@ -13,6 +13,7 @@
       <div class="token-brand">
         <span class="brand-mark">◆</span>
         <h2>LinCode</h2>
+        <span class="brand-badge">HARNESS</span>
       </div>
       <p>请粘贴启动横幅中的访问令牌（<code>#token=</code> 后的字符串）。令牌仅保存在当前标签页的 <code>sessionStorage</code> 中。</p>
       <input id="token-input" type="password" placeholder="输入访问令牌…" autocomplete="off" />
@@ -22,24 +23,31 @@
   </div>
 
   <div class="app-shell">
-    <!-- 左侧边栏：Antigravity 风格 -->
+    <!-- 左侧边栏：DSH 风格工作区与快捷导航 -->
     <aside id="sessions-panel" class="sidebar">
       <div class="sidebar-top">
-        <div class="brand">
-          <span class="brand-mark">◆</span>
-          <span class="brand-name">LinCode</span>
-        </div>
+        <div class="brand" id="brand-logo" aria-label="LinCode CLI"></div>
         <button id="toggle-sessions" class="icon-btn" title="折叠/展开侧栏" aria-label="折叠或展开侧栏">◧</button>
       </div>
 
       <div class="sidebar-actions">
         <button id="new-session" class="new-chat-btn">
-          <span>＋</span>
-          <span>New Conversation</span>
+          <span>⊕</span>
+          <span>新会话</span>
         </button>
       </div>
 
-      <div class="sidebar-section-label">Conversations</div>
+      <nav class="sidebar-nav">
+        <button class="sidebar-nav-item" id="quick-rag-btn">
+          <span class="nav-icon">⌕</span>
+          <span>代码检索 (RAG)</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-section-head">
+        <span>工作区</span>
+        <input id="session-filter" class="session-filter" type="search" placeholder="过滤…" autocomplete="off" />
+      </div>
       <ul id="session-list" class="session-list"></ul>
 
       <div class="sidebar-footer">
@@ -47,34 +55,39 @@
           <span id="conn-dot" class="conn-dot offline" title="SSE 连接状态"></span>
           <span id="conn-text" class="conn-text">未连接</span>
         </span>
-        <span id="status-line" class="status-line">就绪</span>
       </div>
     </aside>
 
     <!-- 中间主对话区 -->
     <main class="main-stage">
       <header class="stage-header">
-        <div class="breadcrumb">
-          <button id="open-sessions-btn" class="icon-btn show-when-collapsed" title="展开侧栏" aria-label="展开侧栏">◧</button>
-          <span class="crumb-root">LinCode</span>
-          <span class="crumb-sep">/</span>
-          <span id="current-session-title" class="crumb-current">新会话</span>
+        <div class="stage-title-row">
+          <div class="breadcrumb">
+            <button id="open-sessions-btn" class="icon-btn show-when-collapsed" title="展开侧栏" aria-label="展开侧栏">◧</button>
+            <span id="current-session-title" class="crumb-current">新会话</span>
+            <span id="header-mode-chip" class="header-mode-chip">--</span>
+          </div>
+          <div class="stage-header-right">
+            <button id="review-diffs-btn" class="review-pill hidden" title="查看文件变更 Diff">
+              <span id="review-diffs-text"></span>
+              <span class="review-tag">Review</span>
+            </button>
+            <button id="toggle-workspace" class="icon-btn" title="折叠/展开右侧工作台" aria-label="折叠或展开右侧工作台">◨</button>
+          </div>
         </div>
-        <div class="stage-header-right">
-          <button id="review-diffs-btn" class="review-pill hidden" title="查看文件变更 Diff">
-            <span id="review-diffs-text"></span>
-            <span class="review-tag">Review</span>
-          </button>
-          <button id="toggle-workspace" class="icon-btn" title="折叠/展开右侧工作台" aria-label="折叠或展开右侧工作台">◨</button>
+        <div class="stage-subtabs">
+          <button class="subtab active" data-stage-view="chat">对话</button>
+          <button class="subtab" data-stage-view="trajectory">轨迹</button>
         </div>
       </header>
 
       <div id="timeline" class="timeline"></div>
+      <div id="stage-trajectory-view" class="stage-trajectory-view hidden"></div>
 
-      <!-- 底部悬浮圆角输入卡片（Antigravity 风格） -->
+      <!-- 底部悬浮圆角输入卡片 + 遥测底栏 -->
       <div class="composer-dock">
         <div class="composer-card">
-          <textarea id="chat-input" rows="2" placeholder="Ask anything, Enter to send, Shift+Enter for newline"></textarea>
+          <textarea id="chat-input" rows="2" placeholder="发消息或描述任务… (Enter 发送，Shift+Enter 换行)"></textarea>
           <div class="composer-toolbar">
             <div class="toolbar-left">
               <button id="mode-toggle" class="mode-pill" title="切换 Plan / Build 模式">
@@ -84,7 +97,6 @@
               <select id="model-select" class="ghost-select" title="模型热切换"></select>
             </div>
             <div class="toolbar-right">
-              <span id="token-usage-pill" class="token-usage-pill hidden"></span>
               <select id="permission-select" class="ghost-select" title="权限档位">
                 <option value="ask">ask</option>
                 <option value="auto-safe">auto-safe</option>
@@ -95,10 +107,14 @@
             </div>
           </div>
         </div>
+        <div class="telemetry-bar">
+          <span id="status-line" class="telemetry-item">就绪</span>
+          <span id="token-usage-pill" class="telemetry-item hidden"></span>
+        </div>
       </div>
     </main>
 
-    <!-- 右侧辅助工作台（任务 / 变更 / 轨迹 / 子代理 / 插件） -->
+    <!-- 右侧辅助工作台 -->
     <aside id="workspace-panel" class="workspace-panel">
       <nav class="tabs">
         <button class="tab active" data-tab="plan">任务</button>
