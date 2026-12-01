@@ -41,7 +41,9 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "update_plan",
   "inspect_plugin_contracts",
   "validate_plugin",
-  "session_fork"
+  "session_fork",
+  "list_subagents",
+  "cancel_subagent"
 ];
 
 const DEFAULT_BUILD_TOOLS = [
@@ -89,7 +91,12 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
     id: "policy-mode",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
-    optionalRequires: [ModeServiceKey, ApprovalPortKey, PermissionServiceKey, PluginManagerKey],
+    optionalRequires: [
+      ModeServiceKey,
+      ApprovalPortKey,
+      PermissionServiceKey,
+      PluginManagerKey
+    ],
     provides: [PolicyServiceKey],
 
     validateConfig(raw: unknown): ModePolicyConfig {
@@ -112,6 +119,13 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
       const approval = ctx.getOptional(ApprovalPortKey);
       const permissionService = ctx.getOptional(PermissionServiceKey);
       const pluginManager = ctx.getOptional(PluginManagerKey);
+      const externalBackendReadOnly = new Map<string, boolean>();
+      ctx.on<{ id: string; readOnly: boolean }>("subagent:backend:registered", (ev) => {
+        externalBackendReadOnly.set(ev.id, ev.readOnly);
+      });
+      ctx.on<{ id: string }>("subagent:backend:unregistered", (ev) => {
+        externalBackendReadOnly.delete(ev.id);
+      });
       const sessionCreatedPaths = new Set<string>();
       const readOnlySet = new Set(config.readOnlyTools);
       const buildSet = new Set(config.buildTools);
@@ -228,6 +242,76 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
           }
 
           const currentMode = modeService?.getMode() ?? "plan";
+
+          if (toolName === "spawn_subagent" || toolName === "run_subagents_parallel") {
+            const backendIds: string[] = [];
+            if (toolName === "spawn_subagent") {
+              const b = typeof args["backend"] === "string" && args["backend"].trim() !== ""
+                ? args["backend"].trim()
+                : "builtin";
+              backendIds.push(b);
+            } else if (Array.isArray(args["tasks"])) {
+              for (const item of args["tasks"]) {
+                if (typeof item === "object" && item !== null) {
+                  const rec = item as Record<string, unknown>;
+                  const b = typeof rec["backend"] === "string" && rec["backend"].trim() !== ""
+                    ? rec["backend"].trim()
+                    : "builtin";
+                  backendIds.push(b);
+                }
+              }
+            }
+            const hasExternalBackend = backendIds.some((b) => b !== "builtin");
+            if (!hasExternalBackend) {
+              // 内置子代理在 Plan 模式下会强制收窄为只读工具集，因此 Plan/Build 均可安全调度
+              const permMode = resolveEffectivePermMode();
+              if (permMode === "deny-all") {
+                return {
+                  decision: "deny",
+                  reason: `权限拦截: 当前权限档位为「严格拦截 (deny-all)」，禁止执行 '${toolName}'`
+                };
+              }
+              return { decision: "allow" };
+            }
+
+            const externalBackends = backendIds.filter((b) => b !== "builtin");
+            const allExternalReadOnly = externalBackends.every(
+              (id) => externalBackendReadOnly.get(id) === true
+            );
+
+            if (currentMode !== "build" && !allExternalReadOnly) {
+              return {
+                decision: "deny",
+                reason: `策略拒绝: 当前处于 Plan 只读模式，禁止调用非只读外部子代理 (${externalBackends.join(", ")})`
+              };
+            }
+
+            const permMode = resolveEffectivePermMode();
+            if (permMode === "deny-all") {
+              return {
+                decision: "deny",
+                reason: `权限拦截: 当前权限档位为「严格拦截 (deny-all)」，禁止执行 '${toolName}'`
+              };
+            }
+            if (permMode === "ask" || permMode === "auto-safe") {
+              const taskPreview =
+                typeof args["task"] === "string"
+                  ? args["task"].slice(0, 120)
+                  : `${externalBackends.length} 个外部子代理任务`;
+              const cwdText = typeof args["cwd"] === "string" ? args["cwd"] : ".";
+              return requestExplicitApproval({
+                approval,
+                toolName,
+                args,
+                targetScope: externalBackends.join(", "),
+                summary: `调用外部编码代理 [${externalBackends.join(", ")}] (cwd=${cwdText}): ${taskPreview}`,
+                kind: "escalation",
+                requireExplicitConfirm: true,
+                signal
+              });
+            }
+            return { decision: "allow" };
+          }
           if (buildSet.has(toolName)) {
             if (currentMode !== "build") {
               return {
@@ -406,6 +490,51 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
                 summary: `Build 模式执行本地自定义插件工具 '${toolName}'`,
                 kind: "standard",
                 requireExplicitConfirm: false,
+                signal
+              });
+            }
+            return { decision: "allow" };
+          }
+
+          const packagePluginRecord = pluginManager
+            ?.listPlugins()
+            .find(
+              (p) =>
+                p.source === "package" &&
+                p.state === "active" &&
+                p.tools?.includes(toolName) === true
+            );
+
+          if (packagePluginRecord) {
+            const tier = packagePluginRecord.permissionTier ?? "workspace-write";
+            const permMode = resolveEffectivePermMode();
+            if (permMode === "deny-all") {
+              return {
+                decision: "deny",
+                reason: `权限拦截: 当前权限档位为「严格拦截 (deny-all)」，禁止执行 '${toolName}'`
+              };
+            }
+            if (tier === "readonly") {
+              return { decision: "allow" };
+            }
+            if (currentMode !== "build") {
+              return {
+                decision: "deny",
+                reason: `策略拒绝: 当前处于 Plan 只读模式，禁止执行权限等级为 '${tier}' 的 npm 插件工具 '${toolName}'`
+              };
+            }
+            const needsApproval =
+              permMode === "ask" ||
+              (permMode === "auto-safe" && (tier === "exec" || tier === "network" || tier === "full"));
+            if (needsApproval) {
+              return requestExplicitApproval({
+                approval,
+                toolName,
+                args,
+                targetScope: `${packagePluginRecord.packageName ?? packagePluginRecord.id}:${toolName}`,
+                summary: `Build 模式执行 npm 包插件工具 '${toolName}' (tier=${tier})`,
+                kind: tier === "exec" || tier === "full" ? "escalation" : "standard",
+                requireExplicitConfirm: tier === "exec" || tier === "full",
                 signal
               });
             }

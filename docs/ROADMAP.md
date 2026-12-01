@@ -239,10 +239,10 @@
 - [x] **P14-2 YAML 配置与本地插件自动发现**：支持 YAML 配置文件与 `.lincode/plugins/*.ts` 显式扫描及开关管理。
 - [x] **P14-3 创造者模式 (`Creator Mode`) 热加载闭环**：对话中用 `scaffold_plugin` 编写并校验插件后直接热挂载生效。
 
-### P15：多 Agent 协同、外部 Sub-agents 与插件生态
-- [ ] **P15-1 子代理编排服务 (`SubagentServiceKey`)**：支持隔离上下文、独立会话分叉、共享预算与父子取消传播。
-- [ ] **P15-2 外部编码 Agent 子代理接入**：将 Claude Code、Codex 或其他 CLI Agent 作为受控子代理接入编排工作流。
-- [ ] **P15-3 独立 npm 包插件加载与声明式插件市场清单**：`configs/*.json|yaml` 支持 npm 包名导入、API 版本校验与权限分级清单。
+### P15：多 Agent 协同、外部 Sub-agents 与插件生态（已完成）
+- [x] **P15-1 子代理编排服务 (`SubagentServiceKey`)**：支持隔离上下文、独立会话分叉、共享预算与父子取消传播。
+- [x] **P15-2 外部编码 Agent 子代理接入**：将 Claude Code、Codex 或其他 CLI Agent 作为受控子代理接入编排工作流。
+- [x] **P15-3 独立 npm 包插件加载与声明式插件市场清单**：`configs/*.json|yaml` 支持 npm 包名导入、API 版本校验与权限分级清单。
 
 ## 13. 后续选修：一次只选一项
 

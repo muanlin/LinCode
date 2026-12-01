@@ -396,7 +396,46 @@ export interface TrajectoryService {
   clearSession(sessionId?: string): void;
 }
 
-export type PluginSourceKind = "builtin" | "configured" | "discovered";
+export type PluginPermissionTier =
+  | "readonly"
+  | "workspace-write"
+  | "exec"
+  | "network"
+  | "full";
+
+export const PLUGIN_PERMISSION_TIER_RANK: Readonly<Record<PluginPermissionTier, number>> = {
+  readonly: 0,
+  "workspace-write": 1,
+  exec: 2,
+  network: 3,
+  full: 4
+};
+
+export type PluginSourceKind = "builtin" | "configured" | "discovered" | "package";
+
+export interface PluginPackageManifestMeta {
+  apiVersion: string;
+  pluginId?: string | undefined;
+  entry?: string | undefined;
+  permissionTier: PluginPermissionTier;
+  displayName?: string | undefined;
+  description?: string | undefined;
+  tags?: readonly string[] | undefined;
+}
+
+export interface PluginMarketCatalogEntry {
+  id: string;
+  packageName: string;
+  version: string;
+  apiVersion: string;
+  permissionTier: PluginPermissionTier;
+  description: string;
+  tags?: readonly string[] | undefined;
+  installed: boolean;
+  installedVersion?: string | undefined;
+  compatible: boolean;
+  compatibilityIssue?: string | undefined;
+}
 
 export interface ManagedPluginRecord {
   id: string;
@@ -405,6 +444,8 @@ export interface ManagedPluginRecord {
   enabled: boolean;
   state: PluginLifecycleState | "disabled" | "load_error";
   modulePath?: string | undefined;
+  packageName?: string | undefined;
+  permissionTier?: PluginPermissionTier | undefined;
   provides: readonly string[];
   requires: readonly string[];
   missingRequires: readonly string[];
@@ -433,6 +474,7 @@ export interface PluginManagerService {
     config?: unknown;
     reloadIfExists?: boolean | undefined;
   }): Promise<ManagedPluginRecord>;
+  listMarketCatalog?(): Promise<readonly PluginMarketCatalogEntry[]>;
 }
 
 export const ModelProviderKey = defineServiceKey<ModelProvider>("model.provider");
@@ -454,3 +496,112 @@ export const ModeServiceKey = defineServiceKey<ModeService>("runtime.mode");
 export const PermissionServiceKey = defineServiceKey<PermissionService>("permission.service");
 export const TaskPlanServiceKey = defineServiceKey<TaskPlanService>("task.plan");
 export const SandboxServiceKey = defineServiceKey<SandboxService>("sandbox.service");
+
+export type SubagentStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "budget_exhausted";
+
+export type SubagentContextMode = "isolated" | "fork";
+
+export interface SubagentBudgetSpec {
+  maxSteps?: number | undefined;
+  maxToolCalls?: number | undefined;
+  timeoutMs?: number | undefined;
+}
+
+export interface SubagentSpawnRequest {
+  /** 子代理要执行的明确任务指令 */
+  task: string;
+  /** 可选角色标识，用于日志、TUI 与结果追踪，例如 "code-reviewer" */
+  role?: string | undefined;
+  /** 上下文模式：isolated（全新上下文）或 fork（从父会话快照分叉），默认 isolated */
+  mode?: SubagentContextMode | undefined;
+  /** mode === "fork" 时指定分叉节点索引（0-based，含该节点）；省略时取父会话末尾 */
+  forkUpToIndex?: number | undefined;
+  /** 可选后端 ID：默认 "builtin"；P15-2 可指定 "claude-code" / "codex" 等外部后端 */
+  backend?: string | undefined;
+  /** 可选系统提示词 */
+  systemPrompt?: string | undefined;
+  /** 可选允许的工具白名单（省略则继承父级安全工具集，且默认排除子代理递归工具） */
+  allowedTools?: readonly string[] | undefined;
+  /** 可选禁止的工具黑名单 */
+  deniedTools?: readonly string[] | undefined;
+  /** 是否允许该子代理继续派生下一级子代理（仍受 maxDepth 限制），默认 false */
+  allowNestedSpawn?: boolean | undefined;
+  /** 局部预算上限（与共享预算取较小值） */
+  budget?: SubagentBudgetSpec | undefined;
+  /** 可选父运行 ID（用于深度计算与树状取消传播） */
+  parentRunId?: string | undefined;
+  /** 可选指定子会话 ID（仅在持久化分叉时使用，需符合 SESSION_ID_PATTERN） */
+  sessionId?: string | undefined;
+  /** 可选工作目录（相对于 rootDir，默认工作区根目录） */
+  cwd?: string | undefined;
+}
+
+export interface SubagentRunRecord {
+  runId: string;
+  parentRunId?: string | undefined;
+  backend: string;
+  role: string;
+  mode: SubagentContextMode;
+  depth: number;
+  sessionId: string;
+  task: string;
+  status: SubagentStatus;
+  startedAt: string;
+  finishedAt?: string | undefined;
+  steps: number;
+  toolCallsExecuted: number;
+  usage?: ModelUsage | undefined;
+  reply?: string | undefined;
+  error?: string | undefined;
+}
+
+export interface SubagentBackendInfo {
+  id: string;
+  displayName: string;
+  kind: "builtin" | "external";
+  readOnly: boolean;
+  description: string;
+}
+
+export interface SubagentBackend {
+  readonly info: SubagentBackendInfo;
+  execute(
+    request: SubagentSpawnRequest,
+    context: {
+      runId: string;
+      sessionId: string;
+      depth: number;
+      signal: AbortSignal;
+      onProgress?: ((message: string) => void) | undefined;
+    }
+  ): Promise<{
+    status: Exclude<SubagentStatus, "queued" | "running">;
+    reply: string;
+    steps: number;
+    toolCallsExecuted: number;
+    usage?: ModelUsage | undefined;
+    error?: string | undefined;
+  }>;
+}
+
+export interface SubagentService {
+  spawn(request: SubagentSpawnRequest, signal?: AbortSignal): Promise<SubagentRunRecord>;
+  spawnParallel(
+    requests: readonly SubagentSpawnRequest[],
+    signal?: AbortSignal
+  ): Promise<SubagentRunRecord[]>;
+  listRuns(): readonly SubagentRunRecord[];
+  getRun(runId: string): SubagentRunRecord | undefined;
+  cancelRun(runId: string): boolean;
+  cancelAll(): number;
+  registerBackend(backend: SubagentBackend): Disposer;
+  listBackends(): readonly SubagentBackendInfo[];
+}
+
+export const SubagentServiceKey = defineServiceKey<SubagentService>("agent.subagent");

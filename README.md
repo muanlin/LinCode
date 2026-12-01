@@ -4,7 +4,7 @@
 
 本项目参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的插件化思路与 [OpenCode](https://github.com/anomalyco/opencode) 的 TUI / Plan-Build 双模式设计，独立设计和实现。
 
-> 当前状态（v1.1.11）：已完成 P0–P14（Cordis 时空可组合微内核 `mount`/`unmount`/`reload`/`ctx.inject`/`ctx.plugin`、零依赖 YAML 配置与 `.lincode/plugins/*.ts` 自动发现 `/plugins`、Creator Mode 校验与热挂载 `validate_plugin`/`mount_plugin`、统一命令管理器 `commands` / `CommandManagerKey`），可运行 `npm.cmd test`（186 项测试）与 `npm.cmd run dev:tui` 体验完整 TUI。
+> 当前状态（v1.1.12）：已完成 P0–P15（Cordis 时空可组合微内核 `mount`/`unmount`/`reload`/`ctx.inject`/`ctx.plugin`、零依赖 YAML 配置与 `.lincode/plugins/*.ts` 自动发现 `/plugins`、Creator Mode 热挂载、统一命令管理器、子代理编排 `SubagentServiceKey`、外部 CLI 子代理与 npm 包插件加载），可运行 `npm.cmd test`（203 项测试）与 `npm.cmd run dev:tui` 体验完整 TUI。
 
 ## 项目目标
 

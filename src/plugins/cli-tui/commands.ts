@@ -154,7 +154,11 @@ const SYSTEM_TOOL_NAMES = new Set([
   "session_switch",
   "session_fork",
   "session_export",
-  "session_delete"
+  "session_delete",
+  "spawn_subagent",
+  "run_subagents_parallel",
+  "list_subagents",
+  "cancel_subagent"
 ]);
 
 const TOOL_SHORT_DESCRIPTIONS: Record<string, string> = {
@@ -178,7 +182,11 @@ const TOOL_SHORT_DESCRIPTIONS: Record<string, string> = {
   session_switch: "切换或新建会话",
   session_fork: "从指定节点分叉会话",
   session_export: "导出会话记录",
-  session_delete: "删除非活跃会话"
+  session_delete: "删除非活跃会话",
+  spawn_subagent: "派生隔离/分叉子代理",
+  run_subagents_parallel: "并发调度多个子代理",
+  list_subagents: "列出子代理运行状态",
+  cancel_subagent: "取消运行中的子代理"
 };
 
 function simplifyToolDescription(name: string, rawDesc: string): string {

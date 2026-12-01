@@ -20,6 +20,7 @@ import {
   type ManagedPluginRecord,
   type ModalSpec,
   type PluginManagerService,
+  type PluginPermissionTier,
   type PluginScanResult,
   type PluginSourceKind,
   type SlashCommandIo
@@ -36,6 +37,7 @@ import type {
   PluginRuntimeInfo,
   UnmountResult
 } from "../runtime/plugin-runtime.ts";
+import { loadPluginMarketCatalog } from "../runtime/plugin-manifest.ts";
 
 export const CORE_PROTECTED_PLUGIN_IDS: ReadonlySet<string> = new Set([
   "plugin-manager",
@@ -59,6 +61,8 @@ export interface PluginInventorySeed {
   source: PluginSourceKind;
   enabled: boolean;
   modulePath?: string | undefined;
+  packageName?: string | undefined;
+  permissionTier?: PluginPermissionTier | undefined;
   config?: unknown;
   provides?: readonly string[] | undefined;
   requires?: readonly string[] | undefined;
@@ -80,6 +84,7 @@ export interface PluginManagerController {
   listRuntimePlugins(): readonly PluginRuntimeInfo[];
   createBuiltinPlugin(id: string): PluginDefinition<unknown> | undefined;
   listToolNames?: (() => readonly string[]) | undefined;
+  registryManifests?: readonly string[] | undefined;
 }
 
 export interface PluginManagerPluginOptions {
@@ -121,6 +126,8 @@ function buildPluginDetailLines(record: ManagedPluginRecord): string[] {
     `开关     : ${record.enabled ? "已启用" : "已禁用"}`,
     `状态     : ${record.state}`,
     `模块路径 : ${record.modulePath ?? "(内置插件)"}`,
+    ...(record.packageName ? [`npm 包名 : ${record.packageName}`] : []),
+    ...(record.permissionTier ? [`权限等级 : ${record.permissionTier}`] : []),
     `提供服务 : ${record.provides.length > 0 ? record.provides.join(", ") : "(无)"}`,
     `强依赖   : ${record.requires.length > 0 ? record.requires.join(", ") : "(无)"}`,
     `缺失依赖 : ${record.missingRequires.length > 0 ? record.missingRequires.join(", ") : "(无)"}`
@@ -142,12 +149,14 @@ export function buildPluginsModalSpec(
   const buildItems = (): DialogOption[] => {
     const all = manager.listPlugins();
     const discovered = all.filter((p) => p.source === "discovered");
+    const packages = all.filter((p) => p.source === "package");
     const configured = all.filter((p) => p.source === "configured");
     const optionalBuiltins = all.filter((p) => p.source === "builtin" && !p.protected);
     const coreBuiltins = all.filter((p) => p.source === "builtin" && p.protected);
 
     const groups: Array<{ title: string; list: readonly ManagedPluginRecord[] }> = [
       { title: `本地自动发现 (.lincode/plugins) (${discovered.length})`, list: discovered },
+      { title: `npm 包插件 (${packages.length})`, list: packages },
       { title: `显式配置外部插件 (${configured.length})`, list: configured },
       { title: `可选内置插件 (${optionalBuiltins.length})`, list: optionalBuiltins },
       { title: `核心运行时组件 (${coreBuiltins.length})`, list: coreBuiltins }
@@ -308,7 +317,7 @@ export function createPluginManagerPlugin(
 
       const inventory = new Map<string, PluginInventorySeed>();
       for (const seed of controller.initialRecords) {
-        inventory.set(seed.id, { ...seed });
+        inventory.set(seed.id, seed);
       }
 
       const persistedDisabled = controller.stateFilePath
@@ -352,6 +361,8 @@ export function createPluginManagerPlugin(
             enabled: false,
             state: "load_error",
             modulePath: seed.modulePath,
+            packageName: seed.packageName,
+            permissionTier: seed.permissionTier,
             provides: seed.provides ?? [],
             requires: seed.requires ?? [],
             missingRequires: [],
@@ -368,6 +379,8 @@ export function createPluginManagerPlugin(
             enabled: false,
             state: "disabled",
             modulePath: seed.modulePath,
+            packageName: seed.packageName,
+            permissionTier: seed.permissionTier,
             provides: seed.provides ?? [],
             requires: seed.requires ?? [],
             missingRequires: [],
@@ -383,6 +396,8 @@ export function createPluginManagerPlugin(
             enabled: true,
             state: rt.state,
             modulePath: seed.modulePath,
+            packageName: seed.packageName,
+            permissionTier: seed.permissionTier,
             provides: rt.provides,
             requires: rt.requires,
             missingRequires: rt.missingRequires,
@@ -743,6 +758,34 @@ export function createPluginManagerPlugin(
                   }
                 }
                 io.raw("  用法: /plugins [enable|disable|toggle|reload|info] <id> 或 /plugins scan");
+                io.raw("");
+                return;
+              }
+
+              if (sub === "market" || sub === "catalog") {
+                const manifests = controller?.registryManifests ?? [];
+                if (manifests.length === 0) {
+                  io.info("当前未配置 registry.manifests 声明式市场清单。");
+                  return;
+                }
+                const entries = await loadPluginMarketCatalog(
+                  controller?.rootDir ?? process.cwd(),
+                  manifests
+                );
+                io.raw("");
+                io.raw(`声明式插件市场清单 (${entries.length}):`);
+                for (const item of entries) {
+                  const mark = item.installed
+                    ? `✓ 已安装(${item.installedVersion ?? item.version})`
+                    : `○ 未安装 (需手动: npm install ${item.packageName})`;
+                  const compat = item.compatible ? "" : ` [不兼容: ${item.compatibilityIssue}]`;
+                  io.raw(
+                    `  ${item.id.padEnd(20)} [${item.permissionTier}] ${mark}${compat}`
+                  );
+                  if (item.description) {
+                    io.raw(`    └─ ${item.description}`);
+                  }
+                }
                 io.raw("");
                 return;
               }

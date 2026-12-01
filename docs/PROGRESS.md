@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-P0–P14 阶段已全部完成（当前发布 **v1.1.11**，含 P14 完整时空可组合微内核、YAML/本地插件自动发现、Creator Mode 热加载与统一命令管理器），下一步进入 **P15（多 Agent 协同、外部 Sub-agents 与插件生态）**，整体演进规划覆盖 P11–P15（见 [ROADMAP.md](ROADMAP.md)）：
+P0–P15 阶段已全部完成（当前发布 **v1.1.12**，含 P14 完整时空可组合微内核与 P15 多 Agent 子代理编排、外部 CLI 子代理及 npm 包插件生态），整体演进规划覆盖 P11–P15（见 [ROADMAP.md](ROADMAP.md)）：
 - **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
 - **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出；P10–P11 已完成工具输出折叠/展开（`Ctrl+O`）、Diff 预览、会话级审批记忆、快捷键面板（`Ctrl+K` / `F1` / `/keys`）以及右下角锚定权限浮层（`Ctrl+P` / `Shift+Tab` / `/perm`）。
 - **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`glob`、`grep`、`run_command`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
@@ -60,11 +60,11 @@ P0–P14 阶段已全部完成（当前发布 **v1.1.11**，含 P14 完整时空
 | P10–P12 全屏 TUI 与双模式权限 | 已验收 | 2026-11-30 | 全屏分栏 TUI、Plan/Build 双模式、四档权限策略与右侧边栏 Diff 预览通过 |
 | P13 沙箱、会话分叉、轨迹与多模型 | 已验收 | 2026-11-30 | L1/L2 沙箱、`/fork` 会话分叉、执行轨迹采集与多模型动态切换通过 |
 | P14 时空可组合内核与 Creator Mode | 已验收 | 2026-11-30 | `mount`/`unmount`/`reload`、`ctx.inject`/`ctx.plugin`、YAML 配置与自动发现通过 |
-| P15 多 Agent 与插件生态 | 未开始 | — | 待实现：子代理编排、外部编码 Agent 接入、独立 npm 包插件加载 |
+| P15 多 Agent 与插件生态 | 已验收 | 2026-12-01 | `SubagentServiceKey`、`subagent-external`、npm 包插件加载与声明式市场清单全部通过（203 项测试全绿） |
 
 阶段状态可用：未开始、学习中、实现中、待验收、已验收、存在阻碍。存在阻碍时记录具体问题，不将后续任务自动标为完成。
 
-## 当前任务：P15（多 Agent 协同、外部 Sub-agents 与插件生态）
+## 当前任务：P0–P15 全部完成（待后续选修规划）
 
 - [x] P8-1：导出最小插件 SDK，实现独立示例外部插件并通过配置路径加载。
 - [x] P8-2：实现本地 MCP stdio JSON-RPC 客户端插件与测试服务。

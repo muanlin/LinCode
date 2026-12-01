@@ -75,7 +75,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
       const PLAN_MODE_SYSTEM_PROMPT =
         "当前处于 LinCode Plan 模式（只读分析与规划）：仅可执行只读检索与契约查询工具，" +
-        "禁止修改文件、插件或执行终端命令。如需实施修改，请提示用户按 Tab 切换到 Build 模式。";
+        "禁止修改文件、插件或执行终端命令。如需实施修改，请提示用户按 Tab 切换到 Build 模式。" +
+        "当需要并行调研多个模块或隔离长上下文任务时，可调用 spawn_subagent / run_subagents_parallel。";
 
       const BUILD_MODE_SYSTEM_PROMPT =
         "当前处于 LinCode Build 模式：允许修改工作区代码、新建/修改本地插件、更新 configs/*.json、" +
@@ -86,7 +87,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
         "原生插件需声明 id/version/apiVersion/requires/provides/activate 并通过 ctx.onDispose 登记清理；" +
         "DSH 风格插件需导出 name/inject/apply 并使用 ctx.effect）。" +
         "推荐闭环流程：先调用 inspect_plugin_contracts 查询契约，用 scaffold_plugin 在 .lincode/plugins/ 下生成骨架并用 edit_file/write_file 定制逻辑，" +
-        "随后调用 validate_plugin 与 mount_plugin 直接完成类型/契约校验并热挂载生效（支持修改后事务性热重载与立即调用验证）。";
+        "随后调用 validate_plugin 与 mount_plugin 直接完成类型/契约校验并热挂载生效（支持修改后事务性热重载与立即调用验证）。" +
+        "当需要并行调研多个模块或隔离长上下文任务时，可调用 spawn_subagent / run_subagents_parallel。";
 
       const IGNORE_SNAPSHOT_ENTRIES = new Set([".git", ".lincode", "node_modules"]);
       let lastWorkspaceEntries: Set<string> | undefined;

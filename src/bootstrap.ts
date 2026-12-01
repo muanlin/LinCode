@@ -24,6 +24,7 @@ import {
   loadExternalPluginModule,
   scanLocalPluginFiles
 } from "./runtime/plugin-discovery.ts";
+import { loadNpmPluginModule } from "./runtime/package-loader.ts";
 import { createMockModelPlugin } from "./plugins/model-mock.ts";
 import { createOpenAIModelPlugin } from "./plugins/model-openai.ts";
 import { createAnthropicModelPlugin } from "./plugins/model-anthropic.ts";
@@ -68,6 +69,8 @@ import { createCliTuiPlugin } from "./plugins/cli-tui/index.ts";
 import { createDialogSelectorPlugin } from "./plugins/dialog-selector.ts";
 import { createModelSwitcherPlugin } from "./plugins/model-switcher.ts";
 import { createTrajectoryPlugin } from "./plugins/trajectory.ts";
+import { createSubagentPlugin } from "./plugins/subagent.ts";
+import { createExternalSubagentPlugin } from "./plugins/subagent-external.ts";
 
 export {
   loadAppConfigFile,
@@ -132,6 +135,8 @@ export function createBuiltinCatalog(
   catalog.set("dialog-selector", () => createDialogSelectorPlugin() as PluginDefinition<unknown>);
   catalog.set("model-switcher", () => createModelSwitcherPlugin() as PluginDefinition<unknown>);
   catalog.set("trajectory", () => createTrajectoryPlugin() as PluginDefinition<unknown>);
+  catalog.set("subagent", () => createSubagentPlugin() as PluginDefinition<unknown>);
+  catalog.set("subagent-external", () => createExternalSubagentPlugin() as PluginDefinition<unknown>);
   catalog.set("cli-tui", () => createCliTuiPlugin({ onExit: onCliExit }));
   return catalog;
 }
@@ -193,7 +198,8 @@ export async function startFromAppConfig(
     getRuntimeInfo: (id) => runtime.listPlugins().find((p) => p.id === id),
     listRuntimePlugins: () => runtime.listPlugins(),
     createBuiltinPlugin: (id) => catalog.get(id)?.(),
-    listToolNames
+    listToolNames,
+    registryManifests: appConfig.registry?.manifests
   };
   controllerRef = managerController;
   catalog.set(
@@ -204,6 +210,7 @@ export async function startFromAppConfig(
   const explicitIds = new Set<string>();
   const explicitPaths = new Set<string>();
   const explicitRegistrations: PluginRegistration[] = [];
+  const packageRegistrations: PluginRegistration[] = [];
 
   for (const entry of appConfig.plugins) {
     if ((entry.id === "cli" || entry.id === "cli-tui") && options.includeCli === false) {
@@ -247,6 +254,48 @@ export async function startFromAppConfig(
         protected: CORE_PROTECTED_PLUGIN_IDS.has(def.id)
       });
       explicitRegistrations.push({ plugin: def, config: entry.config });
+      continue;
+    }
+
+    if (entry.packageName !== undefined) {
+      explicitIds.add(entry.id);
+      if (explicitDisabled) {
+        inventorySeeds.push({
+          id: entry.id,
+          version: "0.0.0",
+          source: "package",
+          packageName: entry.packageName,
+          permissionTier: entry.permissionTier,
+          enabled: false
+        });
+        continue;
+      }
+
+      const loadedPkg = await loadNpmPluginModule({
+        rootDir,
+        packageName: entry.packageName,
+        fallbackId: entry.id,
+        subpath: entry.subpath,
+        allowedPackages: appConfig.registry?.allowedPackages,
+        maxPermissionTier: appConfig.registry?.maxPermissionTier,
+        overridePermissionTier: entry.permissionTier
+      });
+      explicitIds.add(loadedPkg.definition.id);
+      explicitPaths.add(loadedPkg.entryAbsPath);
+      inventorySeeds.push({
+        id: loadedPkg.definition.id,
+        version: loadedPkg.definition.version,
+        source: "package",
+        packageName: entry.packageName,
+        permissionTier: loadedPkg.permissionTier,
+        enabled: true,
+        modulePath: loadedPkg.entryAbsPath,
+        config: entry.config,
+        provides: (loadedPkg.definition.provides ?? []).map((k) => k.id),
+        requires: (loadedPkg.definition.requires ?? []).map((k) => k.id),
+        protected: CORE_PROTECTED_PLUGIN_IDS.has(loadedPkg.definition.id)
+      });
+      packageRegistrations.push({ plugin: loadedPkg.definition, config: entry.config });
       continue;
     }
 
@@ -344,13 +393,23 @@ export async function startFromAppConfig(
     }
   }
 
-  if (discoveredRegistrations.length === 0) {
+  if (packageRegistrations.length === 0 && discoveredRegistrations.length === 0) {
     await runtime.startAll(explicitRegistrations);
     return runtime;
   }
 
-  // 先严格激活显式装配插件（暂缓 start），挂载自动发现插件后统一启动（确保 TUI 横幅展示完整工具清单）
+  // 先严格激活显式装配插件（暂缓 start），挂载 npm 包插件与自动发现插件后统一启动
   await runtime.startAll(explicitRegistrations, { skipStart: true });
+  for (const reg of packageRegistrations) {
+    const beforeTools = new Set(listToolNames());
+    await runtime.mount(reg);
+    const afterTools = listToolNames();
+    const addedTools = afterTools.filter((name) => !beforeTools.has(name));
+    const seed = inventorySeeds.find((s) => s.id === reg.plugin.id);
+    if (seed && addedTools.length > 0) {
+      seed.tools = addedTools;
+    }
+  }
   for (const reg of discoveredRegistrations) {
     const beforeTools = new Set(listToolNames());
     try {
