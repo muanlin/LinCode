@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-P0–P16 及 RAG 检索增强已全部完成（当前版本 **v1.2.3**，含 P14 时空可组合微内核、P15 多 Agent 与插件生态、P16 本地 Web UI 与 BM25 代码/文档检索），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
+P0–P16 及 RAG 检索增强已全部完成（当前版本 **v1.2.4**，含 P14 时空可组合微内核、P15 多 Agent 与插件生态、P16 本地 Web UI 与 BM25 代码/文档检索），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
 - **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
 - **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出；P10–P11 已完成工具输出折叠/展开（`Ctrl+O`）、Diff 预览、会话级审批记忆、快捷键面板（`Ctrl+K` / `F1` / `/keys`）以及右下角锚定权限浮层（`Ctrl+P` / `Shift+Tab` / `/perm`）。
 - **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`glob`、`grep`、`run_command`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
@@ -70,6 +70,7 @@ P0–P16 及 RAG 检索增强已全部完成（当前版本 **v1.2.3**，含 P14
 | P16 本地 Web UI 与 HTTP/SSE 控制面 | 已验收 | 2026-12-01 | `web-ui` 插件、REST+SSE 控制面、Web 审批闭环与干净停机通过（223 项测试全绿） |
 | 选修：RAG 代码与文档检索增强 | 已验收 | 2026-12-01 | `RagServiceKey`、零依赖 BM25 索引、`rag_search`/`rag_reindex` 与 `/rag` 通过（226 项测试全绿） |
 | 选修：远程沙箱执行 (`sandbox-remote`) | 已验收 | 2026-12-01 | HTTP JSON 远程沙箱、Bearer 认证、路径相对化与超时取消通过（228 项测试全绿） |
+| 选修：C 扩展工具接入 (`tool-native-c`) | 已验收 | 2026-12-01 | NDJSON stdio 子进程桥、环境变量清洗、超时取消与策略集成通过（230 项测试全绿） |
 
 阶段状态可用：未开始、学习中、实现中、待验收、已验收、存在阻碍。存在阻碍时记录具体问题，不将后续任务自动标为完成。
 
