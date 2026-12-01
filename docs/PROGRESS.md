@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-P0–P16 及 RAG 检索增强已全部完成（当前版本 **v1.2.4**，含 P14 时空可组合微内核、P15 多 Agent 与插件生态、P16 本地 Web UI 与 BM25 代码/文档检索），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
+P0–P16 及 RAG 检索增强已全部完成（当前版本 **v1.2.5**，含 P14 时空可组合微内核、P15 多 Agent 与插件生态、P16 本地 Web UI 与 BM25 代码/文档检索），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
 - **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
 - **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出；P10–P11 已完成工具输出折叠/展开（`Ctrl+O`）、Diff 预览、会话级审批记忆、快捷键面板（`Ctrl+K` / `F1` / `/keys`）以及右下角锚定权限浮层（`Ctrl+P` / `Shift+Tab` / `/perm`）。
 - **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`glob`、`grep`、`run_command`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
