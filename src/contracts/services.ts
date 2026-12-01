@@ -299,7 +299,7 @@ export interface TaskPlanService {
   removeCreatedPath?(path: string): void;
 }
 
-export type SandboxKind = "local" | "container";
+export type SandboxKind = "local" | "container" | "remote";
 
 export interface SandboxExecRequest {
   command: string;
