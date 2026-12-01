@@ -158,7 +158,9 @@ const SYSTEM_TOOL_NAMES = new Set([
   "spawn_subagent",
   "run_subagents_parallel",
   "list_subagents",
-  "cancel_subagent"
+  "cancel_subagent",
+  "rag_search",
+  "rag_reindex"
 ]);
 
 const TOOL_SHORT_DESCRIPTIONS: Record<string, string> = {
@@ -186,7 +188,9 @@ const TOOL_SHORT_DESCRIPTIONS: Record<string, string> = {
   spawn_subagent: "派生隔离/分叉子代理",
   run_subagents_parallel: "并发调度多个子代理",
   list_subagents: "列出子代理运行状态",
-  cancel_subagent: "取消运行中的子代理"
+  cancel_subagent: "取消运行中的子代理",
+  rag_search: "BM25 检索代码与文档片段",
+  rag_reindex: "重建工作区 RAG 检索索引"
 };
 
 function simplifyToolDescription(name: string, rawDesc: string): string {

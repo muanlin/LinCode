@@ -43,7 +43,9 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "validate_plugin",
   "session_fork",
   "list_subagents",
-  "cancel_subagent"
+  "cancel_subagent",
+  "rag_search",
+  "rag_reindex"
 ];
 
 const DEFAULT_BUILD_TOOLS = [

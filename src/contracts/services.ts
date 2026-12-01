@@ -604,6 +604,36 @@ export interface SubagentService {
   listBackends(): readonly SubagentBackendInfo[];
 }
 
+export interface RagSearchHit {
+  path: string;
+  startLine: number;
+  endLine: number;
+  score: number;
+  snippet: string;
+  matchedTerms: readonly string[];
+}
+
+export interface RagSearchOptions {
+  topK?: number | undefined;
+  pathPrefix?: string | undefined;
+  maxSnippetChars?: number | undefined;
+}
+
+export interface RagIndexStats {
+  rootDir: string;
+  fileCount: number;
+  chunkCount: number;
+  indexedAt: string;
+}
+
+export interface RagService {
+  search(query: string, options?: RagSearchOptions): Promise<RagSearchHit[]>;
+  reindex(): Promise<RagIndexStats>;
+  getStats(): RagIndexStats;
+}
+
+export const RagServiceKey = defineServiceKey<RagService>("rag.service");
+
 export const SubagentServiceKey = defineServiceKey<SubagentService>("agent.subagent");
 
 /** P16: 本地 Web UI HTTP/SSE 控制面运行信息（不含任何敏感令牌） */
