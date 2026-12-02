@@ -303,4 +303,216 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("P18 Web/TUI 对齐：tool-question 问答闭环、会话审批记忆、Key 配置、压缩与导出", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-p18-e2e-"));
+    const prevDeepSeekKey = process.env["DEEPSEEK_API_KEY"];
+    const sse = createSseCollector();
+    let runtime: PluginRuntime | undefined;
+    let baseUrl = "";
+    try {
+      runtime = await startFromAppConfig(
+        {
+          plugins: [
+            {
+              id: "model-mock",
+              config: {
+                replies: [
+                  {
+                    content: "",
+                    finishReason: "tool_calls",
+                    toolCalls: [
+                      {
+                        id: "call-q-1",
+                        name: "question",
+                        rawArguments: JSON.stringify({
+                          questions: [
+                            {
+                              header: "风格",
+                              question: "请选择输出语言",
+                              options: [{ label: "中文" }, { label: "English" }]
+                            }
+                          ]
+                        })
+                      }
+                    ]
+                  },
+                  {
+                    content: "",
+                    finishReason: "tool_calls",
+                    toolCalls: [
+                      {
+                        id: "call-w-1",
+                        name: "write_file",
+                        rawArguments: JSON.stringify({ path: "a.txt", content: "first\n" })
+                      }
+                    ]
+                  },
+                  {
+                    content: "",
+                    finishReason: "tool_calls",
+                    toolCalls: [
+                      {
+                        id: "call-w-2",
+                        name: "write_file",
+                        rawArguments: JSON.stringify({ path: "b.txt", content: "second\n" })
+                      }
+                    ]
+                  },
+                  "已完成问答与两次写入。"
+                ]
+              }
+            },
+            { id: "commands" },
+            { id: "mode-manager", config: { defaultMode: "build", defaultPermission: "ask" } },
+            { id: "policy-mode", config: { rootDir: dir } },
+            { id: "approval-tui" },
+            { id: "tools" },
+            { id: "tool-files-read", config: { rootDir: dir } },
+            { id: "tool-files-write", config: { rootDir: dir } },
+            { id: "tool-question" },
+            { id: "storage-jsonl", config: { dir: join(dir, "sessions"), sessionId: "p18-web" } },
+            { id: "session-manager" },
+            { id: "task-plan" },
+            { id: "context-basic" },
+            { id: "compaction-basic", config: { enableLlmSummary: false } },
+            { id: "model-switcher" },
+            { id: "agent-loop", config: { rootDir: dir } },
+            { id: "web-ui", config: { port: 0, approvalTimeoutMs: 30000 } }
+          ]
+        },
+        { includeCli: false, silentLogger: true, rootDir: dir, persistPluginState: false }
+      );
+
+      const web = runtime.getService(WebServerServiceKey);
+      const token = web.getAuthToken();
+      baseUrl = web.getInfo().url.replace(/\/$/, "");
+      const api = async (path: string, init?: RequestInit): Promise<Response> =>
+        fetch(`${baseUrl}${path}`, {
+          ...init,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            ...(init?.headers ?? {})
+          }
+        });
+
+      const ticketRes = await api("/api/auth/sse-ticket", { method: "POST" });
+      const { ticket } = (await ticketRes.json()) as { ticket: string };
+      const ssePromise = sse.start(`${baseUrl}/api/events?ticket=${ticket}`);
+      const connectDeadline = Date.now() + 5000;
+      while (web.getInfo().connectedClients === 0 && Date.now() < connectDeadline) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+
+      // 1. 静态资源白名单与 CSP 校验
+      const htmlRes = await fetch(`${baseUrl}/`);
+      assert.equal(htmlRes.status, 200);
+      assert.match(htmlRes.headers.get("content-security-policy") ?? "", /default-src 'self'/);
+      const htmlText = await htmlRes.text();
+      assert.ok(htmlText.includes("prompt-dock"));
+
+      // 2. 启动回合：先触发 tool-question -> 提交答案 -> 第一次 write_file 以 session 记忆批准 -> 第二次自动放行
+      const turnRes = await api("/api/chat/turn", {
+        method: "POST",
+        body: JSON.stringify({ input: "开始 P18 全链路测试" })
+      });
+      assert.equal(turnRes.status, 202);
+      await turnRes.text();
+
+      const qPendingEv = await sse.waitFor(
+        (ev) => ev.event === "question:pending",
+        10_000,
+        "question:pending"
+      );
+      const qPending = qPendingEv.data as { questionId: string; questions: unknown[] };
+      assert.equal(qPending.questions.length, 1);
+
+      const qAnsRes = await api(`/api/questions/${qPending.questionId}/answer`, {
+        method: "POST",
+        body: JSON.stringify({ answers: [["中文"]] })
+      });
+      assert.equal(qAnsRes.status, 200);
+      await qAnsRes.text();
+
+      await sse.waitFor(
+        (ev) => ev.event === "agent:question:answered",
+        10_000,
+        "agent:question:answered"
+      );
+
+      // 第一次 write_file 审批选择 scope: "session"
+      const appEv = await sse.waitFor(
+        (ev) => ev.event === "approval:pending",
+        10_000,
+        "approval:pending"
+      );
+      const approval = appEv.data as { approvalId: string };
+      const approveRes = await api(`/api/approvals/${approval.approvalId}/decision`, {
+        method: "POST",
+        body: JSON.stringify({ approved: true, scope: "session" })
+      });
+      assert.equal(approveRes.status, 200);
+      await approveRes.text();
+
+      // 等待整轮结束（第二次 write_file 应被 session_memory 自动放行）
+      await sse.waitFor((ev) => ev.event === "agent:turn:end", 10_000, "agent:turn:end");
+      assert.equal(await readFile(join(dir, "a.txt"), "utf-8"), "first\n");
+      assert.equal(await readFile(join(dir, "b.txt"), "utf-8"), "second\n");
+      assert.equal(
+        sse.events.filter((e) => e.event === "approval:pending").length,
+        1,
+        "第二次 write_file 应复用会话级审批记忆"
+      );
+
+      // 3. 验证 /api/models/key（白名单约束 + 脱敏返回）、/api/compact、/api/tools、/api/sessions/:id/export
+      const badEnv = await api("/api/models/key", {
+        method: "POST",
+        body: JSON.stringify({ envName: "LINCODE_WEB_TOKEN", apiKey: "evil" })
+      });
+      assert.equal(badEnv.status, 400);
+      await badEnv.text();
+
+      const okKey = await api("/api/models/key", {
+        method: "POST",
+        body: JSON.stringify({ envName: "DEEPSEEK_API_KEY", apiKey: "sk-test-1234567890" })
+      });
+      assert.equal(okKey.status, 200);
+      const keyBody = (await okKey.json()) as { updatedEnvName: string; maskedKey: string };
+      assert.equal(keyBody.updatedEnvName, "DEEPSEEK_API_KEY");
+      assert.ok(!JSON.stringify(keyBody).includes("sk-test-1234567890"));
+
+      const compactRes = await api("/api/compact", {
+        method: "POST",
+        body: JSON.stringify({ force: true })
+      });
+      assert.equal(compactRes.status, 200);
+      await compactRes.text();
+
+      const toolsRes = await api("/api/tools");
+      assert.equal(toolsRes.status, 200);
+      const toolsBody = (await toolsRes.json()) as { tools: Array<{ name: string }> };
+      assert.ok(toolsBody.tools.some((t) => t.name === "question"));
+
+      const exportRes = await api("/api/sessions/p18-web/export?format=md");
+      assert.equal(exportRes.status, 200);
+      const exportBody = (await exportRes.json()) as { content: string };
+      assert.ok(exportBody.content.includes("开始 P18 全链路测试"));
+
+      await runtime.shutdown();
+      await ssePromise;
+      baseUrl = "";
+    } finally {
+      if (prevDeepSeekKey === undefined) {
+        delete process.env["DEEPSEEK_API_KEY"];
+      } else {
+        process.env["DEEPSEEK_API_KEY"] = prevDeepSeekKey;
+      }
+      sse.stop();
+      if (baseUrl !== "" && runtime) {
+        await runtime.shutdown().catch(() => {});
+      }
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

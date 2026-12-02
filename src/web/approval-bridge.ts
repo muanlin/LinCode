@@ -10,7 +10,9 @@
 import { randomUUID } from "node:crypto";
 import type { ApprovalKind, ApprovalUiEvent } from "../contracts/services.ts";
 
-export type ApprovalResolveReason = "user" | "timeout" | "aborted" | "disposed";
+export type ApprovalResolveReason = "user" | "session_memory" | "timeout" | "aborted" | "disposed";
+
+export type ApprovalScope = "once" | "session";
 
 /** 广播给 Web 前端的挂起审批视图（approval:pending 事件载荷） */
 export interface PendingApprovalView {
@@ -48,12 +50,18 @@ export class WebApprovalBridge {
   private readonly onPending: (item: PendingApprovalView) => void;
   private readonly onResolved: (ev: ApprovalResolvedEvent) => void;
   private readonly pendingMap = new Map<string, PendingEntry>();
+  private readonly sessionAlwaysAllowed = new Set<string>();
   private disposed = false;
 
   constructor(options: WebApprovalBridgeOptions) {
     this.timeoutMs = options.timeoutMs;
     this.onPending = options.onPending;
     this.onResolved = options.onResolved;
+  }
+
+  /** 切换或清空会话时清除本会话内“始终允许”记忆 */
+  clearSessionMemory(): void {
+    this.sessionAlwaysAllowed.clear();
   }
 
   /**
@@ -63,6 +71,20 @@ export class WebApprovalBridge {
   handleApprovalEvent(ev: ApprovalUiEvent): Promise<void> {
     if (this.disposed || ev.signal?.aborted) {
       ev.respond(false);
+      return Promise.resolve();
+    }
+
+    if (!ev.request.requireExplicitConfirm && this.sessionAlwaysAllowed.has(ev.request.toolName)) {
+      ev.respond(true);
+      try {
+        this.onResolved({
+          approvalId: `session-${randomUUID()}`,
+          approved: true,
+          reason: "session_memory"
+        });
+      } catch {
+        // 观察者异常不影响放行
+      }
       return Promise.resolve();
     }
 
@@ -131,10 +153,13 @@ export class WebApprovalBridge {
   }
 
   /** Web 端提交决策：ID 不存在或已结案返回 false */
-  resolve(approvalId: string, approved: boolean): boolean {
+  resolve(approvalId: string, approved: boolean, scope: ApprovalScope = "once"): boolean {
     const entry = this.pendingMap.get(approvalId);
     if (!entry) {
       return false;
+    }
+    if (approved && scope === "session" && !entry.view.requireExplicitConfirm) {
+      this.sessionAlwaysAllowed.add(entry.view.toolName);
     }
     entry.settle(approved, "user");
     return true;
@@ -150,6 +175,7 @@ export class WebApprovalBridge {
       return;
     }
     this.disposed = true;
+    this.sessionAlwaysAllowed.clear();
     for (const entry of [...this.pendingMap.values()]) {
       entry.settle(false, "disposed");
     }

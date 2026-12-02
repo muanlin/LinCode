@@ -209,7 +209,7 @@
 
 **验收**：另一位只有基础编程经验的人能按文档运行 Mock 演示；维护者能独立写一个插件，并解释失败清理过程。
 
-## 12. P10–P16 实用化演进与 DSH 架构对齐路线
+## 12. P10–P17 实用化演进与 DSH 架构对齐路线（已完成）
 
 在完成 P0–P10 核心微内核与全屏 TUI 基础后，LinCode 按「**底座工具与权限粒度 → TUI 分栏侧边栏 → 插件化沙箱与轨迹分叉 → Cordis 时空可组合内核与创造者模式 → 多 Agent 与生态**」的顺序稳步推进：
 
@@ -256,19 +256,44 @@
 - [x] **P17-2 插件与集成**：新增 `compaction-basic` 插件（`/compact` 命令、`<sessionId>.compact.json` 旁路持久化），与 `context-basic` 和 `agent-loop` 通过 `optionalRequires` 集成。
 - [x] **P17-3 测试与文档**：新增 `tests/unit/compaction.test.ts`，同步更新模块文档与进度看板。
 
-## 13. 后续选修：一次只选一项
+### v1.2.9–v1.2.11：交互体验、MCP 完整协议与发布工程化（已完成）
+- [x] **MCP 完整能力与发布工程**：`mcp-client` 支持 Tools / Resources / Prompts 与 `/mcp` 弹窗；新增 `scripts/verify-plugin-pkg.mjs`（`plugin:check`）与 `.github/workflows/ci.yml` 跨平台 CI。
+- [x] **模型管理与内联配置**：`/models` 支持 `Ctrl+K` / `/models key` 就地配置 API Key、紧凑自适应弹窗排版，并同步 2026 主流模型目录。
+- [x] **TUI 渲染与交互提问 (`tool-question`)**：新增终端 Markdown 流式渲染、`composeDiffFrame` 差量防闪烁重绘、连续 3+ 工具分组折叠（`Ctrl+E`）、`tool-question` 交互提问工具与底部非遮挡 `PromptDock`，并强化 `AgentLoop` 超时重发、空回复重试与 `length` 自动续写。
 
-| 方向 | 解决的问题 | 开始前需要的能力 |
+## 13. 后续选修与 P18+ 规划方向（规划中，一次只选一项）
+
+> 以下方向均属**未实现规划**，按「每次聚焦一个可验收小阶段、完成测试与文档闭环后再推进」的节奏演进：
+
+| 方向 | 解决的问题 | 当前基础与待补缺口 |
 | --- | --- | --- |
-| ~~Web UI~~（P16 已落地） | 可视化会话、配置和审批 | 已交付：`web-ui` 插件 + `src/web/` 控制面 |
-| ~~RAG / 检索~~（`rag-basic` 已落地） | 大量资料的相关片段选择 | 已交付：`RagServiceKey` + BM25 索引 + `rag_search` / `/rag` |
-| 多 Agent | 需要并行或不同能力的任务 | 单 Agent 稳定；共享预算、取消、状态隔离 |
-| 热重载 | 开发时替换插件而不重启 | 在途任务静默、依赖级联与状态迁移 |
+| ~~Web UI~~（P16 / P18 已落地） | 可视化会话、配置和审批 | 已交付：`web-ui` 插件 + `src/web/` 控制面 + TUI-Twin 1:1 复刻（`PromptDock`、`/` 弹窗、内联 Key/压缩控制） |
+| ~~RAG / 检索~~（`rag-basic` 已落地） | 大量资料的相关片段选择 | 已交付：`RagServiceKey` + BM25 + 向量相似度 + RRF 混合检索 + `rag_search` / `/rag` |
+| ~~多 Agent~~（P15 已落地） | 并行或不同能力的任务协作 | 已交付：`SubagentServiceKey` + `subagent-external`（后续可在 P20 深化实时看板与独立取消） |
+| ~~热重载~~（P14 已落地） | 运行时挂载/替换插件而不重启 | 已交付：`PluginRuntime.reload` / `mount_plugin` / `Creator Mode`（后续可扩展状态快照迁移） |
 | ~~远程沙箱~~（`sandbox-remote` 已落地） | 隔离不可信代码或命令 | 已交付：HTTP JSON 远程沙箱适配器 + Bearer 认证 + 环境变量清洗 |
 | ~~Cordis 迁移~~（已评估定案） | 复用成熟生命周期框架 | 已定案：保留自研 `PluginRuntime` + `dsh-compat` 兼容层，不整体迁移 |
 | ~~C 扩展工具~~（`tool-native-c` 已落地） | 将已有 C 能力接入 Agent | 已交付：子进程 NDJSON 通信桥 (`native-bridge`) + `tool-native-c` 插件 |
 
-训练模型、微调、浏览器自动化、插件市场、自动安装与桌面壳均不属于首轮必做项。
+### P18：Web UI 与 TUI 能力对齐（已完成）
+- [x] **Web 提问桥接 (`WebQuestionBridge`)**：在 `src/web/question-bridge.ts` 接入 `ui:question:request` 事件与 `/api/questions/:id/answer` 端点，让 `tool-question` 在 Web 工作台具备与 TUI `PromptDock` 等价的单/多选与自定义文本交互。
+- [x] **Web 端模型 Key 与压缩控制**：打通 `ModelSwitcherService.setApiKey` / `getMaskedApiKey` 与 `CompactionService.compact` 的安全 REST 接口（白名单环境校验、不回传明文 Key），在前端提供上下文占比、一键 `/compact` 与内联配置 Key 弹窗。
+- [x] **TUI-Twin 视觉孪生与默认预设对齐**：重构 `src/web/public/` 为与 `cli-tui` 1:1 同构的欢迎首页/双栏工作台/`PromptDock`/`/` 命令弹窗体系，并将 `tool-question` 纳入 `mock-web.yaml`、`deepseek-web.yaml` 与 `mock-tui.json`。
+
+### P19：确定性评测基线与真实模型回归（规划中，落实 [TESTING.md](TESTING.md) §4–§5）
+- [ ] **5 任务端到端评测集**：基于 `src/rag/eval.ts` 的评测思路，建立覆盖「计算、文档问答、受控写入、中断恢复、拒绝与预算」的自动化评测脚本，支持 Mock 确定性门禁与真实模型 3 次重复跑分（统计耗时、token、调用次数与失败率）。
+- [ ] **多轮压缩与恢复长程回归**：验证跨多次 `/compact` 与会话 `/fork` 后的工具调用配对完整性与事实保留率。
+
+### P20：MCP 远程传输、事件钩子与多 Agent 可观测性（规划中）
+- [ ] **MCP 远程传输与健壮性**：在现有 stdio 基础上按需扩展 Streamable HTTP / SSE 远程 MCP 连接、断线退避重连与配置化多 Server 声明。
+- [ ] **声明式生命周期钩子 (`hooks`)**：基于 `PluginRuntime` 事件总线与 `ToolExecutor` 流水线提供轻量 `PreToolUse` / `PostToolUse` / `TurnEnd` 钩子插件，保持零跨插件耦合与策略拦截边界。
+- [ ] **子代理实时观测面板**：在 TUI（`/agents` 弹窗或侧边栏）与 Web UI 中增强运行中子代理状态、共享步数预算与单任务中止控制。
+
+### P21：工作区配置发现与插件分发打磨（规划中）
+- [ ] **全局 CLI 本地配置合并**：优化全局 `lincode` / `lin` 在任意工作目录启动时对项目级 `.lincode/config.yaml` / `.lincode/config.json` 的安全合并加载（严格禁止项目配置覆盖安全策略上限）。
+- [ ] **Creator Mode 独立包脚手架**：扩展 `plugin-builder` 的 `scaffold_plugin` 支持可选生成标准 npm 插件包结构，并与 `npm run plugin:check` 校验规则对齐。
+
+训练模型、微调、浏览器自动化、在线插件市场与桌面壳仍不属于近期必做项。
 
 ## 14. 每阶段固定复盘
 

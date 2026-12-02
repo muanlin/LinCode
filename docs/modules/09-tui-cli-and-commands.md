@@ -17,9 +17,14 @@
   - [dialog-selector.ts](file:///e:/LinCode/src/plugins/dialog-selector.ts)（`DialogServiceKey` 实现）
   - [cli.ts](file:///e:/LinCode/src/plugins/cli.ts)（基础 CLI 入口）
   - `src/plugins/cli-tui/`：
-    - [index.ts](file:///e:/LinCode/src/plugins/cli-tui/index.ts)（TUI 插件装配、事件订阅与主循环）
-    - [renderer.ts](file:///e:/LinCode/src/plugins/cli-tui/renderer.ts)（视口、消息流、右侧边栏、浮层与弹窗渲染）
-    - [input.ts](file:///e:/LinCode/src/plugins/cli-tui/input.ts)（按键、SGR 鼠标与快捷键解析）
+    - [index.ts](file:///e:/LinCode/src/plugins/cli-tui/index.ts)（TUI 插件装配、`PromptDock` 审批/提问协调与主循环）
+    - [renderer.ts](file:///e:/LinCode/src/plugins/cli-tui/renderer.ts)（差量帧重绘 `composeDiffFrame`、视口、脉冲进度条与 `PromptDock`）
+    - [renderer-types.ts](file:///e:/LinCode/src/plugins/cli-tui/renderer-types.ts)（TUI 状态、消息/工具分组与渲染类型）
+    - [render-markdown.ts](file:///e:/LinCode/src/plugins/cli-tui/render-markdown.ts)（终端 Markdown 流式解析、Box-Drawing 表格与词边界折行）
+    - [render-transcript.ts](file:///e:/LinCode/src/plugins/cli-tui/render-transcript.ts)（消息流、Diff 预览与连续 3+ 工具分组折叠）
+    - [render-sidebar.ts](file:///e:/LinCode/src/plugins/cli-tui/render-sidebar.ts)（自适应右侧边栏、任务/变更/上下文占比展示）
+    - [render-modal.ts](file:///e:/LinCode/src/plugins/cli-tui/render-modal.ts)（紧凑自适应弹窗与内联输入渲染）
+    - [input.ts](file:///e:/LinCode/src/plugins/cli-tui/input.ts)（按键、中文 IME/粘贴、SGR 鼠标与快捷键解析）
     - [commands.ts](file:///e:/LinCode/src/plugins/cli-tui/commands.ts)（TUI 内置命令与工具目录展示）
     - [ansi.ts](file:///e:/LinCode/src/plugins/cli-tui/ansi.ts)（ANSI 宽度计算与安全截断）
 - **测试文件**：

@@ -11,23 +11,31 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import type {
   AgentRunner,
+  CommandRegistry,
+  CompactionService,
   ManagedPluginRecord,
   ModeService,
   ModelSwitcherService,
   PermissionPolicyMode,
   PermissionService,
   PluginManagerService,
+  RagSearchMode,
+  RagService,
   RuntimeMode,
+  SessionExportFormat,
   SessionManager,
   SessionService,
   SessionSummary,
+  SlashCommandIo,
   SubagentService,
   TaskPlanService,
+  ToolRegistry,
   TrajectoryService
 } from "../contracts/services.ts";
-import type { ChatMessage as ModelChatMessage } from "../contracts/model.ts";
+import type { ChatMessage as ModelChatMessage, ThinkingLevel } from "../contracts/model.ts";
 import { APP_VERSION } from "../version.ts";
-import type { WebApprovalBridge } from "./approval-bridge.ts";
+import type { ApprovalScope, WebApprovalBridge } from "./approval-bridge.ts";
+import type { WebQuestionBridge } from "./question-bridge.ts";
 import {
   HttpError,
   readJsonBody,
@@ -48,12 +56,18 @@ export interface WebApiDeps {
   trajectoryService?: TrajectoryService | undefined;
   pluginManager?: PluginManagerService | undefined;
   subagentService?: SubagentService | undefined;
+  compactionService?: CompactionService | undefined;
+  ragService?: RagService | undefined;
+  commandRegistry?: CommandRegistry | undefined;
+  toolRegistry?: ToolRegistry | undefined;
   sseHub: SseHub;
   approvalBridge: WebApprovalBridge;
+  questionBridge?: WebQuestionBridge | undefined;
   ticketStore: SseTicketStore;
   authToken: string;
   maxBodyBytes: number;
   publicDir: string;
+  cwd?: string | undefined;
   hostCheck: { host: string; port: number; allowRemote: boolean };
   /** 异步 Turn 失败时的脱敏日志出口（不含令牌） */
   onTurnError?: ((message: string) => void) | undefined;
@@ -93,6 +107,41 @@ function isRuntimeMode(value: unknown): value is RuntimeMode {
 
 function isPermissionMode(value: unknown): value is PermissionPolicyMode {
   return value === "ask" || value === "auto-safe" || value === "allow-all" || value === "deny-all";
+}
+
+function isThinkingLevel(value: unknown): value is ThinkingLevel {
+  return (
+    value === "enabled" ||
+    value === "disabled" ||
+    value === "low" ||
+    value === "medium" ||
+    value === "high"
+  );
+}
+
+function isRagSearchMode(value: unknown): value is RagSearchMode {
+  return value === "hybrid" || value === "bm25" || value === "vector";
+}
+
+function isExportFormat(value: unknown): value is SessionExportFormat {
+  return value === "md" || value === "json" || value === "jsonl";
+}
+
+function parseQuestionAnswers(raw: unknown): string[][] | null | undefined {
+  if (raw === null) {
+    return null;
+  }
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const result: string[][] = [];
+  for (const row of raw) {
+    if (!Array.isArray(row) || row.some((item) => typeof item !== "string")) {
+      return undefined;
+    }
+    result.push([...row]);
+  }
+  return result;
 }
 
 function sendJson(res: ServerResponse, statusCode: number, data: unknown): void {
@@ -278,15 +327,33 @@ export function createWebApiHandler(
     }
 
     if (method === "GET" && pathname === "/api/state") {
+      const sid = currentSessionId();
+      const currentModel = deps.modelSwitcher?.getCurrentModel();
+      const entries = deps.modelSwitcher?.listEntries() ?? [];
+      const activeEntry = entries.find((e) => e.active);
+      const contextPressure = deps.compactionService
+        ? deps.compactionService.evaluatePressure(deps.sessionService.getHistory(), sid || undefined)
+        : null;
       sendJson(res, 200, {
-        sessionId: currentSessionId(),
+        version: APP_VERSION,
+        cwd: deps.cwd ?? process.cwd(),
+        sessionId: sid,
         mode: deps.modeService?.getMode() ?? null,
         permissionMode: deps.permissionService?.getPermissionMode() ?? null,
         isRunning: isTurnRunning(),
-        model: deps.modelSwitcher ? { name: deps.modelSwitcher.getCurrentModel().name } : null,
+        model: currentModel
+          ? {
+              name: currentModel.name,
+              thinkingLevel: currentModel.thinkingLevel ?? null,
+              supportedThinkingLevels: activeEntry?.thinkingLevels ?? []
+            }
+          : null,
+        toolNames: deps.toolRegistry ? deps.toolRegistry.list().map((t) => t.name) : [],
+        contextPressure,
         taskPlan: deps.taskPlanService?.getPlan() ?? null,
         fileDiffs: deps.taskPlanService?.getFileChanges() ?? [],
         pendingApprovals: deps.approvalBridge.listPending(),
+        pendingQuestions: deps.questionBridge?.listPending() ?? [],
         subagents: deps.subagentService?.listRuns() ?? [],
         plugins: deps.pluginManager?.listPlugins() ?? []
       });
@@ -348,9 +415,26 @@ export function createWebApiHandler(
     }
 
     if (method === "GET" && pathname === "/api/models") {
+      const switcher = deps.modelSwitcher;
+      const current = switcher?.getCurrentModel();
+      const presets = (switcher?.listEntries() ?? []).map((entry) => {
+        const primaryEnv = entry.envNames[0];
+        const maskedKey = primaryEnv ? switcher?.getMaskedApiKey?.(primaryEnv) : undefined;
+        return {
+          ...entry,
+          ...(maskedKey ? { maskedKey } : {})
+        };
+      });
+      const activeEntry = presets.find((e) => e.active);
       sendJson(res, 200, {
-        current: deps.modelSwitcher ? { name: deps.modelSwitcher.getCurrentModel().name } : null,
-        presets: deps.modelSwitcher?.listEntries() ?? []
+        current: current
+          ? {
+              name: current.name,
+              thinkingLevel: current.thinkingLevel ?? null,
+              supportedThinkingLevels: activeEntry?.thinkingLevels ?? []
+            }
+          : null,
+        presets
       });
       return;
     }
@@ -367,11 +451,164 @@ export function createWebApiHandler(
         const result = switcher.switchModel(presetId);
         sendJson(res, 200, {
           switched: true,
-          current: { name: result.provider.name, entry: result.entry }
+          current: {
+            name: result.provider.name,
+            thinkingLevel: result.provider.thinkingLevel ?? null,
+            entry: result.entry
+          }
         });
       } catch (err: unknown) {
         throw new HttpError(400, err instanceof Error ? err.message : "模型切换失败");
       }
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/models/key") {
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+      const envName = body["envName"];
+      const apiKey = body["apiKey"];
+      if (typeof envName !== "string" || envName.trim() === "") {
+        throw new HttpError(400, "envName 必须是非空字符串");
+      }
+      if (typeof apiKey !== "string" || apiKey.trim() === "") {
+        throw new HttpError(400, "apiKey 必须是非空字符串");
+      }
+      const switcher = requireService(deps.modelSwitcher, "模型切换");
+      const allowedEnvNames = new Set(switcher.listEntries().flatMap((e) => e.envNames));
+      if (!allowedEnvNames.has(envName)) {
+        throw new HttpError(400, `未知或不允许配置的环境变量 '${envName}'`);
+      }
+      const setKey = requireService(switcher.setApiKey?.bind(switcher), "API Key 配置");
+      try {
+        const result = setKey(envName, apiKey.trim());
+        sendJson(res, 200, {
+          updatedEnvName: result.updatedEnvName,
+          reloadedActive: result.reloadedActive,
+          maskedKey: switcher.getMaskedApiKey?.(result.updatedEnvName) ?? null
+        });
+      } catch (err: unknown) {
+        throw new HttpError(400, err instanceof Error ? err.message : "API Key 配置失败");
+      }
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/models/thinking") {
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+      const rawLevel = body["level"];
+      if (rawLevel !== undefined && rawLevel !== null && !isThinkingLevel(rawLevel)) {
+        throw new HttpError(400, "level 仅支持 null | enabled | disabled | low | medium | high");
+      }
+      assertIdle();
+      const switcher = requireService(deps.modelSwitcher, "模型切换");
+      const active = switcher.listEntries().find((e) => e.active);
+      if (!active) {
+        throw new HttpError(400, "当前未找到活跃模型预设");
+      }
+      try {
+        const resSwitch = switcher.switchModel(active.id, rawLevel ?? null);
+        sendJson(res, 200, {
+          thinkingLevel: resSwitch.provider.thinkingLevel ?? null,
+          current: { name: resSwitch.provider.name }
+        });
+      } catch (err: unknown) {
+        throw new HttpError(400, err instanceof Error ? err.message : "思考强度切换失败");
+      }
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/compact") {
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+      const instructions = typeof body["instructions"] === "string" ? body["instructions"] : undefined;
+      const force = typeof body["force"] === "boolean" ? body["force"] : true;
+      assertIdle();
+      const compaction = requireService(deps.compactionService, "上下文压缩");
+      const result = await compaction.compact({
+        sessionId: currentSessionId() || undefined,
+        force,
+        instructions
+      });
+      const pressure = compaction.evaluatePressure(
+        deps.sessionService.getHistory(),
+        currentSessionId() || undefined
+      );
+      sendJson(res, 200, { ...result, contextPressure: pressure });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/rag/stats") {
+      const rag = requireService(deps.ragService, "代码检索 (RAG)");
+      sendJson(res, 200, { stats: rag.getStats() });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/rag/search") {
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+      const query = body["query"];
+      if (typeof query !== "string" || query.trim() === "") {
+        throw new HttpError(400, "query 必须是非空字符串");
+      }
+      const topK =
+        typeof body["topK"] === "number" && Number.isInteger(body["topK"]) && body["topK"] > 0
+          ? Math.min(20, body["topK"])
+          : undefined;
+      const mode = body["mode"] !== undefined ? body["mode"] : undefined;
+      if (mode !== undefined && !isRagSearchMode(mode)) {
+        throw new HttpError(400, "mode 仅支持 hybrid | bm25 | vector");
+      }
+      const rag = requireService(deps.ragService, "代码检索 (RAG)");
+      const hits = await rag.search(query.trim(), { topK, mode });
+      sendJson(res, 200, { hits, stats: rag.getStats() });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/rag/reindex") {
+      const rag = requireService(deps.ragService, "代码检索 (RAG)");
+      const stats = await rag.reindex();
+      sendJson(res, 200, { stats });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/commands") {
+      const list = deps.commandRegistry
+        ? deps.commandRegistry.list().map((c) => ({
+            name: c.name,
+            aliases: c.aliases ?? [],
+            description: c.description,
+            usage: c.usage ?? c.name
+          }))
+        : [];
+      sendJson(res, 200, { commands: list });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/commands/execute") {
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+      const line = body["line"];
+      if (typeof line !== "string" || !line.trim().startsWith("/")) {
+        throw new HttpError(400, "line 必须是以 '/' 开头的非空命令");
+      }
+      const registry = requireService(deps.commandRegistry, "命令管理器");
+      const lines: Array<{ kind: "info" | "warn" | "error" | "raw"; text: string }> = [];
+      const io: SlashCommandIo = {
+        info: (msg) => lines.push({ kind: "info", text: msg }),
+        warn: (msg) => lines.push({ kind: "warn", text: msg }),
+        error: (msg) => lines.push({ kind: "error", text: msg }),
+        raw: (msg) => lines.push({ kind: "raw", text: msg })
+      };
+      const result = await registry.executeWithResult(line.trim(), deps.cwd ?? process.cwd(), io);
+      sendJson(res, 200, { handled: result.handled, action: result.action, lines });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/tools") {
+      const tools = deps.toolRegistry
+        ? deps.toolRegistry.list().map((t) => ({
+            name: t.name,
+            description: t.description,
+            interactive: t.interactive === true
+          }))
+        : [];
+      sendJson(res, 200, { tools });
       return;
     }
 
@@ -398,19 +635,54 @@ export function createWebApiHandler(
       if (method === "POST" && resource === "approvals" && action === "decision" && segments.length === 4) {
         const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
         const approved = body["approved"];
+        const rawScope = body["scope"];
         if (typeof approved !== "boolean") {
           throw new HttpError(400, "approved 必须是布尔值");
         }
+        if (rawScope !== undefined && rawScope !== "once" && rawScope !== "session") {
+          throw new HttpError(400, "scope 仅支持 'once' 或 'session'");
+        }
+        const scope: ApprovalScope = rawScope === "session" ? "session" : "once";
         const approvalId = rawId!;
-        if (!deps.approvalBridge.resolve(approvalId, approved)) {
+        if (!deps.approvalBridge.resolve(approvalId, approved, scope)) {
           throw new HttpError(404, "审批不存在或已过期");
         }
-        sendJson(res, 200, { ok: true, approvalId, approved });
+        sendJson(res, 200, { ok: true, approvalId, approved, scope });
+        return;
+      }
+
+      if (method === "POST" && resource === "questions" && action === "answer" && segments.length === 4) {
+        const bridge = requireService(deps.questionBridge, "交互提问桥接");
+        const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+        const answers = parseQuestionAnswers(body["answers"]);
+        if (answers === undefined) {
+          throw new HttpError(400, "answers 必须是 string[][] 或 null");
+        }
+        const questionId = rawId!;
+        if (!bridge.resolve(questionId, answers)) {
+          throw new HttpError(404, "提问不存在或已过期");
+        }
+        sendJson(res, 200, { ok: true, questionId, answered: answers !== null });
         return;
       }
 
       if (resource === "sessions") {
         const sessionId = assertSessionId(rawId!);
+        if (method === "GET" && action === "export" && segments.length === 4) {
+          const manager = requireService(deps.sessionManager, "会话导出");
+          const url = new URL(req.url ?? "/", "http://127.0.0.1");
+          const rawFmt = url.searchParams.get("format") ?? "md";
+          if (!isExportFormat(rawFmt)) {
+            throw new HttpError(400, "format 仅支持 md | json | jsonl");
+          }
+          const exported = await manager.exportSession({ sessionId, format: rawFmt });
+          sendJson(res, 200, {
+            sessionId: exported.sessionId,
+            format: exported.format,
+            content: exported.content
+          });
+          return;
+        }
         if (method === "GET" && action === "messages" && segments.length === 4) {
           const messages = await getSessionMessages(sessionId);
           if (messages === undefined) {
@@ -437,6 +709,16 @@ export function createWebApiHandler(
         }
         if (method === "DELETE" && action === undefined && segments.length === 3) {
           if (deps.sessionManager) {
+            if (sessionId === currentSessionId() && deps.sessionManager.deleteActiveSession) {
+              assertIdle();
+              const switched = await deps.sessionManager.deleteActiveSession();
+              sendJson(res, 200, {
+                deleted: true,
+                activeReset: true,
+                sessionId: switched.sessionId
+              });
+              return;
+            }
             await deps.sessionManager.deleteSession(sessionId);
             sendJson(res, 200, { deleted: true });
             return;

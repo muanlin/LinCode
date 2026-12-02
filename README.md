@@ -4,7 +4,7 @@
 
 本项目参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的插件化思路与 [OpenCode](https://github.com/anomalyco/opencode) 的 TUI / Plan-Build 双模式设计，独立设计和实现。
 
-> 当前状态（v1.2.9）：已完成 P0–P17（含长上下文自动压缩 `compaction-basic`）、MCP（Tools / Resources / Prompts）、RAG 混合检索（BM25 + 向量相似度 + RRF 融合）与离线评测基线、打包分发（`tsconfig.build.json` / `npm run build` / `plugin:check`）及独立 npm 插件示例（`examples/lincode-plugin-hello`），可运行 `npm.cmd test`（245 项测试）、`npm.cmd run dev:tui`（TUI）或 `npm.cmd run dev:web`（Web 工作台）。
+> 当前状态（v1.2.12）：已完成 P0–P18（含长上下文自动压缩 `compaction-basic` 与 Web UI / TUI 1:1 视觉孪生对齐）、MCP（Tools / Resources / Prompts 与 `/mcp`）、RAG 混合检索（BM25 + 向量相似度 + RRF 融合）与离线评测基线、TUI Markdown 流式渲染与 `PromptDock`（审批与 `tool-question` 交互）、内联 API Key 弹窗配置、打包分发（`tsconfig.build.json` / `npm run build` / `plugin:check`）、跨平台 CI 与独立 npm 插件示例（`examples/lincode-plugin-hello`），可运行 `npm.cmd test`（267 项测试）、`npm.cmd run dev:tui`（TUI）或 `npm.cmd run dev:web`（Web 工作台）。
 
 ## 项目目标
 
@@ -122,13 +122,12 @@ lincode
 
 - 远程仓库：[muanlin/LinCode](https://github.com/muanlin/LinCode)，本地远程名为 `origin`。
 - 本地目录名 `LinCode` 与远程项目名 `LinCode` 不同，不影响 Git 关联。
-- 当前本地分支为 `master`，尚无首次提交；仅配置了远程，尚未建立上游跟踪分支或推送文件。
-- Codex 默认只做静态核查；编译、工程构建、运行验证由用户执行，除非当次另有明确授权。
-- Codex 不执行暂存、提交、推送；仅在用户明确要求「生成提交信息」时输出提交信息。
+- 当前本地分支为 `master`（已演进至 `v1.2.12`）；代理不执行暂存、提交、推送，仅在用户明确要求「生成提交信息」或明确授权时执行。
+- 代理主动执行 `npm.cmd run typecheck`、`npm.cmd test` 等本地检查；真实 API 密钥联调与人工交互验收由用户确认。
 - API 密钥、真实会话、运行日志和本地配置不进入 Git；测试使用合成数据。
 
 ## 参考与许可
 
 参考项目的插件设计和阅读顺序见 [资料索引](docs/REFERENCES.md)。本次没有复制上游源码。
 
-LinCode 的开源许可证尚未选定，公开分发前应由维护者确定并加入 `LICENSE`；参考项目的 MIT 许可证不会自动成为本仓库的许可证。
+本项目采用 [MIT License](LICENSE) 开源许可；参考项目的 MIT 许可证与本仓库独立维护的许可文件各自生效。

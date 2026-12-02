@@ -93,6 +93,38 @@ describe("P16 web-approval-bridge: 挂起与用户决策", () => {
     assert.equal(resolved[0]!.approved, false);
     bridge.dispose();
   });
+
+  it("scope=session 对普通操作记忆同类工具自动放行，clearSessionMemory 后失效", async () => {
+    const { bridge, pending, resolved } = makeBridge();
+    const first = makeEvent();
+    const p1 = bridge.handleApprovalEvent(first.ev);
+    assert.equal(bridge.resolve(pending[0]!.approvalId, true, "session"), true);
+    await p1;
+    assert.deepEqual(first.responses, [true]);
+
+    const second = makeEvent();
+    await bridge.handleApprovalEvent(second.ev);
+    assert.deepEqual(second.responses, [true]);
+    assert.equal(pending.length, 1); // 第二次未弹出挂起项
+    assert.equal(resolved[1]!.reason, "session_memory");
+
+    // 提权/高危操作即使曾记忆同类工具名，仍必须显式确认
+    const explicit = makeEvent();
+    explicit.ev.request.requireExplicitConfirm = true;
+    const p3 = bridge.handleApprovalEvent(explicit.ev);
+    assert.equal(await isPending(p3), true);
+    bridge.resolve(pending[1]!.approvalId, true);
+    await p3;
+
+    // 清除会话记忆后再次请求恢复挂起
+    bridge.clearSessionMemory();
+    const fourth = makeEvent();
+    const p4 = bridge.handleApprovalEvent(fourth.ev);
+    assert.equal(await isPending(p4), true);
+    bridge.resolve(pending[2]!.approvalId, false);
+    await p4;
+    bridge.dispose();
+  });
 });
 
 describe("P16 web-approval-bridge: 超时 / 中止 / 卸载", () => {

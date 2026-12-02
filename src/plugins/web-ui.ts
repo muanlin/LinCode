@@ -14,20 +14,26 @@ import { fileURLToPath } from "node:url";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   AgentRunnerKey,
+  CommandRegistryKey,
+  CompactionServiceKey,
   ModeServiceKey,
   ModelSwitcherKey,
   PermissionServiceKey,
   PluginManagerKey,
+  RagServiceKey,
   SessionManagerKey,
   SessionServiceKey,
   SubagentServiceKey,
   TaskPlanServiceKey,
+  ToolRegistryKey,
   TrajectoryServiceKey,
   WebServerServiceKey,
-  type ApprovalUiEvent
+  type ApprovalUiEvent,
+  type QuestionUiEvent
 } from "../contracts/services.ts";
 import { createWebApiHandler } from "../web/api-router.ts";
 import { WebApprovalBridge } from "../web/approval-bridge.ts";
+import { WebQuestionBridge } from "../web/question-bridge.ts";
 import { generateAuthToken, SseTicketStore } from "../web/security.ts";
 import { SseHub } from "../web/sse-hub.ts";
 
@@ -51,7 +57,9 @@ const FORWARDED_EVENTS: readonly string[] = [
   "agent:step:end",
   "agent:tool:start",
   "agent:tool:end",
+  "agent:question:answered",
   "agent:turn:end",
+  "context:compacted",
   "task:plan:updated",
   "task:files:updated",
   "policy:decision",
@@ -99,7 +107,11 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
       ModelSwitcherKey,
       TrajectoryServiceKey,
       PluginManagerKey,
-      SubagentServiceKey
+      SubagentServiceKey,
+      CompactionServiceKey,
+      RagServiceKey,
+      CommandRegistryKey,
+      ToolRegistryKey
     ],
     provides: [WebServerServiceKey],
 
@@ -171,6 +183,15 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
           sseHub.broadcast("approval:resolved", ev);
         }
       });
+      const questionBridge = new WebQuestionBridge({
+        timeoutMs: config.approvalTimeoutMs,
+        onPending: (item) => {
+          sseHub.broadcast("question:pending", item);
+        },
+        onResolved: (ev) => {
+          sseHub.broadcast("question:resolved", ev);
+        }
+      });
 
       // start() 前端口可能为 0（动态分配），listen 后回填实际端口
       const hostCheck = { host: config.host, port: config.port, allowRemote: config.allowRemote };
@@ -191,12 +212,18 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         trajectoryService: ctx.getOptional(TrajectoryServiceKey),
         pluginManager: ctx.getOptional(PluginManagerKey),
         subagentService: ctx.getOptional(SubagentServiceKey),
+        compactionService: ctx.getOptional(CompactionServiceKey),
+        ragService: ctx.getOptional(RagServiceKey),
+        commandRegistry: ctx.getOptional(CommandRegistryKey),
+        toolRegistry: ctx.getOptional(ToolRegistryKey),
         sseHub,
         approvalBridge,
+        questionBridge,
         ticketStore,
         authToken,
         maxBodyBytes: config.maxBodyBytes,
         publicDir,
+        cwd: process.cwd(),
         hostCheck,
         onTurnError: (message) => {
           ctx.logger.error(`对话回合执行失败: ${message}`);
@@ -221,6 +248,13 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
 
       // 关键契约：返回挂起的 Promise，直到 Web 端决策/超时/中止/卸载才 respond 并 resolve
       ctx.on<ApprovalUiEvent>("ui:approval:request", (ev) => approvalBridge.handleApprovalEvent(ev));
+      ctx.on<QuestionUiEvent>("ui:question:request", (ev) => questionBridge.handleQuestionEvent(ev));
+
+      for (const sessionResetEvent of ["session:switched", "session:cleared", "session:active-deleted"]) {
+        ctx.on<unknown>(sessionResetEvent, () => {
+          approvalBridge.clearSessionMemory();
+        });
+      }
 
       ctx.provide(WebServerServiceKey, {
         getInfo() {
@@ -246,6 +280,7 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         cleanedUp = true;
         activeTurnController?.abort();
         approvalBridge.dispose();
+        questionBridge.dispose();
         sseHub.closeAll();
         ticketStore.clear();
         running = false;

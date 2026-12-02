@@ -1,14 +1,14 @@
 # 学习与开发进度
 
-最后更新：2026-12-02。
+最后更新：2026-12-03。
 
 ## 当前状态
 
-P0–P17、MCP（Tools/Resources/Prompts）、RAG 混合检索与离线评测基线、打包分发及独立 npm 插件示例已全部完成（当前版本 **v1.2.10**，含 P14 时空可组合微内核、P15 多 Agent 与插件生态、P16 本地 Web UI、P17 长上下文自动压缩），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
+P0–P18、MCP（Tools/Resources/Prompts 与 `/mcp`）、RAG 混合检索与离线评测基线、打包分发（`npm run build` / `plugin:check` / `pack:check`）、CI 自动化（`.github/workflows/ci.yml`）及独立 npm 插件示例已全部完成（当前版本 **v1.2.12**，含 P14 时空可组合微内核、P15 多 Agent 与插件生态、P16 本地 Web UI、P17 长上下文自动压缩、P18 Web UI 与 TUI 1:1 视觉孪生对齐及 v1.2.10–1.2.11 TUI Markdown 流式渲染 / `PromptDock` 提问交互与稳定性优化），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
 - **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
 - **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出；P10–P11 已完成工具输出折叠/展开（`Ctrl+O`）、Diff 预览、会话级审批记忆、快捷键面板（`Ctrl+K` / `F1` / `/keys`）以及右下角锚定权限浮层（`Ctrl+P` / `Shift+Tab` / `/perm`）。
-- **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`glob`、`grep`、`run_command`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
-- **后续演进路线（P12–P15，见 [ROADMAP.md](ROADMAP.md)）**：TUI 自适应右侧边栏工作台（P12）→ 插件化沙箱 + 会话分叉/轨迹视图 + 多模型扩展（P13）→ Cordis 时空可组合内核升级 + YAML + Creator 热加载（P14）→ 多 Agent 与外部 Sub-agents + 生态市场（P15）。
+- **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`delete_path`、`glob`、`grep`、`run_command`、`question`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
+- **演进路线与选修落地（P12–P17，见 [ROADMAP.md](ROADMAP.md)）**：TUI 自适应右侧边栏工作台（P12）→ 插件化沙箱 + 会话分叉/轨迹视图 + 多模型扩展（P13）→ Cordis 时空可组合内核升级 + YAML + Creator 热加载（P14）→ 多 Agent 与外部 Sub-agents + 生态市场（P15）→ 本地 Web UI 与 HTTP/SSE 控制面（P16）→ 长上下文自动压缩与预算治理（P17）；待规划 P18+ 深化演进方向。
 - **P11 验收记录**：
   - [x] `P11-1` 输入框右下角权限档位选择器（`ask` / `auto-safe` / `allow-all` / `deny-all`、`PermissionServiceKey`、`policy-mode`、`Ctrl+P` / `Shift+Tab`、`/perm` 与右下角锚定浮层选择器）。
   - [x] `P11-2` 局部精确编辑 `edit_file`（唯一性校验、CRLF 保留、行号与审批 Diff 预览）与代码检索 `grep` / `glob`（`tool-files-edit`、`tool-code-search`）。
@@ -41,7 +41,19 @@ P0–P17、MCP（Tools/Resources/Prompts）、RAG 混合检索与离线评测基
   - [x] **弹窗内联配置 API Key**：`ModalSpec` / `DialogRenderState` 新增 `size`、`isInputMode`、`inputPlaceholder`、`maskInput` 与 `onSubmitInput`；`ModelSwitcherService` 新增 `setApiKey` / `getMaskedApiKey`（同步刷新当前活跃 Provider），`/models` 弹窗支持 `Ctrl+K` 就地录入/更换 Key、未配置 Key 选中自动跳转录入，并支持 `/models key` 命令行配置。
   - [x] **弹窗排版紧凑化与状态精准判定**：弹窗宽度按 `compact` / `medium` / `large` 自适应居中，`render-modal.ts` 动态计算标签列宽使三列（模型名、说明、状态徽章）紧凑对齐；修复未配置外部环境变量时（如 `ANTHROPIC_API_KEY`）因旧环境变量/占位判断导致误显示「就绪」的问题。
   - [x] **2026 主流模型目录与显示名称同步**：更新 `model-catalog.ts`、`deepseek-provider.ts`、`glm-provider.ts`、`xfyun-provider.ts` 与默认 TUI/Web 配置至各厂商最新模型（如 `DeepSeek-V4.1-Flash-1017` / `DeepSeek-V4-Pro-0813`、`GLM-5.4` / `GLM-5.3-Flash` / `GLM-4.7`、`Spark-X2.6` 系列、Claude 4.6/4.5），并在 TUI 模型列表与底部状态栏展示完整实际模型名称。
-- **验证状态**：`npm.cmd run typecheck` 与 `npm.cmd test`（共 245 项测试，Node v24.22.1）全部通过，进程自动退出无句柄挂起。注意：需使用 Node >= 24 运行测试（Node 22 下 `AbortSignal.timeout` 计时器不保持事件循环，会导致超时类用例被误判挂起）。
+- **MCP 能力补齐、发布校验与 CI（2026-12-02，v1.2.9）**：
+  - [x] **MCP Resources & Prompts**：`mcp-client.ts` 按服务端 `capabilities` 自动发现 `resources/list` 与 `prompts/list`，注册只读工具 `mcp_list_resources`、`mcp_read_resource` 与 `mcp_get_prompt`（纳入 `policy-mode` 只读白名单）并提供 `/mcp` 弹窗/命令。
+  - [x] **插件校验脚本与跨平台 CI**：新增 `scripts/verify-plugin-pkg.mjs`（`npm run plugin:check`）与 `.github/workflows/ci.yml`（Ubuntu / Windows + Node 24 自动跑 `typecheck` / `build` / `test` / `pack:check` / `plugin:check`）。
+- **TUI Markdown 渲染、交互提问与 AgentLoop 稳定性升级（2026-12-02，v1.2.11）**：
+  - [x] **终端 Markdown 流式渲染与排版优化**：新增 `src/plugins/cli-tui/render-markdown.ts`，支持标题/加粗/斜体/代码/引用/列表 ANSI 样式转换、Box-Drawing 表格与超长单元格折行、`wrapDisplayLines` 词边界优先断行。
+  - [x] **防闪烁差量重绘与结构化折叠**：引入终端同步输出与 `composeDiffFrame` 行级差量重绘、底部脉冲进度条、`write_file`/`edit_file` 内容与彩色 Diff 折叠预览、连续 3+ 工具分组折叠（`Ctrl+E` 与点击组头切换）、`Jump to latest ↓` 悬浮条、底部弹性留白行与侧边栏上下文占比显示。
+  - [x] **交互式用户提问 (`tool-question`) 与 `PromptDock`**：新增 `src/plugins/tool-question.ts`（`question` 工具，`ToolDefinition.interactive` 豁免默认 10s 超时）；将审批与 `Questions` 统一接入不遮挡正文的底部输入面板 `PromptDock`（单/多选合并自定义输入、中文 IME 光标编辑、多题切换回改），`cli.ts` 同步适配 `ui:question:request`，`subagent/runner.ts` 自动过滤 `interactive` 工具。
+  - [x] **AgentLoop 输出稳定性与预算默认优化**：`DEFAULT_MAX_TOKENS` 提升至 `4096`（支持 `defaultMaxTokens` 与 `timeoutMs: 60000`），补齐空工具输出语义占位、工具后空回复自动重试、超时带上下文重发、`length` 截断自动续写及 `agent:turn:end` 显式结束原因提示；补充 `cli-tui.test.ts` 与 `subagent.test.ts` 回归测试。
+- **P18 Web UI 与 TUI 1:1 无感对齐（2026-12-03，v1.2.12）**：
+  - [x] **后端桥接与控制面补齐**：新增 `src/web/question-bridge.ts`（`WebQuestionBridge` 挂起 Promise 桥接 `ui:question:request`）；扩展 `WebApprovalBridge` 支持 `scope: "session"` 会话级审批记忆（高危确认仍强制弹窗，切换/清空会话自动清除）；扩展 `api-router.ts` 与 `web-ui.ts` 接入 `CompactionServiceKey`、`RagServiceKey`、`CommandRegistryKey`、`ToolRegistryKey`，提供 `/api/questions/:id/answer`、`/api/models/key`（白名单环境校验 + 脱敏返回）、`/api/models/thinking`、`/api/compact`、`/api/rag/*`、`/api/commands/*`、`/api/tools` 与 `/api/sessions/:id/export`；同步更新 `configs/{mock-web,deepseek-web}.yaml` 与 `configs/mock-tui.json` 装配 `tool-question`。
+  - [x] **前端 TUI-Twin 视觉孪生重构**：重写 `src/web/public/{index.html,styles.css,app.js}`，实现空会话居中欢迎页（像素 Logo + 共享 `InputCard`）与会话态主区/右侧边栏（任务规划 + 变更文件内联 Diff）1:1 同构切换；将审批与 `tool-question` 统一迁入底部非遮挡原地 `PromptDock`（单/多选、中文 IME 安全自定义输入、`1–9`/`↑↓`/`←→`/`Esc` 快捷键）；实现 `/` 斜杠命令浮层、右下角权限浮层、统一居中模态弹窗体系（`/models` 含 `Ctrl+K` 配 Key、`/thinking`、`/sessions`、`/diff`、`/trajectory`、`/plugins`、`/mcp`、`/rag`、`/agents`、`/keys`、`/help`）、连续 3+ 工具分组折叠（`Ctrl+E`）与 `Jump to latest ↓`；全部输出严格保持零 `innerHTML` 防 XSS。
+  - [x] **测试与文档**：新增 `tests/unit/web-question-bridge.test.ts` 并扩展 `tests/unit/web-approval-bridge.test.ts` 与 `tests/integration/web-ui-e2e.test.ts`，同步更新 `docs/modules/11-web-ui.md`。
+- **验证状态**：`npm.cmd run typecheck`、`npm.cmd run build`、`npm.cmd test`（共 267 项测试，35 个套件，Node v24.22.1）、`npm.cmd run pack:check` 与 `npm.cmd run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plugin` 全部通过，进程自动退出无句柄挂起。注意：需使用 Node >= 24 运行测试（Node 22 下 `AbortSignal.timeout` 计时器不保持事件循环，会导致超时类用例被误判挂起）。
 
 初始化结果：
 
@@ -50,7 +62,7 @@ P0–P17、MCP（Tools/Resources/Prompts）、RAG 混合检索与离线评测基
 - [x] 查询远程引用，确认初始化时远程为空。
 - [x] 阅读参考项目资料，建立学习路线、架构和验证规格。
 - [x] 添加 README、协作规则和基础忽略/格式配置。
-- [ ] 用户自行审阅文档、完成首次提交与推送。
+- [x] 完成本地 Git 历史演进与远程同步节奏由用户控制（已更新至 `v1.2.12`）。
 
 上面的初始化事项不等同于任何应用功能、测试或阶段验收完成。
 
@@ -77,10 +89,12 @@ P0–P17、MCP（Tools/Resources/Prompts）、RAG 混合检索与离线评测基
 | 选修：RAG 代码与文档检索增强 | 已验收 | 2026-12-01 | `RagServiceKey`、零依赖 BM25 索引、`rag_search`/`rag_reindex` 与 `/rag` 通过（226 项测试全绿） |
 | 选修：远程沙箱执行 (`sandbox-remote`) | 已验收 | 2026-12-01 | HTTP JSON 远程沙箱、Bearer 认证、路径相对化与超时取消通过（228 项测试全绿） |
 | 选修：C 扩展工具接入 (`tool-native-c`) | 已验收 | 2026-12-01 | NDJSON stdio 子进程桥、环境变量清洗、超时取消与策略集成通过（230 项测试全绿） |
+| v1.2.9–v1.2.11 交互与工程打磨 | 已验收 | 2026-12-02 | MCP Resources/Prompts、CI 流水线、内联 Key 弹窗、Markdown 渲染、`tool-question`/`PromptDock` 与 `AgentLoop` 重试续写（262 项测试全绿） |
+| P18 Web UI 与 TUI 1:1 对齐 | 已验收 | 2026-12-03 | `WebQuestionBridge`、会话审批记忆、TUI-Twin 双态布局、`PromptDock`、`/` 弹窗与浏览器交互验收通过（267 项测试全绿） |
 
 阶段状态可用：未开始、学习中、实现中、待验收、已验收、存在阻碍。存在阻碍时记录具体问题，不将后续任务自动标为完成。
 
-## 当前任务：P0–P16 全部完成（待后续选修规划）
+## 当前任务：P0–P18 全部完成（v1.2.12，待规划/启动 P19+ 深化演进）
 
 - [x] P8-1：导出最小插件 SDK，实现独立示例外部插件并通过配置路径加载。
 - [x] P8-2：实现本地 MCP stdio JSON-RPC 客户端插件与测试服务。
@@ -118,10 +132,10 @@ P0–P17、MCP（Tools/Resources/Prompts）、RAG 混合检索与离线评测基
 | 首个模型与调用预算 | Mock 优先，随后 DeepSeek | P2 |
 | 真实用户数据使用范围 | 先用合成数据 | P3 |
 | 外部插件信任范围 | 只加载明确选择的可信插件 | P8 |
-| 项目开源许可证 | 尚未选择 | 公开发布前 |
+| 项目开源许可证 | **已定案**：`MIT License`（见根目录 [LICENSE](../LICENSE)） | 公开发布前 |
 | 是否采用 Cordis | **已定案**：保留自研 `PluginRuntime` + `dsh-compat`（见 P14-1 与 Cordis 对比评估） | P9 |
 
-没有首次提交版本基线，因此当前不预填发布版本号。阶段编号 P0–P9 是学习进度标识，与提交版本号无关。
+注：早期 `P0–P9` 是学习进度标识；自 `1.1.x` / `1.2.x` 起项目已建立完整 Git 提交基线与语义化版本号（[package.json](../package.json)）。
 
 ## 学习记录
 

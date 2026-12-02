@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：浏览器单页工作台（`src/web/public/`：三栏布局、流式对话、任务/变更/轨迹/子代理/插件面板、审批模态框）、本地 HTTP REST 控制面与 SSE 实时事件流（`web-ui` 插件 + `src/web/` 基础设施）、认证令牌与 Origin/Host 防护、一次性 SSE 票据、`ui:approval:request` 与 Web 端审批决策的异步桥接。
+- **负责**：浏览器 TUI-Twin 工作台（`src/web/public/`：与 `cli-tui` 1:1 对齐的欢迎首页/双栏对话流、右侧任务规划与变更 Diff 边栏、底部原地非遮挡 `PromptDock` 审批与 `tool-question` 交互、`/` 斜杠命令浮层、统一居中模态弹窗、零 `innerHTML` Markdown 表格/代码块渲染与可选左侧会话抽屉）、本地 HTTP REST 控制面与 SSE 实时事件流（`web-ui` 插件 + `src/web/` 基础设施）、认证令牌与 Origin/Host 防护、一次性 SSE 票据、`ui:approval:request`（含会话级审批记忆）与 `ui:question:request` 异步桥接。
 - **不负责**：具体业务逻辑（对话循环、会话存储、权限策略、插件管理等均由对应板块通过 `ServiceKey` 提供）；`web-ui` 与 `src/web/*` 零导入其他插件实现，是「一切皆插件」的纯替换式 UI：配置中以 `web-ui` 替换 `cli-tui` 即可获得等价工作台能力。
 
 ## 2. 代码与测试白名单
@@ -12,26 +12,28 @@
 - **Web 基础设施（纯模块，不依赖 PluginRuntime）**：
   - [security.ts](file:///e:/LinCode/src/web/security.ts)（`generateAuthToken`、`verifyBearerToken` 恒定时间比对、`validateOriginAndHost`、`SseTicketStore`、`readJsonBody` 限流、`HttpError`）
   - [sse-hub.ts](file:///e:/LinCode/src/web/sse-hub.ts)（`SseHub` 连接池、递增事件 ID、心跳 unref、`closeAll` 强制销毁）
-  - [approval-bridge.ts](file:///e:/LinCode/src/web/approval-bridge.ts)（`WebApprovalBridge` 挂起队列、超时/AbortSignal/dispose 结案）
-  - [api-router.ts](file:///e:/LinCode/src/web/api-router.ts)（`createWebApiHandler` 依赖注入路由、单实例 Turn 控制器、静态资源固定白名单）
+  - [approval-bridge.ts](file:///e:/LinCode/src/web/approval-bridge.ts)（`WebApprovalBridge` 挂起队列、会话级审批记忆、超时/AbortSignal/dispose 结案）
+  - [question-bridge.ts](file:///e:/LinCode/src/web/question-bridge.ts)（`WebQuestionBridge` `ui:question:request` 挂起桥接与超时/取消/dispose 结案）
+  - [api-router.ts](file:///e:/LinCode/src/web/api-router.ts)（`createWebApiHandler` 依赖注入路由、单实例 Turn 控制器、Key 脱敏配置、压缩/RAG/导出/命令端点、静态资源固定白名单）
 - **插件实现**：
   - [web-ui.ts](file:///e:/LinCode/src/plugins/web-ui.ts)（`createWebUiPlugin`：配置校验、事件订阅广播、生命周期管理）
 - **前端 SPA（原生 ESM，零依赖）**：
-  - [index.html](file:///e:/LinCode/src/web/public/index.html)（三栏工作台骨架与审批模态框）
-  - [styles.css](file:///e:/LinCode/src/web/public/styles.css)（深色科技风 CSS Variables，Plan 蓝 / Build 紫）
-  - [app.js](file:///e:/LinCode/src/web/public/app.js)（令牌管理、SSE 订阅重连、流式渲染、Diff 高亮与交互控制）
+  - [index.html](file:///e:/LinCode/src/web/public/index.html)（TUI-Twin 双态视图、原地 `PromptDock`、居中模态弹窗与会话抽屉骨架）
+  - [styles.css](file:///e:/LinCode/src/web/public/styles.css)（对齐 `cli-tui` 配色与等宽终端布局，Plan 蓝 / Build 紫）
+  - [app.js](file:///e:/LinCode/src/web/public/app.js)（令牌管理、SSE 订阅重连、结构化工具分组/Diff 折叠、`PromptDock`、`/` 命令弹窗与零 `innerHTML` 安全渲染）
 - **配置预设**：[mock-web.yaml](file:///e:/LinCode/configs/mock-web.yaml)、[deepseek-web.yaml](file:///e:/LinCode/configs/deepseek-web.yaml)
 - **测试文件**：
   - [web-security.test.ts](file:///e:/LinCode/tests/unit/web-security.test.ts)
   - [web-approval-bridge.test.ts](file:///e:/LinCode/tests/unit/web-approval-bridge.test.ts)
+  - [web-question-bridge.test.ts](file:///e:/LinCode/tests/unit/web-question-bridge.test.ts)
   - [web-ui-e2e.test.ts](file:///e:/LinCode/tests/integration/web-ui-e2e.test.ts)
 
 ## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
 
 - **提供**：`WebServerServiceKey`（`"ui.web.server"`），接口 `WebServerService`（`getInfo(): WebServerInfo`、`getAuthToken()` 仅供进程内集成方读取，严禁写入日志）。
 - **必需消费**：`AgentRunnerKey`、`SessionServiceKey`。
-- **可选消费**：`SessionManagerKey`、`ModeServiceKey`、`PermissionServiceKey`、`TaskPlanServiceKey`、`ModelSwitcherKey`、`TrajectoryServiceKey`、`PluginManagerKey`、`SubagentServiceKey`（未装配时对应 API 返回 `null`/`[]` 或 `501`）。
-- **审批协作**：复用 `approval-tui` 发出的 `ui:approval:request` 事件（`ApprovalUiEvent`），不直接依赖 `ApprovalPortKey`。
+- **可选消费**：`SessionManagerKey`、`ModeServiceKey`、`PermissionServiceKey`、`TaskPlanServiceKey`、`ModelSwitcherKey`、`TrajectoryServiceKey`、`PluginManagerKey`、`SubagentServiceKey`、`CompactionServiceKey`、`RagServiceKey`、`CommandRegistryKey`、`ToolRegistryKey`（未装配时对应 API 返回 `null`/`[]` 或 `501`）。
+- **审批与提问协作**：复用 `approval-tui` 发出的 `ui:approval:request`（`ApprovalUiEvent`）与 `tool-question` 发出的 `ui:question:request`（`QuestionUiEvent`），不直接依赖具体端口或工具实现。
 
 ## 4. 核心机制与不变量
 
@@ -48,7 +50,7 @@
 ## 5. 局部验证命令
 
 ```powershell
-node --test tests/unit/web-security.test.ts tests/unit/web-approval-bridge.test.ts tests/integration/web-ui-e2e.test.ts
+node --test tests/unit/web-security.test.ts tests/unit/web-approval-bridge.test.ts tests/unit/web-question-bridge.test.ts tests/integration/web-ui-e2e.test.ts
 npm.cmd run typecheck
 # 手动冒烟（浏览器打开启动横幅中的 http://127.0.0.1:3847/#token=...）
 npm.cmd run dev:web
