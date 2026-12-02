@@ -190,7 +190,7 @@ function parseJsonObject(raw) {
 
 // ── 全局状态 ─────────────────────────────────────────────────────
 const state = {
-  version: "1.2.12",
+  version: "1.2.13",
   cwd: "",
   sessionId: "",
   sessionTitle: "",

@@ -23,6 +23,7 @@
   - [agent-loop.test.ts](file:///e:/LinCode/tests/unit/agent-loop.test.ts)
   - [context-basic.test.ts](file:///e:/LinCode/tests/unit/context-basic.test.ts)
   - [compaction.test.ts](file:///e:/LinCode/tests/unit/compaction.test.ts)
+  - [compaction-fork-regression.test.ts](file:///e:/LinCode/tests/integration/compaction-fork-regression.test.ts)
   - [trajectory.test.ts](file:///e:/LinCode/tests/unit/trajectory.test.ts)
 
 ## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）

@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-P0–P18、MCP（Tools/Resources/Prompts 与 `/mcp`）、RAG 混合检索与离线评测基线、打包分发（`npm run build` / `plugin:check` / `pack:check`）、CI 自动化（`.github/workflows/ci.yml`）及独立 npm 插件示例已全部完成（当前版本 **v1.2.12**，含 P14 时空可组合微内核、P15 多 Agent 与插件生态、P16 本地 Web UI、P17 长上下文自动压缩、P18 Web UI 与 TUI 1:1 视觉孪生对齐及 v1.2.10–1.2.11 TUI Markdown 流式渲染 / `PromptDock` 提问交互与稳定性优化），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
+P0–P19、MCP（Tools/Resources/Prompts 与 `/mcp`）、RAG 混合检索与离线评测基线、打包分发（`npm run build` / `plugin:check` / `pack:check`）、CI 自动化（`.github/workflows/ci.yml`）及独立 npm 插件示例已全部完成（当前版本 **v1.2.13**，含 P14 时空可组合微内核、P15 多 Agent 与插件生态、P16 本地 Web UI、P17 长上下文自动压缩、P18 Web UI 与 TUI 1:1 视觉孪生对齐、P19 确定性评测基线与长程回归），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
 - **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
 - **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出；P10–P11 已完成工具输出折叠/展开（`Ctrl+O`）、Diff 预览、会话级审批记忆、快捷键面板（`Ctrl+K` / `F1` / `/keys`）以及右下角锚定权限浮层（`Ctrl+P` / `Shift+Tab` / `/perm`）。
 - **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`delete_path`、`glob`、`grep`、`run_command`、`question`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
@@ -53,7 +53,10 @@ P0–P18、MCP（Tools/Resources/Prompts 与 `/mcp`）、RAG 混合检索与离�
   - [x] **后端桥接与控制面补齐**：新增 `src/web/question-bridge.ts`（`WebQuestionBridge` 挂起 Promise 桥接 `ui:question:request`）；扩展 `WebApprovalBridge` 支持 `scope: "session"` 会话级审批记忆（高危确认仍强制弹窗，切换/清空会话自动清除）；扩展 `api-router.ts` 与 `web-ui.ts` 接入 `CompactionServiceKey`、`RagServiceKey`、`CommandRegistryKey`、`ToolRegistryKey`，提供 `/api/questions/:id/answer`、`/api/models/key`（白名单环境校验 + 脱敏返回）、`/api/models/thinking`、`/api/compact`、`/api/rag/*`、`/api/commands/*`、`/api/tools` 与 `/api/sessions/:id/export`；同步更新 `configs/{mock-web,deepseek-web}.yaml` 与 `configs/mock-tui.json` 装配 `tool-question`。
   - [x] **前端 TUI-Twin 视觉孪生重构**：重写 `src/web/public/{index.html,styles.css,app.js}`，实现空会话居中欢迎页（像素 Logo + 共享 `InputCard`）与会话态主区/右侧边栏（任务规划 + 变更文件内联 Diff）1:1 同构切换；将审批与 `tool-question` 统一迁入底部非遮挡原地 `PromptDock`（单/多选、中文 IME 安全自定义输入、`1–9`/`↑↓`/`←→`/`Esc` 快捷键）；实现 `/` 斜杠命令浮层、右下角权限浮层、统一居中模态弹窗体系（`/models` 含 `Ctrl+K` 配 Key、`/thinking`、`/sessions`、`/diff`、`/trajectory`、`/plugins`、`/mcp`、`/rag`、`/agents`、`/keys`、`/help`）、连续 3+ 工具分组折叠（`Ctrl+E`）与 `Jump to latest ↓`；全部输出严格保持零 `innerHTML` 防 XSS。
   - [x] **测试与文档**：新增 `tests/unit/web-question-bridge.test.ts` 并扩展 `tests/unit/web-approval-bridge.test.ts` 与 `tests/integration/web-ui-e2e.test.ts`，同步更新 `docs/modules/11-web-ui.md`。
-- **验证状态**：`npm.cmd run typecheck`、`npm.cmd run build`、`npm.cmd test`（共 267 项测试，35 个套件，Node v24.22.1）、`npm.cmd run pack:check` 与 `npm.cmd run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plugin` 全部通过，进程自动退出无句柄挂起。注意：需使用 Node >= 24 运行测试（Node 22 下 `AbortSignal.timeout` 计时器不保持事件循环，会导致超时类用例被误判挂起）。
+- **P19 确定性评测基线与长程回归（2026-12-03，v1.2.13）**：
+  - [x] **5 任务端到端评测引擎**：新增 `src/eval/agent-eval.ts`（`runAgentEvalSuite`、`formatAgentEvalReportMarkdown`）与 `scripts/eval-agent.mjs`（`npm.cmd run eval:agent`），每轮隔离创建合成文档、外层诱饵 `.env` 与崩溃 JSONL 夹具，覆盖 `calc`、`doc_qa`、`controlled_write`、`crash_recovery`、`policy_and_budget` 五大端到端任务；支持离线 Mock 确定性 3 轮门禁（15/15 通过，统计耗时与 token 用量）及 `--mode live --config <path>` 真实模型跑分。
+  - [x] **多轮压缩与分叉长程回归**：新增 `tests/unit/agent-eval.test.ts` 与 `tests/integration/compaction-fork-regression.test.ts`，验证连续两次 `/compact` 与未闭合 `toolCalls` 切点 `/fork` 后工具配对零拆散、原始历史零篡改、关键事实保留及分叉会话独立续跑。
+- **验证状态**：`npm.cmd run typecheck`、`npm.cmd run build`、`npm.cmd test`（共 270 项测试，37 个套件，Node v24.22.1）、`npm.cmd run eval:agent`（Mock 3 轮 15/15 通过）、真实模型基线 `node scripts/eval-agent.mjs --mode live --config configs/deepseek-tui.json --repeat 3`（`model-deepseek` / `deepseek-flash` 3 轮 15/15 通过，总耗时 `91603.73 ms`，总 Tokens `108320`）、`npm.cmd run pack:check` 与 `npm.cmd run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plugin` 全部通过，进程自动退出无句柄挂起。注意：需使用 Node >= 24 运行测试（Node 22 下 `AbortSignal.timeout` 计时器不保持事件循环，会导致超时类用例被误判挂起）。
 
 初始化结果：
 
@@ -62,7 +65,7 @@ P0–P18、MCP（Tools/Resources/Prompts 与 `/mcp`）、RAG 混合检索与离�
 - [x] 查询远程引用，确认初始化时远程为空。
 - [x] 阅读参考项目资料，建立学习路线、架构和验证规格。
 - [x] 添加 README、协作规则和基础忽略/格式配置。
-- [x] 完成本地 Git 历史演进与远程同步节奏由用户控制（已更新至 `v1.2.12`）。
+- [x] 完成本地 Git 历史演进与远程同步节奏由用户控制（已更新至 `v1.2.13`）。
 
 上面的初始化事项不等同于任何应用功能、测试或阶段验收完成。
 
@@ -91,10 +94,11 @@ P0–P18、MCP（Tools/Resources/Prompts 与 `/mcp`）、RAG 混合检索与离�
 | 选修：C 扩展工具接入 (`tool-native-c`) | 已验收 | 2026-12-01 | NDJSON stdio 子进程桥、环境变量清洗、超时取消与策略集成通过（230 项测试全绿） |
 | v1.2.9–v1.2.11 交互与工程打磨 | 已验收 | 2026-12-02 | MCP Resources/Prompts、CI 流水线、内联 Key 弹窗、Markdown 渲染、`tool-question`/`PromptDock` 与 `AgentLoop` 重试续写（262 项测试全绿） |
 | P18 Web UI 与 TUI 1:1 对齐 | 已验收 | 2026-12-03 | `WebQuestionBridge`、会话审批记忆、TUI-Twin 双态布局、`PromptDock`、`/` 弹窗与浏览器交互验收通过（267 项测试全绿） |
+| P19 确定性评测基线与长程回归 | 已验收 | 2026-12-03 | Mock 3 轮 15/15 通过；真实模型 `configs/deepseek-tui.json` (`deepseek-flash`) 3 轮 15/15 通过（`108320 tokens`）；`compaction-fork-regression` 与 270 项测试全绿 |
 
 阶段状态可用：未开始、学习中、实现中、待验收、已验收、存在阻碍。存在阻碍时记录具体问题，不将后续任务自动标为完成。
 
-## 当前任务：P0–P18 全部完成（v1.2.12，待规划/启动 P19+ 深化演进）
+## 当前任务：P0–P19 全部完成并验收（下一步规划 P20 远程 MCP / Hooks / 子代理观测）
 
 - [x] P8-1：导出最小插件 SDK，实现独立示例外部插件并通过配置路径加载。
 - [x] P8-2：实现本地 MCP stdio JSON-RPC 客户端插件与测试服务。

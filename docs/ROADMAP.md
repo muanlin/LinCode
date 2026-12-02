@@ -280,9 +280,9 @@
 - [x] **Web 端模型 Key 与压缩控制**：打通 `ModelSwitcherService.setApiKey` / `getMaskedApiKey` 与 `CompactionService.compact` 的安全 REST 接口（白名单环境校验、不回传明文 Key），在前端提供上下文占比、一键 `/compact` 与内联配置 Key 弹窗。
 - [x] **TUI-Twin 视觉孪生与默认预设对齐**：重构 `src/web/public/` 为与 `cli-tui` 1:1 同构的欢迎首页/双栏工作台/`PromptDock`/`/` 命令弹窗体系，并将 `tool-question` 纳入 `mock-web.yaml`、`deepseek-web.yaml` 与 `mock-tui.json`。
 
-### P19：确定性评测基线与真实模型回归（规划中，落实 [TESTING.md](TESTING.md) §4–§5）
-- [ ] **5 任务端到端评测集**：基于 `src/rag/eval.ts` 的评测思路，建立覆盖「计算、文档问答、受控写入、中断恢复、拒绝与预算」的自动化评测脚本，支持 Mock 确定性门禁与真实模型 3 次重复跑分（统计耗时、token、调用次数与失败率）。
-- [ ] **多轮压缩与恢复长程回归**：验证跨多次 `/compact` 与会话 `/fork` 后的工具调用配对完整性与事实保留率。
+### P19：确定性评测基线与真实模型回归（已完成，落实 [TESTING.md](TESTING.md) §4–§5）
+- [x] **5 任务端到端评测集**：新增 `src/eval/agent-eval.ts` 与 `scripts/eval-agent.mjs`（`npm.cmd run eval:agent`），覆盖「计算、文档问答、受控写入、中断恢复、拒绝与预算」，已完成 Mock 3 轮门禁（15/15）及 `configs/deepseek-tui.json` 真实模型 3 轮回归（15/15，`108320 tokens`）。
+- [x] **多轮压缩与恢复长程回归**：新增 `tests/integration/compaction-fork-regression.test.ts`，验证跨多次 `/compact` 与会话 `/fork` 后的工具调用配对完整性与事实保留率。
 
 ### P20：MCP 远程传输、事件钩子与多 Agent 可观测性（规划中）
 - [ ] **MCP 远程传输与健壮性**：在现有 stdio 基础上按需扩展 Streamable HTTP / SSE 远程 MCP 连接、断线退避重连与配置化多 Server 声明。
