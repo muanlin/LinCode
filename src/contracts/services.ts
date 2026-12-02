@@ -200,14 +200,18 @@ export interface DialogOption {
 export interface ModalSpec {
   title: string;
   subtitle?: string | undefined;
+  size?: "compact" | "medium" | "large" | undefined;
   searchable?: boolean | undefined;
   initialQuery?: string | undefined;
+  inputPlaceholder?: string | undefined;
+  maskInput?: boolean | undefined;
   items?: readonly DialogOption[] | undefined;
   lines?: readonly string[] | undefined;
   actions?: readonly DialogActionButton[] | undefined;
   footerHint?: string | undefined;
   statusMessage?: string | undefined;
   onSelect?(item: DialogOption): Promise<void> | void;
+  onSubmitInput?(value: string): Promise<void> | void;
   onAction?(actionKey: string, item: DialogOption): Promise<void> | void;
   onClose?(): void;
 }
@@ -222,7 +226,11 @@ export interface DialogKeyEvent {
 export interface DialogRenderState {
   title: string;
   subtitle?: string | undefined;
+  size?: "compact" | "medium" | "large" | undefined;
   searchable?: boolean | undefined;
+  isInputMode?: boolean | undefined;
+  inputPlaceholder?: string | undefined;
+  maskInput?: boolean | undefined;
   canGoBack?: boolean | undefined;
   query: string;
   items: readonly DialogOption[];
@@ -355,6 +363,11 @@ export interface ModelSwitcherService {
   ): { provider: ModelProvider; entry: ModelCatalogEntry };
   getSupportedThinkingLevels?(presetId?: string): readonly ThinkingLevel[];
   setThinkingLevel?(level?: ThinkingLevel): { provider: ModelProvider; entry: ModelCatalogEntry };
+  setApiKey?(
+    envName: string,
+    apiKey: string
+  ): { updatedEnvName: string; reloadedActive: boolean };
+  getMaskedApiKey?(envName: string): string | undefined;
   onChange(listener: (provider: ModelProvider) => void): Disposer;
 }
 

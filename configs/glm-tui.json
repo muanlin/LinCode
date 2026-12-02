@@ -3,7 +3,7 @@
     {
       "id": "model-glm",
       "config": {
-        "model": "glm-4.5",
+        "model": "glm-5.4",
         "thinking": "enabled"
       }
     },

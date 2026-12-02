@@ -189,8 +189,8 @@ describe("DeepSeek / GLM / 讯飞星辰官方模型适配器与预设插件", ()
       }
 
       for (const [cfgPath, expectedName] of [
-        ["configs/deepseek-tui.json", "DeepSeek:deepseek-chat"],
-        ["configs/glm-tui.json", "GLM:glm-4.5"]
+        ["configs/deepseek-tui.json", "DeepSeek:deepseek-flash"],
+        ["configs/glm-tui.json", "GLM:glm-5.4"]
       ] as const) {
         const raw = await readFile(resolve(process.cwd(), cfgPath), "utf-8");
         const cfg = validateAppConfig(JSON.parse(raw));

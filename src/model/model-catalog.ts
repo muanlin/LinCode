@@ -5,6 +5,9 @@
  * 支持实时检测环境变量密钥状态并在运行时无重启切换底层 ModelProvider。
  */
 
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import type {
   ModelCatalogEntry,
   ModelCatalogPreset,
@@ -26,7 +29,7 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     providerKind: "xfyun",
     providerLabel: "XfyunSpark",
     model: "spark-x2.6-4b",
-    description: "星火 X2.6-4B（端侧轻量 · 1M 上下文）",
+    description: "端侧轻量 · 1M 上下文",
     envNames: [XFYUN_API_KEY_ENV]
   },
   {
@@ -34,24 +37,16 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     providerKind: "xfyun",
     providerLabel: "XfyunSpark",
     model: "spark-x2.6",
-    description: "星火 X2.6 旗舰 MoE（代码与智能体）",
+    description: "旗舰 MoE · 代码与智能体",
     envNames: [XFYUN_API_KEY_ENV],
     thinkingLevels: ["enabled", "disabled"]
   },
   {
-    id: "xfyun/spark-x2.5",
+    id: "xfyun/spark-x2.6-1.7b",
     providerKind: "xfyun",
     providerLabel: "XfyunSpark",
-    model: "spark-x2.5",
-    description: "星火 X2.5 通用推理模型",
-    envNames: [XFYUN_API_KEY_ENV]
-  },
-  {
-    id: "xfyun/xsparkx2flash",
-    providerKind: "xfyun",
-    providerLabel: "XfyunSpark",
-    model: "xsparkx2flash",
-    description: "星火 X2-Flash 极速版",
+    model: "spark-x2.6-1.7b",
+    description: "超轻量端侧模型",
     envNames: [XFYUN_API_KEY_ENV]
   },
   {
@@ -59,7 +54,7 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     providerKind: "xfyun",
     providerLabel: "XfyunSpark",
     model: "xopdeepseekv4pro",
-    description: "星辰托管 DeepSeek-V4-Pro",
+    description: "DeepSeek-V4-Pro 托管",
     envNames: [XFYUN_API_KEY_ENV],
     thinkingLevels: ["enabled", "disabled"]
   },
@@ -68,7 +63,7 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     providerKind: "xfyun",
     providerLabel: "XfyunSpark",
     model: "xopqwen36v35b",
-    description: "星辰托管 Qwen3.6-35B",
+    description: "Qwen3.6-35B 托管",
     envNames: [XFYUN_API_KEY_ENV]
   },
   {
@@ -76,54 +71,64 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     providerKind: "xfyun",
     providerLabel: "XfyunSpark",
     model: "xopglm5",
-    description: "星辰托管 GLM-5",
+    description: "GLM-5 托管",
     envNames: [XFYUN_API_KEY_ENV],
     thinkingLevels: ["enabled", "disabled"]
   },
 
   // DeepSeek 官方
   {
-    id: "deepseek/deepseek-chat",
+    id: "deepseek/deepseek-flash",
     providerKind: "deepseek",
     providerLabel: "DeepSeek",
-    model: "deepseek-chat",
-    description: "DeepSeek 通用对话与工具调用",
+    model: "deepseek-flash",
+    description: "高速对话与工具调用",
     envNames: [DEEPSEEK_API_KEY_ENV]
   },
   {
-    id: "deepseek/deepseek-reasoner",
+    id: "deepseek/deepseek-v4-pro",
     providerKind: "deepseek",
     providerLabel: "DeepSeek",
-    model: "deepseek-reasoner",
-    description: "DeepSeek 深度推理思考模型",
+    model: "deepseek-v4-pro",
+    description: "旗舰深度推理思考模型",
     envNames: [DEEPSEEK_API_KEY_ENV]
   },
 
   // 智谱 GLM 官方
   {
-    id: "glm/glm-4.5",
+    id: "glm/glm-5.4",
     providerKind: "glm",
     providerLabel: "GLM",
-    model: "glm-4.5",
-    description: "GLM-4.5 混合推理（开启 Thinking）",
+    model: "glm-5.4",
+    description: "新一代旗舰 · 1M 上下文",
     envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV],
     thinking: "enabled",
     thinkingLevels: ["enabled", "disabled"]
   },
   {
-    id: "glm/glm-4.5-air",
+    id: "glm/glm-5.3-flash",
     providerKind: "glm",
     providerLabel: "GLM",
-    model: "glm-4.5-air",
-    description: "GLM-4.5-Air 轻量高性价比",
+    model: "glm-5.3-flash",
+    description: "原生多模态极速版",
     envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV]
   },
   {
-    id: "glm/glm-4.5-flash",
+    id: "glm/glm-4.7",
     providerKind: "glm",
     providerLabel: "GLM",
-    model: "glm-4.5-flash",
-    description: "GLM-4.5-Flash 免费高速",
+    model: "glm-4.7",
+    description: "智能体编程主力模型",
+    envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV],
+    thinking: "enabled",
+    thinkingLevels: ["enabled", "disabled"]
+  },
+  {
+    id: "glm/glm-4.7-flash",
+    providerKind: "glm",
+    providerLabel: "GLM",
+    model: "glm-4.7-flash",
+    description: "轻量高性价比 Flash",
     envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV]
   },
   {
@@ -131,43 +136,43 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     providerKind: "glm",
     providerLabel: "GLM",
     model: "glm-4.6",
-    description: "GLM-4.6 200K 上下文编程旗舰",
+    description: "200K 上下文编程模型",
     envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV],
     thinking: "enabled",
     thinkingLevels: ["enabled", "disabled"]
   },
-  {
-    id: "glm/glm-4-plus",
-    providerKind: "glm",
-    providerLabel: "GLM",
-    model: "glm-4-plus",
-    description: "GLM-4-Plus 综合增强模型",
-    envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV]
-  },
 
   // Anthropic 官方
   {
-    id: "anthropic/claude-sonnet-4-20250514",
+    id: "anthropic/claude-sonnet-5-5",
     providerKind: "anthropic",
     providerLabel: "Anthropic",
-    model: "claude-sonnet-4-20250514",
-    description: "Claude Sonnet 4",
+    model: "claude-sonnet-5-5",
+    description: "旗舰平衡 · 1M 上下文",
     envNames: ["ANTHROPIC_API_KEY"]
   },
   {
-    id: "anthropic/claude-3-7-sonnet-latest",
+    id: "anthropic/claude-opus-5-5",
     providerKind: "anthropic",
     providerLabel: "Anthropic",
-    model: "claude-3-7-sonnet-latest",
-    description: "Claude 3.7 Sonnet",
+    model: "claude-opus-5-5",
+    description: "深度推理与复杂 Agent",
     envNames: ["ANTHROPIC_API_KEY"]
   },
   {
-    id: "anthropic/claude-3-5-haiku-latest",
+    id: "anthropic/claude-haiku-5-5",
     providerKind: "anthropic",
     providerLabel: "Anthropic",
-    model: "claude-3-5-haiku-latest",
-    description: "Claude 3.5 Haiku 轻量快速",
+    model: "claude-haiku-5-5",
+    description: "极速轻量高性价比",
+    envNames: ["ANTHROPIC_API_KEY"]
+  },
+  {
+    id: "anthropic/claude-sonnet-4-6",
+    providerKind: "anthropic",
+    providerLabel: "Anthropic",
+    model: "claude-sonnet-4-6",
+    description: "Sonnet 4.6 稳定版",
     envNames: ["ANTHROPIC_API_KEY"]
   }
 ];
@@ -190,26 +195,123 @@ export class ModelCatalog {
   private readonly initialPresetId: string | undefined;
   private currentProvider: ModelProvider;
   private currentPresetId: string;
-  private readonly env: Readonly<Record<string, string | undefined>>;
+  private readonly env: Record<string, string | undefined>;
   private readonly fetchImpl: typeof fetch | undefined;
+  private readonly credentialsPath: string | undefined;
 
   constructor(
     initialProvider: ModelProvider,
     options?: {
       env?: Readonly<Record<string, string | undefined>> | undefined;
       fetchImpl?: typeof fetch | undefined;
+      credentialsPath?: string | false | undefined;
     }
   ) {
     this.initialProvider = initialProvider;
     this.currentProvider = initialProvider;
-    this.env = options?.env ?? process.env;
+    this.env = options?.env ? { ...options.env } : process.env;
     this.fetchImpl = options?.fetchImpl;
+    this.credentialsPath =
+      options?.credentialsPath === false
+        ? undefined
+        : typeof options?.credentialsPath === "string"
+          ? options.credentialsPath
+          : options?.env || process.env["NODE_TEST_CONTEXT"] !== undefined
+            ? undefined
+            : process.env["LINCODE_CREDENTIALS_PATH"] ||
+              join(homedir(), ".lincode", "credentials.json");
+
+    this.loadSavedCredentials();
 
     const matched = BUILTIN_MODEL_PRESETS.find(
       (p) => `${p.providerLabel}:${p.model}` === initialProvider.name
     );
     this.initialPresetId = matched?.id;
     this.currentPresetId = matched?.id ?? "initial";
+  }
+
+  private loadSavedCredentials(): void {
+    if (!this.credentialsPath || !existsSync(this.credentialsPath)) {
+      return;
+    }
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(this.credentialsPath, "utf8"));
+      if (typeof parsed !== "object" || parsed === null) {
+        return;
+      }
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof v === "string" && v.trim() !== "" && !this.env[k]?.trim()) {
+          this.env[k] = v.trim();
+        }
+      }
+    } catch {
+      // 忽略损坏的本地凭证文件
+    }
+  }
+
+  private saveCredential(envName: string, apiKey: string): void {
+    if (!this.credentialsPath) {
+      return;
+    }
+    try {
+      let existing: Record<string, string> = {};
+      if (existsSync(this.credentialsPath)) {
+        try {
+          const parsed: unknown = JSON.parse(readFileSync(this.credentialsPath, "utf8"));
+          if (typeof parsed === "object" && parsed !== null) {
+            for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+              if (typeof v === "string" && v.trim() !== "") {
+                existing[k] = v.trim();
+              }
+            }
+          }
+        } catch {
+          existing = {};
+        }
+      }
+      existing[envName] = apiKey;
+      mkdirSync(dirname(this.credentialsPath), { recursive: true });
+      writeFileSync(this.credentialsPath, `${JSON.stringify(existing, null, 2)}\n`, {
+        encoding: "utf8",
+        mode: 0o600
+      });
+    } catch {
+      // 持久化失败不阻断内存密钥生效
+    }
+  }
+
+  getMaskedApiKey(envName: string): string | undefined {
+    const raw = this.env[envName]?.trim();
+    if (!raw) {
+      return undefined;
+    }
+    return raw.length > 8 ? `${raw.slice(0, 3)}...${raw.slice(-4)}` : "****";
+  }
+
+  setApiKey(
+    envName: string,
+    apiKey: string
+  ): { updatedEnvName: string; reloadedActive: boolean } {
+    const cleanEnv = envName.trim();
+    const cleanKey = apiKey.trim();
+    if (cleanEnv === "") {
+      throw new Error("环境变量名不能为空");
+    }
+    if (cleanKey === "") {
+      throw new Error("API Key 不能为空");
+    }
+
+    this.env[cleanEnv] = cleanKey;
+    this.saveCredential(cleanEnv, cleanKey);
+
+    let reloadedActive = false;
+    const activePreset = BUILTIN_MODEL_PRESETS.find((p) => p.id === this.currentPresetId);
+    if (activePreset && activePreset.envNames.includes(cleanEnv)) {
+      this.switchModel(activePreset.id, this.currentProvider.thinkingLevel ?? null, true);
+      reloadedActive = true;
+    }
+
+    return { updatedEnvName: cleanEnv, reloadedActive };
   }
 
   getCurrentProvider(): ModelProvider {

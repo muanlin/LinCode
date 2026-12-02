@@ -23,6 +23,9 @@ interface SavedModalFrame {
 
 export function filterDialogItems(spec: ModalSpec, query: string): readonly DialogOption[] {
   const items = spec.items ?? [];
+  if (spec.onSubmitInput) {
+    return items;
+  }
   const q = query.trim().toLowerCase();
   if (!q) {
     return items;
@@ -149,7 +152,11 @@ export class DialogSelectorController implements DialogService {
     return {
       title: this.activeModal.title,
       subtitle: this.activeModal.subtitle,
+      size: this.activeModal.size,
       searchable: this.activeModal.searchable,
+      isInputMode: Boolean(this.activeModal.onSubmitInput),
+      inputPlaceholder: this.activeModal.inputPlaceholder,
+      maskInput: this.activeModal.maskInput,
       canGoBack: this.modalStack.length > 0,
       query: this.modalQuery,
       items: filtered,
@@ -279,7 +286,7 @@ export class DialogSelectorController implements DialogService {
       return true;
     }
 
-    if (key.name === "backspace" && !this.activeModal.searchable && this.modalStack.length > 0) {
+    if (key.name === "backspace" && !this.activeModal.searchable && !this.activeModal.onSubmitInput && this.modalStack.length > 0) {
       this.popModal();
       return true;
     }
@@ -328,6 +335,10 @@ export class DialogSelectorController implements DialogService {
     }
 
     if (key.name === "return" || key.name === "enter") {
+      if (this.activeModal.onSubmitInput) {
+        void this.activeModal.onSubmitInput(this.modalQuery);
+        return true;
+      }
       const selected = filtered[this.modalSelectedIdx];
       if (selected && !selected.isHeader && this.activeModal.onSelect) {
         void this.activeModal.onSelect(selected);
@@ -342,12 +353,17 @@ export class DialogSelectorController implements DialogService {
       return true;
     }
 
+    if (key.ctrl && key.name === "k") {
+      this.handleAction("set_key");
+      return true;
+    }
+
     if ((key.ctrl && key.name === "d") || key.name === "delete") {
       this.handleAction("delete");
       return true;
     }
 
-    if (this.activeModal.searchable) {
+    if (this.activeModal.searchable || this.activeModal.onSubmitInput) {
       if (key.name === "backspace") {
         if (this.modalQuery.length > 0) {
           const chars = [...this.modalQuery];

@@ -15,8 +15,7 @@ export const XFYUN_API_KEY_ENV = "XFYUN_API_KEY";
 export const XFYUN_MODELS = [
   "spark-x2.6-4b",
   "spark-x2.6",
-  "spark-x2.5",
-  "xsparkx2flash",
+  "spark-x2.6-1.7b",
   "xopdeepseekv4pro",
   "xopqwen36v35b",
   "xopglm5"

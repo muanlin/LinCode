@@ -44,7 +44,13 @@ export function renderCenteredModal(
   }
 
   const s = params.style;
-  const modalW = Math.max(46, Math.min(params.cols - 8, Math.floor(params.cols * 0.66)));
+  const maxAvailW = Math.max(44, params.cols - 6);
+  const modalW =
+    modal.size === "compact"
+      ? Math.min(maxAvailW, 60)
+      : modal.size === "medium"
+        ? Math.min(maxAvailW, 74)
+        : Math.max(46, Math.min(params.cols - 8, Math.floor(params.cols * 0.66)));
   const innerW = modalW - 4;
 
   const hasLines = modal.lines !== undefined && modal.lines.length > 0;
@@ -78,10 +84,11 @@ export function renderCenteredModal(
       modal.footerHint ||
       (hasLines && displayLines.length > bodyCount)
   );
+  const hasInputRow = Boolean(modal.searchable || modal.isInputMode);
   const overhead =
     2 +
     2 +
-    (modal.searchable ? 2 : 0) +
+    (hasInputRow ? 2 : 0) +
     (modal.subtitle ? 1 : 0) +
     (hasFooterRow ? 2 : 0);
 
@@ -134,13 +141,20 @@ export function renderCenteredModal(
   curRow += 1;
 
   let searchCursorPos: { row: number; col: number } | undefined;
-  if (modal.searchable) {
+  if (hasInputRow) {
+    const shownQuery =
+      modal.isInputMode && modal.maskInput
+        ? "•".repeat([...modal.query].length)
+        : modal.query;
+    const placeholder = modal.isInputMode
+      ? (modal.inputPlaceholder ?? "请输入...")
+      : "Type to filter...";
     const searchText =
-      modal.query.length > 0 ? s.brightWhite(modal.query) : s.muted("Type to filter...");
+      shownQuery.length > 0 ? s.brightWhite(truncateByDisplayWidth(shownQuery, innerW - 3)) : s.muted(placeholder);
     frameParts.push(moveTo(curRow, left) + paintRow(`${params.themeText(">")} ${searchText}`));
     searchCursorPos = {
       row: curRow,
-      col: left + 4 + displayWidth(modal.query)
+      col: left + 4 + Math.min(innerW - 3, displayWidth(shownQuery))
     };
     curRow += 1;
     frameParts.push(moveTo(curRow, left) + paintRow(""));

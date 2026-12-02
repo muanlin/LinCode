@@ -3,7 +3,7 @@
     {
       "id": "model-deepseek",
       "config": {
-        "model": "deepseek-chat"
+        "model": "deepseek-flash"
       }
     },
     { "id": "commands" },

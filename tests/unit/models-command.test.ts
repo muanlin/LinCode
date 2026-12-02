@@ -42,14 +42,14 @@ describe("/models 独立模型切换插件 (model-switcher)", () => {
 
     const entries = catalog.listEntries();
     assert.ok(entries.some((e) => e.id === "initial" && e.active));
-    assert.ok(entries.some((e) => e.id === "deepseek/deepseek-chat" && e.configured));
-    assert.ok(entries.some((e) => e.id === "glm/glm-4.5" && !e.configured));
+    assert.ok(entries.some((e) => e.id === "deepseek/deepseek-flash" && e.configured));
+    assert.ok(entries.some((e) => e.id === "glm/glm-5.4" && !e.configured));
 
-    assert.throws(() => catalog.switchModel("glm/glm-4.5"), /ZHIPU_API_KEY/);
+    assert.throws(() => catalog.switchModel("glm/glm-5.4"), /ZHIPU_API_KEY/);
     assert.equal(catalog.getCurrentProvider().name, initial.name);
 
-    const switched = catalog.switchModel("deepseek/deepseek-reasoner");
-    assert.equal(switched.provider.name, "DeepSeek:deepseek-reasoner");
+    const switched = catalog.switchModel("deepseek/deepseek-v4-pro");
+    assert.equal(switched.provider.name, "DeepSeek:deepseek-v4-pro");
     const reply = await switched.provider.complete({
       messages: [{ role: "user", content: "hi" }]
     });
@@ -63,6 +63,12 @@ describe("/models 独立模型切换插件 (model-switcher)", () => {
   it("model-switcher 联合 dialog-selector 与 commands 支持弹窗选择与命令行切换", async () => {
     const savedZhipu = process.env["ZHIPU_API_KEY"];
     const savedAnthropic = process.env["ANTHROPIC_API_KEY"];
+    const savedCredPath = process.env["LINCODE_CREDENTIALS_PATH"];
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const tempCredDir = mkdtempSync(join(tmpdir(), "lincode-cred-test-"));
+    process.env["LINCODE_CREDENTIALS_PATH"] = join(tempCredDir, "credentials.json");
     process.env["ZHIPU_API_KEY"] = "zhipu-key-ok";
     delete process.env["ANTHROPIC_API_KEY"];
 
@@ -93,25 +99,49 @@ describe("/models 独立模型切换插件 (model-switcher)", () => {
       assert.ok(items.some((i) => i.isHeader && i.label === "DeepSeek"));
       assert.ok(items.some((i) => i.isHeader && i.label === "GLM"));
 
-      // 选择未配置密钥项 -> 报错不关闭弹窗
-      const unconfiguredIdx = items.findIndex((i) => i.id === "anthropic/claude-sonnet-4-20250514");
+      // 选择未配置密钥项 -> 自动弹出 API Key 输入弹窗，填入后直接切换成功
+      const unconfiguredIdx = items.findIndex((i) => i.id === "anthropic/claude-sonnet-5-5");
       assert.ok(unconfiguredIdx >= 0);
       dialog.handleSelectItem?.(unconfiguredIdx, items[unconfiguredIdx]!);
       assert.equal(dialog.isModalOpen(), true);
-      assert.match(dialog.getRenderState?.()?.statusMessage ?? "", /ANTHROPIC_API_KEY/);
+      assert.match(dialog.getRenderState?.()?.subtitle ?? "", /ANTHROPIC_API_KEY/);
+      assert.equal(dialog.getRenderState?.()?.maskInput, true);
+      for (const ch of "sk-ant-test-key-1234") {
+        dialog.handleKey?.(ch, { name: ch });
+      }
+      dialog.handleKey?.("", { name: "return" });
+      assert.equal(dialog.isModalOpen(), false);
+      assert.equal(switcher.getCurrentModel().name, "Anthropic:claude-sonnet-5-5");
 
-      // 选择已配置密钥的 GLM-4.5 -> 弹出思考强度二级菜单，选择后切换并关闭弹窗
-      const glmIdx = items.findIndex((i) => i.id === "glm/glm-4.5");
+      // 重新打开 /models，对已配置模型按 Ctrl+K 更换 API Key 并刷新列表
+      assert.equal(await commands.execute("/models", process.cwd(), io), true);
+      const refreshedItems = dialog.getRenderState?.()?.items ?? [];
+      const glmIdx = refreshedItems.findIndex((i) => i.id === "glm/glm-5.4");
       assert.ok(glmIdx >= 0);
-      dialog.handleSelectItem?.(glmIdx, items[glmIdx]!);
+      dialog.handleSelectItem?.(glmIdx, refreshedItems[glmIdx]!);
       assert.equal(dialog.isModalOpen(), true);
       const thinkingItems = dialog.getRenderState?.()?.items ?? [];
       const enabledIdx = thinkingItems.findIndex((i) => i.id === "enabled");
       assert.ok(enabledIdx >= 0);
       dialog.handleSelectItem?.(enabledIdx, thinkingItems[enabledIdx]!);
       assert.equal(dialog.isModalOpen(), false);
-      assert.equal(switcher.getCurrentModel().name, "GLM:glm-4.5");
+      assert.equal(switcher.getCurrentModel().name, "GLM:glm-5.4");
       assert.equal(switcher.getCurrentModel().thinkingLevel, "enabled");
+
+      // 测试搜索过滤 + Ctrl+K 直接更换 GLM-5.4 的 API Key
+      assert.equal(await commands.execute("/models", process.cwd(), io), true);
+      for (const ch of "glm-5.4") {
+        dialog.handleKey?.(ch, { name: ch });
+      }
+      dialog.handleKey?.("", { ctrl: true, name: "k" });
+      assert.equal(dialog.isModalOpen(), true);
+      assert.equal(dialog.getRenderState?.()?.isInputMode, true);
+      for (const ch of "new-zhipu-key-9999") {
+        dialog.handleKey?.(ch, { name: ch });
+      }
+      dialog.handleKey?.("", { name: "return" });
+      assert.equal(switcher.getMaskedApiKey?.("ZHIPU_API_KEY"), "new...9999");
+      dialog.closeModal();
 
       // 命令行直达切回 initial
       assert.equal(await commands.execute("/models initial", process.cwd(), io), true);
@@ -128,6 +158,12 @@ describe("/models 独立模型切换插件 (model-switcher)", () => {
       } else {
         process.env["ANTHROPIC_API_KEY"] = savedAnthropic;
       }
+      if (savedCredPath === undefined) {
+        delete process.env["LINCODE_CREDENTIALS_PATH"];
+      } else {
+        process.env["LINCODE_CREDENTIALS_PATH"] = savedCredPath;
+      }
+      rmSync(tempCredDir, { recursive: true, force: true });
       await runtime.shutdown();
     }
   });

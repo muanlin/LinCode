@@ -109,7 +109,7 @@ function createPresetModelPlugin(spec: PresetModelSpec): PluginDefinition<Preset
 export function createDeepSeekModelPlugin(): PluginDefinition<PresetModelPluginConfig> {
   return createPresetModelPlugin({
     id: "model-deepseek",
-    defaultModel: "deepseek-chat",
+    defaultModel: "deepseek-flash",
     defaultBaseUrl: DEEPSEEK_BASE_URL,
     apiKeyEnvNames: [DEEPSEEK_API_KEY_ENV],
     createProvider: (apiKey, envName, config) =>
@@ -129,7 +129,7 @@ export function createDeepSeekModelPlugin(): PluginDefinition<PresetModelPluginC
 export function createGlmModelPlugin(): PluginDefinition<PresetModelPluginConfig> {
   return createPresetModelPlugin({
     id: "model-glm",
-    defaultModel: "glm-4.5",
+    defaultModel: "glm-5.4",
     defaultBaseUrl: GLM_BASE_URL,
     apiKeyEnvNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV],
     createProvider: (apiKey, envName, config) =>

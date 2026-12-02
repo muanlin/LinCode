@@ -229,7 +229,7 @@ describe("AnthropicMessagesProvider 协议适配器与插件", () => {
       });
       try {
         const model = cfgRuntime.getService(ModelProviderKey);
-        assert.equal(model.name, "Anthropic:claude-sonnet-4-20250514");
+        assert.equal(model.name, "Anthropic:claude-sonnet-5-5");
       } finally {
         await cfgRuntime.shutdown();
       }

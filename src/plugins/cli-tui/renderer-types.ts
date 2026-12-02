@@ -72,6 +72,13 @@ export function formatModelDisplayName(rawName: string): string {
   if (core.length === 0) {
     return trimmed;
   }
+  const coreLower = core.toLowerCase();
+  if (coreLower === "deepseek-flash") {
+    return "DeepSeek-V4.1-Flash-1017";
+  }
+  if (coreLower === "deepseek-v4-pro") {
+    return "DeepSeek-V4-Pro-0813";
+  }
   return core
     .split(/[-_]+/)
     .filter(Boolean)

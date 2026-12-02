@@ -12,7 +12,7 @@ import { OpenAICompatibleProvider } from "./openai-compatible-provider.ts";
 
 export const DEEPSEEK_BASE_URL = "https://api.deepseek.com";
 export const DEEPSEEK_API_KEY_ENV = "DEEPSEEK_API_KEY";
-export const DEEPSEEK_MODELS = ["deepseek-chat", "deepseek-reasoner"] as const;
+export const DEEPSEEK_MODELS = ["deepseek-flash", "deepseek-v4-pro"] as const;
 
 export type DeepSeekModelId = (typeof DEEPSEEK_MODELS)[number] | (string & {});
 
@@ -30,10 +30,10 @@ export interface DeepSeekOptions {
 
 export class DeepSeekProvider extends OpenAICompatibleProvider {
   constructor(options: DeepSeekOptions) {
-    const model = options.model ?? "deepseek-chat";
-    // DeepSeek 官方规范：deepseek-reasoner 不支持 temperature，仅非推理模型附带温度参数
+    const model = options.model ?? "deepseek-flash";
+    // DeepSeek 推理模型不透传 temperature，仅非推理模型附带温度参数
     const extraBody =
-      model === "deepseek-reasoner"
+      model === "deepseek-reasoner" || model === "deepseek-v4-pro"
         ? undefined
         : buildReasoningExtraBody({ temperature: options.temperature });
 

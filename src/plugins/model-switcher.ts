@@ -64,6 +64,7 @@ export function buildThinkingModalSpec(
   return {
     title: "思考强度 (Thinking effort)",
     subtitle: `${entry.providerLabel} · ${entry.model}`,
+    size: "compact",
     searchable: false,
     items,
     footerHint: isSubmenu ? "↑/↓ 选择 · Enter 确认 · Esc 返回" : "↑/↓ 选择 · Enter 确认 · Esc 关闭",
@@ -85,13 +86,21 @@ export function buildThinkingModalSpec(
   };
 }
 
-export function buildModelsModalSpec(
-  switcher: ModelSwitcherService,
-  dialog?: DialogService,
-  io?: SlashCommandIo
-): ModalSpec {
-  const entries = switcher.listEntries();
-  const entryMap = new Map(entries.map((e) => [e.id, e]));
+function formatCompactModelLabel(model: string): string {
+  if (model === "deepseek-flash") {
+    return "DeepSeek-V4.1-Flash-1017";
+  }
+  if (model === "deepseek-v4-pro") {
+    return "DeepSeek-V4-Pro-0813";
+  }
+  return model
+    .replace(/-\d{8}$/, "")
+    .replace(/-latest$/, "")
+    .replace(/^claude-3-7-/, "claude-3.7-")
+    .replace(/^claude-3-5-/, "claude-3.5-");
+}
+
+function buildModelsItems(entries: readonly ModelCatalogEntry[]): DialogOption[] {
   const items: DialogOption[] = [];
   let lastProvider = "";
 
@@ -117,27 +126,113 @@ export function buildModelsModalSpec(
         ? hasThinking
           ? "就绪 ›"
           : "就绪"
-        : `需 ${entry.envNames[0] ?? "API_KEY"}`;
+        : "需 Key";
 
     items.push({
       id: entry.id,
-      label: entry.model,
+      label: formatCompactModelLabel(entry.model),
       description: entry.description,
       badge
     });
   }
 
+  return items;
+}
+
+export function buildApiKeyModalSpec(
+  switcher: ModelSwitcherService,
+  entry: ModelCatalogEntry,
+  dialog: DialogService,
+  io?: SlashCommandIo,
+  continueSwitchAfterSave = false
+): ModalSpec {
+  const envName = entry.envNames[0] ?? "API_KEY";
+  const masked = switcher.getMaskedApiKey?.(envName);
+
+  return {
+    title: `设置 ${entry.providerLabel} API Key`,
+    subtitle: `${envName} · ${masked ? `当前: ${masked}` : "当前: 未配置"}`,
+    size: "compact",
+    inputPlaceholder: `输入或粘贴 ${envName}...`,
+    maskInput: true,
+    footerHint: "Enter 保存 · Esc 返回",
+    onSubmitInput: (rawValue) => {
+      const clean = rawValue.trim();
+      if (clean === "") {
+        dialog.updateModal({ statusMessage: "✗ API Key 不能为空" });
+        return;
+      }
+      try {
+        const res = switcher.setApiKey?.(envName, clean);
+        if (continueSwitchAfterSave) {
+          const refreshed = switcher.listEntries().find((e) => e.id === entry.id) ?? entry;
+          if ((refreshed.thinkingLevels?.length ?? 0) > 0 && dialog.pushModal) {
+            dialog.popModal?.();
+            dialog.pushModal(buildThinkingModalSpec(switcher, refreshed, dialog, io, true));
+            return;
+          }
+          switcher.switchModel(entry.id);
+          dialog.closeModal();
+          return;
+        }
+
+        const updatedEntries = switcher.listEntries();
+        dialog.popModal?.();
+        dialog.updateModal({
+          items: buildModelsItems(updatedEntries),
+          statusMessage: res?.reloadedActive
+            ? `✓ 已更新 ${envName} 并重载当前模型`
+            : `✓ 已保存 ${envName}`
+        });
+      } catch (err: unknown) {
+        dialog.updateModal({
+          statusMessage: `✗ ${err instanceof Error ? err.message : String(err)}`
+        });
+      }
+    }
+  };
+}
+
+export function buildModelsModalSpec(
+  switcher: ModelSwitcherService,
+  dialog?: DialogService,
+  io?: SlashCommandIo
+): ModalSpec {
+  const entries = switcher.listEntries();
+  const items = buildModelsItems(entries);
+
+  const findEntry = (id: string): ModelCatalogEntry | undefined =>
+    switcher.listEntries().find((e) => e.id === id);
+
   return {
     title: "切换模型与提供商 (Models)",
     subtitle: `共 ${entries.length} 个模型`,
+    size: "medium",
     searchable: true,
     items,
-    footerHint: "↑/↓ 选择模型 · Enter 切换/选思考强度 · Esc 关闭",
+    actions: [{ key: "set_key", label: "ctrl+k 更换Key" }],
+    footerHint: "↑/↓ 选择 · Enter 切换 · Ctrl+K 改Key · Esc 关闭",
+    onAction: (actionKey, selected) => {
+      if (actionKey !== "set_key" || !dialog || selected.isHeader) {
+        return;
+      }
+      const entry = findEntry(selected.id);
+      if (!entry || entry.envNames.length === 0) {
+        dialog.updateModal({ statusMessage: "当前模型无需配置 API Key" });
+        return;
+      }
+      const push = dialog.pushModal ?? dialog.openModal;
+      push(buildApiKeyModalSpec(switcher, entry, dialog, io, false));
+    },
     onSelect: (selected) => {
       if (selected.isHeader) {
         return;
       }
-      const entry = entryMap.get(selected.id);
+      const entry = findEntry(selected.id);
+      if (entry && !entry.configured && entry.envNames.length > 0 && dialog?.pushModal) {
+        dialog.pushModal(buildApiKeyModalSpec(switcher, entry, dialog, io, true));
+        return;
+      }
       if (entry && (entry.thinkingLevels?.length ?? 0) > 0 && entry.configured && dialog?.pushModal) {
         dialog.pushModal(buildThinkingModalSpec(switcher, entry, dialog, io, true));
         return;
@@ -218,6 +313,31 @@ export function createModelSwitcherPlugin(): PluginDefinition {
             })
             .catch(() => {});
           return result;
+        },
+        setApiKey(envName: string, apiKey: string) {
+          const res = catalog.setApiKey(envName, apiKey);
+          if (res.reloadedActive) {
+            const current = catalog.getCurrentProvider();
+            for (const listener of [...listeners]) {
+              try {
+                listener(current);
+              } catch {
+                // 观察者异常不阻断更新流程
+              }
+            }
+            void ctx
+              .emit("model:switched", {
+                provider: current,
+                name: current.name,
+                presetId: catalog.getCurrentId(),
+                thinkingLevel: current.thinkingLevel
+              })
+              .catch(() => {});
+          }
+          return res;
+        },
+        getMaskedApiKey(envName: string) {
+          return catalog.getMaskedApiKey(envName);
         },
         onChange(listener: (provider: ModelProvider) => void): Disposer {
           listeners.add(listener);
