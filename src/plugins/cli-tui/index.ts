@@ -20,6 +20,7 @@ import {
   ModelSwitcherKey,
   PermissionServiceKey,
   SessionServiceKey,
+  SubagentServiceKey,
   TaskPlanServiceKey,
   ToolRegistryKey,
   type ApprovalUiEvent,
@@ -87,6 +88,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       ModeServiceKey,
       ModelSwitcherKey,
       PermissionServiceKey,
+      SubagentServiceKey,
       TaskPlanServiceKey,
       DialogServiceKey
     ],
@@ -101,6 +103,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       const modelSwitcher = ctx.getOptional(ModelSwitcherKey);
       const permissionService = ctx.getOptional(PermissionServiceKey);
       const taskPlanService = ctx.getOptional(TaskPlanServiceKey);
+      const subagentService = ctx.getOptional(SubagentServiceKey);
       const externalDialog = ctx.getOptional(DialogServiceKey);
       const ownDialog = externalDialog ? undefined : new DialogSelectorController();
       const dialogService: DialogService = externalDialog ?? ownDialog!;
@@ -199,6 +202,46 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             renderer.setTaskPlanData(taskPlanService.getPlan(), nextChanges);
           })
         );
+      }
+
+      if (subagentService) {
+        const syncSubagentSidebar = (): void => {
+          const runs = subagentService.listRuns();
+          if (runs.length === 0) {
+            renderer.setSubagentSummary(undefined);
+            return;
+          }
+          const budget = subagentService.getBudgetSnapshot?.();
+          const activeCount = runs.filter((r) => r.status === "running").length;
+          const queuedCount = runs.filter((r) => r.status === "queued").length;
+          renderer.setSubagentSummary({
+            activeCount,
+            queuedCount,
+            totalCount: runs.length,
+            budgetText: budget
+              ? `steps ${budget.usedSteps}/${budget.maxTotalSteps} · tools ${budget.usedToolCalls}/${budget.maxTotalToolCalls}`
+              : undefined,
+            recentRuns: runs
+              .slice(-2)
+              .reverse()
+              .map((r) => ({
+                runId: r.runId,
+                role: r.role,
+                status: r.status,
+                progress: r.lastProgress
+              }))
+          });
+        };
+        syncSubagentSidebar();
+        for (const evName of [
+          "subagent:spawned",
+          "subagent:progress",
+          "subagent:completed",
+          "subagent:failed",
+          "subagent:cancelled"
+        ] as const) {
+          ctx.onDispose(ctx.on(evName, syncSubagentSidebar));
+        }
       }
 
       let activePromptDock:

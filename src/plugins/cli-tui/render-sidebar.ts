@@ -12,6 +12,19 @@ import {
   type SidebarHitbox
 } from "./renderer-types.ts";
 
+export interface SubagentSidebarSnapshot {
+  activeCount: number;
+  queuedCount: number;
+  totalCount: number;
+  budgetText?: string | undefined;
+  recentRuns: ReadonlyArray<{
+    runId: string;
+    role: string;
+    status: string;
+    progress?: string | undefined;
+  }>;
+}
+
 export interface SidebarRenderParams {
   style: AnsiStyle;
   themeBarCode: string;
@@ -20,6 +33,7 @@ export interface SidebarRenderParams {
   lastTokens: number;
   toolCount: number;
   taskPlan: TaskPlanSnapshot;
+  subagents?: SubagentSidebarSnapshot | undefined;
   orderedFiles: readonly FileChangeDiffRecord[];
   selectedFileIndex: number;
   sidebarLeft: number;
@@ -146,6 +160,31 @@ export function renderRightSidebar(
     }
   }
   pushText("");
+
+  const sub = params.subagents;
+  if (sub && sub.totalCount > 0) {
+    const subTitle = s.bold(params.themeText("▼ 子代理"));
+    const subCount =
+      sub.activeCount > 0
+        ? params.themeText(`${sub.activeCount} active`)
+        : s.muted(`${sub.totalCount}`);
+    const subGap = Math.max(1, innerW - displayWidth(subTitle) - displayWidth(subCount));
+    pushText(`${subTitle}${" ".repeat(subGap)}${subCount}`);
+    if (sub.budgetText) {
+      pushText(`  ${s.muted(truncateByDisplayWidth(sub.budgetText, Math.max(10, innerW - 2)))}`);
+    }
+    for (const r of sub.recentRuns.slice(0, 2)) {
+      const icon =
+        r.status === "running" || r.status === "queued"
+          ? params.themeText("▸")
+          : r.status === "completed"
+            ? s.green("✓")
+            : s.red("✗");
+      const detail = r.progress ? `${r.role} · ${r.progress}` : `${r.role} [${r.status}]`;
+      pushText(`  ${icon} ${s.light(truncateByDisplayWidth(detail, Math.max(10, innerW - 4)))}`);
+    }
+    pushText("");
+  }
 
   const orderedFiles = params.orderedFiles;
   const filesTitle = s.bold(params.themeText("▼ 文件变更"));

@@ -370,7 +370,15 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
             depth,
             signal: combinedSignal,
             onProgress: (message) => {
-              void ctx.emit("subagent:progress", { runId, role, message });
+              record.lastProgress = message;
+              void ctx.emit("subagent:progress", {
+                runId,
+                role,
+                backend: backendId,
+                message,
+                steps: record.steps,
+                toolCallsExecuted: record.toolCallsExecuted
+              });
             }
           });
 
@@ -430,6 +438,22 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
         },
         cancelRun: cancelRunTree,
         cancelAll: cancelAllActive,
+        getBudgetSnapshot() {
+          const snap = currentTurnBudget.getSnapshot();
+          let activeRuns = 0;
+          let queuedRuns = 0;
+          for (const r of runs.values()) {
+            if (r.status === "running") activeRuns += 1;
+            else if (r.status === "queued") queuedRuns += 1;
+          }
+          return {
+            ...snap,
+            maxDepth: currentTurnBudget.maxDepth,
+            activeRuns,
+            queuedRuns,
+            totalRuns: runs.size
+          };
+        },
         registerBackend,
         listBackends() {
           return Array.from(backends.values()).map((b): SubagentBackendInfo => ({ ...b.info }));
@@ -525,7 +549,8 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
             return JSON.stringify(
               {
                 runs: service.listRuns(),
-                backends: service.listBackends()
+                backends: service.listBackends(),
+                budget: service.getBudgetSnapshot?.()
               },
               null,
               2
@@ -596,25 +621,64 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
           }
 
           if (dialog) {
-            dialog.openModal({
-              title: "子代理运行列表 (/agents)",
-              searchable: true,
-              items: allRuns.map((r) => ({
-                id: r.runId,
-                label: `[${r.status}] ${r.role} (${r.backend})`,
-                description: `steps=${r.steps} tools=${r.toolCallsExecuted} task=${r.task.slice(0, 48)}`
-              })),
-              onSelect(option) {
-                const rec = service.getRun(option.id);
-                if (rec) {
-                  io.info(
-                    `[${rec.runId}] status=${rec.status} backend=${rec.backend} steps=${rec.steps}\n` +
-                      (rec.reply ?? rec.error ?? "(无输出)")
-                  );
+            const renderModal = (statusMessage?: string): void => {
+              const latestRuns = service.listRuns();
+              const budget = service.getBudgetSnapshot?.();
+              const subtitle = budget
+                ? `活跃 ${budget.activeRuns} · 排队 ${budget.queuedRuns} · 共享步数 ${budget.usedSteps}/${budget.maxTotalSteps} · 工具 ${budget.usedToolCalls}/${budget.maxTotalToolCalls}`
+                : `共 ${latestRuns.length} 条记录`;
+
+              dialog.openModal({
+                title: "子代理实时观测 (/agents)",
+                subtitle,
+                searchable: true,
+                statusMessage,
+                items: latestRuns.map((r) => ({
+                  id: r.runId,
+                  label: `${r.role} (${r.backend})`,
+                  badge: r.status,
+                  description: `d=${r.depth} steps=${r.steps} tools=${r.toolCallsExecuted}${r.lastProgress ? ` · ${r.lastProgress.slice(0, 36)}` : ""} · ${r.task.slice(0, 42)}`
+                })),
+                actions: [
+                  { key: "c", label: "取消任务" },
+                  { key: "x", label: "全部取消" }
+                ],
+                footerHint: "↑/↓ 选择 · Enter 查看详情 · c 取消 · x 全部取消 · Esc 关闭",
+                onAction(actionKey, item) {
+                  if (actionKey === "x") {
+                    const count = service.cancelAll();
+                    renderModal(`已请求取消 ${count} 个活跃子代理`);
+                    return;
+                  }
+                  if (actionKey === "c") {
+                    const ok = service.cancelRun(item.id);
+                    renderModal(
+                      ok ? `已取消子代理 ${item.id}` : `子代理 ${item.id} 当前不在运行状态`
+                    );
+                  }
+                },
+                onSelect(option) {
+                  const rec = service.getRun(option.id);
+                  if (!rec) return;
+                  const push = dialog.pushModal ?? dialog.openModal;
+                  push({
+                    title: `子代理详情: ${rec.role}`,
+                    subtitle: `${rec.runId} · ${rec.status} · ${rec.backend}`,
+                    lines: [
+                      `Run ID: ${rec.runId}`,
+                      ...(rec.parentRunId ? [`Parent Run: ${rec.parentRunId}`] : []),
+                      `状态: ${rec.status} (depth=${rec.depth}, mode=${rec.mode})`,
+                      `统计: steps=${rec.steps}, tools=${rec.toolCallsExecuted}`,
+                      ...(rec.lastProgress ? [`最新进度: ${rec.lastProgress}`] : []),
+                      `任务: ${rec.task}`,
+                      "",
+                      ...(rec.reply ?? rec.error ?? "(暂无输出)").split(/\r?\n/)
+                    ]
+                  });
                 }
-                dialog.closeModal();
-              }
-            });
+              });
+            };
+            renderModal();
             return;
           }
 

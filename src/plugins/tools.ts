@@ -7,6 +7,7 @@
 
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
+  HookServiceKey,
   PolicyServiceKey,
   ToolExecutorKey,
   ToolRegistryKey,
@@ -109,6 +110,7 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
     requires: [PolicyServiceKey],
+    optionalRequires: [HookServiceKey],
     provides: [ToolRegistryKey, ToolExecutorKey],
 
     validateConfig(raw: unknown): ToolsPluginConfig {
@@ -128,6 +130,7 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
 
     activate(ctx, config) {
       const policy = ctx.get(PolicyServiceKey);
+      const hooks = ctx.getOptional(HookServiceKey);
       const map = new Map<string, ToolDefinition>();
 
       const registry: ToolRegistry = {
@@ -177,8 +180,11 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
             };
           }
 
+          let parsedArgs: Record<string, unknown> | undefined;
+          let policyAllowed = false;
           try {
             const args = parseArgs(call.rawArguments);
+            parsedArgs = args;
             validateToolArguments(tool.parameters, args);
             const decision = await policy.evaluate(call.name, args, signal);
             if (decision.decision === "deny") {
@@ -189,9 +195,45 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
                 output: decision.reason ?? `策略拒绝执行工具 '${call.name}'`
               };
             }
+            policyAllowed = true;
+
+            if (hooks) {
+              const preOutcome = await hooks.runPreToolUse(
+                { callId: call.id, toolName: call.name, args },
+                signal
+              );
+              if (!preOutcome.allow) {
+                return {
+                  callId: call.id,
+                  toolName: call.name,
+                  ok: false,
+                  output: preOutcome.reason ?? `PreToolUse 钩子拦截工具 '${call.name}'`
+                };
+              }
+            }
 
             const rawOutput = await executeWithAbortRace(tool, args, config.toolTimeoutMs, signal);
-            const output = truncateToolOutput(rawOutput, config.maxOutputChars);
+            let output = truncateToolOutput(rawOutput, config.maxOutputChars);
+            if (hooks) {
+              const postOutcome = await hooks.runPostToolUse(
+                { callId: call.id, toolName: call.name, args, ok: true, output },
+                signal
+              );
+              if (!postOutcome.allow) {
+                return {
+                  callId: call.id,
+                  toolName: call.name,
+                  ok: false,
+                  output: postOutcome.reason ?? `PostToolUse 钩子拦截工具 '${call.name}'`
+                };
+              }
+              if (postOutcome.notes && postOutcome.notes.length > 0) {
+                output = truncateToolOutput(
+                  `${output}\n\n[Hook 提示]\n${postOutcome.notes.join("\n")}`,
+                  config.maxOutputChars
+                );
+              }
+            }
             return {
               callId: call.id,
               toolName: call.name,
@@ -200,6 +242,16 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
             };
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);
+            if (hooks && policyAllowed && parsedArgs !== undefined) {
+              try {
+                await hooks.runPostToolUse(
+                  { callId: call.id, toolName: call.name, args: parsedArgs, ok: false, output: msg },
+                  signal
+                );
+              } catch {
+                // 工具已失败时忽略非致命 PostToolUse 通知异常
+              }
+            }
             return {
               callId: call.id,
               toolName: call.name,

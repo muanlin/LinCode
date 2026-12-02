@@ -1,13 +1,11 @@
 /**
- * LinCode - P8-2 本地 MCP Stdio 客户端插件 (mcp-client)
+ * LinCode - P8-2 / P20-1 MCP 客户端插件 (mcp-client)
  *
- * 通过标准 JSON-RPC 2.0 over stdio 连接本地 MCP 服务，
+ * 支持标准 JSON-RPC 2.0 over stdio 与远程 Streamable HTTP / SSE 传输，
  * 将发现的远程工具映射为内部 ToolDefinition 并注册到 ToolRegistry，
  * 因此同样受 PolicyService / ApprovalPort 统一策略管控。
  */
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createInterface, type Interface } from "node:readline";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
@@ -16,161 +14,44 @@ import {
   type DialogOption
 } from "../contracts/services.ts";
 import type { JsonSchemaObject } from "../contracts/tool.ts";
+import {
+  StdioMcpConnection,
+  StreamableHttpMcpConnection,
+  type McpTransport
+} from "../tools/mcp-transport.ts";
 import { APP_VERSION } from "../version.ts";
 
 export interface McpServerConfig {
   serverName: string;
-  command: string;
-  args: string[];
+  transport: "stdio" | "http";
+  command?: string | undefined;
+  args?: string[] | undefined;
+  url?: string | undefined;
+  headers?: Record<string, string> | undefined;
   timeoutMs: number;
+  maxReconnects: number;
+  reconnectBaseMs: number;
 }
 
 export interface McpClientConfig {
   servers: McpServerConfig[];
 }
 
-interface PendingRpc {
-  resolve: (value: unknown) => void;
-  reject: (err: Error) => void;
-  timer: NodeJS.Timeout;
-}
-
-class StdioMcpConnection {
-  private readonly child: ChildProcessWithoutNullStreams;
-  private readonly rl: Interface;
-  private readonly pending = new Map<number, PendingRpc>();
-  private nextId = 1;
-  private closed = false;
-  private killTimer: NodeJS.Timeout | undefined;
-  private readonly timeoutMs: number;
-
-  constructor(
-    command: string,
-    args: string[],
-    timeoutMs: number,
-    onStderr?: (line: string) => void
-  ) {
-    this.timeoutMs = timeoutMs;
-    this.child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
-
-    // 持续消费 stderr，避免子进程输出超过 OS 管道缓冲 (64KB) 时阻塞死锁
-    this.child.stderr.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8").trim();
-      if (text && onStderr) {
-        onStderr(text.length > 500 ? `${text.slice(0, 500)}...` : text);
-      }
-    });
-
-    this.rl = createInterface({ input: this.child.stdout, crlfDelay: Infinity });
-    this.rl.on("line", (line) => {
-      if (!line.trim()) return;
-      let msg: unknown;
-      try {
-        msg = JSON.parse(line);
-      } catch {
-        return;
-      }
-      if (typeof msg !== "object" || msg === null) return;
-      const r = msg as Record<string, unknown>;
-      if (typeof r["id"] !== "number") return;
-
-      const entry = this.pending.get(r["id"]);
-      if (!entry) return;
-      this.pending.delete(r["id"]);
-      clearTimeout(entry.timer);
-
-      if (r["error"] !== undefined) {
-        const errObj = r["error"] as { message?: unknown };
-        entry.reject(new Error(`MCP 错误: ${String(errObj.message ?? "未知错误")}`));
-      } else {
-        entry.resolve(r["result"]);
-      }
-    });
-
-    this.child.on("exit", (code) => {
-      if (this.killTimer) {
-        clearTimeout(this.killTimer);
-        this.killTimer = undefined;
-      }
-      this.failAllPending(new Error(`MCP 服务进程已退出 (code=${String(code)})`));
-    });
-    this.child.on("error", (err) => {
-      this.failAllPending(new Error(`MCP 进程启动失败: ${err.message}`));
-    });
+function parseOptionalHeaders(raw: unknown, indexLabel: string): Record<string, string> | undefined {
+  if (raw === undefined) {
+    return undefined;
   }
-
-  private failAllPending(err: Error): void {
-    if (this.closed) return;
-    this.closed = true;
-    for (const [id, entry] of this.pending) {
-      clearTimeout(entry.timer);
-      entry.reject(err);
-      this.pending.delete(id);
-    }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error(`mcp-client ${indexLabel} headers 必须是键值对对象`);
   }
-
-  request(method: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
-    if (this.closed) {
-      return Promise.reject(new Error("MCP 连接已关闭"));
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v !== "string") {
+      throw new Error(`mcp-client ${indexLabel} headers['${k}'] 必须是字符串`);
     }
-    if (signal?.aborted) {
-      return Promise.reject(new Error("MCP 请求已取消"));
-    }
-
-    const id = this.nextId;
-    this.nextId += 1;
-
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`MCP 请求 '${method}' 超时 (${this.timeoutMs}ms)`));
-      }, this.timeoutMs);
-
-      const onAbort = (): void => {
-        clearTimeout(timer);
-        this.pending.delete(id);
-        reject(new Error(`MCP 请求 '${method}' 已取消`));
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-
-      this.pending.set(id, {
-        resolve: (val) => {
-          signal?.removeEventListener("abort", onAbort);
-          resolve(val);
-        },
-        reject: (err) => {
-          signal?.removeEventListener("abort", onAbort);
-          reject(err);
-        },
-        timer
-      });
-
-      this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-    });
+    headers[k] = v;
   }
-
-  notify(method: string, params: unknown): void {
-    if (!this.closed) {
-      this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
-    }
-  }
-
-  close(): void {
-    this.failAllPending(new Error("MCP 连接已主动关闭"));
-    this.rl.close();
-    if (!this.child.stdin.destroyed) {
-      this.child.stdin.end();
-    }
-    if (!this.child.killed && this.child.exitCode === null) {
-      this.child.kill("SIGTERM");
-      this.killTimer = setTimeout(() => {
-        if (this.child.exitCode === null && !this.child.killed) {
-          this.child.kill("SIGKILL");
-        }
-      }, 500);
-      this.killTimer.unref();
-    }
-  }
+  return headers;
 }
 
 function parseServerConfig(raw: unknown, indexLabel: string): McpServerConfig {
@@ -179,19 +60,77 @@ function parseServerConfig(raw: unknown, indexLabel: string): McpServerConfig {
   }
   const r = raw as Record<string, unknown>;
   const serverName = r["serverName"];
+  if (typeof serverName !== "string" || !serverName.trim()) {
+    throw new Error(`mcp-client ${indexLabel} 配置必须包含非空 serverName`);
+  }
+
+  const timeoutMs =
+    typeof r["timeoutMs"] === "number" && Number.isFinite(r["timeoutMs"]) && r["timeoutMs"] > 0
+      ? r["timeoutMs"]
+      : 5_000;
+  const maxReconnects =
+    typeof r["maxReconnects"] === "number" && Number.isInteger(r["maxReconnects"]) && r["maxReconnects"] >= 0
+      ? r["maxReconnects"]
+      : 3;
+  const reconnectBaseMs =
+    typeof r["reconnectBaseMs"] === "number" && Number.isFinite(r["reconnectBaseMs"]) && r["reconnectBaseMs"] > 0
+      ? r["reconnectBaseMs"]
+      : 150;
+
+  const rawTransport = r["transport"];
+  let transport: "stdio" | "http";
+  if (rawTransport === undefined) {
+    transport = typeof r["url"] === "string" ? "http" : "stdio";
+  } else if (rawTransport === "stdio" || rawTransport === "http") {
+    transport = rawTransport;
+  } else {
+    throw new Error(`mcp-client ${indexLabel} 不支持的传输类型: '${String(rawTransport)}'`);
+  }
+
+  if (transport === "http") {
+    const rawUrl = r["url"];
+    if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+      throw new Error(`mcp-client ${indexLabel} http 传输必须包含非空 url`);
+    }
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl.trim());
+    } catch {
+      throw new Error(`mcp-client ${indexLabel} url 非法: '${rawUrl}'`);
+    }
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      throw new Error(`mcp-client ${indexLabel} url 仅支持 http/https 协议`);
+    }
+    const headers = parseOptionalHeaders(r["headers"], indexLabel);
+    return {
+      serverName: serverName.trim(),
+      transport: "http",
+      url: parsedUrl.toString(),
+      headers,
+      timeoutMs,
+      maxReconnects,
+      reconnectBaseMs
+    };
+  }
+
   const command = r["command"];
   const args = r["args"];
-  const timeoutMs =
-    typeof r["timeoutMs"] === "number" && r["timeoutMs"] > 0 ? r["timeoutMs"] : 5_000;
-
-  if (typeof serverName !== "string" || !serverName.trim() || typeof command !== "string" || !Array.isArray(args)) {
-    throw new Error(`mcp-client ${indexLabel} 配置必须包含非空 serverName、command 与 args 数组`);
+  if (typeof command !== "string" || !command.trim() || !Array.isArray(args)) {
+    throw new Error(`mcp-client ${indexLabel} stdio 传输必须包含非空 command 与 args 数组`);
   }
   if (!args.every((a) => typeof a === "string")) {
     throw new Error(`mcp-client ${indexLabel} args 必须是字符串数组`);
   }
 
-  return { serverName: serverName.trim(), command, args, timeoutMs };
+  return {
+    serverName: serverName.trim(),
+    transport: "stdio",
+    command,
+    args,
+    timeoutMs,
+    maxReconnects,
+    reconnectBaseMs
+  };
 }
 
 export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
@@ -241,7 +180,7 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
         name: string;
         description?: string | undefined;
         mimeType?: string | undefined;
-        conn: StdioMcpConnection;
+        conn: McpTransport;
       }
 
       interface McpPromptArg {
@@ -255,12 +194,20 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
         name: string;
         description?: string | undefined;
         arguments: McpPromptArg[];
-        conn: StdioMcpConnection;
+        conn: McpTransport;
       }
 
       const discoveredResources: McpResourceEntry[] = [];
       const discoveredPrompts: McpPromptEntry[] = [];
-      const serverSummaries: Array<{ serverName: string; toolCount: number; resourceCount: number; promptCount: number }> = [];
+      const serverSummaries: Array<{
+        serverName: string;
+        transport: "stdio" | "http";
+        target: string;
+        toolCount: number;
+        resourceCount: number;
+        promptCount: number;
+        conn: McpTransport;
+      }> = [];
 
       const formatResourceReadResult = (res: unknown): string => {
         const r = res as { contents?: Array<{ uri?: string; mimeType?: string; text?: string; blob?: string }> };
@@ -302,9 +249,21 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
       };
 
       for (const server of config.servers) {
-        const conn = new StdioMcpConnection(server.command, server.args, server.timeoutMs, (msg) => {
-          ctx.logger.warn(`[MCP:${server.serverName}] stderr: ${msg}`);
-        });
+        const conn: McpTransport =
+          server.transport === "http"
+            ? new StreamableHttpMcpConnection({
+                url: server.url!,
+                timeoutMs: server.timeoutMs,
+                headers: server.headers,
+                maxReconnects: server.maxReconnects,
+                reconnectBaseMs: server.reconnectBaseMs,
+                onLog: (msg) => {
+                  ctx.logger.warn(`[MCP:${server.serverName}] ${msg}`);
+                }
+              })
+            : new StdioMcpConnection(server.command!, server.args ?? [], server.timeoutMs, (msg) => {
+                ctx.logger.warn(`[MCP:${server.serverName}] stderr: ${msg}`);
+              });
         ctx.onDispose(() => {
           conn.close();
         });
@@ -437,9 +396,12 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
 
         serverSummaries.push({
           serverName: server.serverName,
+          transport: server.transport,
+          target: server.transport === "http" ? server.url! : `${server.command!} ${(server.args ?? []).join(" ")}`.trim(),
           toolCount,
           resourceCount,
-          promptCount
+          promptCount,
+          conn
         });
       }
 
@@ -550,14 +512,43 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
         ctx.onDispose(
           commands.register({
             name: "/mcp",
-            description: "查看 MCP 资源与提示词",
-            usage: "/mcp [resources|prompts|read <uri>|prompt <name>]",
+            description: "查看 MCP 服务、资源与提示词",
+            usage: "/mcp [servers|resources|prompts|read <uri>|prompt <name>]",
             execute: async ({ args, io }) => {
               const sub = (args[0] ?? "").toLowerCase();
 
+              if (sub === "servers") {
+                if (serverSummaries.length === 0) {
+                  io.info("当前未配置任何 MCP 服务。");
+                  return;
+                }
+                for (const s of serverSummaries) {
+                  const st = s.conn.getStatus();
+                  io.raw(
+                    `  [${s.serverName}] transport=${st.transport} status=${st.connected ? "connected" : "disconnected"} tools=${s.toolCount} resources=${s.resourceCount} prompts=${s.promptCount} reconnects=${st.reconnectCount}${st.sessionId ? ` session=${st.sessionId}` : ""}`
+                  );
+                }
+                return;
+              }
+
               if (sub === "" && dialog) {
                 const items: DialogOption[] = [];
+                if (serverSummaries.length > 0) {
+                  items.push({ id: "__h_srv", label: "Servers", isHeader: true });
+                  for (const s of serverSummaries) {
+                    const st = s.conn.getStatus();
+                    items.push({
+                      id: `srv:${s.serverName}`,
+                      label: s.serverName,
+                      description: `${st.connected ? "已连接" : "已断开"} · tools=${s.toolCount} res=${s.resourceCount} prm=${s.promptCount}${st.reconnectCount > 0 ? ` · 重连 ${st.reconnectCount} 次` : ""}`,
+                      badge: st.transport
+                    });
+                  }
+                }
                 if (discoveredResources.length > 0) {
+                  if (items.length > 0) {
+                    items.push({ id: "__sp_r", label: "", isHeader: true });
+                  }
                   items.push({ id: "__h_res", label: "Resources", isHeader: true });
                   for (const r of discoveredResources) {
                     items.push({
@@ -583,19 +574,40 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
                   }
                 }
                 if (items.length === 0) {
-                  io.info(
-                    `已连接 ${serverSummaries.length} 个 MCP 服务（暂无 Resources / Prompts）。`
-                  );
+                  io.info("当前未配置任何 MCP 服务。");
                   return;
                 }
                 dialog.openModal({
-                  title: "MCP 资源与提示词",
+                  title: "MCP 服务、资源与提示词",
                   subtitle: `${serverSummaries.length} 个服务 · ${discoveredResources.length} 资源 · ${discoveredPrompts.length} 提示词`,
                   searchable: true,
                   items,
-                  footerHint: "↑/↓ 选择 · Enter 查看内容 · Esc 关闭",
+                  footerHint: "↑/↓ 选择 · Enter 查看详情/内容 · Esc 关闭",
                   onSelect: (selected) => {
                     if (selected.isHeader) return;
+                    if (selected.id.startsWith("srv:")) {
+                      const srvName = selected.id.slice(4);
+                      const entry = serverSummaries.find((s) => s.serverName === srvName);
+                      if (!entry) return;
+                      const st = entry.conn.getStatus();
+                      const push = dialog.pushModal ?? dialog.openModal;
+                      push({
+                        title: `MCP 服务: ${entry.serverName}`,
+                        subtitle: `${st.transport} · ${st.connected ? "已连接" : "已断开"}`,
+                        lines: [
+                          `目标: ${entry.target}`,
+                          `传输协议: ${st.transport}`,
+                          `连接状态: ${st.connected ? "connected" : "disconnected"}`,
+                          `重连次数: ${st.reconnectCount}`,
+                          `Mcp-Session-Id: ${st.sessionId ?? "(无)"}`,
+                          `工具数量: ${entry.toolCount}`,
+                          `资源数量: ${entry.resourceCount}`,
+                          `提示词数量: ${entry.promptCount}`,
+                          ...(st.lastError ? [`最近错误: ${st.lastError}`] : [])
+                        ]
+                      });
+                      return;
+                    }
                     if (selected.id.startsWith("res:")) {
                       const rest = selected.id.slice(4);
                       const sep = rest.indexOf(":");
@@ -709,6 +721,12 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
               io.info(
                 `已连接 ${serverSummaries.length} 个 MCP 服务（${discoveredResources.length} 资源，${discoveredPrompts.length} 提示词）。`
               );
+              for (const s of serverSummaries) {
+                const st = s.conn.getStatus();
+                io.raw(
+                  `  [${s.serverName}] (${st.transport}) status=${st.connected ? "connected" : "disconnected"} tools=${s.toolCount} reconnects=${st.reconnectCount}`
+                );
+              }
             }
           })
         );

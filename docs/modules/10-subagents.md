@@ -27,9 +27,9 @@
 ## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
 
 - **提供**：
-  - `SubagentServiceKey`（L607），接口 `SubagentService`（L593–L605）：`spawn`、`wait`、`cancel`、`list`、`get`、`registerBackend`。
-  - 关键类型：`SubagentSpawnRequest`（L516–L543）、`SubagentRunRecord`（L545–L562）、`SubagentBackend`（L572–L591）。
-- **消费**：`ModelProviderKey`、`ToolRegistryKey`、`ToolExecutorKey`、`SessionServiceKey`（可选，`fork` 模式派生历史）。
+  - `SubagentServiceKey`，接口 `SubagentService`：`spawn`、`spawnParallel`、`listRuns`、`getRun`、`cancelRun`、`cancelAll`、`getBudgetSnapshot`（实时共享步数/工具预算与活跃数快照）、`registerBackend`、`listBackends`。
+  - 关键类型：`SubagentSpawnRequest`、`SubagentRunRecord`（含 `lastProgress`）、`SubagentBudgetSnapshot`、`SubagentBackend`。
+- **消费**：`ModelProviderKey`、`ToolRegistryKey`、`ToolExecutorKey`、`SessionServiceKey`（可选，`fork` 模式派生历史）；`/agents` 弹窗、`cli-tui` 右侧边栏与 `web-ui` SSE（`subagent:*` + `/api/subagents/cancel-all`）提供实时状态与一键取消观测。
 
 ## 4. 核心机制与不变量
 

@@ -499,6 +499,16 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       const exportBody = (await exportRes.json()) as { content: string };
       assert.ok(exportBody.content.includes("开始 P18 全链路测试"));
 
+      const subRes = await api("/api/subagents");
+      assert.equal(subRes.status, 200);
+      const subBody = (await subRes.json()) as { runs: unknown[]; budget: unknown };
+      assert.ok(Array.isArray(subBody.runs));
+
+      const cancelAllRes = await api("/api/subagents/cancel-all", { method: "POST" });
+      assert.equal(cancelAllRes.status, 200);
+      const cancelAllBody = (await cancelAllRes.json()) as { cancelledCount: number };
+      assert.equal(cancelAllBody.cancelledCount, 0);
+
       await runtime.shutdown();
       await ssePromise;
       baseUrl = "";

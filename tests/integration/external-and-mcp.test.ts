@@ -304,4 +304,201 @@ test("P8 外部插件与 MCP 集成测试", async (t) => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  await t.test("5. 远程 Streamable HTTP / SSE MCP：会话追踪、SSE 解析与断线退避重连", async () => {
+    const { createServer } = await import("node:http");
+    const { CommandRegistryKey } = await import("../../src/contracts/services.ts");
+
+    let activeSessionId = "sess-v1";
+    let initCount = 0;
+    let transientFailuresLeft = 1;
+    let expireNextSession = false;
+    let sawCustomHeader = false;
+
+    const server = createServer((req, res) => {
+      if (req.headers["x-mcp-token"] === "secret-demo") {
+        sawCustomHeader = true;
+      }
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const bodyStr = Buffer.concat(chunks).toString("utf8").trim();
+        if (!bodyStr) {
+          res.writeHead(204).end();
+          return;
+        }
+        const rpc = JSON.parse(bodyStr) as {
+          id?: number;
+          method: string;
+          params?: Record<string, unknown>;
+        };
+
+        if (rpc.method === "initialize") {
+          initCount += 1;
+          activeSessionId = `sess-v${initCount}`;
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Mcp-Session-Id": activeSessionId
+          });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              result: {
+                protocolVersion: "2024-11-05",
+                capabilities: { tools: {} }
+              }
+            })
+          );
+          return;
+        }
+
+        if (rpc.method === "notifications/initialized") {
+          res.writeHead(202).end();
+          return;
+        }
+
+        const incomingSid = req.headers["mcp-session-id"];
+        if (incomingSid !== activeSessionId) {
+          res.writeHead(404).end("session expired");
+          return;
+        }
+
+        if (rpc.method === "tools/list") {
+          // 测试 text/event-stream SSE 响应解析
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream",
+            "Mcp-Session-Id": activeSessionId
+          });
+          res.write(": keepalive\n\n");
+          res.write(
+            `event: message\ndata: ${JSON.stringify({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              result: {
+                tools: [
+                  {
+                    name: "echo_tag",
+                    description: "Echo with HTTP tag",
+                    inputSchema: {
+                      type: "object",
+                      properties: { text: { type: "string" } },
+                      required: ["text"]
+                    }
+                  }
+                ]
+              }
+            })}\n\n`
+          );
+          res.end();
+          return;
+        }
+
+        if (rpc.method === "tools/call") {
+          if (transientFailuresLeft > 0) {
+            transientFailuresLeft -= 1;
+            res.writeHead(503).end("temporarily unavailable");
+            return;
+          }
+          if (expireNextSession) {
+            expireNextSession = false;
+            activeSessionId = "force-invalidated";
+            res.writeHead(404).end("session rotated");
+            return;
+          }
+          const argText = String((rpc.params?.["arguments"] as Record<string, unknown>)?.["text"] ?? "");
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Mcp-Session-Id": activeSessionId
+          });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              result: {
+                content: [{ type: "text", text: `[http:${activeSessionId}] ${argText}` }]
+              }
+            })
+          );
+          return;
+        }
+
+        res.writeHead(400).end("unknown method");
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    const remoteUrl = `http://127.0.0.1:${addr.port}/mcp`;
+
+    const runtime = await startFromAppConfig(
+      {
+        plugins: [
+          {
+            id: "mcp-client",
+            config: {
+              servers: [
+                {
+                  serverName: "remote",
+                  transport: "http",
+                  url: remoteUrl,
+                  headers: { "x-mcp-token": "secret-demo" },
+                  timeoutMs: 2000,
+                  maxReconnects: 2,
+                  reconnectBaseMs: 20
+                }
+              ]
+            }
+          },
+          { id: "commands" },
+          { id: "policy-readonly", config: { allowedTools: ["mcp_remote__echo_tag"] } },
+          { id: "tools" }
+        ]
+      },
+      { includeCli: false, silentLogger: true }
+    );
+
+    try {
+      const registry = runtime.getService(ToolRegistryKey);
+      const executor = runtime.getService(ToolExecutorKey);
+      const commands = runtime.getService(CommandRegistryKey);
+
+      assert.equal(sawCustomHeader, true);
+      assert.ok(registry.get("mcp_remote__echo_tag"));
+
+      // 第一次调用遇到 503 后自动重连 + 重新 handshake 成功
+      const res1 = await executor.execute({
+        id: "http-1",
+        name: "mcp_remote__echo_tag",
+        rawArguments: '{"text":"hello"}'
+      });
+      assert.equal(res1.ok, true);
+      assert.match(res1.output, /^\[http:sess-v\d+\] hello$/);
+
+      // 第二次调用模拟服务端会话过期 (404)，应自动清空旧 Mcp-Session-Id 并重新 initialize
+      expireNextSession = true;
+      const res2 = await executor.execute({
+        id: "http-2",
+        name: "mcp_remote__echo_tag",
+        rawArguments: '{"text":"recovered"}'
+      });
+      assert.equal(res2.ok, true);
+      assert.match(res2.output, /recovered/);
+      assert.ok(initCount >= 2);
+
+      // /mcp servers 展示传输类型、连接状态与重连计数
+      const lines: string[] = [];
+      const io = {
+        info: (m: string) => lines.push(m),
+        warn: (m: string) => lines.push(m),
+        error: (m: string) => lines.push(m),
+        raw: (m: string) => lines.push(m)
+      };
+      await commands.execute("/mcp servers", process.cwd(), io);
+      assert.ok(lines.some((l) => l.includes("[remote]") && l.includes("transport=http") && l.includes("reconnects=2")));
+    } finally {
+      await runtime.shutdown();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

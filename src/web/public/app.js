@@ -190,7 +190,7 @@ function parseJsonObject(raw) {
 
 // ── 全局状态 ─────────────────────────────────────────────────────
 const state = {
-  version: "1.2.13",
+  version: "1.2.14",
   cwd: "",
   sessionId: "",
   sessionTitle: "",
@@ -208,6 +208,7 @@ const state = {
   fileDiffs: [],
   selectedFileIndex: 0,
   subagents: [],
+  subagentBudget: null,
   plugins: [],
   serverCommands: [],
   entries: [], // 结构化时间线条目（与 cli-tui TranscriptEntry 对齐）
@@ -1077,6 +1078,51 @@ function renderSidebar() {
         stepsEl.append(row);
         if ((st.status === "in_progress" || st.status === "failed") && st.preview) {
           stepsEl.append(el("div", "sb-step-preview", st.preview));
+        }
+      }
+    }
+  }
+
+  // 子代理实时观测（仅当存在记录或共享预算活跃时显示，保持单会话零噪音）
+  const subBlock = $("sb-subagents-block");
+  const subRatio = $("sb-subagents-ratio");
+  const subBudgetEl = $("sb-subagents-budget");
+  const subListEl = $("sb-subagents-list");
+  if (subBlock && subRatio && subBudgetEl && subListEl) {
+    const runs = state.subagents ?? [];
+    subBlock.classList.toggle("hidden", runs.length === 0);
+    if (runs.length > 0) {
+      const activeCount = runs.filter((r) => r.status === "running" || r.status === "queued").length;
+      subRatio.textContent = activeCount > 0 ? `${activeCount} active / ${runs.length}` : String(runs.length);
+      const b = state.subagentBudget;
+      if (b) {
+        subBudgetEl.classList.remove("hidden");
+        subBudgetEl.textContent = `共享预算: steps ${b.usedSteps}/${b.maxTotalSteps} · tools ${b.usedToolCalls}/${b.maxTotalToolCalls}`;
+      } else {
+        subBudgetEl.classList.add("hidden");
+      }
+      subListEl.replaceChildren();
+      for (const r of runs.slice(-4).reverse()) {
+        const icon = r.status === "running" || r.status === "queued" ? "▸" : r.status === "completed" ? "✓" : "✗";
+        const cls = r.status === "running" || r.status === "queued" ? "in_progress" : r.status === "completed" ? "done" : "failed";
+        const row = el("div", `sb-step ${cls}`);
+        row.append(
+          el("span", "sb-step-icon", icon),
+          el("span", "", `${r.role || r.runId.slice(0, 8)} [${r.status}]`)
+        );
+        if (r.status === "running" || r.status === "queued") {
+          const stopBtn = el("button", "link-btn danger-text", "中止");
+          stopBtn.type = "button";
+          stopBtn.style.marginLeft = "auto";
+          stopBtn.addEventListener("click", async () => {
+            await post(`/api/subagents/${encodeURIComponent(r.runId)}/cancel`);
+            await refreshSubagentsQuiet();
+          });
+          row.append(stopBtn);
+        }
+        subListEl.append(row);
+        if (r.lastProgress) {
+          subListEl.append(el("div", "sb-step-preview", r.lastProgress));
         }
       }
     }
@@ -2053,29 +2099,76 @@ async function openRagModal(initialQuery = "", pushHistory = false) {
   }
 }
 
+async function refreshSubagentsQuiet() {
+  try {
+    const data = await api("/api/subagents");
+    state.subagents = data.runs ?? [];
+    state.subagentBudget = data.budget ?? null;
+    renderSidebar();
+    if (state.modal?.kind === "agents") {
+      await openAgentsModal(false);
+    }
+  } catch {
+    /* 忽略刷新瞬断 */
+  }
+}
+
 async function openAgentsModal(pushHistory = false) {
   const data = await api("/api/subagents");
   const runs = data.runs ?? [];
+  const backends = (data.backends ?? []).map((b) => (typeof b === "string" ? b : b.id));
+  const b = data.budget;
+  if (b) state.subagentBudget = b;
+  const budgetSummary = b
+    ? ` · 活跃 ${b.activeRuns} · 共享步数 ${b.usedSteps}/${b.maxTotalSteps} · 工具 ${b.usedToolCalls}/${b.maxTotalToolCalls}`
+    : "";
   openModal({
-    title: "子代理监控 (Subagents)",
-    subtitle: `后端: ${(data.backends ?? []).join(", ") || "builtin"} · 记录 ${runs.length} 条`,
+    kind: "agents",
+    title: "子代理实时观测 (Subagents)",
+    subtitle: `后端: ${backends.join(", ") || "builtin"} · 记录 ${runs.length} 条${budgetSummary}`,
     size: "large",
     items: runs.map((r) => ({
       id: r.runId,
-      label: r.role || r.runId.slice(0, 8),
-      description: `${r.task.slice(0, 60)} · ${r.backend} · steps=${r.steps}`,
+      label: `${r.role || r.runId.slice(0, 8)} (d=${r.depth ?? 1})`,
+      description: `${r.backend} · steps=${r.steps} · tools=${r.toolCallsExecuted}${r.lastProgress ? ` · ${r.lastProgress}` : ""} · ${r.task.slice(0, 48)}`,
       badge: r.status,
-      badgeWarn: r.status === "failed" || r.status === "cancelled",
+      badgeWarn: r.status === "failed" || r.status === "cancelled" || r.status === "budget_exhausted",
       run: r
     })),
     emptyText: "暂无子代理运行记录",
+    onSelect: (item) => {
+      if (!item?.run) return;
+      const r = item.run;
+      openModal({
+        title: `子代理详情 · ${r.role || r.runId}`,
+        subtitle: `${r.runId} · ${r.status} · ${r.backend}`,
+        size: "large",
+        preLines: [
+          `Run ID: ${r.runId}`,
+          `状态: ${r.status} (depth=${r.depth ?? 1}, mode=${r.mode ?? "isolated"})`,
+          `统计: steps=${r.steps}, tools=${r.toolCallsExecuted}`,
+          ...(r.lastProgress ? [`最新进度: ${r.lastProgress}`] : []),
+          `任务: ${r.task}`,
+          "",
+          ...(r.reply || r.error || "(暂无输出)").split(/\r?\n/)
+        ]
+      }, true);
+    },
     actions: [
       {
-        label: "取消运行中任务",
+        label: "取消选中任务",
         danger: true,
         onClick: async (item) => {
           if (!item?.run) return;
           await post(`/api/subagents/${encodeURIComponent(item.id)}/cancel`);
+          await openAgentsModal(false);
+        }
+      },
+      {
+        label: "全部取消",
+        danger: true,
+        onClick: async () => {
+          await post("/api/subagents/cancel-all");
           await openAgentsModal(false);
         }
       }
@@ -2232,6 +2325,7 @@ async function refreshState() {
   state.taskPlan = data.taskPlan ?? { steps: [], updatedAt: "" };
   state.fileDiffs = data.fileDiffs ?? [];
   state.subagents = data.subagents ?? [];
+  state.subagentBudget = data.subagentBudget ?? null;
   state.plugins = data.plugins ?? [];
   state.pendingApprovals = data.pendingApprovals ?? [];
   state.pendingQuestions = data.pendingQuestions ?? [];
@@ -2552,6 +2646,46 @@ function handleSseEvent(name, data) {
 
     case "plugins:changed":
       void refreshPlugins();
+      break;
+
+    case "subagent:spawned": {
+      const idx = state.subagents.findIndex((r) => r.runId === data.runId);
+      const entry = {
+        runId: data.runId,
+        role: data.role || "subagent",
+        backend: data.backend || "builtin",
+        mode: data.mode || "isolated",
+        depth: data.depth ?? 1,
+        task: "",
+        status: "running",
+        steps: 0,
+        toolCallsExecuted: 0
+      };
+      if (idx >= 0) Object.assign(state.subagents[idx], entry);
+      else state.subagents.push(entry);
+      renderSidebar();
+      void refreshSubagentsQuiet();
+      break;
+    }
+
+    case "subagent:progress": {
+      const target = state.subagents.find((r) => r.runId === data.runId);
+      if (target) {
+        if (typeof data.message === "string") target.lastProgress = data.message;
+        if (typeof data.steps === "number") target.steps = data.steps;
+        if (typeof data.toolCallsExecuted === "number") target.toolCallsExecuted = data.toolCallsExecuted;
+        renderSidebar();
+      }
+      if (state.modal?.kind === "agents") {
+        void refreshSubagentsQuiet();
+      }
+      break;
+    }
+
+    case "subagent:completed":
+    case "subagent:failed":
+    case "subagent:cancelled":
+      void refreshSubagentsQuiet();
       break;
 
     default:
@@ -2939,6 +3073,7 @@ function bindEvents() {
     else document.body.classList.toggle("collapse-right");
   });
   $("sb-diff-expand")?.addEventListener("click", () => openDiffModal(state.selectedFileIndex));
+  $("sb-agents-modal-btn")?.addEventListener("click", () => void openAgentsModal());
 
   $("open-drawer-btn")?.addEventListener("click", () => toggleDrawer(true));
   $("close-drawer-btn")?.addEventListener("click", () => toggleDrawer(false));

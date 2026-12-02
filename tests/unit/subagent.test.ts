@@ -8,6 +8,7 @@ import type { ModelProvider, ModelRequest, ModelResponse } from "../../src/contr
 import {
   CommandRegistryKey,
   ContextBuilderKey,
+  DialogServiceKey,
   ModelProviderKey,
   SessionServiceKey,
   SubagentServiceKey,
@@ -22,6 +23,7 @@ import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
 import { createCommandsPlugin } from "../../src/plugins/commands.ts";
+import { createDialogSelectorPlugin } from "../../src/plugins/dialog-selector.ts";
 import { createSubagentPlugin } from "../../src/plugins/subagent.ts";
 
 function createScriptedModelPlugin(
@@ -410,6 +412,73 @@ describe("P15-1 子代理编排服务 (SubagentServiceKey)", () => {
       const res = await service.spawn({ task: "检查可用工具" });
       assert.equal(res.status, "completed");
       assert.equal(seenToolNames.includes("question"), false);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  it("P20-3 共享预算快照与 /agents 实时观测弹窗支持详情与一键取消", async () => {
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    try {
+      await runtime.startAll([
+        {
+          plugin: createScriptedModelPlugin(async (req) => {
+            if (req.messages.some((m) => m.role === "user" && m.content.includes("hang"))) {
+              await new Promise((_resolve, reject) => {
+                req.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+                  once: true
+                });
+              });
+            }
+            return { content: "done-fast", finishReason: "stop" };
+          })
+        },
+        { plugin: createModeManagerPlugin() },
+        { plugin: createModePolicyPlugin() },
+        { plugin: createToolsPlugin() },
+        { plugin: createMemorySessionPlugin() },
+        { plugin: createBasicContextPlugin() },
+        { plugin: createCommandsPlugin() },
+        { plugin: createDialogSelectorPlugin() },
+        { plugin: createSubagentPlugin(), config: { maxSharedStepsPerTurn: 12 } }
+      ]);
+
+      const service = runtime.getService(SubagentServiceKey);
+      const commands = runtime.getService(CommandRegistryKey);
+      const dialog = runtime.getService(DialogServiceKey);
+
+      await service.spawn({ task: "quick check", role: "checker" });
+      const snap1 = service.getBudgetSnapshot?.();
+      assert.ok(snap1);
+      assert.equal(snap1.usedSteps, 1);
+      assert.equal(snap1.maxTotalSteps, 12);
+      assert.equal(snap1.totalRuns, 1);
+
+      // 启动一个挂起的后台子代理，通过 /agents 弹窗触发单条取消 (key='c')
+      const hangingPromise = service.spawn({ task: "hang task", role: "worker-hang" });
+      await new Promise((r) => setTimeout(r, 25));
+
+      const io = { info: () => {}, warn: () => {}, error: () => {}, raw: () => {} };
+      await commands.execute("/agents", process.cwd(), io);
+      assert.equal(dialog.isModalOpen(), true);
+      const state = dialog.getRenderState?.();
+      assert.ok(state?.subtitle?.includes("共享步数 2/12"));
+      assert.ok(state?.items.some((i) => i.label.includes("worker-hang")));
+
+      const hangIdx = state!.items.findIndex((i) => i.label.includes("worker-hang"));
+      if (hangIdx > 0) {
+        dialog.handleScroll?.(hangIdx);
+      }
+      dialog.handleAction?.("c");
+
+      const hungOutcome = await hangingPromise;
+      assert.equal(hungOutcome.status, "cancelled");
+      assert.ok(dialog.getRenderState?.()?.statusMessage?.includes("已取消子代理"));
+
+      // 点击条目进入详情子视图
+      dialog.handleSelectItem?.(0, state!.items[0]!);
+      assert.ok(dialog.getRenderState?.()?.title.includes("子代理详情"));
+      dialog.popModal?.();
     } finally {
       await runtime.shutdown();
     }

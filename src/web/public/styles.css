@@ -792,7 +792,9 @@ body.collapse-right .right-sidebar { display: none; }
   margin-bottom: 8px;
 }
 .sb-section-title { font-weight: 700; }
+.sb-section-right { display: inline-flex; align-items: center; gap: 8px; }
 .sb-section-count { color: var(--text-light); font-size: 13.5px; }
+.danger-text { color: var(--red); }
 .sb-progress-wrap { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .sb-progress-track {
   flex: 1;

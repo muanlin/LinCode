@@ -355,6 +355,7 @@ export function createWebApiHandler(
         pendingApprovals: deps.approvalBridge.listPending(),
         pendingQuestions: deps.questionBridge?.listPending() ?? [],
         subagents: deps.subagentService?.listRuns() ?? [],
+        subagentBudget: deps.subagentService?.getBudgetSnapshot?.() ?? null,
         plugins: deps.pluginManager?.listPlugins() ?? []
       });
       return;
@@ -621,8 +622,15 @@ export function createWebApiHandler(
     if (method === "GET" && pathname === "/api/subagents") {
       sendJson(res, 200, {
         runs: deps.subagentService?.listRuns() ?? [],
-        backends: deps.subagentService?.listBackends() ?? []
+        backends: deps.subagentService?.listBackends() ?? [],
+        budget: deps.subagentService?.getBudgetSnapshot?.() ?? null
       });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/subagents/cancel-all") {
+      const cancelledCount = deps.subagentService?.cancelAll() ?? 0;
+      sendJson(res, 200, { cancelledCount });
       return;
     }
 

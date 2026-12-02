@@ -284,10 +284,10 @@
 - [x] **5 任务端到端评测集**：新增 `src/eval/agent-eval.ts` 与 `scripts/eval-agent.mjs`（`npm.cmd run eval:agent`），覆盖「计算、文档问答、受控写入、中断恢复、拒绝与预算」，已完成 Mock 3 轮门禁（15/15）及 `configs/deepseek-tui.json` 真实模型 3 轮回归（15/15，`108320 tokens`）。
 - [x] **多轮压缩与恢复长程回归**：新增 `tests/integration/compaction-fork-regression.test.ts`，验证跨多次 `/compact` 与会话 `/fork` 后的工具调用配对完整性与事实保留率。
 
-### P20：MCP 远程传输、事件钩子与多 Agent 可观测性（规划中）
-- [ ] **MCP 远程传输与健壮性**：在现有 stdio 基础上按需扩展 Streamable HTTP / SSE 远程 MCP 连接、断线退避重连与配置化多 Server 声明。
-- [ ] **声明式生命周期钩子 (`hooks`)**：基于 `PluginRuntime` 事件总线与 `ToolExecutor` 流水线提供轻量 `PreToolUse` / `PostToolUse` / `TurnEnd` 钩子插件，保持零跨插件耦合与策略拦截边界。
-- [ ] **子代理实时观测面板**：在 TUI（`/agents` 弹窗或侧边栏）与 Web UI 中增强运行中子代理状态、共享步数预算与单任务中止控制。
+### P20：MCP 远程传输、事件钩子与多 Agent 可观测性（已完成）
+- [x] **MCP 远程传输与健壮性**：新增 `src/tools/mcp-transport.ts` 抽象 `McpTransport`（`StdioMcpConnection` + `StreamableHttpMcpConnection`），支持 Streamable HTTP POST JSON-RPC、`text/event-stream` SSE 响应解析、`Mcp-Session-Id` 会话追踪与过期自动重初始化、自定义请求头及指数退避重连，`/mcp` 支持展示传输类型、连接状态与重连次数。
+- [x] **声明式生命周期钩子 (`hooks`)**：新增 `HookServiceKey`（`src/contracts/services.ts` / `src/sdk.ts`）与 `src/plugins/hooks.ts`（配置注册 `"hooks"`、`/hooks` 命令、`agent:turn:end` 事件触发 `TurnEnd`），在 `tools.ts` 中以 `optionalRequires` 方式在 `PolicyService.evaluate` 放行后执行 `PreToolUse` / `PostToolUse`，支持 glob/正则匹配、超时 `fail-closed` 与环境变量脱敏，严守策略优先与零跨插件耦合边界。
+- [x] **子代理实时观测面板**：扩展 `SubagentService.getBudgetSnapshot` 与 `subagent:progress` 实时进度追踪；TUI 侧边栏与 `/agents` 弹窗支持共享步数/工具预算、实时进度、详情钻取与 `c`/`x` 快捷取消；Web UI 补齐 `subagent:*` SSE 实时刷新、侧边栏子代理观测区、`/api/subagents/cancel-all` 与 `/agents` 弹窗全部取消控制。
 
 ### P21：工作区配置发现与插件分发打磨（规划中）
 - [ ] **全局 CLI 本地配置合并**：优化全局 `lincode` / `lin` 在任意工作目录启动时对项目级 `.lincode/config.yaml` / `.lincode/config.json` 的安全合并加载（严格禁止项目配置覆盖安全策略上限）。

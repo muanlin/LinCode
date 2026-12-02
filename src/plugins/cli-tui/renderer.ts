@@ -60,7 +60,7 @@ import {
   type TuiOutput,
   type TurnSummary
 } from "./renderer-types.ts";
-import { renderRightSidebar } from "./render-sidebar.ts";
+import { renderRightSidebar, type SubagentSidebarSnapshot } from "./render-sidebar.ts";
 import {
   renderCenteredModal,
   renderPermissionPopup,
@@ -119,6 +119,7 @@ export class TuiRenderer {
   private permPopupSelectedIdx = 0;
   private sidebarCollapsed = false;
   private taskPlan: TaskPlanSnapshot = { steps: [], updatedAt: "" };
+  private subagentSummary: SubagentSidebarSnapshot | undefined;
   private fileChanges: readonly FileChangeDiffRecord[] = [];
   private selectedFileIndex = 0;
   private lastSidebarHitbox: SidebarHitbox | undefined;
@@ -274,6 +275,13 @@ export class TuiRenderer {
         Math.min(fileChanges.length - 1, this.selectedFileIndex)
       );
     }
+    if (this.out.isTTY && this.entries.length > 0) {
+      this.renderViewport();
+    }
+  }
+
+  setSubagentSummary(summary: SubagentSidebarSnapshot | undefined): void {
+    this.subagentSummary = summary;
     if (this.out.isTTY && this.entries.length > 0) {
       this.renderViewport();
     }
@@ -1590,6 +1598,7 @@ export class TuiRenderer {
       lastTokens: this.lastTokens,
       toolCount: this.bannerInfo?.toolNames.length ?? 0,
       taskPlan: this.taskPlan,
+      subagents: this.subagentSummary,
       orderedFiles: this.getOrderedFileChanges(),
       selectedFileIndex: this.selectedFileIndex,
       sidebarLeft,

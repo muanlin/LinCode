@@ -66,6 +66,7 @@ import { createBasicContextPlugin } from "./plugins/context-basic.ts";
 import { createCompactionBasicPlugin } from "./plugins/compaction-basic.ts";
 import { createAgentLoopPlugin } from "./plugins/agent-loop.ts";
 import { createMcpClientPlugin } from "./plugins/mcp-client.ts";
+import { createHooksPlugin } from "./plugins/hooks.ts";
 import { createCliPlugin } from "./plugins/cli.ts";
 import { createCliTuiPlugin } from "./plugins/cli-tui/index.ts";
 import { createWebUiPlugin } from "./plugins/web-ui.ts";
@@ -138,6 +139,7 @@ export function createBuiltinCatalog(
   catalog.set("context-basic", () => createBasicContextPlugin() as PluginDefinition<unknown>);
   catalog.set("compaction-basic", () => createCompactionBasicPlugin() as PluginDefinition<unknown>);
   catalog.set("agent-loop", () => createAgentLoopPlugin() as PluginDefinition<unknown>);
+  catalog.set("hooks", () => createHooksPlugin() as PluginDefinition<unknown>);
   catalog.set("mcp-client", () => createMcpClientPlugin() as PluginDefinition<unknown>);
   catalog.set("cli", () => createCliPlugin({ onExit: onCliExit }));
   catalog.set("dialog-selector", () => createDialogSelectorPlugin() as PluginDefinition<unknown>);

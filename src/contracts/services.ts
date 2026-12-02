@@ -598,9 +598,21 @@ export interface SubagentRunRecord {
   finishedAt?: string | undefined;
   steps: number;
   toolCallsExecuted: number;
+  lastProgress?: string | undefined;
   usage?: ModelUsage | undefined;
   reply?: string | undefined;
   error?: string | undefined;
+}
+
+export interface SubagentBudgetSnapshot {
+  usedSteps: number;
+  maxTotalSteps: number;
+  usedToolCalls: number;
+  maxTotalToolCalls: number;
+  maxDepth: number;
+  activeRuns: number;
+  queuedRuns: number;
+  totalRuns: number;
 }
 
 export interface SubagentBackendInfo {
@@ -642,6 +654,7 @@ export interface SubagentService {
   getRun(runId: string): SubagentRunRecord | undefined;
   cancelRun(runId: string): boolean;
   cancelAll(): number;
+  getBudgetSnapshot?(): SubagentBudgetSnapshot;
   registerBackend(backend: SubagentBackend): Disposer;
   listBackends(): readonly SubagentBackendInfo[];
 }
@@ -745,3 +758,43 @@ export interface CompactionService {
 }
 
 export const CompactionServiceKey = defineServiceKey<CompactionService>("context.compaction");
+
+/** P20-2: 声明式生命周期钩子阶段 */
+export type HookPhase = "PreToolUse" | "PostToolUse" | "TurnEnd";
+
+export interface HookOutcome {
+  allow: boolean;
+  reason?: string | undefined;
+  notes?: readonly string[] | undefined;
+}
+
+export interface HookRuleInfo {
+  id: string;
+  phase: HookPhase;
+  matcher?: string | undefined;
+  command: string;
+  blocking: boolean;
+  failClosed: boolean;
+  timeoutMs: number;
+}
+
+/** P20-2: 声明式生命周期钩子服务契约 */
+export interface HookService {
+  runPreToolUse(
+    input: { callId: string; toolName: string; args: Record<string, unknown> },
+    signal?: AbortSignal
+  ): Promise<HookOutcome>;
+  runPostToolUse(
+    input: {
+      callId: string;
+      toolName: string;
+      args: Record<string, unknown>;
+      ok: boolean;
+      output: string;
+    },
+    signal?: AbortSignal
+  ): Promise<HookOutcome>;
+  listHooks(): readonly HookRuleInfo[];
+}
+
+export const HookServiceKey = defineServiceKey<HookService>("runtime.hooks");
