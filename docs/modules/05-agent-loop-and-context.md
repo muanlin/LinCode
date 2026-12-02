@@ -11,15 +11,18 @@
 
 - **核心循环与存储辅助**：
   - [agent-loop.ts](file:///e:/LinCode/src/loop/agent-loop.ts)（`AgentLoop`、`AgentTurnResult`、`AgentTurnOptions`）
+  - [compaction.ts](file:///e:/LinCode/src/context/compaction.ts)（Token 估算、Tier 1 工具输出头尾剪裁、原子分组切分、摘要提示词与确定性抽取兜底）
   - [trajectory-recorder.ts](file:///e:/LinCode/src/storage/trajectory-recorder.ts)（`TrajectoryRecorder` 事件采集与历史重建）
 - **业务插件**：
   - [agent-loop.ts](file:///e:/LinCode/src/plugins/agent-loop.ts)（`AgentRunnerKey` 实现、系统提示词组装、流式事件发射）
-  - [context-basic.ts](file:///e:/LinCode/src/plugins/context-basic.ts)（`ContextBuilderKey` 实现、配对消息裁剪）
+  - [context-basic.ts](file:///e:/LinCode/src/plugins/context-basic.ts)（`ContextBuilderKey` 实现、配对消息裁剪与摘要投影）
+  - [compaction-basic.ts](file:///e:/LinCode/src/plugins/compaction-basic.ts)（`CompactionServiceKey` 实现、自动/手动 `/compact` 压缩与 `.compact.json` 旁路持久化）
   - [task-plan.ts](file:///e:/LinCode/src/plugins/task-plan.ts)（`TaskPlanServiceKey` 实现、`update_plan` 工具、`/tasks` 命令、文件变更 Diff 记录）
   - [trajectory.ts](file:///e:/LinCode/src/plugins/trajectory.ts)（`TrajectoryServiceKey` 实现、`/trajectory` / `/trace` 命令与弹窗）
 - **测试文件**：
   - [agent-loop.test.ts](file:///e:/LinCode/tests/unit/agent-loop.test.ts)
   - [context-basic.test.ts](file:///e:/LinCode/tests/unit/context-basic.test.ts)
+  - [compaction.test.ts](file:///e:/LinCode/tests/unit/compaction.test.ts)
   - [trajectory.test.ts](file:///e:/LinCode/tests/unit/trajectory.test.ts)
 
 ## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
@@ -27,6 +30,7 @@
 - **提供**：
   - `AgentRunnerKey`（L494），接口 `AgentRunner`（L256–L258）
   - `ContextBuilderKey`（L493），接口 `ContextBuilder`（L252–L254）
+  - `CompactionServiceKey`（L705），接口 `CompactionService`（L695–L703）
   - `TaskPlanServiceKey`（L497），接口 `TaskPlanService`（L288–L300）
   - `TrajectoryServiceKey`（L482），接口 `TrajectoryService`（L394–L397）
 - **消费**：`ModelProviderKey`、`ToolRegistryKey`、`ToolExecutorKey`、`SessionServiceKey`、`ModeServiceKey`（可选，注入 Plan/Build 提示词）。

@@ -62,6 +62,7 @@ import { createModeManagerPlugin } from "./plugins/mode-manager.ts";
 import { createTaskPlanPlugin } from "./plugins/task-plan.ts";
 import { createSessionManagerPlugin } from "./plugins/session-manager.ts";
 import { createBasicContextPlugin } from "./plugins/context-basic.ts";
+import { createCompactionBasicPlugin } from "./plugins/compaction-basic.ts";
 import { createAgentLoopPlugin } from "./plugins/agent-loop.ts";
 import { createMcpClientPlugin } from "./plugins/mcp-client.ts";
 import { createCliPlugin } from "./plugins/cli.ts";
@@ -133,6 +134,7 @@ export function createBuiltinCatalog(
   catalog.set("task-plan", () => createTaskPlanPlugin());
   catalog.set("session-manager", () => createSessionManagerPlugin() as PluginDefinition<unknown>);
   catalog.set("context-basic", () => createBasicContextPlugin() as PluginDefinition<unknown>);
+  catalog.set("compaction-basic", () => createCompactionBasicPlugin() as PluginDefinition<unknown>);
   catalog.set("agent-loop", () => createAgentLoopPlugin() as PluginDefinition<unknown>);
   catalog.set("mcp-client", () => createMcpClientPlugin() as PluginDefinition<unknown>);
   catalog.set("cli", () => createCliPlugin({ onExit: onCliExit }));

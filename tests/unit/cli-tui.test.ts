@@ -355,16 +355,17 @@ describe("cli-tui 插件与渲染器", () => {
 
     assert.ok(buf.includes("Commands"));
     assert.ok(buf.includes("/help"));
-    assert.ok(buf.includes("▌ /tools"));
+    assert.ok(buf.includes(`▌ ${cmds[1]!.name}`));
+    assert.ok(cmds.findIndex((c) => c.name === "/help") < cmds.findIndex((c) => c.name === "/tools"));
     assert.ok(!buf.includes("╭─"));
 
     // 欢迎模式下 totalH=15, startRow=4, cardTop=12, boxH=6+4=10 -> 弹窗 top=2
-    // row 2=上边界留白, 3=标题(Commands), 4=标题下空行, 5=第 0 项(/help), 6=第 1 项(/tools)
+    // row 2=上边界留白, 3=标题(Commands), 4=标题下空行, 5=第 0 项, 6=第 1 项
     const hitItem = renderer.hitTest(8, 6);
     assert.equal(hitItem.target, "popup_item");
     if (hitItem.target === "popup_item") {
       assert.equal(hitItem.index, 1);
-      assert.equal(hitItem.item.name, "/tools");
+      assert.equal(hitItem.item.name, cmds[1]!.name);
     }
 
     // 欢迎模式下 cardW = 72, cardLeft = 5, cardTop = 12，输入文本起始列 cardLeft(5) + 3 = 8，点击第 10 列应定位光标到索引 2

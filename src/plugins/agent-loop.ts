@@ -9,6 +9,7 @@ import { readdir } from "node:fs/promises";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   AgentRunnerKey,
+  CompactionServiceKey,
   ContextBuilderKey,
   ModeServiceKey,
   ModelProviderKey,
@@ -43,7 +44,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       SessionServiceKey,
       ContextBuilderKey
     ],
-    optionalRequires: [ModeServiceKey],
+    optionalRequires: [ModeServiceKey, CompactionServiceKey],
     provides: [AgentRunnerKey],
 
     validateConfig(raw: unknown): AgentLoopPluginConfig {
@@ -66,6 +67,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       const session = ctx.get(SessionServiceKey);
       const contextBuilder = ctx.get(ContextBuilderKey);
       const modeService = ctx.getOptional(ModeServiceKey);
+      const compactionService = ctx.getOptional(CompactionServiceKey);
 
       ctx.on<{ provider?: ModelProvider }>("model:switched", (ev) => {
         if (ev.provider) {
@@ -217,7 +219,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
             steps += 1;
             await ctx.emit("agent:step:start", { step: steps });
-            const baseMessages = contextBuilder.buildMessages(session.getHistory());
+            const activeSessionId = session.getSessionId?.();
+            await compactionService?.compactIfNeeded(activeSessionId, signal);
+            const baseMessages = contextBuilder.buildMessages(session.getHistory(), {
+              sessionId: activeSessionId
+            });
             const mode = modeService?.getMode();
             const modePrompt =
               mode === "build"
@@ -255,6 +261,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               hasUsage = true;
               totalPromptTokens += response.usage.promptTokens;
               totalCompletionTokens += response.usage.completionTokens;
+              compactionService?.recordUsage(activeSessionId ?? "default", response.usage);
             }
 
             session.append({

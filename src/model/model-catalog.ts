@@ -9,7 +9,8 @@ import type {
   ModelCatalogEntry,
   ModelCatalogPreset,
   ModelProvider,
-  ModelProviderKind
+  ModelProviderKind,
+  ThinkingLevel
 } from "../contracts/model.ts";
 import { AnthropicMessagesProvider } from "./anthropic-provider.ts";
 import { DEEPSEEK_API_KEY_ENV, DeepSeekProvider } from "./deepseek-provider.ts";
@@ -34,7 +35,8 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     providerLabel: "XfyunSpark",
     model: "spark-x2.6",
     description: "星火 X2.6 旗舰 MoE（代码与智能体）",
-    envNames: [XFYUN_API_KEY_ENV]
+    envNames: [XFYUN_API_KEY_ENV],
+    thinkingLevels: ["enabled", "disabled"]
   },
   {
     id: "xfyun/spark-x2.5",
@@ -58,7 +60,8 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     providerLabel: "XfyunSpark",
     model: "xopdeepseekv4pro",
     description: "星辰托管 DeepSeek-V4-Pro",
-    envNames: [XFYUN_API_KEY_ENV]
+    envNames: [XFYUN_API_KEY_ENV],
+    thinkingLevels: ["enabled", "disabled"]
   },
   {
     id: "xfyun/xopqwen36v35b",
@@ -74,7 +77,8 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     providerLabel: "XfyunSpark",
     model: "xopglm5",
     description: "星辰托管 GLM-5",
-    envNames: [XFYUN_API_KEY_ENV]
+    envNames: [XFYUN_API_KEY_ENV],
+    thinkingLevels: ["enabled", "disabled"]
   },
 
   // DeepSeek 官方
@@ -103,7 +107,8 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     model: "glm-4.5",
     description: "GLM-4.5 混合推理（开启 Thinking）",
     envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV],
-    thinking: "enabled"
+    thinking: "enabled",
+    thinkingLevels: ["enabled", "disabled"]
   },
   {
     id: "glm/glm-4.5-air",
@@ -128,7 +133,8 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     model: "glm-4.6",
     description: "GLM-4.6 200K 上下文编程旗舰",
     envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV],
-    thinking: "enabled"
+    thinking: "enabled",
+    thinkingLevels: ["enabled", "disabled"]
   },
   {
     id: "glm/glm-4-plus",
@@ -245,13 +251,31 @@ export class ModelCatalog {
     return entries;
   }
 
-  switchModel(target: string): { provider: ModelProvider; entry: ModelCatalogEntry } {
+  getSupportedThinkingLevels(presetId?: string): readonly ThinkingLevel[] {
+    const id = presetId ?? this.currentPresetId;
+    const matched = BUILTIN_MODEL_PRESETS.find((p) => p.id === id);
+    return matched?.thinkingLevels ?? [];
+  }
+
+  setThinkingLevel(level?: ThinkingLevel): { provider: ModelProvider; entry: ModelCatalogEntry } {
+    const supported = this.getSupportedThinkingLevels();
+    if (supported.length === 0) {
+      throw new Error(`当前模型 '${this.currentProvider.name}' 不支持调整思考强度`);
+    }
+    return this.switchModel(this.currentPresetId, level ?? null, true);
+  }
+
+  switchModel(
+    target: string,
+    thinkingLevel?: ThinkingLevel | null,
+    forceRebuild = false
+  ): { provider: ModelProvider; entry: ModelCatalogEntry } {
     const query = target.trim();
     if (query === "") {
       throw new Error("请指定目标模型 ID（如 deepseek/deepseek-chat 或 glm/glm-4.5）");
     }
 
-    if (query === "initial" || query === this.initialPresetId) {
+    if (!forceRebuild && thinkingLevel === undefined && (query === "initial" || query === this.initialPresetId)) {
       if (query === "initial" && this.initialPresetId === undefined) {
         this.currentProvider = this.initialProvider;
         this.currentPresetId = "initial";
@@ -276,7 +300,7 @@ export class ModelCatalog {
       throw new Error(`未找到模型 '${query}'，输入 /models 查看全部可用提供商与模型`);
     }
 
-    if (matched.id === this.initialPresetId) {
+    if (!forceRebuild && thinkingLevel === undefined && matched.id === this.initialPresetId) {
       this.currentProvider = this.initialProvider;
       this.currentPresetId = matched.id;
       const entry = this.listEntries().find((e) => e.id === matched.id)!;
@@ -289,6 +313,13 @@ export class ModelCatalog {
         `切换 '${matched.id}' 失败：未检测到环境变量 ${matched.envNames.join(" 或 ")}，请先设置后再试`
       );
     }
+
+    const effectiveThinking: "enabled" | "disabled" | undefined =
+      thinkingLevel === null
+        ? undefined
+        : thinkingLevel === "enabled" || thinkingLevel === "disabled"
+          ? thinkingLevel
+          : matched.thinking;
 
     let nextProvider: ModelProvider;
     switch (matched.providerKind) {
@@ -305,7 +336,7 @@ export class ModelCatalog {
           apiKey: resolvedKey.apiKey,
           apiKeyEnvName: resolvedKey.envName,
           model: matched.model,
-          thinking: matched.thinking,
+          thinking: effectiveThinking,
           fetchImpl: this.fetchImpl
         });
         break;
@@ -314,6 +345,7 @@ export class ModelCatalog {
           apiKey: resolvedKey.apiKey,
           apiKeyEnvName: resolvedKey.envName,
           model: matched.model,
+          thinking: effectiveThinking,
           fetchImpl: this.fetchImpl
         });
         break;

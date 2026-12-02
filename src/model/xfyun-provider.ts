@@ -48,6 +48,7 @@ export class XfyunProvider extends OpenAICompatibleProvider {
       timeoutMs: options.timeoutMs,
       defaultMaxTokens: options.defaultMaxTokens,
       maxCalls: options.maxCalls,
+      thinkingLevel: options.thinking,
       extraBody: buildReasoningExtraBody({
         thinking: options.thinking,
         temperature: options.temperature

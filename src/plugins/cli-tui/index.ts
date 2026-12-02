@@ -17,6 +17,7 @@ import {
   DialogServiceKey,
   ModeServiceKey,
   ModelProviderKey,
+  ModelSwitcherKey,
   PermissionServiceKey,
   SessionServiceKey,
   TaskPlanServiceKey,
@@ -81,6 +82,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
     optionalRequires: [
       CommandRegistryKey,
       ModeServiceKey,
+      ModelSwitcherKey,
       PermissionServiceKey,
       TaskPlanServiceKey,
       DialogServiceKey
@@ -93,6 +95,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       const session = ctx.get(SessionServiceKey);
       const commands = ctx.getOptional(CommandRegistryKey);
       const modeService = ctx.getOptional(ModeServiceKey);
+      const modelSwitcher = ctx.getOptional(ModelSwitcherKey);
       const permissionService = ctx.getOptional(PermissionServiceKey);
       const taskPlanService = ctx.getOptional(TaskPlanServiceKey);
       const externalDialog = ctx.getOptional(DialogServiceKey);
@@ -134,7 +137,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         if (ev.provider) {
           model = ev.provider;
         }
-        renderer.setModelName(ev.name ?? model.name);
+        renderer.setModelName(ev.name ?? model.name, model.thinkingLevel);
       });
 
       const refreshVisibleTools = (): void => {
@@ -319,6 +322,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           renderer.clearScreen();
           renderer.renderBanner({
             modelName: model.name,
+            thinkingLevel: model.thinkingLevel,
             cwd: process.cwd(),
             toolNames: getVisibleTools(tools).map((t) => t.name),
             sessionCount: 0,
@@ -366,6 +370,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         renderer.clearScreen();
         renderer.renderBanner({
           modelName: model.name,
+          thinkingLevel: model.thinkingLevel,
           cwd: process.cwd(),
           toolNames: getVisibleTools(tools).map((t) => t.name),
           sessionCount: 0,
@@ -534,6 +539,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           const initialSessionId = session.getSessionId?.() ?? "default";
           renderer.renderBanner({
             modelName: model.name,
+            thinkingLevel: model.thinkingLevel,
             cwd: process.cwd(),
             toolNames: getVisibleTools(tools).map((t) => t.name),
             sessionCount: initialHistory.length,
@@ -828,6 +834,19 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 } else if (hit.target === "input_permission") {
                   closePopup();
                   togglePermissionPopover();
+                } else if (hit.target === "input_thinking") {
+                  closePopup();
+                  const supported = modelSwitcher?.getSupportedThinkingLevels?.() ?? [];
+                  if (supported.length > 0 && modelSwitcher?.setThinkingLevel) {
+                    const cycle: Array<typeof model.thinkingLevel> = [undefined, ...supported];
+                    const idx = cycle.indexOf(model.thinkingLevel);
+                    const next = cycle[(idx + 1) % cycle.length];
+                    try {
+                      modelSwitcher.setThinkingLevel(next);
+                    } catch {
+                      // 忽略不可切换模型的点击
+                    }
+                  }
                 } else if (hit.target === "input") {
                   rawInput?.setCursor(hit.cursorIndex);
                 } else if (hit.target === "outside" && popupItems.length > 0) {
@@ -860,6 +879,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
         renderer.renderBanner({
           modelName: model.name,
+          thinkingLevel: model.thinkingLevel,
           cwd: process.cwd(),
           toolNames: getVisibleTools(tools).map((t) => t.name),
           sessionCount: session.getHistory().length,

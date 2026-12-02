@@ -2,7 +2,7 @@
  * LinCode Official Plugin (cli-tui) - 渲染器共享类型、常量与辅助函数
  */
 
-import type { ModelUsage } from "../../contracts/model.ts";
+import type { ModelUsage, ThinkingLevel } from "../../contracts/model.ts";
 import type {
   DialogOption,
   DialogRenderState,
@@ -21,11 +21,32 @@ export interface TuiOutput {
 
 export interface BannerInfo {
   modelName: string;
+  thinkingLevel?: ThinkingLevel | undefined;
   cwd: string;
   toolNames: readonly string[];
   sessionCount: number;
   mode?: RuntimeMode | undefined;
   permissionMode?: PermissionPolicyMode | undefined;
+}
+
+export function formatThinkingLevelLabel(level?: ThinkingLevel): {
+  text: string;
+  isDefault: boolean;
+} {
+  switch (level) {
+    case "enabled":
+      return { text: "思考: 开启", isDefault: false };
+    case "disabled":
+      return { text: "思考: 关闭", isDefault: false };
+    case "low":
+      return { text: "思考: 低", isDefault: false };
+    case "medium":
+      return { text: "思考: 中", isDefault: false };
+    case "high":
+      return { text: "思考: 高", isDefault: false };
+    default:
+      return { text: "默认", isDefault: true };
+  }
 }
 
 const KNOWN_MODEL_TOKENS: Record<string, string> = {
@@ -127,6 +148,7 @@ export type HitTestResult =
   | { target: "sidebar_diff" }
   | { target: "sidebar_box" }
   | { target: "input_permission" }
+  | { target: "input_thinking" }
   | { target: "input"; cursorIndex: number }
   | { target: "outside" };
 
@@ -182,6 +204,9 @@ export interface InputHitbox {
   permLeft?: number | undefined;
   permRight?: number | undefined;
   permRow?: number | undefined;
+  thinkingLeft?: number | undefined;
+  thinkingRight?: number | undefined;
+  thinkingRow?: number | undefined;
 }
 
 export interface SidebarHitbox {

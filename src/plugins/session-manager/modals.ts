@@ -93,7 +93,7 @@ export async function openSessionListModal(
   const list = await manager.listSessions();
   dialog.openModal({
     title: "Search sessions",
-    subtitle: `Sessions (${list.length}) · active: ${manager.getCurrentSessionId()}`,
+    subtitle: `Sessions (${list.length})`,
     searchable: true,
     initialQuery,
     items: toSessionModalOptions(list),
@@ -134,7 +134,7 @@ export async function openSessionListModal(
           await manager.deleteSession(item.id);
           const updated = await manager.listSessions();
           dialog.updateModal({
-            subtitle: `共 ${updated.length} 个会话 · 当前: ${manager.getCurrentSessionId()}`,
+            subtitle: `共 ${updated.length} 个会话`,
             items: toSessionModalOptions(updated),
             statusMessage: `✓ 已删除会话 '${item.id}'`
           });

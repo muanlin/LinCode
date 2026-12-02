@@ -334,12 +334,23 @@ describe("Plan / Build 模式、终端命令与插件构建功能", () => {
       sessionCount: 0,
       mode: "plan"
     });
-    assert.match(writes.join(""), /Plan · Mock V1 · 3 tools/);
+    assert.match(writes.join(""), /Plan · Mock V1 · 默认/);
     assert.match(writes.join(""), /tab mode/);
 
     writes.length = 0;
     renderer.setMode("build");
-    assert.match(writes.join(""), /Build · Mock V1 · 3 tools/);
+    assert.match(writes.join(""), /Build · Mock V1 · 默认/);
+
+    writes.length = 0;
+    renderer.setModelName("GLM:glm-4.6", "enabled");
+    assert.match(writes.join(""), /Build · GLM 4\.6 · 思考: 开启/);
+
+    // 欢迎页执行命令输出提示时不应强制跳转到会话页面
+    writes.length = 0;
+    renderer.renderInfo("当前权限档位: ask");
+    const welcomeOut = writes.join("");
+    assert.match(welcomeOut, /当前权限档位: ask/);
+    assert.doesNotMatch(welcomeOut, /New Session/);
 
     const fakeStdin = Object.assign(new EventEmitter(), {
       isTTY: true,
@@ -479,6 +490,43 @@ describe("Plan / Build 模式、终端命令与插件构建功能", () => {
     assert.equal((await policy.evaluate("read_file", { path: "README.md" })).decision, "allow");
     assert.equal((await policy.evaluate("write_file", { path: "a.ts", content: "1" })).decision, "deny");
     assert.equal((await policy.evaluate("run_command", { command: "git status" })).decision, "deny");
+
+    await runtime.shutdown();
+  });
+
+  it("无参数执行 /perm 在存在 DialogService 时弹出权限档位选择弹窗", async () => {
+    const { createDialogSelectorPlugin } = await import("../../src/plugins/dialog-selector.ts");
+    const { DialogServiceKey } = await import("../../src/contracts/services.ts");
+    const runtime = new PluginRuntime();
+    await runtime.startAll([
+      { plugin: createCommandsPlugin() as PluginDefinition<unknown> },
+      { plugin: createDialogSelectorPlugin() as PluginDefinition<unknown> },
+      {
+        plugin: createModeManagerPlugin() as PluginDefinition<unknown>,
+        config: { defaultMode: "build", defaultPermission: "ask" }
+      }
+    ]);
+
+    const commands = runtime.getService(CommandRegistryKey);
+    const dialog = runtime.getService(DialogServiceKey);
+    const permission = runtime.getService(PermissionServiceKey);
+    const infos: string[] = [];
+    const io = {
+      info: (m: string) => infos.push(m),
+      warn: () => {},
+      error: () => {},
+      raw: () => {}
+    };
+
+    assert.equal(await commands.execute("/perm", process.cwd(), io), true);
+    assert.equal(dialog.isModalOpen(), true);
+    const items = dialog.getRenderState?.()?.items ?? [];
+    const autoSafeIdx = items.findIndex((i) => i.id === "auto-safe");
+    assert.ok(autoSafeIdx >= 0);
+    dialog.handleSelectItem?.(autoSafeIdx, items[autoSafeIdx]!);
+    assert.equal(dialog.isModalOpen(), false);
+    assert.equal(permission.getPermissionMode(), "auto-safe");
+    assert.equal(infos.length, 0);
 
     await runtime.shutdown();
   });

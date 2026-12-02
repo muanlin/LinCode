@@ -598,7 +598,6 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
           if (dialog) {
             dialog.openModal({
               title: "子代理运行列表 (/agents)",
-              subtitle: "按 Enter 查看详情；输入关键字过滤",
               searchable: true,
               items: allRuns.map((r) => ({
                 id: r.runId,
@@ -630,8 +629,8 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
           commands.register({
             name: "agents",
             aliases: ["subagents"],
-            description: "查看子代理运行状态、后端列表或取消活跃子代理",
-            usage: "/agents [backends | cancel <runId|all>]",
+            description: "管理与查看子代理",
+            usage: "/agents [子命令]",
             execute: handleAgentsCommand
           })
         );

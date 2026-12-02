@@ -46,8 +46,11 @@ export type ModelStreamEvent =
   | { type: "text_delta"; delta: string }
   | { type: "done"; response: ModelResponse };
 
+export type ThinkingLevel = "enabled" | "disabled" | "low" | "medium" | "high";
+
 export interface ModelProvider {
   readonly name: string;
+  readonly thinkingLevel?: ThinkingLevel | undefined;
   complete(request: ModelRequest): Promise<ModelResponse>;
   completeStream?(request: ModelRequest): AsyncIterable<ModelStreamEvent>;
 }
@@ -62,6 +65,7 @@ export interface ModelCatalogPreset {
   description: string;
   envNames: readonly string[];
   thinking?: "enabled" | "disabled" | undefined;
+  thinkingLevels?: readonly ThinkingLevel[] | undefined;
 }
 
 export interface ModelCatalogEntry extends ModelCatalogPreset {

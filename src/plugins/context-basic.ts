@@ -9,8 +9,13 @@
  */
 
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
-import { ContextBuilderKey } from "../contracts/services.ts";
+import {
+  CompactionServiceKey,
+  ContextBuilderKey,
+  SessionServiceKey
+} from "../contracts/services.ts";
 import type { ChatMessage } from "../contracts/model.ts";
+import { formatCompactionSummaryMessage, groupAtomicMessages } from "../context/compaction.ts";
 
 export interface BasicContextConfig {
   maxMessages: number;
@@ -32,8 +37,18 @@ function estimateMessageChars(msg: ChatMessage): number {
   return chars;
 }
 
-function projectMessage(msg: ChatMessage, maxToolOutputChars: number): ChatMessage {
+function projectMessage(
+  msg: ChatMessage,
+  maxToolOutputChars: number,
+  pruneFn?: (content: string, maxChars: number) => string
+): ChatMessage {
   if (msg.role === "tool" && msg.content.length > maxToolOutputChars) {
+    if (pruneFn) {
+      return {
+        ...msg,
+        content: pruneFn(msg.content, maxToolOutputChars)
+      };
+    }
     return {
       ...msg,
       content: `${msg.content.slice(0, maxToolOutputChars)}\n... [历史工具输出已截断，原文共 ${msg.content.length} 字符]`
@@ -42,38 +57,12 @@ function projectMessage(msg: ChatMessage, maxToolOutputChars: number): ChatMessa
   return { ...msg };
 }
 
-/**
- * 将非 system 消息划分为不可分割的原子组：
- * 带 toolCalls 的 assistant 消息与其紧随的 tool 结果消息必须同留同去。
- */
-function groupAtomicMessages(messages: readonly ChatMessage[]): ChatMessage[][] {
-  const groups: ChatMessage[][] = [];
-  let i = 0;
-
-  while (i < messages.length) {
-    const current = messages[i]!;
-    if (current.role === "assistant" && current.toolCalls && current.toolCalls.length > 0) {
-      const group: ChatMessage[] = [current];
-      i += 1;
-      while (i < messages.length && messages[i]?.role === "tool") {
-        group.push(messages[i]!);
-        i += 1;
-      }
-      groups.push(group);
-    } else {
-      groups.push([current]);
-      i += 1;
-    }
-  }
-
-  return groups;
-}
-
 export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig> {
   return {
     id: "context-basic",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    optionalRequires: [CompactionServiceKey, SessionServiceKey],
     provides: [ContextBuilderKey],
 
     validateConfig(raw: unknown): BasicContextConfig {
@@ -94,19 +83,47 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
     },
 
     activate(ctx, config) {
+      const compaction = ctx.getOptional(CompactionServiceKey);
+      const session = ctx.getOptional(SessionServiceKey);
+
       ctx.provide(ContextBuilderKey, {
-        buildMessages(history: readonly ChatMessage[]): ChatMessage[] {
+        buildMessages(
+          history: readonly ChatMessage[],
+          options?: { sessionId?: string | undefined }
+        ): ChatMessage[] {
           const systemMsgs: ChatMessage[] = [];
-          const dialogMsgs: ChatMessage[] = [];
+          const rawDialogMsgs: ChatMessage[] = [];
 
           for (const msg of history) {
-            const projected = projectMessage(msg, config.maxToolOutputChars);
-            if (projected.role === "system") {
-              systemMsgs.push(projected);
+            if (msg.role === "system") {
+              systemMsgs.push({ ...msg });
             } else {
-              dialogMsgs.push(projected);
+              rawDialogMsgs.push(msg);
             }
           }
+
+          const sessionId = options?.sessionId ?? session?.getSessionId?.() ?? "default";
+          const compactState = compaction?.getState(sessionId);
+          let activeDialogRaw = rawDialogMsgs;
+
+          if (
+            compactState &&
+            compactState.compactedUpToIndex > 0 &&
+            compactState.compactedUpToIndex <= rawDialogMsgs.length
+          ) {
+            systemMsgs.push(
+              formatCompactionSummaryMessage(
+                compactState.summary,
+                compactState.compactedMessageCount
+              )
+            );
+            activeDialogRaw = rawDialogMsgs.slice(compactState.compactedUpToIndex);
+          }
+
+          const pruneFn = compaction ? compaction.pruneToolContent.bind(compaction) : undefined;
+          const dialogMsgs = activeDialogRaw.map((m) =>
+            projectMessage(m, config.maxToolOutputChars, pruneFn)
+          );
 
           const budget = Math.max(1, config.maxMessages - systemMsgs.length);
           const systemChars = systemMsgs.reduce((sum, m) => sum + estimateMessageChars(m), 0);

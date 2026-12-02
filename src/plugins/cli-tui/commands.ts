@@ -50,6 +50,37 @@ export const BUILTIN_SLASH_COMMANDS: readonly SlashCommandItem[] = [
   { name: "/exit", description: "退出 LinCode", usage: "/exit" }
 ];
 
+const COMMAND_DISPLAY_ORDER: readonly string[] = [
+  "/models",
+  "/thinking",
+  "/sessions",
+  "/new",
+  "/fork",
+  "/compact",
+  "/tasks",
+  "/diff",
+  "/keys",
+  "/help",
+  "/clear",
+  "/exit",
+  "/trajectory",
+  "/session",
+  "/tools",
+  "/plugins",
+  "/rag",
+  "/agents",
+  "/perm"
+];
+
+function sortCommandsForDisplay(items: SlashCommandItem[]): SlashCommandItem[] {
+  const rank = new Map(COMMAND_DISPLAY_ORDER.map((name, idx) => [name, idx]));
+  return [...items].sort((a, b) => {
+    const ra = rank.get(a.name) ?? 100;
+    const rb = rank.get(b.name) ?? 100;
+    return ra - rb;
+  });
+}
+
 export function listAllSlashCommands(
   commands?: CommandRegistry,
   query?: string
@@ -71,7 +102,7 @@ export function listAllSlashCommands(
         }
       }
     }
-    return result;
+    return q === "" || q === "/" ? sortCommandsForDisplay(result) : result;
   }
 
   const seen = new Set<string>();
@@ -101,7 +132,7 @@ export function listAllSlashCommands(
       });
     }
   }
-  return result;
+  return sortCommandsForDisplay(result);
 }
 
 export type SlashCommandOutcome = "handled" | "exit";

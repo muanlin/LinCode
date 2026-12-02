@@ -10,7 +10,8 @@ import type {
   ModelCatalogEntry,
   ModelProvider,
   ModelToolSpec,
-  ModelUsage
+  ModelUsage,
+  ThinkingLevel
 } from "./model.ts";
 import type { ToolCall, ToolDefinition, ToolResult } from "./tool.ts";
 import type { AgentTurnResult } from "../loop/agent-loop.ts";
@@ -250,7 +251,7 @@ export interface DialogService {
 }
 
 export interface ContextBuilder {
-  buildMessages(history: readonly ChatMessage[]): ChatMessage[];
+  buildMessages(history: readonly ChatMessage[], options?: { sessionId?: string | undefined }): ChatMessage[];
 }
 
 export interface AgentRunner {
@@ -348,7 +349,12 @@ export interface PermissionService {
 export interface ModelSwitcherService {
   getCurrentModel(): ModelProvider;
   listEntries(): readonly ModelCatalogEntry[];
-  switchModel(target: string): { provider: ModelProvider; entry: ModelCatalogEntry };
+  switchModel(
+    target: string,
+    thinkingLevel?: ThinkingLevel | null
+  ): { provider: ModelProvider; entry: ModelCatalogEntry };
+  getSupportedThinkingLevels?(presetId?: string): readonly ThinkingLevel[];
+  setThinkingLevel?(level?: ThinkingLevel): { provider: ModelProvider; entry: ModelCatalogEntry };
   onChange(listener: (provider: ModelProvider) => void): Disposer;
 }
 
@@ -655,3 +661,51 @@ export interface WebServerService {
 }
 
 export const WebServerServiceKey = defineServiceKey<WebServerService>("ui.web.server");
+
+/** P17: 上下文窗口压力评估结果 */
+export interface ContextPressure {
+  estimatedTokens: number;
+  maxContextTokens: number;
+  ratio: number;
+  lastReportedPromptTokens?: number | undefined;
+  needsCompaction: boolean;
+}
+
+/** P17: 单会话非破坏性压缩状态（不改写 SessionService 原始历史） */
+export interface CompactionState {
+  sessionId: string;
+  /** 已压缩到的非 system 消息索引上限（exclusive） */
+  compactedUpToIndex: number;
+  summary: string;
+  updatedAt: string;
+  compactedMessageCount: number;
+}
+
+export interface CompactionOptions {
+  sessionId?: string | undefined;
+  force?: boolean | undefined;
+  instructions?: string | undefined;
+  signal?: AbortSignal | undefined;
+}
+
+export interface CompactionResult {
+  compacted: boolean;
+  reason: "threshold" | "manual" | "below_threshold" | "nothing_to_compact";
+  beforeTokens: number;
+  afterTokens: number;
+  compactedMessages: number;
+  usedFallbackSummary: boolean;
+}
+
+/** P17: 长上下文自动压缩与预算治理服务契约 */
+export interface CompactionService {
+  evaluatePressure(history: readonly ChatMessage[], sessionId?: string): ContextPressure;
+  recordUsage(sessionId: string, usage: ModelUsage): void;
+  getState(sessionId: string): CompactionState | undefined;
+  compact(options?: CompactionOptions): Promise<CompactionResult>;
+  compactIfNeeded(sessionId?: string, signal?: AbortSignal): Promise<CompactionResult>;
+  pruneToolContent(content: string, maxChars: number): string;
+  clearState(sessionId: string): Promise<void> | void;
+}
+
+export const CompactionServiceKey = defineServiceKey<CompactionService>("context.compaction");

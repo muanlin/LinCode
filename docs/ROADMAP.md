@@ -251,6 +251,11 @@
 - [x] **P16-3 测试套件**：`web-security` / `web-approval-bridge` 单测与 `web-ui-e2e` 真实 HTTP+SSE 端到端测试（审批写入、会话分叉、干净停机释放端口），全量 223 项测试通过。
 - [x] **P16-4 文档同步**：新增 `docs/modules/11-web-ui.md`，架构索引升级为十一大板块。
 
+### P17：长上下文自动压缩与 Token 预算治理（已完成）
+- [x] **P17-1 契约与核心引擎**：新增 `CompactionServiceKey`（`src/contracts/services.ts` + `src/sdk.ts`）与 `src/context/compaction.ts`（Token 估算、Tier 1 工具输出头尾剪裁、原子分组边界切分、结构化摘要提示词与确定性抽取兜底）。
+- [x] **P17-2 插件与集成**：新增 `compaction-basic` 插件（`/compact` 命令、`<sessionId>.compact.json` 旁路持久化），与 `context-basic` 和 `agent-loop` 通过 `optionalRequires` 集成。
+- [x] **P17-3 测试与文档**：新增 `tests/unit/compaction.test.ts`，同步更新模块文档与进度看板。
+
 ## 13. 后续选修：一次只选一项
 
 | 方向 | 解决的问题 | 开始前需要的能力 |

@@ -731,8 +731,8 @@ export function createPluginManagerPlugin(
           commands.register({
             name: "/plugins",
             aliases: ["/plugin"],
-            description: "查看、扫描与开关本地/内置插件",
-            usage: "/plugins [list|enable|disable|toggle|reload|scan|info] [id]",
+            description: "查看、扫描与开关插件",
+            usage: "/plugins [操作] [id]",
             execute: async ({ args, io }) => {
               const sub = (args[0] ?? "").toLowerCase();
               const targetId = args[1]?.trim();

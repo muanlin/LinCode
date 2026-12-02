@@ -201,7 +201,11 @@ export function renderCenteredModal(
       startIdx = Math.max(0, Math.min(modal.scrollOffset, maxScroll));
     }
     visibleItems = rawItems.slice(startIdx, startIdx + itemsRows);
-    const labelColW = Math.min(26, Math.max(16, Math.floor(innerW * 0.34)));
+    const maxItemLabelW = rawItems
+      .filter((it) => !it.isHeader)
+      .reduce((max, it) => Math.max(max, displayWidth(it.label)), 0);
+    const maxCap = Math.min(26, Math.max(10, Math.floor(innerW * 0.34)));
+    const labelColW = Math.min(maxCap, Math.max(6, maxItemLabelW + 2));
 
     for (let i = 0; i < visibleItems.length; i++) {
       const item = visibleItems[i]!;
@@ -482,7 +486,7 @@ export function renderSlashPopup(
     Math.min(params.popupScrollOffset, Math.max(0, params.popupItems.length - maxVisible))
   );
   const visibleItems = params.popupItems.slice(startIdx, startIdx + maxVisible);
-  const cmdColW = Math.min(24, Math.max(14, Math.floor(innerW * 0.34)));
+  const cmdColW = Math.min(18, Math.max(12, Math.floor(innerW * 0.28)));
 
   const paintRow = (
     rawInner: string,
@@ -519,7 +523,7 @@ export function renderSlashPopup(
     const isSelected = absIdx === params.popupSelectedIdx;
     const rowBg = isSelected ? BG_MODAL_SELECTED : BG_MODAL_SURFACE;
 
-    const labelRaw = truncateByDisplayWidth(item.usage ?? item.name, cmdColW);
+    const labelRaw = truncateByDisplayWidth(item.name, cmdColW);
     const labelPadded = padDisplayEnd(labelRaw, cmdColW);
     const labelStyled = isSelected
       ? s.bold(params.themeText(labelPadded))

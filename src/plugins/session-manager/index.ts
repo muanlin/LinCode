@@ -522,8 +522,8 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         disposers.push(
           commands.register({
             name: "/fork",
-            description: "从指定节点分叉出新会话 (Append-only)",
-            usage: "/fork [节点序号|latest] [新会话ID]",
+            description: "从指定节点分叉新会话",
+            usage: "/fork [序号] [新ID]",
             execute: async ({ args, io }) => {
               await executeForkCommand(args, io);
             }
@@ -544,7 +544,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         disposers.push(
           commands.register({
             name: "/new",
-            description: "新建唯一 ID 会话并在 sessions 目录创建对应 jsonl 文件",
+            description: "新建独立会话",
             usage: "/new [id]",
             execute: async ({ args, io }) => {
               try {
@@ -565,6 +565,10 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
             description: "会话子命令管理",
             usage: "/session <子命令>",
             execute: async ({ args, io }) => {
+              if (args.length === 0 && dialog) {
+                await openSessionListModal(dialog, manager, config.exportDir);
+                return;
+              }
               const sub = (args[0] ?? "help").toLowerCase();
               try {
                 switch (sub) {

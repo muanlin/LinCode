@@ -9,8 +9,10 @@
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
+  DialogServiceKey,
   ModeServiceKey,
   PermissionServiceKey,
+  type DialogOption,
   type ModeService,
   type PermissionPolicyMode,
   type PermissionService,
@@ -50,7 +52,7 @@ export function createModeManagerPlugin(): PluginDefinition<ModeManagerConfig> {
     id: "mode-manager",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
-    optionalRequires: [CommandRegistryKey],
+    optionalRequires: [CommandRegistryKey, DialogServiceKey],
     provides: [ModeServiceKey, PermissionServiceKey],
 
     validateConfig(raw: unknown): ModeManagerConfig {
@@ -176,21 +178,52 @@ export function createModeManagerPlugin(): PluginDefinition<ModeManagerConfig> {
       });
 
       const commands = ctx.getOptional(CommandRegistryKey);
+      const dialog = ctx.getOptional(DialogServiceKey);
       if (commands) {
         ctx.onDispose(
           commands.register({
             name: "/perm",
             aliases: ["/permission"],
-            description: "查看或切换权限档位 (ask | auto-safe | allow-all | deny-all)",
-            usage: "/perm",
+            description: "查看或切换权限档位",
+            usage: "/perm [档位]",
             execute(cmdCtx) {
               const arg = (cmdCtx.args[0] ?? "").trim().toLowerCase();
               if (arg === "") {
+                if (dialog) {
+                  const labels: Record<PermissionPolicyMode, string> = {
+                    ask: "每次询问",
+                    "auto-safe": "自动审批",
+                    "allow-all": "全部允许",
+                    "deny-all": "严格拦截"
+                  };
+                  const shortDescriptions: Record<PermissionPolicyMode, string> = {
+                    ask: "写入、脚手架与命令均需确认",
+                    "auto-safe": "安全写入与只读命令自动放行",
+                    "allow-all": "除高危命令外全部自动放行",
+                    "deny-all": "仅放行只读工具，拦截修改"
+                  };
+                  const items: DialogOption[] = PERMISSION_ORDER.map((mode) => ({
+                    id: mode,
+                    label: labels[mode],
+                    description: shortDescriptions[mode],
+                    badge: mode === currentPermission ? "✓ 当前" : undefined
+                  }));
+                  dialog.openModal({
+                    title: "权限档位",
+                    searchable: false,
+                    items,
+                    footerHint: "↑/↓ 选择 · Enter 切换 · Esc 关闭",
+                    onSelect(selected) {
+                      if (isValidPermissionMode(selected.id)) {
+                        permissionService.setPermissionMode(selected.id);
+                        dialog.closeModal();
+                      }
+                    }
+                  });
+                  return;
+                }
                 cmdCtx.io.info(
-                  `当前权限档位: ${currentPermission} (${permissionService.getPermissionDescription()})`
-                );
-                cmdCtx.io.info(
-                  "用法: /perm ask | auto-safe | allow-all | deny-all | next (或按 Ctrl+P / 点击右下角选择)"
+                  `当前权限档位: ${currentPermission} (可用 /perm <ask|auto-safe|allow-all|deny-all|next> 或点击右下角切换)`
                 );
                 return;
               }

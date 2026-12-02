@@ -11,7 +11,8 @@ import type {
   ModelRequest,
   ModelResponse,
   ModelStreamEvent,
-  ModelUsage
+  ModelUsage,
+  ThinkingLevel
 } from "../contracts/model.ts";
 import type { ToolCall } from "../contracts/tool.ts";
 import { isRecord, readSseLines, sendJsonPost } from "./http-transport.ts";
@@ -27,6 +28,7 @@ export interface OpenAICompatibleOptions {
   maxCalls?: number | undefined;
   extraHeaders?: Record<string, string> | undefined;
   extraBody?: Record<string, unknown> | undefined;
+  thinkingLevel?: ThinkingLevel | undefined;
   fetchImpl?: typeof fetch | undefined;
 }
 
@@ -108,6 +110,7 @@ function parseToolCalls(raw: unknown): ToolCall[] | undefined {
 
 export class OpenAICompatibleProvider implements ModelProvider {
   readonly name: string;
+  readonly thinkingLevel?: ThinkingLevel | undefined;
   private readonly providerLabel: string;
   private readonly apiKey: string;
   private readonly apiKeyEnvName: string;
@@ -138,6 +141,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     this.maxCalls = options.maxCalls ?? DEFAULT_MAX_CALLS;
     this.extraHeaders = options.extraHeaders;
     this.extraBody = options.extraBody;
+    this.thinkingLevel = options.thinkingLevel;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 

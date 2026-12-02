@@ -219,8 +219,8 @@ export function createRagBasicPlugin(): PluginDefinition<RagBasicPluginConfig> {
         ctx.onDispose(
           commands.register({
             name: "rag",
-            description: "检索工作区代码/文档片段或重建 RAG 索引",
-            usage: "/rag <query> | /rag reindex | /rag stats",
+            description: "检索工作区代码与文档",
+            usage: "/rag <关键词|子命令>",
             execute: handleRagCommand
           })
         );

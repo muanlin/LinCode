@@ -9,6 +9,7 @@ import {
   PERMISSION_MENU_OPTIONS,
   SPINNER_FRAMES,
   formatModelDisplayName,
+  formatThinkingLevelLabel,
   sliceTailByWidth,
   truncateByDisplayWidth,
   truncateStyled,
@@ -121,6 +122,8 @@ export function buildInputCardLines(params: {
   cursorColOffset: number;
   permOffset?: number | undefined;
   permWidth: number;
+  thinkingOffset?: number | undefined;
+  thinkingWidth: number;
 } {
   const s = params.style;
   const innerWidth = Math.max(20, params.cardWidth - 3);
@@ -153,13 +156,14 @@ export function buildInputCardLines(params: {
   }
 
   const modelName = formatModelDisplayName(params.info?.modelName ?? "LinCode");
-  const toolCount = params.info?.toolNames.length ?? 0;
   const barColor = params.themeBarCode;
   const modeLabel = params.themeText(params.isBuildMode ? "Build" : "Plan");
-  const showToolInCard = !params.sidebarVisible;
-  const metaLeft = showToolInCard
-    ? ` ${modeLabel} ${s.gray("·")} ${s.brightWhite(modelName)} ${s.gray("·")} ${s.accent(`${toolCount} tools`)}`
-    : ` ${modeLabel} ${s.gray("·")} ${s.brightWhite(modelName)}`;
+  const thinking = formatThinkingLevelLabel(params.info?.thinkingLevel);
+  const thinkingBadge = thinking.isDefault ? s.muted(thinking.text) : s.accent(thinking.text);
+  const leftPrefix = ` ${modeLabel} ${s.gray("·")} ${s.brightWhite(modelName)} ${s.gray("·")} `;
+  const thinkingOffset = 2 + displayWidth(leftPrefix);
+  const thinkingWidth = displayWidth(thinkingBadge);
+  const metaLeft = `${leftPrefix}${thinkingBadge}`;
 
   const permBadge = formatPermissionBadge({
     style: s,
@@ -188,7 +192,9 @@ export function buildInputCardLines(params: {
     ],
     cursorColOffset,
     permOffset,
-    permWidth
+    permWidth,
+    thinkingOffset,
+    thinkingWidth
   };
 }
 

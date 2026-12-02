@@ -28,6 +28,7 @@ plugins:
   - id: storage-jsonl
   - id: session-manager
   - id: context-basic
+  - id: compaction-basic
   - id: agent-loop
   - id: model-switcher
   - id: trajectory

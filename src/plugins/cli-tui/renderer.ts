@@ -8,7 +8,7 @@
  * - 非 TTY 模式下自动降级为线性输出，保证测试与管道场景可用
  */
 
-import type { ChatMessage } from "../../contracts/model.ts";
+import type { ChatMessage, ThinkingLevel } from "../../contracts/model.ts";
 import type {
   DialogOption,
   FileChangeDiffRecord,
@@ -116,6 +116,7 @@ export class TuiRenderer {
   private lastModalHitbox: ModalHitbox | undefined;
   private modalMaxScroll = 0;
   private modalBodyRows = 8;
+  private welcomeNotice: { kind: "info" | "warn" | "error"; text: string } | undefined;
 
   constructor(out: TuiOutput, useColor?: boolean) {
     this.out = out;
@@ -169,9 +170,9 @@ export class TuiRenderer {
     }
   }
 
-  setModelName(modelName: string): void {
+  setModelName(modelName: string, thinkingLevel?: ThinkingLevel): void {
     if (this.bannerInfo) {
-      this.bannerInfo = { ...this.bannerInfo, modelName };
+      this.bannerInfo = { ...this.bannerInfo, modelName, thinkingLevel };
     }
     if (this.out.isTTY) {
       this.renderViewport();
@@ -352,6 +353,7 @@ export class TuiRenderer {
     restoredTokens = 0
   ): void {
     this.stopSpinner();
+    this.welcomeNotice = undefined;
     this.entries.length = 0;
     this.scrollOffset = 0;
     this.lastTokens = Math.max(0, restoredTokens);
@@ -502,6 +504,16 @@ export class TuiRenderer {
       ) {
         return { target: "input_permission" };
       }
+      if (
+        input.thinkingRow !== undefined &&
+        input.thinkingLeft !== undefined &&
+        input.thinkingRight !== undefined &&
+        y === input.thinkingRow &&
+        x >= input.thinkingLeft &&
+        x <= input.thinkingRight
+      ) {
+        return { target: "input_thinking" };
+      }
       const targetCol = Math.max(0, x - input.textStartCol);
       let widthAcc = 0;
       let cursorIndex = 0;
@@ -583,6 +595,7 @@ export class TuiRenderer {
     this.isBusy = true;
     this.currentStep = 1;
     this.busyLabel = "Thinking...";
+    this.welcomeNotice = undefined;
     this.hasStreamedTextInSegment = false;
     this.toolStarts.clear();
     this.scrollOffset = 0;
@@ -799,6 +812,11 @@ export class TuiRenderer {
       this.out.write(`${this.style.cyan("ℹ")} ${message}\n`);
       return;
     }
+    if (this.entries.length === 0 && this.bannerInfo) {
+      this.welcomeNotice = { kind: "info", text: message.replace(/\r?\n/g, " ").trim() };
+      this.renderViewport();
+      return;
+    }
     this.entries.push({ kind: "info", text: message });
     this.scrollOffset = 0;
     this.renderViewport();
@@ -810,6 +828,14 @@ export class TuiRenderer {
       this.out.write(`${line}\n`);
       return;
     }
+    if (this.entries.length === 0 && this.bannerInfo) {
+      const cleaned = line.replace(/\r?\n/g, " ").trim();
+      if (cleaned !== "") {
+        this.welcomeNotice = { kind: "info", text: cleaned };
+        this.renderViewport();
+      }
+      return;
+    }
     this.entries.push({ kind: "raw", text: line });
     this.scrollOffset = 0;
     this.renderViewport();
@@ -819,6 +845,11 @@ export class TuiRenderer {
     this.stopSpinner();
     if (!this.out.isTTY) {
       this.out.write(`${this.style.yellow("⚠")} ${this.style.yellow(message)}\n`);
+      return;
+    }
+    if (this.entries.length === 0 && this.bannerInfo) {
+      this.welcomeNotice = { kind: "warn", text: message.replace(/\r?\n/g, " ").trim() };
+      this.renderViewport();
       return;
     }
     this.entries.push({ kind: "warning", text: message });
@@ -839,6 +870,11 @@ export class TuiRenderer {
       return;
     }
     this.hasStreamedTextInSegment = false;
+    if (this.entries.length === 0 && this.bannerInfo) {
+      this.welcomeNotice = { kind: "error", text: message.replace(/\r?\n/g, " ").trim() };
+      this.renderViewport();
+      return;
+    }
     this.entries.push({ kind: "error", text: message });
     this.scrollOffset = 0;
     this.renderViewport();
@@ -846,6 +882,8 @@ export class TuiRenderer {
 
   clearScreen(): void {
     this.stopSpinner();
+    this.welcomeNotice = undefined;
+    this.welcomeNotice = undefined;
     this.entries.length = 0;
     this.sessionTitle = "";
     this.scrollOffset = 0;
@@ -909,18 +947,32 @@ export class TuiRenderer {
       const hintGap = Math.max(1, cardW - displayWidth(cwdText) - displayWidth(keysText));
       frameParts.push(moveTo(hintRow, cardLeft) + cwdText + " ".repeat(hintGap) + keysText);
 
-      // 底部角落状态栏（留出 1 行底边距与左右边距，对齐 OpenCode 风格）
       const footerRow = Math.max(hintRow + 2, rows - 1);
+      if (this.welcomeNotice && hintRow + 2 < footerRow) {
+        const prefix =
+          this.welcomeNotice.kind === "error"
+            ? s.red("✗ ")
+            : this.welcomeNotice.kind === "warn"
+              ? s.yellow("⚠ ")
+              : s.cyan("ℹ ");
+        const noticeText = truncatePlain(this.welcomeNotice.text, Math.max(16, cardW - 2));
+        const styledNotice =
+          this.welcomeNotice.kind === "error"
+            ? s.red(noticeText)
+            : this.welcomeNotice.kind === "warn"
+              ? s.yellow(noticeText)
+              : s.dim(noticeText);
+        frameParts.push(moveTo(hintRow + 2, cardLeft) + prefix + styledNotice);
+      }
+
+      // 底部角落状态栏（留出 1 行底边距与左右边距，对齐 OpenCode 风格）
       const footerLeft = `${s.green("●")} ${s.dim(`${this.bannerInfo.toolNames.length} tools loaded`)} ${s.gray("/tools")}`;
       const footerRight = s.dim(APP_VERSION);
       const footerGap = Math.max(1, cols - displayWidth(footerLeft) - displayWidth(footerRight) - 6);
       frameParts.push(moveTo(footerRow, 4) + footerLeft + " ".repeat(footerGap) + footerRight);
 
-      const { cardLines, cursorColOffset, permOffset, permWidth } = this.buildInputCardLines(
-        cardW,
-        this.bannerInfo,
-        'Ask anything... "帮我计算 2+3"'
-      );
+      const { cardLines, cursorColOffset, permOffset, permWidth, thinkingOffset, thinkingWidth } =
+        this.buildInputCardLines(cardW, this.bannerInfo, 'Ask anything... "帮我计算 2+3"');
       this.lastInputHitbox = {
         left: cardLeft,
         top: cardTop,
@@ -929,7 +981,11 @@ export class TuiRenderer {
         textStartCol: cardLeft + 3,
         permLeft: permOffset !== undefined ? cardLeft + permOffset : undefined,
         permRight: permOffset !== undefined ? cardLeft + permOffset + permWidth - 1 : undefined,
-        permRow: permOffset !== undefined ? cardTop + 3 : undefined
+        permRow: permOffset !== undefined ? cardTop + 3 : undefined,
+        thinkingLeft: thinkingOffset !== undefined ? cardLeft + thinkingOffset : undefined,
+        thinkingRight:
+          thinkingOffset !== undefined ? cardLeft + thinkingOffset + thinkingWidth - 1 : undefined,
+        thinkingRow: thinkingOffset !== undefined ? cardTop + 3 : undefined
       };
 
       const renderCardTo = (parts: string[]): void => {
@@ -998,11 +1054,8 @@ export class TuiRenderer {
     const cardW = Math.max(40, mainCols - 4);
     const cardLeft = 3;
     const cardTop = rows - 6;
-    const { cardLines, cursorColOffset, permOffset, permWidth } = this.buildInputCardLines(
-      cardW,
-      this.bannerInfo,
-      "Ask anything... (/help 查看命令)"
-    );
+    const { cardLines, cursorColOffset, permOffset, permWidth, thinkingOffset, thinkingWidth } =
+      this.buildInputCardLines(cardW, this.bannerInfo, "Ask anything... (/help 查看命令)");
     this.lastInputHitbox = {
       left: cardLeft,
       top: cardTop,
@@ -1011,7 +1064,11 @@ export class TuiRenderer {
       textStartCol: cardLeft + 3,
       permLeft: permOffset !== undefined ? cardLeft + permOffset : undefined,
       permRight: permOffset !== undefined ? cardLeft + permOffset + permWidth - 1 : undefined,
-      permRow: permOffset !== undefined ? cardTop + 3 : undefined
+      permRow: permOffset !== undefined ? cardTop + 3 : undefined,
+      thinkingLeft: thinkingOffset !== undefined ? cardLeft + thinkingOffset : undefined,
+      thinkingRight:
+        thinkingOffset !== undefined ? cardLeft + thinkingOffset + thinkingWidth - 1 : undefined,
+      thinkingRow: thinkingOffset !== undefined ? cardTop + 3 : undefined
     };
 
     if (showSidebar) {
@@ -1174,6 +1231,8 @@ export class TuiRenderer {
     cursorColOffset: number;
     permOffset?: number | undefined;
     permWidth: number;
+    thinkingOffset?: number | undefined;
+    thinkingWidth: number;
   } {
     return buildInputCardLines({
       style: this.style,

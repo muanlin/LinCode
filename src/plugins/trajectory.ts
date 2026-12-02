@@ -262,7 +262,7 @@ export function createTrajectoryPlugin(): PluginDefinition {
           commands.register({
             name: "/trajectory",
             aliases: ["/trace"],
-            description: "查看执行轨迹 (Prompt/工具/审批)",
+            description: "查看执行轨迹详情",
             usage: "/trajectory",
             execute: ({ io }) => {
               const sid = activeSid();

@@ -322,7 +322,7 @@ export function createTaskPlanPlugin(): PluginDefinition {
           commands.register({
             name: "/tasks",
             aliases: ["/plan-status"],
-            description: "查看当前任务拆解步骤与文件变更汇总",
+            description: "查看任务进度与文件变更",
             usage: "/tasks",
             execute(cmdCtx) {
               const plan = service.getPlan();

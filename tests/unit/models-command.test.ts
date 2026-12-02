@@ -100,12 +100,18 @@ describe("/models 独立模型切换插件 (model-switcher)", () => {
       assert.equal(dialog.isModalOpen(), true);
       assert.match(dialog.getRenderState?.()?.statusMessage ?? "", /ANTHROPIC_API_KEY/);
 
-      // 选择已配置密钥的 GLM -> 切换并关闭弹窗
+      // 选择已配置密钥的 GLM-4.5 -> 弹出思考强度二级菜单，选择后切换并关闭弹窗
       const glmIdx = items.findIndex((i) => i.id === "glm/glm-4.5");
       assert.ok(glmIdx >= 0);
       dialog.handleSelectItem?.(glmIdx, items[glmIdx]!);
+      assert.equal(dialog.isModalOpen(), true);
+      const thinkingItems = dialog.getRenderState?.()?.items ?? [];
+      const enabledIdx = thinkingItems.findIndex((i) => i.id === "enabled");
+      assert.ok(enabledIdx >= 0);
+      dialog.handleSelectItem?.(enabledIdx, thinkingItems[enabledIdx]!);
       assert.equal(dialog.isModalOpen(), false);
       assert.equal(switcher.getCurrentModel().name, "GLM:glm-4.5");
+      assert.equal(switcher.getCurrentModel().thinkingLevel, "enabled");
 
       // 命令行直达切回 initial
       assert.equal(await commands.execute("/models initial", process.cwd(), io), true);
