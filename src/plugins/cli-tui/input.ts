@@ -72,9 +72,12 @@ export interface RawInputCallbacks {
   onModalKey?(str: string | undefined, key: Key): void;
   isPermPopupOpen?(): boolean;
   onPermPopupKey?(str: string | undefined, key: Key): void;
+  isPromptDockOpen?(): boolean;
+  onPromptDockKey?(str: string | undefined, key: Key): void;
   onMouse?(event: SgrMouseEvent): void;
   onModeToggle?(): void;
   onToggleToolOutputs?(): void;
+  onToggleToolGroups?(): void;
   onToggleSidebar?(): void;
   onOpenDiffViewer?(): void;
   onOpenShortcuts?(): void;
@@ -245,6 +248,11 @@ export class RawTuiInput {
       return;
     }
 
+    if (this.cb.isPromptDockOpen?.()) {
+      this.cb.onPromptDockKey?.(str, key);
+      return;
+    }
+
     if (this.cb.isPermPopupOpen?.()) {
       this.cb.onPermPopupKey?.(str, key);
       return;
@@ -265,6 +273,8 @@ export class RawTuiInput {
         this.cb.onModeToggle?.();
       } else if (key.ctrl && key.name === "o") {
         this.cb.onToggleToolOutputs?.();
+      } else if (key.ctrl && key.name === "e") {
+        this.cb.onToggleToolGroups?.();
       } else if (key.ctrl && key.name === "b") {
         this.cb.onToggleSidebar?.();
       }
@@ -278,6 +288,11 @@ export class RawTuiInput {
 
     if (key.ctrl && key.name === "o") {
       this.cb.onToggleToolOutputs?.();
+      return;
+    }
+
+    if (key.ctrl && key.name === "e") {
+      this.cb.onToggleToolGroups?.();
       return;
     }
 

@@ -137,9 +137,40 @@ export interface TurnSummary {
   toolCallsExecuted: number;
   usage?: ModelUsage | undefined;
   mode?: RuntimeMode | undefined;
+  endReason?: string | undefined;
 }
 
 export type ModalRenderState = DialogRenderState;
+
+export interface PromptDockOption {
+  id: string;
+  label: string;
+  description?: string | undefined;
+  checked?: boolean | undefined;
+  isCustom?: boolean | undefined;
+}
+
+export interface PromptDockState {
+  kind: "approval" | "question";
+  header: string;
+  prompt: string;
+  detailLines?: readonly string[] | undefined;
+  options: readonly PromptDockOption[];
+  selectedIndex: number;
+  multiple?: boolean | undefined;
+  customText?: string | undefined;
+  customCursor?: number | undefined;
+  isEditingCustom?: boolean | undefined;
+  footerHint: string;
+}
+
+export interface PromptDockHitbox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  optionRows: Array<{ row: number; index: number }>;
+}
 
 export type HitTestResult =
   | { target: "modal_back" }
@@ -156,8 +187,28 @@ export type HitTestResult =
   | { target: "sidebar_box" }
   | { target: "input_permission" }
   | { target: "input_thinking" }
+  | { target: "transcript_tool"; callId: string }
+  | { target: "transcript_tool_group"; groupId: string }
+  | { target: "jump_latest" }
+  | { target: "prompt_dock_item"; index: number }
+  | { target: "prompt_dock_box" }
   | { target: "input"; cursorIndex: number }
   | { target: "outside" };
+
+export interface TranscriptToolHitbox {
+  callId: string;
+  startRow: number;
+  endRow: number;
+  left: number;
+  right: number;
+}
+
+export interface TranscriptToolGroupHitbox {
+  groupId: string;
+  row: number;
+  left: number;
+  right: number;
+}
 
 export interface ModalActionHitbox {
   key: string;
@@ -235,6 +286,7 @@ export type TranscriptEntry =
       callId: string;
       name: string;
       argsPreview: string;
+      rawArguments?: string | undefined;
       status: "running" | "ok" | "error";
       resultPreview?: string | undefined;
       fullOutput?: string | undefined;

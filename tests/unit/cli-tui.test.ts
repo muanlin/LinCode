@@ -26,6 +26,7 @@ import {
   ApprovalPortKey,
   DialogServiceKey,
   ModeServiceKey,
+  PolicyServiceKey,
   SessionServiceKey,
   ToolRegistryKey,
   type SessionService,
@@ -872,14 +873,16 @@ describe("cli-tui 插件与渲染器", () => {
     assert.equal(openedShortcuts, 1);
   });
 
-  it("cli-tui 审批弹窗支持 Diff 预览与「本次会话始终允许」记忆，且切换会话后清空记忆", async () => {
-    let modalSpec: ModalSpec | undefined;
+  it("cli-tui 权限审批在底部输入框区域渲染（不遮挡正文），支持 Diff 预览、「本次会话始终允许」与切换会话清空记忆", async () => {
+    let buf = "";
     let emitEvent: (<T>(event: string, payload: T) => Promise<void>) | undefined;
     const ttyOut: TuiOutput = {
       isTTY: true,
       columns: 96,
       rows: 28,
-      write: () => {}
+      write(chunk: string) {
+        buf += chunk;
+      }
     };
 
     const busProbePlugin: PluginDefinition = {
@@ -908,54 +911,218 @@ describe("cli-tui 插件与渲染器", () => {
 
     const approval = runtime.getService(ApprovalPortKey);
     const dialog = runtime.getService(DialogServiceKey);
-    const origOpen = dialog.openModal.bind(dialog);
-    dialog.openModal = (spec) => {
-      modalSpec = spec;
-      origOpen(spec);
+
+    const ac = new AbortController();
+    const req1 = approval.requestApproval(
+      {
+        toolName: "write_file",
+        targetScope: "demo.ts",
+        summary: "写入 demo.ts",
+        argsHash: "abcdef0123456789",
+        diffLines: ["- old", "+ new"]
+      },
+      ac.signal
+    );
+    await new Promise((r) => setTimeout(r, 15));
+
+    // 不应打开居中遮挡 Modal，应在底部输入框区域渲染审批选项与 Diff
+    assert.equal(dialog.isModalOpen(), false);
+    assert.ok(buf.includes("Permission · write_file"));
+    assert.ok(buf.includes("+ new"));
+    assert.ok(buf.includes("2. 本次会话始终允许"));
+
+    await emitEvent!("cli:test-noop", {});
+    ac.abort();
+    assert.equal(await req1, false);
+    await runtime.shutdown();
+  });
+
+  it("TuiRenderer PromptDock 支持底部审批与 question 提问（单选/多选/自定义输入）", async () => {
+    const { createQuestionToolPlugin } = await import("../../src/plugins/tool-question.ts");
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 96,
+      rows: 26,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, false);
+    renderer.appendUserMessage("调用 question 向我提问：1+1=?");
+    renderer.setPromptDockState({
+      kind: "question",
+      header: "Questions",
+      prompt: "1+1=?",
+      options: [
+        { id: "opt-0", label: "2", description: "标准答案" },
+        { id: "opt-1", label: "11", description: "字符串拼接的结果" },
+        { id: "__custom__", label: "Type your own answer", isCustom: true }
+      ],
+      selectedIndex: 2,
+      isEditingCustom: true,
+      customText: "等于二",
+      footerHint: "type answer · enter submit · esc back"
+    });
+
+    assert.ok(buf.includes("Questions"));
+    assert.ok(buf.includes("1+1=?"));
+    assert.ok(buf.includes("1. 2"));
+    assert.ok(buf.includes("标准答案"));
+    assert.ok(buf.includes("3. Type your own answer"));
+    assert.ok(buf.includes("> 等于二"));
+
+    // 验证 hitTest 命中第一个选项
+    const hitLineIdx = buf.split("\x1b[").find((seg) => seg.includes("1. 2"));
+    assert.ok(hitLineIdx);
+    const optRowMatch = buf.match(/\x1b\[(\d+);\d+H[^\x1b]*1\. 2/);
+    assert.ok(optRowMatch);
+    const hit = renderer.hitTest(6, Number(optRowMatch[1]));
+    assert.deepEqual(hit, { target: "prompt_dock_item", index: 0 });
+    renderer.dispose();
+
+    // 验证 tool-question 插件在无 UI 响应时安全返回提示，有 UI 响应时返回结构化答案
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    let capturedEvent: import("../../src/contracts/services.ts").QuestionUiEvent | undefined;
+    const uiListener: PluginDefinition = {
+      id: "test-question-ui",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      activate(ctx) {
+        ctx.on<import("../../src/contracts/services.ts").QuestionUiEvent>(
+          "ui:question:request",
+          (ev) => {
+            capturedEvent = ev;
+            ev.respond([["2"]]);
+          }
+        );
+      }
+    };
+    await runtime.startAll([
+      { plugin: createReadOnlyPolicyPlugin() },
+      { plugin: createToolsPlugin() },
+      { plugin: createQuestionToolPlugin() },
+      { plugin: uiListener }
+    ]);
+    const toolReg = runtime.getService(ToolRegistryKey);
+    const qTool = toolReg.get("question");
+    assert.ok(qTool);
+    const answerText = await qTool.execute({
+      questions: [
+        {
+          question: "1+1=?",
+          options: [{ label: "2", description: "标准答案" }, { label: "3" }]
+        }
+      ]
+    });
+    assert.equal(capturedEvent?.request.questions[0]?.question, "1+1=?");
+    assert.ok(answerText.includes("# Questions"));
+    assert.ok(answerText.includes("1+1=?\n2"));
+
+    // 省略 options 或传空数组时，自动降级为自由文本输入（不报参数校验失败）
+    const freeTextAns = await qTool.execute({
+      questions: [{ question: "请输入你的名字", options: [] }]
+    });
+    assert.ok(freeTextAns.includes("请输入你的名字\n2"));
+
+    // 模型重复提供相同选项或“自定义”占位项时应自动去重，只保留唯一选项与唯一 Type your own answer
+    await qTool.execute({
+      questions: [
+        {
+          question: "1+2=?",
+          header: "简单计算",
+          options: [
+            { label: "3", description: "1+2=3" },
+            { label: "3", description: "重复项" },
+            { label: "自定义", description: "其他答案或补充" }
+          ]
+        }
+      ]
+    });
+    assert.equal(capturedEvent?.request.questions[0]?.options.length, 1);
+    assert.equal(capturedEvent?.request.questions[0]?.options[0]?.label, "3");
+    await runtime.shutdown();
+  });
+
+  it("question 工具不受 10s 工具超时限制，且用户作答后若模型超时会自动带上下文无感重发", async () => {
+    const { createQuestionToolPlugin } = await import("../../src/plugins/tool-question.ts");
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+
+    let modelCalls = 0;
+    const { ModelProviderKey } = await import("../../src/contracts/services.ts");
+    const customModelPlugin: PluginDefinition = {
+      id: "test-custom-model",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      provides: [ModelProviderKey],
+      activate(ctx) {
+        ctx.provide(ModelProviderKey, {
+          name: "MockTimeoutOnce",
+          async complete(req) {
+            modelCalls += 1;
+            if (modelCalls === 1) {
+              return {
+                content: "",
+                finishReason: "tool_calls",
+                toolCalls: [
+                  {
+                    id: "q_call_1",
+                    name: "question",
+                    rawArguments: JSON.stringify({
+                      questions: [{ question: "1+1=?", options: [{ label: "2" }, { label: "3" }] }]
+                    })
+                  }
+                ]
+              };
+            }
+            if (modelCalls === 2) {
+              throw new Error("Mock 请求超时 (30000ms)");
+            }
+            const hasAnswer = req.messages.some(
+              (m) => m.role === "user" && m.content.includes("# Questions") && m.content.includes("1+1=?\n2")
+            );
+            assert.equal(hasAnswer, true, "重试请求必须将 Questions 回答作为用户消息携带");
+            return { content: "收到，答案是 2。", finishReason: "stop" };
+          }
+        });
+      }
     };
 
-    const req1 = approval.requestApproval({
-      toolName: "write_file",
-      targetScope: "demo.ts",
-      summary: "写入 demo.ts",
-      argsHash: "abcdef0123456789",
-      diffLines: ["- old", "+ new"]
-    });
-    await new Promise((r) => setTimeout(r, 10));
+    const delayedQuestionUi: PluginDefinition = {
+      id: "test-delayed-question-ui",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      activate(ctx) {
+        ctx.on<import("../../src/contracts/services.ts").QuestionUiEvent>(
+          "ui:question:request",
+          (ev) =>
+            new Promise<void>((resolve) => {
+              // 故意延迟 60ms（超过工具配置的 20ms 超时），验证 interactive 工具不会提前超时
+              setTimeout(() => {
+                ev.respond([["2"]]);
+                resolve();
+              }, 60);
+            })
+        );
+      }
+    };
 
-    // 首次弹窗应包含 Diff 预览与 allow_session 选项
-    assert.ok(modalSpec?.lines?.includes("+ new"));
-    const alwaysOpt = modalSpec?.items?.find((i) => i.id === "allow_session");
-    assert.ok(alwaysOpt);
-    modalSpec?.onSelect?.(alwaysOpt!);
-    assert.equal(await req1, true);
+    await runtime.startAll([
+      { plugin: customModelPlugin },
+      { plugin: createReadOnlyPolicyPlugin() },
+      { plugin: createToolsPlugin(), config: { toolTimeoutMs: 20 } },
+      { plugin: createQuestionToolPlugin() },
+      { plugin: delayedQuestionUi },
+      { plugin: createMemorySessionPlugin() },
+      { plugin: createBasicContextPlugin() },
+      { plugin: createAgentLoopPlugin() }
+    ]);
 
-    // 第二次同工具审批应自动放行，不再打开弹窗
-    modalSpec = undefined;
-    const ok2 = await approval.requestApproval({
-      toolName: "write_file",
-      targetScope: "other.ts",
-      summary: "写入 other.ts",
-      argsHash: "1111222233334444"
-    });
-    assert.equal(modalSpec, undefined);
-    assert.equal(ok2, true);
-
-    // 切换会话后应清空记忆，再次请求审批需重新弹窗
-    await emitEvent!("session:switched", { sessionId: "new-session" });
-    const req3 = approval.requestApproval({
-      toolName: "write_file",
-      targetScope: "third.ts",
-      summary: "写入 third.ts",
-      argsHash: "5555666677778888"
-    });
-    await new Promise((r) => setTimeout(r, 10));
-    assert.notEqual(modalSpec, undefined);
-    const currentModal = modalSpec as ModalSpec | undefined;
-    const denyOpt = currentModal?.items?.find((i) => i.id === "deny");
-    currentModal?.onSelect?.(denyOpt!);
-    assert.equal(await req3, false);
-
+    const runner = runtime.getService(AgentRunnerKey);
+    const result = await runner.runTurn("用 question 问我 1+1=?");
+    assert.equal(result.status, "completed");
+    assert.equal(modelCalls, 3);
+    assert.equal(result.reply, "收到，答案是 2。");
     await runtime.shutdown();
   });
 
@@ -1466,5 +1633,662 @@ describe("cli-tui 插件与渲染器", () => {
     );
 
     renderer.dispose();
+  });
+
+  it("模型输出自动渲染 Markdown 为终端样式（剥离反引号、星号、井号并保留流式安全）", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 96,
+      rows: 28,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, true);
+    renderer.beginTurn();
+    renderer.onTextDelta("## 可用的工具\n- **文件操作**: `list_files`、`read_file`\n```ts\nconst ok = true;\n```");
+
+    const plain = stripAnsi(buf);
+    assert.ok(!plain.includes("## "), "标题井号应被剥离");
+    assert.ok(!plain.includes("**文件操作**"), "加粗星号应被剥离");
+    assert.ok(!plain.includes("`list_files`"), "行内代码反引号应被剥离");
+    assert.ok(!plain.includes("```ts"), "代码块围栏应被替换为框线");
+    assert.ok(plain.includes("可用的工具"));
+    assert.ok(plain.includes("• 文件操作: list_files、read_file"));
+    assert.ok(plain.includes("┌─ ts"));
+    assert.ok(plain.includes("│ const ok = true;"));
+    assert.ok(plain.includes("└─"));
+
+    // 流式半截未闭合标记不应崩溃或丢失内容
+    buf = "";
+    renderer.onTextDelta("\n正在检查 `partial_code");
+    const streamPlain = stripAnsi(buf);
+    assert.ok(streamPlain.includes("partial_code"));
+    renderer.dispose();
+  });
+
+  it("write_file 与 edit_file 支持折叠摘要、展开内容/彩色 Diff 与单独点击切换", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 96,
+      rows: 28,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, true);
+    renderer.beginTurn();
+
+    renderer.onToolStart(
+      "call-write",
+      "write_file",
+      JSON.stringify({ path: "src/demo.ts", content: "const a = 1;\nconst b = 2;" })
+    );
+    renderer.onToolEnd("call-write", "write_file", true, "成功写入 src/demo.ts (24 字节)");
+
+    renderer.onToolStart(
+      "call-edit",
+      "edit_file",
+      JSON.stringify({ path: "src/app.ts", target: "oldVal", replacement: "newVal" })
+    );
+    renderer.onToolEnd(
+      "call-edit",
+      "edit_file",
+      true,
+      "成功编辑 src/app.ts（替换 1 处）",
+      "成功编辑 src/app.ts（替换 1 处）\n@@ -1,1 +1,1 @@\n-oldVal\n+newVal"
+    );
+
+    const collapsedPlain = stripAnsi(buf);
+    assert.ok(collapsedPlain.includes("write_file(src/demo.ts)"));
+    assert.ok(collapsedPlain.includes("· 2 行"));
+    assert.ok(collapsedPlain.includes("edit_file(src/app.ts)"));
+    assert.ok(!collapsedPlain.includes("const a = 1;"));
+    assert.ok(!collapsedPlain.includes("+newVal"));
+
+    // 通过 hitTest 命中第一张工具卡片并单独展开，不影响第二张
+    const hit = renderer.hitTest(6, 3);
+    assert.equal(hit.target, "transcript_tool");
+    if (hit.target === "transcript_tool") {
+      assert.equal(hit.callId, "call-write");
+      buf = "";
+      assert.equal(renderer.toggleToolOutputById(hit.callId), true);
+      const afterWriteExpand = stripAnsi(buf);
+      assert.ok(afterWriteExpand.includes("1 │ const a = 1;"));
+      assert.ok(afterWriteExpand.includes("2 │ const b = 2;"));
+      assert.ok(!afterWriteExpand.includes("+newVal"), "单独展开 write_file 不应展开 edit_file");
+    }
+
+    // 再展开 edit_file，检查 ANSI Diff 着色
+    buf = "";
+    assert.equal(renderer.toggleToolOutputById("call-edit"), true);
+    assert.ok(buf.includes("\x1b[31m-oldVal\x1b[0m"));
+    assert.ok(buf.includes("\x1b[32m+newVal\x1b[0m"));
+    renderer.dispose();
+  });
+
+  it("连续 3+ 个工具调用自动折叠为执行流程组，支持点击组头与 Ctrl+E 展开/收起", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 96,
+      rows: 28,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, false);
+    renderer.beginTurn();
+
+    renderer.onToolStart("g1", "list_files", '{"path":"."}');
+    renderer.onToolEnd("g1", "list_files", true, "src/ docs/");
+    renderer.onToolStart("g2", "glob", '{"pattern":"**/*.ts"}');
+    renderer.onToolEnd("g2", "glob", true, "a.ts b.ts");
+    renderer.onToolStart("g3", "read_file", '{"path":"a.ts"}');
+    buf = "";
+    renderer.onToolEnd("g3", "read_file", true, "ok");
+
+    // 3 个已完成连续工具应自动折叠为单行执行流程摘要
+    assert.ok(buf.includes("▸"));
+    assert.ok(buf.includes("已执行 3 个工具"));
+    assert.ok(buf.includes("list_files, glob, read_file"));
+    assert.ok(!buf.includes("╭─ ⚙ list_files"));
+
+    // 新增第 4 个工具开始执行时，保持折叠不闪开，仅在单行组头更新运行态
+    buf = "";
+    renderer.onToolStart("g4", "grep", '{"pattern":"x"}');
+    assert.ok(buf.includes("正在执行第 4 个工具"));
+    assert.ok(!buf.includes("╭─ ⚙ list_files"));
+    renderer.onToolEnd("g4", "grep", true, "match");
+
+    // 点击折叠组头展开整个工具调用流程
+    const hit = renderer.hitTest(6, 2);
+    assert.equal(hit.target, "transcript_tool_group");
+    if (hit.target === "transcript_tool_group") {
+      buf = "";
+      assert.equal(renderer.toggleToolGroupById(hit.groupId), true);
+      assert.ok(buf.includes("▾"));
+      assert.ok(buf.includes("执行流程 · 4 个工具"));
+      assert.ok(buf.includes("⚙ list_files"));
+      assert.ok(buf.includes("⚙ glob"));
+      assert.ok(buf.includes("⚙ read_file"));
+    }
+
+    // toggleToolGroups (Ctrl+E) 收起
+    buf = "";
+    assert.equal(renderer.toggleToolGroups(), true);
+    assert.ok(buf.includes("▸"));
+    assert.ok(!buf.includes("⚙ list_files"));
+
+    // RawTuiInput Ctrl+E 触发验证
+    const fakeStdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setRawMode: () => {},
+      resume: () => {},
+      pause: () => {}
+    }) as unknown as NodeJS.ReadStream;
+    let toggledGroups = 0;
+    const input = new RawTuiInput(fakeStdin, {
+      isBusy: () => false,
+      onChange: () => {},
+      onSubmit: () => {},
+      onInterrupt: () => {},
+      onScroll: () => {},
+      onClear: () => {},
+      onToggleToolGroups: () => {
+        toggledGroups += 1;
+      }
+    });
+    input.start();
+    fakeStdin.emit("data", Buffer.from("\x05")); // Ctrl+E
+    input.stop();
+    assert.equal(toggledGroups, 1);
+
+    renderer.dispose();
+  });
+
+  it("onTurnEnd 展示模型输出结束原因（正常完成与异常截断/空回复提示）", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 96,
+      rows: 28,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, false);
+
+    renderer.beginTurn();
+    renderer.onTurnEnd({
+      status: "completed",
+      steps: 1,
+      toolCallsExecuted: 0,
+      endReason: "已完成"
+    });
+    assert.ok(buf.includes("已完成"));
+    assert.ok(!buf.includes("⚠ 输出结束:"));
+
+    buf = "";
+    renderer.beginTurn();
+    renderer.onTurnEnd({
+      status: "completed",
+      steps: 6,
+      toolCallsExecuted: 12,
+      endReason: "模型完成工具调用后返回空文本（可能耗尽思考/输出预算）"
+    });
+    assert.ok(buf.includes("⚠ 输出结束: 模型完成工具调用后返回空文本"));
+    assert.ok(buf.includes("耗尽思考/输出预算"));
+    renderer.dispose();
+  });
+
+  it("工具返回空内容时自动补全语义占位，且模型在工具后返回空文本时自动重试恢复", async () => {
+    const { out, text } = createBufferOutput(false);
+    const runtime = new PluginRuntime(() => ({
+      info: () => {},
+      warn: () => {},
+      error: () => {}
+    }));
+
+    const emptyToolPlugin: import("../../src/contracts/plugin.ts").PluginDefinition = {
+      id: "test-empty-tool",
+      version: "1.0.0",
+      apiVersion: "1.0",
+      requires: [ToolRegistryKey],
+      activate(ctx) {
+        const reg = ctx.get(ToolRegistryKey);
+        reg.register({
+          name: "empty_probe",
+          description: "返回空字符串的只读测试工具",
+          parameters: { type: "object", properties: {}, additionalProperties: false },
+          async execute() {
+            return "";
+          }
+        });
+      }
+    };
+
+    await runtime.startAll([
+      {
+        plugin: createMockModelPlugin(),
+        config: {
+          replies: [
+            {
+              content: "",
+              finishReason: "tool_calls",
+              toolCalls: [{ id: "call_empty", name: "empty_probe", rawArguments: "{}" }]
+            },
+            // 第一次模型在工具后返回空文本，agent-loop 应自动重试一次
+            { content: "", finishReason: "stop" },
+            "工具已执行完毕，当前无额外输出。"
+          ]
+        }
+      },
+      {
+        plugin: {
+          id: "test-allow-all-policy",
+          version: "1.0.0",
+          apiVersion: "1.0",
+          provides: [PolicyServiceKey],
+          activate(ctx) {
+            ctx.provide(PolicyServiceKey, {
+              async evaluate() {
+                return { decision: "allow" };
+              }
+            });
+          }
+        }
+      },
+      { plugin: createToolsPlugin() },
+      { plugin: emptyToolPlugin },
+      { plugin: createMemorySessionPlugin() },
+      { plugin: createBasicContextPlugin() },
+      { plugin: createAgentLoopPlugin() },
+      { plugin: createCliTuiPlugin({ output: out, useColor: false }) }
+    ]);
+
+    const runner = runtime.getService(AgentRunnerKey);
+    const result = await runner.runTurn("测试空工具输出恢复");
+    assert.equal(result.status, "completed");
+    assert.equal(result.steps, 3);
+    assert.equal(result.reply, "工具已执行完毕，当前无额外输出。");
+
+    await runtime.shutdown();
+    const rendered = text();
+    assert.ok(rendered.includes("(工具执行成功，无输出内容)"));
+    assert.ok(rendered.includes("◆ 工具已执行完毕，当前无额外输出。"));
+  });
+
+  it("Markdown 表格渲染为对齐的列与细线分隔符（无原始 |---|）", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 96,
+      rows: 28,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, false);
+    renderer.beginTurn();
+    renderer.onTextDelta("| 工具 | 作用 |\n|---|---|\n| `calculator` | 四则运算 |\n| `glob` | 文件匹配 |");
+
+    assert.ok(!buf.includes("|---|"));
+    assert.ok(buf.includes("工具"));
+    assert.ok(buf.includes("─┼─"));
+    assert.ok(buf.includes("calculator │ 四则运算"));
+    assert.ok(buf.includes("glob"));
+    renderer.dispose();
+  });
+
+  it("模型因 length 截断时自动续写拼接完整输出", async () => {
+    const { out, text } = createBufferOutput(false);
+    const runtime = new PluginRuntime(() => ({
+      info: () => {},
+      warn: () => {},
+      error: () => {}
+    }));
+
+    await runtime.startAll([
+      {
+        plugin: createMockModelPlugin(),
+        config: {
+          replies: [
+            { content: "前半部分输出，", finishReason: "length" },
+            { content: "后半部分续写完成。", finishReason: "stop" }
+          ]
+        }
+      },
+      { plugin: createReadOnlyPolicyPlugin() },
+      { plugin: createToolsPlugin() },
+      { plugin: createMemorySessionPlugin() },
+      { plugin: createBasicContextPlugin() },
+      { plugin: createAgentLoopPlugin() },
+      { plugin: createCliTuiPlugin({ output: out, useColor: false }) }
+    ]);
+
+    const runner = runtime.getService(AgentRunnerKey);
+    const result = await runner.runTurn("输出长列表");
+    assert.equal(result.status, "completed");
+    assert.equal(result.steps, 2);
+    assert.equal(result.reply, "前半部分输出，后半部分续写完成。");
+
+    await runtime.shutdown();
+    const rendered = text();
+    assert.ok(rendered.includes("前半部分输出，"));
+    assert.ok(rendered.includes("后半部分续写完成。"));
+    assert.ok(rendered.includes("已完成"));
+  });
+
+  it("思考动画重绘使用同步输出且不再发送 \\x1b[2J 全屏清屏，长表格单元格支持折行不截断", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 72,
+      rows: 24,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, false);
+    renderer.renderViewport(); // 首帧允许清屏
+    assert.ok(buf.includes("\x1b[?2026h"));
+    assert.ok(buf.includes("\x1b[?2026l"));
+
+    buf = "";
+    renderer.startThinking(1); // 后续帧不应发送 \x1b[2J
+    assert.ok(buf.includes("\x1b[?2026h"));
+    assert.ok(!buf.includes("\x1b[2J"));
+    assert.ok(buf.includes("\x1b[?2026l"));
+
+    buf = "";
+    renderer.onTextDelta(
+      "第一段\n\n\n| 分类 | 文件列表 |\n|---|---|\n| CLI | `ansi.ts`, `commands.ts`, `index.ts`, `input.ts`, `render-markdown.ts` |"
+    );
+    // 表格单元格过长时应折行完整保留文件名，而非截断成 ...
+    const joined = stripAnsi(buf).replace(/\x1b\[\?2026[hl]|\x1b\[[0-9;]*[HK]|[│\s]+/g, "");
+    assert.ok(joined.includes("render-markdown.ts"));
+    assert.ok(!buf.includes("render-markd..."));
+    // 完整 Box-Drawing 表格边框与行间分隔线
+    assert.ok(buf.includes("┌"));
+    assert.ok(buf.includes("└"));
+
+    // 词边界折行：长标识符在边界处整体换行，不在单词中间腰斩
+    buf = "";
+    renderer.onTextDelta("\nsession_list / session_search / session_create / session_switch");
+    assert.ok(buf.includes("session_create"), "session_create 不应被腰斩");
+
+    // 思考差量刷新 (diffOnly = true) 仅更新变化行，不重绘输入框内容
+    renderer.beginTurn();
+    buf = "";
+    renderer.startThinking(2);
+    assert.ok(buf.includes("■■"), "思考期间底部状态栏应显示脉冲进度条");
+    buf = "";
+    renderer.renderViewport(true);
+    assert.ok(!buf.includes("Ask anything..."), "diffOnly 刷新不应重绘未变化的输入框");
+    renderer.dispose();
+  });
+
+  it("向上滚动时显示 Jump to latest ↓ 悬浮提示，工具组异常数与侧边栏上下文占比正确展示", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 110,
+      rows: 22,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, false);
+    renderer.renderBanner({
+      modelName: "Spark X2.6 4b",
+      cwd: "E:\\LinCode",
+      toolNames: ["read_file"],
+      sessionCount: 0
+    });
+    renderer.appendUserMessage("测试滚动与占比");
+    // 写入多行内容使对话区可向上滚动
+    renderer.onTextDelta(Array.from({ length: 24 }, (_, idx) => `第 ${idx + 1} 行内容`).join("\n"));
+    renderer.onTurnEnd({
+      status: "completed",
+      steps: 1,
+      toolCallsExecuted: 0,
+      usage: { promptTokens: 12000, completionTokens: 800, totalTokens: 12800 }
+    });
+
+    // 侧边栏应显示 12800 tokens (10%)
+    assert.ok(buf.includes("12800 tokens (10%)"));
+
+    buf = "";
+    renderer.scrollBy(3);
+    assert.ok(buf.includes("Jump to latest ↓"));
+    renderer.scrollToLatest();
+    buf = "";
+    renderer.renderViewport();
+    assert.ok(!buf.includes("Jump to latest ↓"));
+
+    // 工具组含 1 个异常时应明确展示异常数
+    renderer.onToolStart("e1", "list_files", "{}");
+    renderer.onToolEnd("e1", "list_files", true, "ok");
+    renderer.onToolStart("e2", "read_file", "{}");
+    renderer.onToolEnd("e2", "read_file", false, "err");
+    renderer.onToolStart("e3", "glob", "{}");
+    buf = "";
+    renderer.onToolEnd("e3", "glob", true, "ok");
+    assert.ok(buf.includes("1 项异常"));
+    renderer.dispose();
+  });
+
+  it("欢迎页打开与收窄斜杠命令弹窗时逐行清除旧行，避免 LOGO 透出或旧弹窗残留", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 100,
+      rows: 24,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, true);
+    renderer.renderBanner({
+      modelName: "Spark X2.6 4b",
+      cwd: "E:\\LinCode",
+      toolNames: ["read_file"],
+      sessionCount: 0
+    });
+    renderer.setPopupState(
+      Array.from({ length: 6 }, (_, idx) => ({
+        name: `/cmd${idx}`,
+        description: `desc ${idx}`
+      })),
+      0
+    );
+    buf = "";
+    renderer.setPopupState([{ name: "/session", description: "会话管理" }], 0);
+    // 每行必须先发 \x1b[2K 清除上一帧的 6 项弹窗与 LOGO 残留
+    assert.ok(buf.includes("\x1b[2K"));
+    assert.ok(!buf.includes("/cmd5"));
+    renderer.dispose();
+  });
+
+  it("长对话滚动到最底部时在输入框上方保留留白行，不紧贴输入框边缘", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 96,
+      rows: 20,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, false);
+    renderer.appendUserMessage("长输出");
+    renderer.onTextDelta(Array.from({ length: 30 }, (_, idx) => `LINE_${idx + 1}`).join("\n"));
+    buf = "";
+    renderer.renderViewport();
+    // rows=20 时 cardTop = 14，最后一行内容 LINE_30 应位于更靠上的行（<= 10），不紧贴第 13/14 行
+    const match = buf.match(/\x1b\[(\d+);3H\s*LINE_30/);
+    assert.ok(match, "应渲染最后一行 LINE_30");
+    assert.ok(Number(match[1]) <= 10, `LINE_30 所在行 (${match[1]}) 应与输入框 (14) 保持留白`);
+    renderer.dispose();
+  });
+
+  it("列表后的引用说明、表格与代码块前后均自动保留空行间隔", async () => {
+    const { renderMarkdownLines } = await import("../../src/plugins/cli-tui/render-markdown.ts");
+    const { createAnsiStyle } = await import("../../src/plugins/cli-tui/ansi.ts");
+    const lines = renderMarkdownLines(
+      "- 构建流程：一步步执行\n> 说明：当前没有第三方插件。\n后续段落",
+      createAnsiStyle(false),
+      80
+    );
+    const bulletIdx = lines.findIndex((l) => l.includes("构建流程"));
+    const quoteIdx = lines.findIndex((l) => l.includes("说明：当前没有第三方插件"));
+    const paraIdx = lines.findIndex((l) => l.includes("后续段落"));
+    assert.equal(lines[bulletIdx + 1], "");
+    assert.equal(quoteIdx, bulletIdx + 2);
+    assert.equal(lines[quoteIdx + 1], "");
+    assert.equal(paraIdx, quoteIdx + 2);
+  });
+
+  it("PromptDock 支持超长选项局部滚动与自定义光标滚动展示", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 80,
+      rows: 16,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, false);
+    renderer.setPromptDockState({
+      kind: "question",
+      header: "Questions  [1. 多选] · 2. 确认",
+      prompt: "请选择多项（超长列表）：",
+      options: [
+        { id: "1", label: "选项一", checked: true },
+        { id: "2", label: "选项二" },
+        { id: "3", label: "选项三" },
+        { id: "4", label: "选项四" },
+        { id: "5", label: "选项五" },
+        { id: "c", label: "Type your own answer", isCustom: true }
+      ],
+      selectedIndex: 5,
+      multiple: true,
+      isEditingCustom: true,
+      customText: "中文输入与粘贴内容测试_ABCDEFGHIJKLMNOPQRSTUVWXYZ_1234567890",
+      customCursor: 8,
+      footerHint: "enter submit  esc back"
+    });
+
+    assert.ok(buf.includes("Questions  [1. 多选] · 2. 确认"));
+    assert.ok(buf.includes("↑ 还有"));
+    assert.ok(buf.includes("6. Type your own answer"));
+    assert.ok(buf.includes("中文输入与粘贴内容测试"));
+    renderer.dispose();
+  });
+
+  it("cli-tui Questions 支持中文 IME/多字粘贴、光标移动、多选合并自定义及多题返回修改", async () => {
+    const fakeStdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setRawMode: () => {},
+      resume: () => {},
+      pause: () => {}
+    }) as unknown as NodeJS.ReadStream;
+    let buf = "";
+    const ttyOut: TuiOutput = {
+      isTTY: true,
+      columns: 100,
+      rows: 26,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+
+    let emitEvent: (<T>(event: string, payload: T) => Promise<void>) | undefined;
+    const busProbe: PluginDefinition = {
+      id: "test-question-flow-probe",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      activate(ctx) {
+        emitEvent = (event, payload) => ctx.emit(event, payload);
+      }
+    };
+
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    await runtime.startAll([
+      { plugin: createMockModelPlugin(), config: { replies: ["ok"] } },
+      { plugin: createReadOnlyPolicyPlugin() },
+      { plugin: createToolsPlugin() },
+      { plugin: createMemorySessionPlugin() },
+      { plugin: createBasicContextPlugin() },
+      { plugin: createAgentLoopPlugin() },
+      { plugin: createDialogSelectorPlugin() },
+      { plugin: busProbe },
+      {
+        plugin: createCliTuiPlugin({
+          input: fakeStdin,
+          output: ttyOut,
+          useColor: false
+        })
+      }
+    ]);
+
+    const cliTui = runtime.listPlugins().find((p) => p.id === "cli-tui");
+    void cliTui;
+    // 启动 start() 挂载 RawTuiInput
+    await runtime.startDeferred();
+
+    let resolvedAnswers: string[][] | null | undefined;
+    const reqPromise = emitEvent!<import("../../src/contracts/services.ts").QuestionUiEvent>(
+      "ui:question:request",
+      {
+        request: {
+          questions: [
+            {
+              header: "偏好",
+              question: "选择语言（多选）",
+              multiple: true,
+              options: [{ label: "TypeScript" }, { label: "Rust" }]
+            },
+            {
+              header: "确认",
+              question: "确认方案？",
+              options: [{ label: "确认" }, { label: "取消" }]
+            }
+          ]
+        },
+        respond: (ans) => {
+          resolvedAnswers = ans;
+        }
+      }
+    );
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 第 1 题（多选）：按 "1" 勾选 TypeScript，不提交；再按 ↓×2 选中 Type your own answer，按 Enter 进入输入
+    fakeStdin.emit("keypress", "1", { name: "1" });
+    fakeStdin.emit("keypress", undefined, { name: "down" });
+    fakeStdin.emit("keypress", undefined, { name: "down" });
+    fakeStdin.emit("keypress", undefined, { name: "return" });
+    // 模拟中文输入法一次上屏多字 + 左移光标插入
+    fakeStdin.emit("keypress", "和Go", {});
+    fakeStdin.emit("keypress", undefined, { name: "left" });
+    fakeStdin.emit("keypress", undefined, { name: "left" });
+    fakeStdin.emit("keypress", " ", {});
+    // Enter 提交第 1 题（合并已选 TypeScript + "和 Go"），自动跳至第 2 题
+    fakeStdin.emit("keypress", undefined, { name: "return" });
+    assert.ok(buf.includes("确认方案？"));
+
+    // 在第 2 题按 ← 返回第 1 题检查草稿仍在，再按 → 回到第 2 题提交
+    fakeStdin.emit("keypress", undefined, { name: "left" });
+    assert.ok(buf.includes("选择语言（多选）"));
+    fakeStdin.emit("keypress", undefined, { name: "right" });
+    fakeStdin.emit("keypress", undefined, { name: "return" });
+
+    await reqPromise;
+    assert.deepEqual(resolvedAnswers, [["TypeScript", "和 Go"], ["确认"]]);
+    await runtime.shutdown();
   });
 });

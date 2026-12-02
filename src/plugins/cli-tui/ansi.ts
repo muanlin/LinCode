@@ -95,6 +95,8 @@ export function createAnsiStyle(enabled: boolean): AnsiStyle {
 
 export const ANSI_CLEAR_LINE = "\r\x1b[2K";
 export const ANSI_CLEAR_SCREEN = "\x1b[2J\x1b[H";
+export const ANSI_SYNC_START = "\x1b[?2026h";
+export const ANSI_SYNC_END = "\x1b[?2026l";
 export const ANSI_ENTER_ALT_SCREEN = "\x1b[?1049h\x1b[2J\x1b[H";
 export const ANSI_EXIT_ALT_SCREEN = "\x1b[?1049l";
 export const ANSI_HIDE_CURSOR = "\x1b[?25l";
@@ -153,8 +155,15 @@ export function padDisplayEnd(text: string, targetWidth: number): string {
   return text + " ".repeat(targetWidth - w);
 }
 
+function isBreakAfterChar(ch: string, cw: number): boolean {
+  if (cw === 2) {
+    return true;
+  }
+  return ch === " " || ch === "\t" || ch === "," || ch === ";" || ch === "/" || ch === "|";
+}
+
 /**
- * 按终端显示宽度安全换行（保留末尾换行逻辑，支持中英文混排）。
+ * 按终端显示宽度安全换行（优先在空格、标点、斜杠与 CJK 字符边界断行，避免英文单词/标识符腰斩）。
  */
 export function wrapDisplayLines(text: string, maxWidth: number): string[] {
   const width = Math.max(10, maxWidth);
@@ -169,6 +178,7 @@ export function wrapDisplayLines(text: string, maxWidth: number): string[] {
     let current = "";
     let currentWidth = 0;
     let inEscape = false;
+    let lastBreakIdx = -1;
 
     for (const ch of rawLine) {
       if (ch === "\x1b") {
@@ -185,12 +195,27 @@ export function wrapDisplayLines(text: string, maxWidth: number): string[] {
       }
       const cw = charDisplayWidth(ch);
       if (currentWidth + cw > width && current.length > 0) {
+        if (lastBreakIdx > 0) {
+          const head = current.slice(0, lastBreakIdx).replace(/[ \t]+$/, "");
+          const tail = current.slice(lastBreakIdx).replace(/^[ \t]+/, "") + ch;
+          if (head.length > 0) {
+            result.push(head);
+            current = tail;
+            currentWidth = displayWidth(current);
+            lastBreakIdx = isBreakAfterChar(ch, cw) ? current.length : -1;
+            continue;
+          }
+        }
         result.push(current);
-        current = ch;
-        currentWidth = cw;
+        current = ch === " " ? "" : ch;
+        currentWidth = current === "" ? 0 : cw;
+        lastBreakIdx = -1;
       } else {
         current += ch;
         currentWidth += cw;
+        if (isBreakAfterChar(ch, cw)) {
+          lastBreakIdx = current.length;
+        }
       }
     }
     result.push(current);

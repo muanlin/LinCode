@@ -52,8 +52,10 @@ export function renderRightSidebar(
 
   const sessionName = truncateByDisplayWidth(params.sessionTitle || "New Session", innerW);
   pushText(s.bold(s.brightWhite(sessionName)));
+  const contextPct =
+    params.lastTokens > 0 ? ` (${Math.min(100, Math.round((params.lastTokens / 128000) * 100))}%)` : "";
   pushText(
-    `${s.light(`${params.lastTokens} tokens`)} ${s.muted("·")} ${s.muted(`${params.toolCount} tools`)}`
+    `${s.light(`${params.lastTokens} tokens`)}${contextPct ? s.muted(contextPct) : ""} ${s.muted("·")} ${s.muted(`${params.toolCount} tools`)}`
   );
   pushText("");
 

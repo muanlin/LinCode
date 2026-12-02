@@ -44,8 +44,12 @@ async function executeWithAbortRace(
     throw new Error("工具执行已取消");
   }
 
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+  const useTimeout = !tool.interactive && timeoutMs > 0;
+  const timeoutSignal = useTimeout ? AbortSignal.timeout(timeoutMs) : undefined;
+  const combined =
+    signal && timeoutSignal
+      ? AbortSignal.any([signal, timeoutSignal])
+      : (signal ?? timeoutSignal);
 
   return await new Promise<string>((resolve, reject) => {
     let settled = false;
@@ -56,14 +60,14 @@ async function executeWithAbortRace(
       settled = true;
       reject(
         new Error(
-          timeoutSignal.aborted
+          timeoutSignal?.aborted
             ? `工具 '${tool.name}' 执行超时 (${timeoutMs}ms)`
             : `工具 '${tool.name}' 执行已取消`
         )
       );
     };
 
-    combined.addEventListener("abort", onAbort, { once: true });
+    combined?.addEventListener("abort", onAbort, { once: true });
     Promise.resolve()
       .then(() => tool.execute(args, combined))
       .then((res) => {
@@ -81,7 +85,7 @@ async function executeWithAbortRace(
         reject(err);
       })
       .finally(() => {
-        combined.removeEventListener("abort", onAbort);
+        combined?.removeEventListener("abort", onAbort);
       });
   });
 }

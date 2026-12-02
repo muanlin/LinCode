@@ -26,6 +26,7 @@ import {
   type DialogOption,
   type DialogService,
   type PermissionPolicyMode,
+  type QuestionUiEvent,
   type RuntimeMode
 } from "../../contracts/services.ts";
 import { DialogSelectorController } from "../../ui/dialog-controller.ts";
@@ -48,11 +49,13 @@ import {
 
 export interface CliTuiPluginOptions {
   onExit?: (() => Promise<void>) | undefined;
+  input?: NodeJS.ReadStream | undefined;
   output?: TuiOutput | undefined;
   useColor?: boolean | undefined;
 }
 
 export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDefinition {
+  const tuiIn = options.input ?? defaultInput;
   let rl: Interface | undefined;
   let rawInput: RawTuiInput | undefined;
   let resizeHandler: (() => void) | undefined;
@@ -198,6 +201,17 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         );
       }
 
+      let activePromptDock:
+        | {
+            handleKey(
+              str: string | undefined,
+              key: { name?: string | undefined; ctrl?: boolean | undefined; shift?: boolean | undefined }
+            ): void;
+            handleClick(index: number): void;
+            dismiss(): void;
+          }
+        | undefined;
+
       ctx.on<ApprovalUiEvent>("ui:approval:request", (ev) => {
         if (!tuiOut.isTTY) {
           ev.respond(false);
@@ -207,7 +221,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           ev.respond(true);
           return;
         }
-        return new Promise<void>((resolveModal) => {
+        return new Promise<void>((resolveDock) => {
           let done = false;
           const finish = (approved: boolean): void => {
             if (done) {
@@ -215,71 +229,432 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             }
             done = true;
             ev.signal?.removeEventListener("abort", onAbort);
+            activePromptDock = undefined;
+            renderer.setPromptDockState(undefined);
             ev.respond(approved);
-            resolveModal();
+            resolveDock();
           };
           const onAbort = (): void => {
-            dialogService.closeModal();
             finish(false);
           };
           ev.signal?.addEventListener("abort", onAbort, { once: true });
 
-          const lines = [
-            `工具: ${ev.request.toolName}`,
-            `目标: ${ev.request.targetScope}`,
-            `摘要: ${ev.request.summary}`,
-            `Hash: ${ev.request.argsHash.slice(0, 16)}...`
+          const detailLines = [
+            `目标: ${ev.request.targetScope}  (${ev.request.summary})`,
+            ...(ev.request.diffLines ?? [])
           ];
-          if (ev.request.diffLines && ev.request.diffLines.length > 0) {
-            lines.push("", "详情预览:", ...ev.request.diffLines);
-          }
-
-          const title =
+          const header =
             ev.request.kind === "escalation"
-              ? "⚠️ 提权授权审批 (Escalation)"
+              ? "⚠ 提权授权审批 (Escalation)"
               : ev.request.kind === "delete"
-                ? "⚠️ 删除确认审批 (Delete Approval)"
-                : "权限审批 (Approval)";
-          const subtitle =
+                ? "⚠ 删除确认审批 (Delete)"
+                : `Permission · ${ev.request.toolName}`;
+          const prompt =
             ev.request.kind === "escalation"
-              ? "检测到提权请求，必须经由您明确授权后才可继续"
+              ? "检测到提权请求，是否授权继续？"
               : ev.request.kind === "delete"
-                ? "请核实待删除的目标路径，确认无误后再放行"
-                : "请确认是否允许执行以下高权限操作";
+                ? `确认删除 ${ev.request.targetScope}？`
+                : `是否允许执行 ${ev.request.toolName}？`;
 
-          const items: DialogOption[] = [{ id: "allow", label: "允许执行", description: "仅本次放行该操作" }];
+          const options = [{ id: "allow", label: "允许执行", description: "仅本次放行该操作" }];
           if (!ev.request.requireExplicitConfirm) {
-            items.push({
+            options.push({
               id: "allow_session",
               label: "本次会话始终允许",
               description: `本会话内自动放行 ${ev.request.toolName}`
             });
           }
-          items.push({ id: "deny", label: "拒绝执行", description: "拦截本次工具调用" });
+          options.push({ id: "deny", label: "拒绝执行", description: "拦截本次工具调用" });
 
-          dialogService.openModal({
-            title,
-            subtitle,
-            lines,
-            items,
-            footerHint:
-              ev.request.diffLines && ev.request.diffLines.length > 0
-                ? "↑/↓ 选择 · PgUp/PgDn 滚动预览 · Enter 确认 · Esc 拒绝"
-                : "↑/↓ 选择 · Enter 确认 · Esc 拒绝",
-            onSelect: (item) => {
-              if (item.id === "allow_session") {
-                sessionAlwaysAllowed.add(ev.request.toolName);
-                finish(true);
-                dialogService.closeModal();
+          let selectedIndex = 0;
+          const syncDock = (): void => {
+            renderer.setPromptDockState({
+              kind: "approval",
+              header,
+              prompt,
+              detailLines,
+              options,
+              selectedIndex,
+              footerHint: "↑↓ select  1-3 quick  enter submit  esc dismiss"
+            });
+          };
+          const confirmIdx = (idx: number): void => {
+            const opt = options[idx];
+            if (!opt) {
+              return;
+            }
+            if (opt.id === "allow_session") {
+              sessionAlwaysAllowed.add(ev.request.toolName);
+              finish(true);
+              return;
+            }
+            finish(opt.id === "allow");
+          };
+
+          activePromptDock = {
+            handleClick(index: number) {
+              if (index >= 0 && index < options.length) {
+                selectedIndex = index;
+                confirmIdx(index);
+              }
+            },
+            dismiss() {
+              finish(false);
+            },
+            handleKey(str, key) {
+              if (key.name === "up") {
+                selectedIndex = (selectedIndex - 1 + options.length) % options.length;
+                syncDock();
                 return;
               }
-              finish(item.id === "allow");
-              dialogService.closeModal();
-            },
-            onClose: () => {
-              finish(false);
+              if (key.name === "down") {
+                selectedIndex = (selectedIndex + 1) % options.length;
+                syncDock();
+                return;
+              }
+              if (key.name === "return" || key.name === "enter") {
+                confirmIdx(selectedIndex);
+                return;
+              }
+              if (key.name === "escape") {
+                finish(false);
+                return;
+              }
+              if (str && /^[1-9]$/.test(str)) {
+                const numIdx = Number(str) - 1;
+                if (numIdx >= 0 && numIdx < options.length) {
+                  selectedIndex = numIdx;
+                  confirmIdx(numIdx);
+                }
+              }
             }
-          });
+          };
+
+          syncDock();
+        });
+      });
+
+      ctx.on<QuestionUiEvent>("ui:question:request", (ev) => {
+        if (!tuiOut.isTTY || ev.request.questions.length === 0) {
+          ev.respond(null);
+          return;
+        }
+        return new Promise<void>((resolveDock) => {
+          let done = false;
+          const finish = (answers: string[][] | null): void => {
+            if (done) {
+              return;
+            }
+            done = true;
+            ev.signal?.removeEventListener("abort", onAbort);
+            activePromptDock = undefined;
+            renderer.setPromptDockState(undefined);
+            ev.respond(answers);
+            resolveDock();
+          };
+          const onAbort = (): void => {
+            finish(null);
+          };
+          ev.signal?.addEventListener("abort", onAbort, { once: true });
+
+          const questions = ev.request.questions;
+          interface QuestionDraft {
+            selectedIndex: number;
+            checkedIndices: Set<number>;
+            isEditingCustom: boolean;
+            customText: string;
+            customCursor: number;
+            answer?: string[] | undefined;
+          }
+          const drafts: QuestionDraft[] = questions.map(() => ({
+            selectedIndex: 0,
+            checkedIndices: new Set<number>(),
+            isEditingCustom: false,
+            customText: "",
+            customCursor: 0
+          }));
+          let qIdx = 0;
+
+          const buildOptions = () => {
+            const q = questions[qIdx]!;
+            const draft = drafts[qIdx]!;
+            const opts = q.options.map((o, idx) => ({
+              id: `opt-${idx}`,
+              label: o.label,
+              description: o.description,
+              checked: draft.checkedIndices.has(idx),
+              isCustom: false
+            }));
+            if (q.allowCustom !== false) {
+              opts.push({
+                id: "__custom__",
+                label: "Type your own answer",
+                description: undefined,
+                checked: false,
+                isCustom: true
+              });
+            }
+            return opts;
+          };
+
+          const syncDock = (): void => {
+            const q = questions[qIdx]!;
+            const draft = drafts[qIdx]!;
+            const opts = buildOptions();
+            const tabs =
+              questions.length > 1
+                ? "  " +
+                  questions
+                    .map((item, idx) => {
+                      const title = item.header || `Q${idx + 1}`;
+                      const doneMark = drafts[idx]!.answer ? "✓" : "";
+                      return idx === qIdx
+                        ? `[${idx + 1}. ${title}${doneMark}]`
+                        : `${idx + 1}. ${title}${doneMark}`;
+                    })
+                    .join(" · ")
+                : "";
+            const headerLabel = `Questions${tabs}`;
+            const navHint = questions.length > 1 ? "←→/tab switch  " : "";
+            renderer.setPromptDockState({
+              kind: "question",
+              header: headerLabel,
+              prompt: q.question,
+              options: opts,
+              selectedIndex: draft.selectedIndex,
+              multiple: q.multiple,
+              isEditingCustom: draft.isEditingCustom,
+              customText: draft.customText,
+              customCursor: draft.customCursor,
+              footerHint: draft.isEditingCustom
+                ? "enter submit  esc back"
+                : q.multiple
+                  ? `${navHint}↑↓ select  space toggle  enter submit  esc dismiss`
+                  : `${navHint}↑↓ select  enter submit  esc dismiss`
+            });
+          };
+
+          const collectMultipleAnswers = (
+            q: (typeof questions)[number],
+            draft: QuestionDraft,
+            fallbackLabel?: string
+          ): string[] => {
+            const chosen = [...draft.checkedIndices]
+              .sort((a, b) => a - b)
+              .map((i) => q.options[i]?.label)
+              .filter((x): x is string => Boolean(x));
+            const trimmedCustom = draft.customText.trim();
+            if (trimmedCustom !== "" && !chosen.includes(trimmedCustom)) {
+              chosen.push(trimmedCustom);
+            }
+            if (chosen.length === 0 && fallbackLabel) {
+              chosen.push(fallbackLabel);
+            }
+            return chosen;
+          };
+
+          const advanceWith = (answerList: string[]): void => {
+            const draft = drafts[qIdx]!;
+            draft.answer = answerList;
+            draft.isEditingCustom = false;
+            if (qIdx + 1 < questions.length) {
+              qIdx += 1;
+              syncDock();
+              return;
+            }
+            if (drafts.every((d) => d.answer && d.answer.length > 0)) {
+              finish(drafts.map((d) => d.answer!));
+              return;
+            }
+            const nextUnanswered = drafts.findIndex((d) => !d.answer || d.answer.length === 0);
+            if (nextUnanswered !== -1) {
+              qIdx = nextUnanswered;
+              syncDock();
+            }
+          };
+
+          const activateOption = (idx: number): void => {
+            const q = questions[qIdx]!;
+            const draft = drafts[qIdx]!;
+            const opts = buildOptions();
+            const opt = opts[idx];
+            if (!opt) {
+              return;
+            }
+            if (opt.isCustom) {
+              if (!draft.isEditingCustom) {
+                draft.isEditingCustom = true;
+                draft.customCursor = draft.customText.length;
+                syncDock();
+                return;
+              }
+              const trimmedCustom = draft.customText.trim();
+              if (q.multiple) {
+                const merged = collectMultipleAnswers(q, draft);
+                if (merged.length > 0) {
+                  advanceWith(merged);
+                }
+                return;
+              }
+              if (trimmedCustom !== "") {
+                advanceWith([trimmedCustom]);
+              }
+              return;
+            }
+            if (q.multiple) {
+              advanceWith(collectMultipleAnswers(q, draft, opt.label));
+              return;
+            }
+            advanceWith([opt.label]);
+          };
+
+          activePromptDock = {
+            handleClick(index: number) {
+              const draft = drafts[qIdx]!;
+              const opts = buildOptions();
+              if (index >= 0 && index < opts.length) {
+                draft.selectedIndex = index;
+                activateOption(index);
+              }
+            },
+            dismiss() {
+              finish(null);
+            },
+            handleKey(str, key) {
+              const q = questions[qIdx]!;
+              const draft = drafts[qIdx]!;
+              const opts = buildOptions();
+
+              if (draft.isEditingCustom) {
+                if (key.name === "escape") {
+                  draft.isEditingCustom = false;
+                  syncDock();
+                  return;
+                }
+                if (key.name === "return" || key.name === "enter") {
+                  activateOption(draft.selectedIndex);
+                  return;
+                }
+                if (key.name === "left") {
+                  draft.customCursor = Math.max(0, draft.customCursor - 1);
+                  syncDock();
+                  return;
+                }
+                if (key.name === "right") {
+                  draft.customCursor = Math.min(draft.customText.length, draft.customCursor + 1);
+                  syncDock();
+                  return;
+                }
+                if (key.name === "home") {
+                  draft.customCursor = 0;
+                  syncDock();
+                  return;
+                }
+                if (key.name === "end") {
+                  draft.customCursor = draft.customText.length;
+                  syncDock();
+                  return;
+                }
+                if (key.ctrl && key.name === "u") {
+                  draft.customText = "";
+                  draft.customCursor = 0;
+                  syncDock();
+                  return;
+                }
+                if (key.name === "backspace") {
+                  if (draft.customCursor > 0) {
+                    const before = [...draft.customText.slice(0, draft.customCursor)];
+                    before.pop();
+                    const nextBefore = before.join("");
+                    draft.customText = nextBefore + draft.customText.slice(draft.customCursor);
+                    draft.customCursor = nextBefore.length;
+                    syncDock();
+                  }
+                  return;
+                }
+                if (key.name === "delete") {
+                  if (draft.customCursor < draft.customText.length) {
+                    const after = [...draft.customText.slice(draft.customCursor)];
+                    after.shift();
+                    draft.customText = draft.customText.slice(0, draft.customCursor) + after.join("");
+                    syncDock();
+                  }
+                  return;
+                }
+                if (str && !key.ctrl) {
+                  const clean = str.replace(/[\x00-\x1f\x7f]/g, "");
+                  if (clean.length > 0) {
+                    draft.customText =
+                      draft.customText.slice(0, draft.customCursor) +
+                      clean +
+                      draft.customText.slice(draft.customCursor);
+                    draft.customCursor += clean.length;
+                    syncDock();
+                  }
+                }
+                return;
+              }
+
+              if (questions.length > 1) {
+                if (key.name === "left" || (key.name === "tab" && key.shift)) {
+                  qIdx = (qIdx - 1 + questions.length) % questions.length;
+                  syncDock();
+                  return;
+                }
+                if (key.name === "right" || key.name === "tab") {
+                  qIdx = (qIdx + 1) % questions.length;
+                  syncDock();
+                  return;
+                }
+              }
+
+              if (key.name === "up") {
+                draft.selectedIndex = (draft.selectedIndex - 1 + opts.length) % opts.length;
+                syncDock();
+                return;
+              }
+              if (key.name === "down") {
+                draft.selectedIndex = (draft.selectedIndex + 1) % opts.length;
+                syncDock();
+                return;
+              }
+              if (key.name === "space" && q.multiple && !opts[draft.selectedIndex]?.isCustom) {
+                if (draft.checkedIndices.has(draft.selectedIndex)) {
+                  draft.checkedIndices.delete(draft.selectedIndex);
+                } else {
+                  draft.checkedIndices.add(draft.selectedIndex);
+                }
+                syncDock();
+                return;
+              }
+              if (key.name === "return" || key.name === "enter") {
+                activateOption(draft.selectedIndex);
+                return;
+              }
+              if (key.name === "escape") {
+                finish(null);
+                return;
+              }
+              if (str && /^[1-9]$/.test(str)) {
+                const numIdx = Number(str) - 1;
+                if (numIdx >= 0 && numIdx < opts.length) {
+                  draft.selectedIndex = numIdx;
+                  if (q.multiple && !opts[numIdx]?.isCustom) {
+                    if (draft.checkedIndices.has(numIdx)) {
+                      draft.checkedIndices.delete(numIdx);
+                    } else {
+                      draft.checkedIndices.add(numIdx);
+                    }
+                    syncDock();
+                  } else {
+                    activateOption(numIdx);
+                  }
+                }
+              }
+            }
+          };
+
+          syncDock();
         });
       });
 
@@ -435,11 +810,19 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         renderer.onToolEnd(ev.callId, ev.name, ev.ok, ev.outputPreview, ev.fullOutput);
       });
 
+      ctx.on<{ content: string }>("agent:question:answered", (ev) => {
+        if (suppressTurnEndUi) {
+          return;
+        }
+        renderer.appendUserMessage(ev.content);
+      });
+
       ctx.on<{
         status: "completed" | "budget_exhausted" | "cancelled";
         steps: number;
         toolCallsExecuted: number;
         usage?: ModelUsage;
+        endReason?: string;
       }>("agent:turn:end", (ev) => {
         if (suppressTurnEndUi) {
           return;
@@ -532,7 +915,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         running = true;
 
         // 真实 TTY 模式：进入独立 Alternate Screen Buffer + Raw Mode
-        if (tuiOut.isTTY && defaultInput.isTTY && !options.output) {
+        if (tuiOut.isTTY && tuiIn.isTTY && (Boolean(options.input) || !options.output)) {
           renderer.enterAltScreen();
           const initialHistory = session.getHistory();
           const initialNonSystem = initialHistory.filter((m) => m.role !== "system");
@@ -624,7 +1007,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             submitLine(item.name);
           };
 
-          rawInput = new RawTuiInput(defaultInput, {
+          rawInput = new RawTuiInput(tuiIn, {
             isBusy: () => activeTurnController !== undefined,
             onChange: (text, cursor) => {
               renderer.setInputState(text, cursor);
@@ -686,6 +1069,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             },
             onToggleToolOutputs: () => {
               renderer.toggleToolOutputs();
+            },
+            onToggleToolGroups: () => {
+              renderer.toggleToolGroups();
             },
             onToggleSidebar: () => {
               renderer.toggleSidebar();
@@ -757,6 +1143,10 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               syncDialogViewport();
               dialogService.handleKey?.(str ?? "", key);
             },
+            isPromptDockOpen: () => Boolean(activePromptDock),
+            onPromptDockKey: (str, key) => {
+              activePromptDock?.handleKey(str, key);
+            },
             onMouse: (ev: SgrMouseEvent) => {
               const hit = renderer.hitTest(ev.x, ev.y);
               if (dialogService.isModalOpen()) {
@@ -798,6 +1188,13 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                   renderer.setPopupState(popupItems, popupSelectedIdx);
                 } else {
                   renderer.scrollBy(ev.button === "wheelUp" ? 3 : -3);
+                }
+                return;
+              }
+
+              if (ev.kind === "press" && ev.button === "left" && activePromptDock) {
+                if (hit.target === "prompt_dock_item") {
+                  activePromptDock.handleClick(hit.index);
                 }
                 return;
               }
@@ -847,6 +1244,12 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                       // 忽略不可切换模型的点击
                     }
                   }
+                } else if (hit.target === "transcript_tool_group") {
+                  renderer.toggleToolGroupById(hit.groupId);
+                } else if (hit.target === "transcript_tool") {
+                  renderer.toggleToolOutputById(hit.callId);
+                } else if (hit.target === "jump_latest") {
+                  renderer.scrollToLatest();
                 } else if (hit.target === "input") {
                   rawInput?.setCursor(hit.cursorIndex);
                 } else if (hit.target === "outside" && popupItems.length > 0) {
@@ -862,7 +1265,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
         // 非 TTY 降级模式：使用 readline 线性输出
         rl = createInterface({
-          input: defaultInput,
+          input: tuiIn,
           output: defaultOutput,
           terminal: false
         });

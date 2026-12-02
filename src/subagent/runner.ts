@@ -56,6 +56,9 @@ function filterAllowedTools(
   const denySet = request.deniedTools ? new Set(request.deniedTools) : undefined;
 
   return registry.list().filter((tool) => {
+    if (tool.interactive) {
+      return false;
+    }
     if (request.allowNestedSpawn !== true && NESTED_SPAWN_TOOLS.has(tool.name)) {
       return false;
     }

@@ -33,7 +33,7 @@ export interface OpenAICompatibleOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-const DEFAULT_MAX_TOKENS = 1024;
+const DEFAULT_MAX_TOKENS = 4096;
 const DEFAULT_MAX_CALLS = 20;
 
 function parseUsage(raw: unknown): ModelUsage | undefined {

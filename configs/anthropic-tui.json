@@ -23,6 +23,7 @@
     { "id": "tool-code-search" },
     { "id": "sandbox-local" },
     { "id": "tool-shell" },
+    { "id": "tool-question" },
     { "id": "plugin-builder" },
     { "id": "storage-jsonl" },
     { "id": "session-manager" },

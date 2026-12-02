@@ -6,7 +6,9 @@
         "providerLabel": "XfyunSpark",
         "baseUrl": "https://maas-api.cn-huabei-1.xf-yun.com/v2",
         "model": "spark-x2.6-4b",
-        "apiKeyEnvName": "XFYUN_API_KEY"
+        "apiKeyEnvName": "XFYUN_API_KEY",
+        "defaultMaxTokens": 4096,
+        "timeoutMs": 60000
       }
     },
     { "id": "commands" },
@@ -23,6 +25,7 @@
     { "id": "tool-code-search" },
     { "id": "sandbox-local" },
     { "id": "tool-shell" },
+    { "id": "tool-question" },
     { "id": "plugin-builder" },
     { "id": "storage-jsonl" },
     { "id": "session-manager" },

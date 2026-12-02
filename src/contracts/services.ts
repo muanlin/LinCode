@@ -47,6 +47,29 @@ export interface ApprovalUiEvent {
   respond(approved: boolean): void;
 }
 
+export interface QuestionOptionItem {
+  label: string;
+  description?: string | undefined;
+}
+
+export interface QuestionPromptItem {
+  question: string;
+  header?: string | undefined;
+  options: readonly QuestionOptionItem[];
+  multiple?: boolean | undefined;
+  allowCustom?: boolean | undefined;
+}
+
+export interface QuestionRequest {
+  questions: readonly QuestionPromptItem[];
+}
+
+export interface QuestionUiEvent {
+  request: QuestionRequest;
+  signal?: AbortSignal | undefined;
+  respond(answers: string[][] | null): void;
+}
+
 export interface ToolRegistry {
   register(tool: ToolDefinition): Disposer;
   list(): ToolDefinition[];

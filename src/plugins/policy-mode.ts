@@ -39,6 +39,7 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "glob",
   "grep",
   "update_plan",
+  "question",
   "inspect_plugin_contracts",
   "validate_plugin",
   "session_fork",

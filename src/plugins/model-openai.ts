@@ -14,6 +14,7 @@ export interface OpenAIModelPluginConfig {
   apiKeyEnvName: string;
   timeoutMs?: number | undefined;
   maxCalls?: number | undefined;
+  defaultMaxTokens?: number | undefined;
 }
 
 export function createOpenAIModelPlugin(): PluginDefinition<OpenAIModelPluginConfig> {
@@ -50,7 +51,11 @@ export function createOpenAIModelPlugin(): PluginDefinition<OpenAIModelPluginCon
         model,
         apiKeyEnvName,
         timeoutMs: typeof r["timeoutMs"] === "number" ? r["timeoutMs"] : undefined,
-        maxCalls: typeof r["maxCalls"] === "number" ? r["maxCalls"] : undefined
+        maxCalls: typeof r["maxCalls"] === "number" ? r["maxCalls"] : undefined,
+        defaultMaxTokens:
+          typeof r["defaultMaxTokens"] === "number" && r["defaultMaxTokens"] > 0
+            ? r["defaultMaxTokens"]
+            : undefined
       };
     },
 
@@ -63,7 +68,8 @@ export function createOpenAIModelPlugin(): PluginDefinition<OpenAIModelPluginCon
         baseUrl: config.baseUrl,
         model: config.model,
         timeoutMs: config.timeoutMs,
-        maxCalls: config.maxCalls
+        maxCalls: config.maxCalls,
+        defaultMaxTokens: config.defaultMaxTokens
       });
       ctx.provide(ModelProviderKey, provider);
     }

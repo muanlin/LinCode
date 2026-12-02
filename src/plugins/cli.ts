@@ -14,6 +14,7 @@ import {
   ModelProviderKey,
   SessionServiceKey,
   ToolRegistryKey,
+  type QuestionUiEvent,
   type SlashCommandIo
 } from "../contracts/services.ts";
 
@@ -41,6 +42,38 @@ export function createCliPlugin(options: CliPluginOptions = {}): PluginDefinitio
 
       ctx.on<{ callId: string; name: string }>("agent:tool:start", (ev) => {
         console.log(`  [工具] 正在执行 ${ev.name}...`);
+      });
+
+      ctx.on<QuestionUiEvent>("ui:question:request", async (ev) => {
+        if (!rl || !running || ev.request.questions.length === 0) {
+          ev.respond(null);
+          return;
+        }
+        const answers: string[][] = [];
+        for (let i = 0; i < ev.request.questions.length; i++) {
+          const q = ev.request.questions[i]!;
+          console.log(`\n[Questions ${i + 1}/${ev.request.questions.length}] ${q.question}`);
+          q.options.forEach((opt, idx) => {
+            console.log(`  ${idx + 1}. ${opt.label}${opt.description ? ` - ${opt.description}` : ""}`);
+          });
+          const raw = (await rl.question("请输入选项编号（多个用逗号分隔）或直接输入回答（空行取消）: ")).trim();
+          if (raw === "") {
+            ev.respond(null);
+            return;
+          }
+          const parts = q.multiple ? raw.split(/[,，]/).map((s) => s.trim()).filter(Boolean) : [raw];
+          const mapped = parts.map((p) => {
+            if (/^\d+$/.test(p)) {
+              const opt = q.options[Number(p) - 1];
+              if (opt) {
+                return opt.label;
+              }
+            }
+            return p;
+          });
+          answers.push(mapped);
+        }
+        ev.respond(answers);
       });
 
       if (commands) {

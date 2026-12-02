@@ -25,6 +25,8 @@ import {
   ANSI_EXIT_ALT_SCREEN,
   ANSI_HIDE_CURSOR,
   ANSI_SHOW_CURSOR,
+  ANSI_SYNC_END,
+  ANSI_SYNC_START,
   BUILD_THEME_COLOR,
   PLAN_THEME_COLOR,
   createAnsiStyle,
@@ -38,6 +40,8 @@ import {
   PERMISSION_MENU_OPTIONS,
   formatArgsPreview,
   formatModelDisplayName,
+  sliceTailByWidth,
+  truncateByDisplayWidth,
   truncatePlain,
   type BannerInfo,
   type HitTestResult,
@@ -47,8 +51,12 @@ import {
   type PermPopupHitbox,
   type PermissionMenuOption,
   type PopupHitbox,
+  type PromptDockHitbox,
+  type PromptDockState,
   type SidebarHitbox,
   type TranscriptEntry,
+  type TranscriptToolGroupHitbox,
+  type TranscriptToolHitbox,
   type TuiOutput,
   type TurnSummary
 } from "./renderer-types.ts";
@@ -62,8 +70,10 @@ import {
   buildBigLogoLines,
   buildBoxBannerText,
   buildInputCardLines,
-  buildTranscriptLines,
+  buildTranscriptLinesWithMeta,
   formatTurnSummaryLine,
+  isToolEntryExpandable,
+  isToolGroupCollapsed,
   summarizeSessionTitle
 } from "./render-transcript.ts";
 
@@ -112,6 +122,17 @@ export class TuiRenderer {
   private fileChanges: readonly FileChangeDiffRecord[] = [];
   private selectedFileIndex = 0;
   private lastSidebarHitbox: SidebarHitbox | undefined;
+  private lastTranscriptToolHitboxes: TranscriptToolHitbox[] = [];
+  private lastTranscriptToolGroupHitboxes: TranscriptToolGroupHitbox[] = [];
+  private lastJumpLatestHitbox: { row: number; left: number; right: number } | undefined;
+  private promptDockState: PromptDockState | undefined;
+  private lastPromptDockHitbox: PromptDockHitbox | undefined;
+  private collapsedToolGroups = new Set<string>();
+  private expandedToolGroups = new Set<string>();
+  private fullClearPending = true;
+  private lastViewportCols = 0;
+  private lastViewportRows = 0;
+  private prevRowContents: string[] = [];
   private modalState: ModalRenderState | undefined;
   private lastModalHitbox: ModalHitbox | undefined;
   private modalMaxScroll = 0;
@@ -137,6 +158,8 @@ export class TuiRenderer {
       return;
     }
     this.altScreenActive = true;
+    this.fullClearPending = true;
+    this.prevRowContents = [];
     this.out.write(ANSI_ENTER_ALT_SCREEN + ANSI_ENABLE_MOUSE + setTerminalTitle("LinCode"));
   }
 
@@ -335,6 +358,20 @@ export class TuiRenderer {
     }
   }
 
+  setPromptDockState(state?: PromptDockState): void {
+    this.promptDockState = state;
+    if (!state) {
+      this.lastPromptDockHitbox = undefined;
+    }
+    if (this.out.isTTY) {
+      this.renderViewport();
+    }
+  }
+
+  getPromptDockState(): PromptDockState | undefined {
+    return this.promptDockState;
+  }
+
   getModalMaxScroll(): number {
     return this.modalMaxScroll;
   }
@@ -362,6 +399,8 @@ export class TuiRenderer {
     this.busyLabel = "";
     this.hasStreamedTextInSegment = false;
     this.selectedFileIndex = 0;
+    this.collapsedToolGroups.clear();
+    this.expandedToolGroups.clear();
     this.sessionTitle = sessionId ? `Session: ${sessionId}` : "";
 
     const toolEntriesById = new Map<string, Extract<TranscriptEntry, { kind: "tool" }>>();
@@ -383,6 +422,7 @@ export class TuiRenderer {
               callId: tc.id,
               name: tc.name,
               argsPreview: formatArgsPreview(tc.rawArguments),
+              rawArguments: tc.rawArguments,
               status: "ok",
               resultPreview: "done",
               collapsed: true
@@ -486,6 +526,21 @@ export class TuiRenderer {
       return { target: "popup_box" };
     }
 
+    const dock = this.lastPromptDockHitbox;
+    if (
+      dock &&
+      x >= dock.left &&
+      x < dock.left + dock.width &&
+      y >= dock.top &&
+      y < dock.top + dock.height
+    ) {
+      const optHit = dock.optionRows.find((r) => r.row === y);
+      if (optHit) {
+        return { target: "prompt_dock_item", index: optHit.index };
+      }
+      return { target: "prompt_dock_box" };
+    }
+
     const input = this.lastInputHitbox;
     if (
       input &&
@@ -551,6 +606,36 @@ export class TuiRenderer {
       return { target: "sidebar_box" };
     }
 
+    for (const groupHit of this.lastTranscriptToolGroupHitboxes) {
+      if (
+        y === groupHit.row &&
+        x >= groupHit.left &&
+        x <= groupHit.right
+      ) {
+        return { target: "transcript_tool_group", groupId: groupHit.groupId };
+      }
+    }
+
+    for (const toolHit of this.lastTranscriptToolHitboxes) {
+      if (
+        y >= toolHit.startRow &&
+        y <= toolHit.endRow &&
+        x >= toolHit.left &&
+        x <= toolHit.right
+      ) {
+        return { target: "transcript_tool", callId: toolHit.callId };
+      }
+    }
+
+    if (
+      this.lastJumpLatestHitbox &&
+      y === this.lastJumpLatestHitbox.row &&
+      x >= this.lastJumpLatestHitbox.left &&
+      x <= this.lastJumpLatestHitbox.right
+    ) {
+      return { target: "jump_latest" };
+    }
+
     return { target: "outside" };
   }
 
@@ -559,6 +644,14 @@ export class TuiRenderer {
       return;
     }
     this.scrollOffset = Math.max(0, this.scrollOffset + deltaLines);
+    this.renderViewport();
+  }
+
+  scrollToLatest(): void {
+    if (!this.out.isTTY || this.scrollOffset === 0) {
+      return;
+    }
+    this.scrollOffset = 0;
     this.renderViewport();
   }
 
@@ -626,7 +719,7 @@ export class TuiRenderer {
     this.renderViewport();
     this.spinnerTimer = setInterval(() => {
       this.spinnerFrame += 1;
-      this.renderViewport();
+      this.renderViewport(true);
     }, 120);
   }
 
@@ -697,6 +790,7 @@ export class TuiRenderer {
       callId,
       name,
       argsPreview,
+      rawArguments,
       status: "running"
     });
     this.scrollOffset = 0;
@@ -762,9 +856,7 @@ export class TuiRenderer {
   toggleToolOutputs(): boolean {
     const expandable = this.entries.filter(
       (e): e is Extract<TranscriptEntry, { kind: "tool" }> =>
-        e.kind === "tool" &&
-        e.status !== "running" &&
-        Boolean(e.fullOutput && (e.fullOutput.includes("\n") || e.fullOutput.length > 72))
+        e.kind === "tool" && isToolEntryExpandable(e)
     );
     if (expandable.length === 0) {
       return false;
@@ -772,6 +864,83 @@ export class TuiRenderer {
     const shouldExpand = expandable.some((e) => e.collapsed !== false);
     for (const entry of expandable) {
       entry.collapsed = !shouldExpand;
+    }
+    this.renderViewport();
+    return true;
+  }
+
+  toggleToolOutputById(callId: string): boolean {
+    const target = this.entries.find(
+      (e): e is Extract<TranscriptEntry, { kind: "tool" }> =>
+        e.kind === "tool" && e.callId === callId && isToolEntryExpandable(e)
+    );
+    if (!target) {
+      return false;
+    }
+    target.collapsed = target.collapsed === false;
+    this.renderViewport();
+    return true;
+  }
+
+  private collectToolGroups(): Array<Array<Extract<TranscriptEntry, { kind: "tool" }>>> {
+    const groups: Array<Array<Extract<TranscriptEntry, { kind: "tool" }>>> = [];
+    for (let i = 0; i < this.entries.length; i++) {
+      const entry = this.entries[i]!;
+      if (entry.kind !== "tool") {
+        continue;
+      }
+      const group: Array<Extract<TranscriptEntry, { kind: "tool" }>> = [entry];
+      let j = i + 1;
+      while (j < this.entries.length && this.entries[j]!.kind === "tool") {
+        group.push(this.entries[j] as Extract<TranscriptEntry, { kind: "tool" }>);
+        j += 1;
+      }
+      if (group.length >= 2) {
+        groups.push(group);
+      }
+      i = j - 1;
+    }
+    return groups;
+  }
+
+  toggleToolGroupById(groupId: string): boolean {
+    const group = this.collectToolGroups().find((g) => g[0]!.callId === groupId);
+    if (!group) {
+      return false;
+    }
+    const currentlyCollapsed = isToolGroupCollapsed(
+      group,
+      this.collapsedToolGroups,
+      this.expandedToolGroups
+    );
+    if (currentlyCollapsed) {
+      this.collapsedToolGroups.delete(groupId);
+      this.expandedToolGroups.add(groupId);
+    } else {
+      this.expandedToolGroups.delete(groupId);
+      this.collapsedToolGroups.add(groupId);
+    }
+    this.renderViewport();
+    return true;
+  }
+
+  toggleToolGroups(): boolean {
+    const groups = this.collectToolGroups();
+    if (groups.length === 0) {
+      return false;
+    }
+    const shouldExpand = groups.some((g) =>
+      isToolGroupCollapsed(g, this.collapsedToolGroups, this.expandedToolGroups)
+    );
+    for (const g of groups) {
+      const groupId = g[0]!.callId;
+      if (shouldExpand) {
+        this.collapsedToolGroups.delete(groupId);
+        this.expandedToolGroups.add(groupId);
+      } else {
+        this.expandedToolGroups.delete(groupId);
+        this.collapsedToolGroups.add(groupId);
+      }
     }
     this.renderViewport();
     return true;
@@ -812,7 +981,7 @@ export class TuiRenderer {
       this.out.write(`${this.style.cyan("ℹ")} ${message}\n`);
       return;
     }
-    if (this.entries.length === 0 && this.bannerInfo) {
+    if (this.entries.length === 0 && this.bannerInfo && !this.promptDockState) {
       this.welcomeNotice = { kind: "info", text: message.replace(/\r?\n/g, " ").trim() };
       this.renderViewport();
       return;
@@ -828,7 +997,7 @@ export class TuiRenderer {
       this.out.write(`${line}\n`);
       return;
     }
-    if (this.entries.length === 0 && this.bannerInfo) {
+    if (this.entries.length === 0 && this.bannerInfo && !this.promptDockState) {
       const cleaned = line.replace(/\r?\n/g, " ").trim();
       if (cleaned !== "") {
         this.welcomeNotice = { kind: "info", text: cleaned };
@@ -847,7 +1016,7 @@ export class TuiRenderer {
       this.out.write(`${this.style.yellow("⚠")} ${this.style.yellow(message)}\n`);
       return;
     }
-    if (this.entries.length === 0 && this.bannerInfo) {
+    if (this.entries.length === 0 && this.bannerInfo && !this.promptDockState) {
       this.welcomeNotice = { kind: "warn", text: message.replace(/\r?\n/g, " ").trim() };
       this.renderViewport();
       return;
@@ -870,7 +1039,7 @@ export class TuiRenderer {
       return;
     }
     this.hasStreamedTextInSegment = false;
-    if (this.entries.length === 0 && this.bannerInfo) {
+    if (this.entries.length === 0 && this.bannerInfo && !this.promptDockState) {
       this.welcomeNotice = { kind: "error", text: message.replace(/\r?\n/g, " ").trim() };
       this.renderViewport();
       return;
@@ -909,7 +1078,7 @@ export class TuiRenderer {
   /**
    * 完整视口渲染（仅 TTY 模式）。
    */
-  renderViewport(): void {
+  renderViewport(diffOnly = false): void {
     if (!this.out.isTTY) {
       return;
     }
@@ -918,9 +1087,25 @@ export class TuiRenderer {
     const rows = this.getRows();
     const s = this.style;
 
-    const frameParts: string[] = [ANSI_HIDE_CURSOR, ANSI_CLEAR_SCREEN];
+    if (cols !== this.lastViewportCols || rows !== this.lastViewportRows) {
+      this.fullClearPending = true;
+      this.lastViewportCols = cols;
+      this.lastViewportRows = rows;
+    }
 
-    if (this.entries.length === 0 && this.bannerInfo) {
+    const frameParts: string[] = [ANSI_SYNC_START, ANSI_HIDE_CURSOR];
+    const shouldFullClear = this.fullClearPending;
+    if (shouldFullClear) {
+      frameParts.push(ANSI_CLEAR_SCREEN);
+      this.fullClearPending = false;
+      this.prevRowContents = [];
+    }
+    this.lastTranscriptToolHitboxes = [];
+    this.lastTranscriptToolGroupHitboxes = [];
+    this.lastJumpLatestHitbox = undefined;
+    this.lastPromptDockHitbox = undefined;
+
+    if (this.entries.length === 0 && this.bannerInfo && !this.promptDockState) {
       // OpenCode 风格居中大 Logo + 宽松留白 + 居中输入框首页
       const cardW = Math.max(50, Math.min(76, cols - 8));
       const cardLeft = Math.max(3, Math.floor((cols - cardW) / 2) + 1);
@@ -996,8 +1181,9 @@ export class TuiRenderer {
 
       let output = "";
       if (this.modalState) {
+        this.prevRowContents = [];
         renderCardTo(frameParts);
-        output = frameParts.join("");
+        output = this.composeDiffFrame(rows, frameParts, true);
         if (s.enabled) {
           output = `\x1b[2m${output.replaceAll("\x1b[0m", "\x1b[0m\x1b[2m")}\x1b[0m`;
         }
@@ -1006,7 +1192,8 @@ export class TuiRenderer {
         output += modalParts.join("");
       } else if (this.popupItems.length > 0 && !this.isBusy) {
         // 背景暗化，但输入卡片与命令弹窗同时保持全亮高亮
-        output = frameParts.join("");
+        this.prevRowContents = [];
+        output = this.composeDiffFrame(rows, frameParts, true);
         if (s.enabled) {
           output = `\x1b[2m${output.replaceAll("\x1b[0m", "\x1b[0m\x1b[2m")}\x1b[0m`;
         }
@@ -1019,13 +1206,13 @@ export class TuiRenderer {
         renderCardTo(frameParts);
         this.appendSlashPopup(frameParts, cardTop, cardLeft, cardW, rows, cardLines.length);
         this.appendPermissionPopup(frameParts, cardTop, cardLeft, cardW, rows, cardLines.length);
-        output = frameParts.join("");
+        output = this.composeDiffFrame(rows, frameParts, true);
         if (!this.isBusy && !this.permPopupOpen) {
           output += moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR;
         }
       }
 
-      this.out.write(output);
+      this.out.write(output + ANSI_SYNC_END);
       return;
     }
 
@@ -1033,11 +1220,22 @@ export class TuiRenderer {
     const showSidebar = this.isSidebarVisible();
     const sidebarW = showSidebar ? this.getSidebarWidth() : 0;
     const mainCols = showSidebar ? cols - sidebarW - 1 : cols;
+    const cardW = Math.max(40, mainCols - 4);
+    const cardLeft = 3;
+
+    const activeDock = this.promptDockState;
+    const dockBuilt = activeDock ? this.buildPromptDockLines(cardW, activeDock, rows) : undefined;
+    const dockHeight = dockBuilt ? dockBuilt.lines.length : 5;
+
     const headerRows = 1;
-    const footerRows = 7; // card(5) + gap(1) + status(1)
+    const footerRows = dockHeight + 3; // topGap(1) + dock/card(dockHeight) + bottomGap(1) + status(1)
     const bodyHeight = Math.max(4, rows - headerRows - footerRows);
 
-    const renderedLines = this.buildTranscriptLines(mainCols - 4);
+    const { lines: rawRenderedLines, toolRanges, toolGroupRanges } =
+      this.buildTranscriptLinesWithMeta(mainCols - 4);
+    // 底部预留 3 行弹性留白，防止长内容最后几行紧贴输入框难以阅读
+    const renderedLines =
+      rawRenderedLines.length > 0 ? [...rawRenderedLines, "", "", ""] : rawRenderedLines;
     const maxScroll = Math.max(0, renderedLines.length - bodyHeight);
     if (this.scrollOffset > maxScroll) {
       this.scrollOffset = maxScroll;
@@ -1049,27 +1247,76 @@ export class TuiRenderer {
     for (let i = 0; i < visible.length; i++) {
       frameParts.push(moveTo(headerRows + 1 + i, 3) + visible[i]!);
     }
+    for (const grp of toolGroupRanges) {
+      if (grp.line >= startIdx && grp.line < endIdx) {
+        this.lastTranscriptToolGroupHitboxes.push({
+          groupId: grp.groupId,
+          row: headerRows + 1 + (grp.line - startIdx),
+          left: 3,
+          right: Math.max(3, mainCols - 2)
+        });
+      }
+    }
+    for (const range of toolRanges) {
+      const visStart = Math.max(range.startLine, startIdx);
+      const visEnd = Math.min(range.endLine, endIdx - 1);
+      if (visStart <= visEnd) {
+        this.lastTranscriptToolHitboxes.push({
+          callId: range.callId,
+          startRow: headerRows + 1 + (visStart - startIdx),
+          endRow: headerRows + 1 + (visEnd - startIdx),
+          left: 3,
+          right: Math.max(3, mainCols - 2)
+        });
+      }
+    }
 
-    // 底部固定输入卡片（与最底行状态栏之间间隔 1 行）
-    const cardW = Math.max(40, mainCols - 4);
-    const cardLeft = 3;
-    const cardTop = rows - 6;
-    const { cardLines, cursorColOffset, permOffset, permWidth, thinkingOffset, thinkingWidth } =
-      this.buildInputCardLines(cardW, this.bannerInfo, "Ask anything... (/help 查看命令)");
-    this.lastInputHitbox = {
-      left: cardLeft,
-      top: cardTop,
-      width: cardW,
-      height: cardLines.length,
-      textStartCol: cardLeft + 3,
-      permLeft: permOffset !== undefined ? cardLeft + permOffset : undefined,
-      permRight: permOffset !== undefined ? cardLeft + permOffset + permWidth - 1 : undefined,
-      permRow: permOffset !== undefined ? cardTop + 3 : undefined,
-      thinkingLeft: thinkingOffset !== undefined ? cardLeft + thinkingOffset : undefined,
-      thinkingRight:
-        thinkingOffset !== undefined ? cardLeft + thinkingOffset + thinkingWidth - 1 : undefined,
-      thinkingRow: thinkingOffset !== undefined ? cardTop + 3 : undefined
-    };
+    // 底部固定输入卡片（或交互式 PromptDock，与最底行状态栏之间间隔 1 行）
+    const cardTop = rows - 1 - dockHeight;
+    let cardLines: string[];
+    let cursorColOffset = 3;
+    if (dockBuilt && activeDock) {
+      cardLines = dockBuilt.lines;
+      this.lastInputHitbox = undefined;
+      this.lastPromptDockHitbox = {
+        left: cardLeft,
+        top: cardTop,
+        width: cardW,
+        height: cardLines.length,
+        optionRows: dockBuilt.optionRelRows.map((o) => ({
+          row: cardTop + o.relRow,
+          index: o.index
+        }))
+      };
+    } else {
+      const builtCard = this.buildInputCardLines(
+        cardW,
+        this.bannerInfo,
+        "Ask anything... (/help 查看命令)"
+      );
+      cardLines = builtCard.cardLines;
+      cursorColOffset = builtCard.cursorColOffset;
+      this.lastInputHitbox = {
+        left: cardLeft,
+        top: cardTop,
+        width: cardW,
+        height: cardLines.length,
+        textStartCol: cardLeft + 3,
+        permLeft: builtCard.permOffset !== undefined ? cardLeft + builtCard.permOffset : undefined,
+        permRight:
+          builtCard.permOffset !== undefined
+            ? cardLeft + builtCard.permOffset + builtCard.permWidth - 1
+            : undefined,
+        permRow: builtCard.permOffset !== undefined ? cardTop + 3 : undefined,
+        thinkingLeft:
+          builtCard.thinkingOffset !== undefined ? cardLeft + builtCard.thinkingOffset : undefined,
+        thinkingRight:
+          builtCard.thinkingOffset !== undefined
+            ? cardLeft + builtCard.thinkingOffset + builtCard.thinkingWidth - 1
+            : undefined,
+        thinkingRow: builtCard.thinkingOffset !== undefined ? cardTop + 3 : undefined
+      };
+    }
 
     if (showSidebar) {
       const sidebarLeft = cols - sidebarW + 1;
@@ -1080,7 +1327,8 @@ export class TuiRenderer {
 
     // 最底行状态栏（上方留 1 行黑色间距，保持单行克制不重复）
     const cwd = this.bannerInfo?.cwd ?? process.cwd();
-    const statusLeft = s.dim(truncatePlain(cwd, Math.max(14, cols - 40)));
+    const pulseBar = this.isBusy ? `${this.buildBusyPulseBar()} ` : "";
+    const statusLeft = pulseBar + s.dim(truncatePlain(cwd, Math.max(14, cols - 48)));
     const scrollHint =
       this.scrollOffset > 0 ? `${s.yellow(`↑${this.scrollOffset}`)} · ` : "";
     const tokenText =
@@ -1101,6 +1349,10 @@ export class TuiRenderer {
 
     let output = "";
     if (this.modalState) {
+      this.prevRowContents = [];
+      if (!shouldFullClear) {
+        frameParts.unshift(ANSI_CLEAR_SCREEN);
+      }
       renderCardTo(frameParts);
       output = frameParts.join("");
       if (s.enabled) {
@@ -1111,6 +1363,10 @@ export class TuiRenderer {
       output += modalParts.join("");
     } else if (this.popupItems.length > 0 && !this.isBusy) {
       // 背景对话区暗化，输入框与命令弹窗同时全亮高亮，确保打字筛选清晰可见
+      this.prevRowContents = [];
+      if (!shouldFullClear) {
+        frameParts.unshift(ANSI_CLEAR_SCREEN);
+      }
       output = frameParts.join("");
       if (s.enabled) {
         output = `\x1b[2m${output.replaceAll("\x1b[0m", "\x1b[0m\x1b[2m")}\x1b[0m`;
@@ -1121,16 +1377,203 @@ export class TuiRenderer {
       activeParts.push(moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR);
       output += activeParts.join("");
     } else {
+      if (this.scrollOffset > 0 && cardTop - 1 > headerRows) {
+        const label = "Jump to latest ↓";
+        const pill = s.enabled ? `\x1b[48;5;236;38;5;252m ${label} \x1b[0m` : `[${label}]`;
+        const pillW = displayWidth(pill);
+        const pillLeft = Math.max(3, cardLeft + cardW - pillW);
+        const pillRow = cardTop - 1;
+        frameParts.push(moveTo(pillRow, pillLeft) + pill);
+        this.lastJumpLatestHitbox = {
+          row: pillRow,
+          left: pillLeft,
+          right: pillLeft + pillW - 1
+        };
+      }
       renderCardTo(frameParts);
       this.appendSlashPopup(frameParts, cardTop, cardLeft, cardW, rows, cardLines.length);
       this.appendPermissionPopup(frameParts, cardTop, cardLeft, cardW, rows, cardLines.length);
-      output = frameParts.join("");
-      if (!this.isBusy && !this.permPopupOpen) {
-        output += moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR;
+      const cursorSuffix =
+        dockBuilt && activeDock
+          ? dockBuilt.cursorRelRow !== undefined && dockBuilt.cursorColOffset !== undefined
+            ? moveTo(cardTop + dockBuilt.cursorRelRow, cardLeft + dockBuilt.cursorColOffset) +
+              ANSI_SHOW_CURSOR
+            : ""
+          : !this.isBusy && !this.permPopupOpen
+            ? moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR
+            : "";
+      output = this.composeDiffFrame(rows, frameParts, shouldFullClear || !diffOnly) + cursorSuffix;
+    }
+
+    this.out.write(output + ANSI_SYNC_END);
+  }
+
+  private buildPromptDockLines(
+    cardW: number,
+    state: PromptDockState,
+    totalRows: number
+  ): {
+    lines: string[];
+    optionRelRows: Array<{ relRow: number; index: number }>;
+    cursorRelRow?: number | undefined;
+    cursorColOffset?: number | undefined;
+  } {
+    const s = this.style;
+    const innerW = Math.max(20, cardW - 3);
+    const barColor = state.kind === "approval" ? "38;5;214" : this.themeBarCode();
+    const lines: string[] = [s.cardHalfTop(innerW, barColor)];
+    const optionRelRows: Array<{ relRow: number; index: number }> = [];
+    let cursorRelRow: number | undefined;
+    let cursorColOffset: number | undefined;
+
+    const pushRow = (content: string): number => {
+      const relRow = lines.length;
+      lines.push(s.cardRow(barColor, ` ${truncateByDisplayWidth(content, innerW - 1)}`, innerW));
+      return relRow;
+    };
+
+    pushRow(state.kind === "approval" ? s.yellow(state.header) : s.muted(state.header));
+    pushRow("");
+    pushRow(s.bold(s.brightWhite(state.prompt)));
+
+    if (state.detailLines && state.detailLines.length > 0) {
+      const maxDetails = Math.max(2, Math.min(6, Math.floor(totalRows / 4)));
+      for (const dl of state.detailLines.slice(0, maxDetails)) {
+        if (dl.startsWith("+") && !dl.startsWith("+++")) {
+          pushRow(s.green(dl));
+        } else if (dl.startsWith("-") && !dl.startsWith("---")) {
+          pushRow(s.red(dl));
+        } else {
+          pushRow(s.dim(dl));
+        }
       }
     }
 
-    this.out.write(output);
+    pushRow("");
+    const maxOptionSlots = Math.max(2, Math.floor(Math.max(4, totalRows - 10) / 2));
+    let startOptIdx = 0;
+    let endOptIdx = state.options.length;
+    if (state.options.length > maxOptionSlots) {
+      startOptIdx = Math.max(
+        0,
+        Math.min(
+          state.options.length - maxOptionSlots,
+          state.selectedIndex - Math.floor(maxOptionSlots / 2)
+        )
+      );
+      endOptIdx = Math.min(state.options.length, startOptIdx + maxOptionSlots);
+    }
+
+    if (startOptIdx > 0) {
+      pushRow(s.dim(`  ↑ 还有 ${startOptIdx} 项`));
+    }
+
+    for (let idx = startOptIdx; idx < endOptIdx; idx++) {
+      const opt = state.options[idx]!;
+      const selected = idx === state.selectedIndex;
+      const numPrefix = `${idx + 1}. `;
+      const checkPrefix = state.multiple && !opt.isCustom ? (opt.checked ? "[✓] " : "[ ] ") : "";
+      const labelStyled = selected
+        ? s.bold(this.themeText(`${numPrefix}${checkPrefix}${opt.label}`))
+        : `${s.dim(numPrefix)}${checkPrefix}${s.brightWhite(opt.label)}`;
+      const optRow = pushRow(labelStyled);
+      optionRelRows.push({ relRow: optRow, index: idx });
+
+      if (opt.isCustom && selected && state.isEditingCustom) {
+        const typed = state.customText ?? "";
+        const cursor = Math.max(0, Math.min(typed.length, state.customCursor ?? typed.length));
+        const availW = Math.max(10, innerW - 7);
+        const beforeCursor = typed.slice(0, cursor);
+        const visibleBefore = sliceTailByWidth(beforeCursor, availW);
+        const visibleAfter = truncatePlain(
+          typed.slice(cursor),
+          Math.max(0, availW - displayWidth(visibleBefore))
+        );
+        const customLine = `   ${s.cyan(">")} ${s.brightWhite(visibleBefore + visibleAfter)}`;
+        cursorRelRow = pushRow(customLine);
+        cursorColOffset = 3 + displayWidth(`   > ${visibleBefore}`);
+      } else if (opt.description) {
+        pushRow(`   ${s.muted(opt.description)}`);
+      }
+    }
+
+    if (endOptIdx < state.options.length) {
+      pushRow(s.dim(`  ↓ 还有 ${state.options.length - endOptIdx} 项`));
+    }
+
+    pushRow("");
+    pushRow(this.formatDockFooterHint(state.footerHint));
+    lines.push(s.cardHalfBottom(innerW, barColor));
+    return { lines, optionRelRows, cursorRelRow, cursorColOffset };
+  }
+
+  private formatDockFooterHint(hint: string): string {
+    const s = this.style;
+    return hint
+      .split("  ")
+      .map((part) => {
+        const spaceIdx = part.indexOf(" ");
+        if (spaceIdx === -1) {
+          return s.dim(part);
+        }
+        const keyPart = part.slice(0, spaceIdx);
+        const descPart = part.slice(spaceIdx + 1);
+        return `${s.brightWhite(keyPart)} ${s.dim(descPart)}`;
+      })
+      .join("  ");
+  }
+
+  private buildBusyPulseBar(): string {
+    const trackLen = 8;
+    const cycle = this.spinnerFrame % ((trackLen - 2) * 2);
+    const pos = cycle <= trackLen - 2 ? cycle : (trackLen - 2) * 2 - cycle;
+    const leftDots = pos > 0 ? this.style.gray("·".repeat(pos)) : "";
+    const block = this.themeText("■■");
+    const rightCount = trackLen - 2 - pos;
+    const rightDots = rightCount > 0 ? this.style.gray("·".repeat(rightCount)) : "";
+    return `${leftDots}${block}${rightDots}`;
+  }
+
+  private composeDiffFrame(
+    rows: number,
+    frameParts: readonly string[],
+    forceFull: boolean
+  ): string {
+    const rowBuckets = Array.from({ length: rows }, () => "");
+    const prefixParts: string[] = [];
+    for (const part of frameParts) {
+      const m = part.match(/^\x1b\[(\d+);(\d+)H/);
+      if (m) {
+        const r = Number(m[1]);
+        if (r >= 1 && r <= rows) {
+          rowBuckets[r - 1] += part;
+          continue;
+        }
+      }
+      prefixParts.push(part);
+    }
+
+    if (forceFull || this.prevRowContents.length !== rows) {
+      this.prevRowContents = rowBuckets;
+      if (forceFull) {
+        const fullLines: string[] = [...prefixParts];
+        for (let r = 0; r < rows; r++) {
+          fullLines.push(moveTo(r + 1, 1) + "\x1b[2K" + rowBuckets[r]!);
+        }
+        return fullLines.join("");
+      }
+      return prefixParts.join("") + rowBuckets.join("");
+    }
+
+    const diffParts: string[] = [...prefixParts];
+    for (let r = 0; r < rows; r++) {
+      const next = rowBuckets[r]!;
+      if (next !== this.prevRowContents[r]) {
+        diffParts.push(moveTo(r + 1, 1) + "\x1b[2K" + next);
+      }
+    }
+    this.prevRowContents = rowBuckets;
+    return diffParts.join("");
   }
 
   private appendRightSidebar(
@@ -1251,14 +1694,20 @@ export class TuiRenderer {
     });
   }
 
-  private buildTranscriptLines(maxWidth: number): string[] {
-    return buildTranscriptLines({
+  private buildTranscriptLinesWithMeta(maxWidth: number): {
+    lines: string[];
+    toolRanges: Array<{ callId: string; startLine: number; endLine: number }>;
+    toolGroupRanges: Array<{ groupId: string; line: number }>;
+  } {
+    return buildTranscriptLinesWithMeta({
       style: this.style,
       entries: this.entries,
       maxWidth,
       themeBarCode: this.themeBarCode(),
       spinnerFrame: this.spinnerFrame,
-      thinkingStartMs: this.thinkingStartMs
+      thinkingStartMs: this.thinkingStartMs,
+      collapsedToolGroups: this.collapsedToolGroups,
+      expandedToolGroups: this.expandedToolGroups
     });
   }
 

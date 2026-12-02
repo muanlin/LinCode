@@ -26,5 +26,7 @@ export interface ToolDefinition {
   readonly name: string;
   readonly description: string;
   readonly parameters: JsonSchemaObject;
+  /** 交互式工具（如 question）需要无限等待用户决策，不应用默认执行超时。 */
+  readonly interactive?: boolean | undefined;
   execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<string>;
 }

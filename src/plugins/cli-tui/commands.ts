@@ -311,6 +311,7 @@ export function buildShortcutsLines(): string[] {
     ["Ctrl+P / Shift+Tab", "打开或轮换权限档位（每次询问 / 自动审批 / 全部允许 / 严格拦截）"],
     ["Enter", "发送消息 / 执行命令 / 确认弹窗选项"],
     ["Ctrl+O", "折叠 / 展开全部长工具输出"],
+    ["Ctrl+E", "折叠 / 展开整个工具执行流程组"],
     ["Ctrl+B", "折叠 / 展开右侧工作区边栏（宽屏默认常驻）"],
     ["Ctrl+G", "打开本会话文件变更 Diff 详情弹窗"],
     ["Ctrl+K / F1", "打开快捷键面板"],

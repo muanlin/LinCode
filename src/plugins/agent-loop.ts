@@ -75,10 +75,15 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
         }
       });
 
+      const OUTPUT_FORMAT_SYSTEM_PROMPT =
+        "输出排版规范：回复保持紧凑精炼，避免连续空行与多余客套；" +
+        "列举多个工具、插件、文件清单或对比项时，优先使用简洁的 Markdown 表格或紧凑分组展示。";
+
       const PLAN_MODE_SYSTEM_PROMPT =
         "当前处于 LinCode Plan 模式（只读分析与规划）：仅可执行只读检索与契约查询工具，" +
         "禁止修改文件、插件或执行终端命令。如需实施修改，请提示用户按 Tab 切换到 Build 模式。" +
-        "当需要并行调研多个模块或隔离长上下文任务时，可调用 spawn_subagent / run_subagents_parallel。";
+        "当需要并行调研多个模块或隔离长上下文任务时，可调用 spawn_subagent / run_subagents_parallel。" +
+        OUTPUT_FORMAT_SYSTEM_PROMPT;
 
       const BUILD_MODE_SYSTEM_PROMPT =
         "当前处于 LinCode Build 模式：允许修改工作区代码、新建/修改本地插件、更新 configs/*.json、" +
@@ -90,7 +95,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
         "DSH 风格插件需导出 name/inject/apply 并使用 ctx.effect）。" +
         "推荐闭环流程：先调用 inspect_plugin_contracts 查询契约，用 scaffold_plugin 在 .lincode/plugins/ 下生成骨架并用 edit_file/write_file 定制逻辑，" +
         "随后调用 validate_plugin 与 mount_plugin 直接完成类型/契约校验并热挂载生效（支持修改后事务性热重载与立即调用验证）。" +
-        "当需要并行调研多个模块或隔离长上下文任务时，可调用 spawn_subagent / run_subagents_parallel。";
+        "当需要并行调研多个模块或隔离长上下文任务时，可调用 spawn_subagent / run_subagents_parallel。" +
+        OUTPUT_FORMAT_SYSTEM_PROMPT;
 
       const IGNORE_SNAPSHOT_ENTRIES = new Set([".git", ".lincode", "node_modules"]);
       let lastWorkspaceEntries: Set<string> | undefined;
@@ -160,12 +166,18 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let totalPromptTokens = 0;
           let totalCompletionTokens = 0;
           let hasUsage = false;
+          let emptyReplyRetries = 0;
+          let lengthContinueRetries = 0;
+          let modelTimeoutRetries = 0;
+          let accumulatedReply = "";
+          let emptyReplyHint: string | undefined;
 
           const emitTurnEnd = async (payload: {
             status: AgentTurnResult["status"] | "error";
             steps: number;
             toolCallsExecuted: number;
             error?: string | undefined;
+            endReason?: string | undefined;
           }): Promise<void> => {
             lastWorkspaceEntries = await snapshotWorkspaceTopLevel();
             const usage: ModelUsage | undefined = hasUsage
@@ -180,12 +192,16 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               steps: payload.steps,
               toolCallsExecuted: payload.toolCallsExecuted,
               usage,
+              ...(payload.endReason !== undefined ? { endReason: payload.endReason } : {}),
               ...(payload.error !== undefined ? { error: payload.error } : {})
             });
           };
 
-          const finishTurn = async (result: AgentTurnResult): Promise<AgentTurnResult> => {
-            await emitTurnEnd(result);
+          const finishTurn = async (
+            result: AgentTurnResult,
+            endReason?: string
+          ): Promise<AgentTurnResult> => {
+            await emitTurnEnd({ ...result, endReason });
             return result;
           };
 
@@ -214,7 +230,10 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           try {
           while (steps < config.maxSteps) {
             if (signal?.aborted || ctx.signal.aborted) {
-              return finishTurn({ status: "cancelled", reply: "", steps, toolCallsExecuted });
+              return finishTurn(
+                { status: "cancelled", reply: "", steps, toolCallsExecuted },
+                "用户已取消生成"
+              );
             }
 
             steps += 1;
@@ -231,9 +250,10 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 : mode === "plan"
                   ? PLAN_MODE_SYSTEM_PROMPT
                   : undefined;
-            const transientSystems = [modePrompt, restoredHint, workspaceDeltaHint]
+            const transientSystems = [modePrompt, restoredHint, workspaceDeltaHint, emptyReplyHint]
               .filter((text): text is string => typeof text === "string" && text.length > 0)
               .map((content) => ({ role: "system" as const, content }));
+            emptyReplyHint = undefined;
             const messages =
               transientSystems.length > 0 ? [...transientSystems, ...baseMessages] : baseMessages;
             await ctx.emit("agent:prompt:built", {
@@ -242,14 +262,38 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               systemPrompts: messages.filter((m) => m.role === "system").map((m) => m.content),
               toolNames: registry.list().map((t) => t.name)
             });
-            const response = await runModelStep(
-              {
-                messages,
-                tools: registry.listSpecs(),
-                signal
-              },
-              steps
-            );
+            let response: ModelResponse;
+            try {
+              response = await runModelStep(
+                {
+                  messages,
+                  tools: registry.listSpecs(),
+                  signal
+                },
+                steps
+              );
+            } catch (stepErr: unknown) {
+              const stepMsg = stepErr instanceof Error ? stepErr.message : String(stepErr);
+              const isTimeout = /超时|timeout|ETIMEDOUT/i.test(stepMsg);
+              if (
+                isTimeout &&
+                toolCallsExecuted > 0 &&
+                modelTimeoutRetries < 1 &&
+                !(signal?.aborted || ctx.signal.aborted)
+              ) {
+                modelTimeoutRetries += 1;
+                response = await runModelStep(
+                  {
+                    messages,
+                    tools: registry.listSpecs(),
+                    signal
+                  },
+                  steps
+                );
+              } else {
+                throw stepErr;
+              }
+            }
             await ctx.emit("agent:step:end", {
               step: steps,
               replyPreview: response.content.slice(0, 160),
@@ -264,22 +308,60 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               compactionService?.recordUsage(activeSessionId ?? "default", response.usage);
             }
 
+            const toolCalls = response.toolCalls ?? [];
+            if (toolCalls.length === 0 && response.content.trim() === "") {
+              if (toolCallsExecuted > 0 && emptyReplyRetries < 1 && steps < config.maxSteps) {
+                emptyReplyRetries += 1;
+                emptyReplyHint =
+                  "[系统提示] 工具已执行完毕，但上一轮未返回可见文本。请直接根据已有工具结果向用户总结作答，不要输出空内容。";
+                continue;
+              }
+            }
+
             session.append({
               role: "assistant",
               content: response.content,
               toolCalls: response.toolCalls
             });
 
-            if (!response.toolCalls || response.toolCalls.length === 0) {
-              return finishTurn({
-                status: "completed",
-                reply: response.content,
-                steps,
-                toolCallsExecuted
-              });
+            if (toolCalls.length === 0) {
+              if (
+                response.finishReason === "length" &&
+                response.content.trim() !== "" &&
+                lengthContinueRetries < 1 &&
+                steps < config.maxSteps
+              ) {
+                lengthContinueRetries += 1;
+                accumulatedReply += response.content;
+                emptyReplyHint =
+                  "[系统提示] 你的上一段回复因单次 Token 上限被截断。请紧接上文末尾继续输出剩余内容，不要重复已输出的部分。";
+                continue;
+              }
+
+              let endReason = "已完成";
+              if (response.finishReason === "length") {
+                endReason = "达到单次输出 Token 上限 (length) 截断";
+              } else if (response.content.trim() === "") {
+                endReason =
+                  toolCallsExecuted > 0
+                    ? emptyReplyRetries > 0
+                      ? "模型完成工具调用后返回空文本（已重试仍无输出）"
+                      : "模型完成工具调用后返回空文本（可能耗尽思考/输出预算）"
+                    : "模型返回空内容";
+              } else if (response.finishReason === "unknown") {
+                endReason = "模型未明确返回结束原因 (unknown)";
+              }
+              return finishTurn(
+                {
+                  status: "completed",
+                  reply: accumulatedReply + response.content,
+                  steps,
+                  toolCallsExecuted
+                },
+                endReason
+              );
             }
 
-            const toolCalls = response.toolCalls;
             const appendCancelledResults = (startIndex: number): void => {
               // 取消时必须为同一 assistant 消息中尚未处理的每个 toolCall 补齐结果，
               // 否则历史会留下不配对的 toolCalls，导致下一次模型请求失败。
@@ -294,11 +376,15 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             };
 
             let hitBudget = false;
+            const pendingUserMessages: string[] = [];
             for (let callIndex = 0; callIndex < toolCalls.length; callIndex += 1) {
               const call = toolCalls[callIndex]!;
               if (signal?.aborted || ctx.signal.aborted) {
                 appendCancelledResults(callIndex);
-                return finishTurn({ status: "cancelled", reply: "", steps, toolCallsExecuted });
+                return finishTurn(
+                  { status: "cancelled", reply: "", steps, toolCallsExecuted },
+                  "用户已取消生成"
+                );
               }
 
               if (toolCallsExecuted >= config.maxToolCalls) {
@@ -330,46 +416,76 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                   output: `错误: 工具执行异常: ${message}`
                 };
               }
+              const normalizedOutput =
+                result.output.trim() === ""
+                  ? result.ok
+                    ? "(工具执行成功，无输出内容)"
+                    : "错误: 工具执行失败且未返回具体信息"
+                  : result.output;
+              const isQuestionAnswered =
+                result.toolName === "question" &&
+                result.ok &&
+                normalizedOutput.startsWith("# Questions\n");
+              if (isQuestionAnswered) {
+                pendingUserMessages.push(normalizedOutput);
+              }
               await ctx.emit("agent:tool:end", {
                 callId: result.callId,
                 name: result.toolName,
                 ok: result.ok,
-                outputPreview: result.output.slice(0, 120),
-                fullOutput: result.output
+                outputPreview: normalizedOutput.slice(0, 120),
+                fullOutput: normalizedOutput
               });
               session.append({
                 role: "tool",
                 toolCallId: result.callId,
-                content: result.output
+                content: isQuestionAnswered
+                  ? "已收到用户在 Questions 中的作答（详见下一条用户消息）。"
+                  : normalizedOutput
               });
+            }
+
+            for (const userMsg of pendingUserMessages) {
+              session.append({ role: "user", content: userMsg });
+              await ctx.emit("agent:question:answered", { content: userMsg });
             }
 
             if (hitBudget) {
-              return finishTurn({
-                status: "budget_exhausted",
-                reply: `已达到单轮工具调用上限 (${config.maxToolCalls} 次)，停止继续执行。`,
-                steps,
-                toolCallsExecuted
-              });
+              return finishTurn(
+                {
+                  status: "budget_exhausted",
+                  reply: `已达到单轮工具调用上限 (${config.maxToolCalls} 次)，停止继续执行。`,
+                  steps,
+                  toolCallsExecuted
+                },
+                `已达到单轮工具调用上限 (${config.maxToolCalls} 次)`
+              );
             }
           }
 
-          return finishTurn({
-            status: "budget_exhausted",
-            reply: `已达到单轮最大推理步数上限 (${config.maxSteps} 步)，停止继续执行。`,
-            steps,
-            toolCallsExecuted
-          });
+          return finishTurn(
+            {
+              status: "budget_exhausted",
+              reply: `已达到单轮最大推理步数上限 (${config.maxSteps} 步)，停止继续执行。`,
+              steps,
+              toolCallsExecuted
+            },
+            `已达到单轮最大推理步数上限 (${config.maxSteps} 步)`
+          );
           } catch (err: unknown) {
             if (signal?.aborted || ctx.signal.aborted) {
-              return finishTurn({ status: "cancelled", reply: "", steps, toolCallsExecuted });
+              return finishTurn(
+                { status: "cancelled", reply: "", steps, toolCallsExecuted },
+                "用户已取消生成"
+              );
             }
             const errMsg = err instanceof Error ? err.message : String(err);
             await emitTurnEnd({
               status: "error",
               steps,
               toolCallsExecuted,
-              error: errMsg
+              error: errMsg,
+              endReason: `模型请求异常: ${errMsg}`
             });
             throw err;
           }

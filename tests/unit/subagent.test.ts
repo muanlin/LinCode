@@ -367,4 +367,51 @@ describe("P15-1 子代理编排服务 (SubagentServiceKey)", () => {
       await runtime.shutdown();
     }
   });
+
+  it("子代理自动过滤 interactive 工具（如 question），防止后台子代理抢占用户输入", async () => {
+    let seenToolNames: string[] = [];
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    const interactiveToolPlugin: PluginDefinition = {
+      id: "test-interactive-tool",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      requires: [ToolRegistryKey],
+      activate(ctx) {
+        ctx.get(ToolRegistryKey).register({
+          name: "question",
+          interactive: true,
+          description: "交互式提问",
+          parameters: { type: "object", properties: {} },
+          async execute() {
+            return "ok";
+          }
+        });
+      }
+    };
+
+    try {
+      await runtime.startAll([
+        {
+          plugin: createScriptedModelPlugin((req) => {
+            seenToolNames = (req.tools ?? []).map((t) => t.name);
+            return { content: "done", finishReason: "stop" };
+          })
+        },
+        { plugin: createModeManagerPlugin() },
+        { plugin: createModePolicyPlugin() },
+        { plugin: createToolsPlugin() },
+        { plugin: interactiveToolPlugin },
+        { plugin: createMemorySessionPlugin() },
+        { plugin: createBasicContextPlugin() },
+        { plugin: createSubagentPlugin() }
+      ]);
+
+      const service = runtime.getService(SubagentServiceKey);
+      const res = await service.spawn({ task: "检查可用工具" });
+      assert.equal(res.status, "completed");
+      assert.equal(seenToolNames.includes("question"), false);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
 });
