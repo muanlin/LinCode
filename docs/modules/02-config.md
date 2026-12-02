@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：JSON / YAML（`.json` / `.yaml` / `.yml`）应用配置加载、零依赖 YAML 子集解析、配置结构校验（`plugins`、`autoDiscover`、`disabled`）以及 `configs/` 预设配置清单。
+- **负责**：JSON / YAML（`.json` / `.yaml` / `.yml`）应用配置加载、零依赖 YAML 子集解析、配置结构校验（`plugins`、`autoDiscover`、`disabled`）、工作区 `.lincode/config.{yaml,yml,json}` 安全合并发现（`workspace-config.ts`）以及 `configs/` 预设配置清单。
 - **不负责**：插件运行时生命周期执行（见 `01-runtime.md`）、本地 `.lincode/plugins` 扫描或 npm 包加载实现（见 `03-plugin-management.md`）。
 
 ## 2. 代码与测试白名单
@@ -11,12 +11,13 @@
 
 - **源码**：
   - [app-config.ts](file:///e:/LinCode/src/config/app-config.ts)（`loadAppConfigFile`、`parseAppConfigText`、`validateAppConfig`、`AppConfig`、`AutoDiscoverConfig`、`PluginEntryConfig`）
+  - [workspace-config.ts](file:///e:/LinCode/src/config/workspace-config.ts)（`findWorkspaceConfigFile`、`loadWorkspaceConfigFile`、`mergeWorkspaceAppConfig`）
   - [yaml-parser.ts](file:///e:/LinCode/src/config/yaml-parser.ts)（零依赖 YAML 解析器）
-  - [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts)（仅需关注配置读取与插件清单装配部分）
+  - [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts)（配置读取、`resolveBootstrapAppConfig` 与插件清单装配部分）
 - **预设配置**：
   - [configs/](file:///e:/LinCode/configs)（如 `mock-tui.json`、`mock-tui.yaml`、`build-tui.json`、`xfyun-tui.json`、`plugin-registry.json`、`p15-multi-agent.yaml`）
 - **测试文件**：
-  - [yaml-config.test.ts](file:///e:/LinCode/tests/unit/yaml-config.test.ts)
+  - [yaml-config.test.ts](file:///e:/LinCode/tests/unit/yaml-config.test.ts)、[workspace-config.test.ts](file:///e:/LinCode/tests/unit/workspace-config.test.ts)
 
 ## 3. 契约接口速查
 
@@ -31,6 +32,7 @@
 2. **显式配置优先于自动发现**：`plugins` 显式声明的插件 ID 会覆盖 `autoDiscover` 扫描到的同名本地插件；`autoDiscover.disabled` 与持久化开关状态的合并由插件管理板块消费。
 3. **入口默认配置差异**：全局入口 [lincode.ts](file:///e:/LinCode/bin/lincode.ts) 默认加载 `configs/xfyun-tui.json`，而 `npm.cmd start`（[bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts)）默认加载 `configs/mock-readonly.json`。
 4. **严禁提交真实密钥**：`configs/` 下所有示例配置仅保留环境变量名或占位符，不写入真实 API Key。
+5. **工作区配置安全边界**：全局入口启动时若工作区存在 `.lincode/config.{yaml,yml,json}`，仅允许安全收紧与常规插件参数合并；严禁放宽 `mode-manager` 默认模式/权限档位、`registry.maxPermissionTier`、`registry.allowedPackages`、`autoDiscover.enabled` 或修改/禁用安全/审批/沙箱/钩子/Shell/删除插件（支持 `--no-local-config` 显式关闭）。
 
 ## 5. 局部验证命令
 

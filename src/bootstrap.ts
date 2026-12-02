@@ -15,6 +15,11 @@ import {
   type AutoDiscoverConfig,
   type PluginEntryConfig
 } from "./config/app-config.ts";
+import {
+  findWorkspaceConfigFile,
+  loadWorkspaceConfigFile,
+  mergeWorkspaceAppConfig
+} from "./config/workspace-config.ts";
 import type { PluginDefinition } from "./contracts/plugin.ts";
 import { ToolRegistryKey } from "./contracts/services.ts";
 import { PluginRuntime } from "./runtime/plugin-runtime.ts";
@@ -447,16 +452,46 @@ export async function startFromAppConfig(
   return runtime;
 }
 
+export async function resolveBootstrapAppConfig(options: {
+  configPath: string;
+  workspaceDir?: string | undefined;
+  disableLocalConfig?: boolean | undefined;
+}): Promise<{ appConfig: AppConfig; workspaceConfigPath?: string | undefined }> {
+  const workspaceDir = resolve(options.workspaceDir ?? process.cwd());
+  const baseConfig = await loadAppConfigFile(options.configPath);
+  if (options.disableLocalConfig) {
+    return { appConfig: baseConfig };
+  }
+
+  const localConfigPath = await findWorkspaceConfigFile(workspaceDir);
+  if (!localConfigPath || resolve(localConfigPath) === resolve(options.configPath)) {
+    return { appConfig: baseConfig };
+  }
+
+  const wsConfig = await loadWorkspaceConfigFile(localConfigPath);
+  const merged = mergeWorkspaceAppConfig(baseConfig, wsConfig);
+  return { appConfig: merged, workspaceConfigPath: localConfigPath };
+}
+
 export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
   const args = process.argv.slice(2);
   const configIdx = args.indexOf("--config");
+  const disableLocalConfig = args.includes("--no-local-config");
+  const workspaceDir = process.cwd();
   const configPath =
     configIdx !== -1 && args[configIdx + 1]
       ? resolve(args[configIdx + 1]!)
-      : defaultConfigPath ?? resolve(process.cwd(), "configs/mock-readonly.json");
+      : defaultConfigPath ?? resolve(workspaceDir, "configs/mock-readonly.json");
 
-  const appConfig = await loadAppConfigFile(configPath);
-  const runtime = await startFromAppConfig(appConfig, { includeCli: true });
+  const { appConfig } = await resolveBootstrapAppConfig({
+    configPath,
+    workspaceDir,
+    disableLocalConfig
+  });
+  const runtime = await startFromAppConfig(appConfig, {
+    includeCli: true,
+    rootDir: workspaceDir
+  });
 
   const hasCliTui = appConfig.plugins.some((p) => p.id === "cli-tui" && p.enabled !== false);
   if (!hasCliTui) {

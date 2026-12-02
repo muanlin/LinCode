@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：`.lincode/plugins/*.ts` 及子目录 `index.ts` 自动发现、npm 包插件加载（`package-loader.ts`）、`.lincode/plugins-state.json` 开关状态懒持久化、`/plugins` 管理弹窗与命令、Creator Mode 插件脚手架/静态与类型校验/事务性热挂载（`validate_plugin`、`mount_plugin`、`scaffold_plugin`）。
+- **负责**：`.lincode/plugins/*.ts` 及子目录 `index.ts` 自动发现、npm 包插件加载（`package-loader.ts`）、`.lincode/plugins-state.json` 开关状态懒持久化、`/plugins` 管理弹窗与命令、Creator Mode 插件脚手架（单文件 `.ts` 与标准独立 npm 包 `packageFormat='npm'`，与 `npm run plugin:check` 对齐）/静态与类型校验/事务性热挂载（`validate_plugin`、`mount_plugin`、`scaffold_plugin`）。
 - **不负责**：微内核调度本身（见 `01-runtime.md`）、`ModeServiceKey` 状态管理与工具权限执行（见 `07-policy-and-approval.md`）。
 
 ## 2. 代码与测试白名单

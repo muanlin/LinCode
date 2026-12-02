@@ -152,15 +152,27 @@ function validateAutoDiscoverConfig(raw: unknown): AutoDiscoverConfig | undefine
   };
 }
 
-export function validateAppConfig(raw: unknown): AppConfig {
-  if (typeof raw !== "object" || raw === null || !Array.isArray((raw as { plugins?: unknown }).plugins)) {
-    throw new Error("配置格式非法: 根节点必须包含 plugins 数组");
+export function validateAppConfig(
+  raw: unknown,
+  options?: { allowOptionalPlugins?: boolean | undefined }
+): AppConfig {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error("配置格式非法: 根节点必须是对象");
   }
 
-  const root = raw as { plugins: unknown[]; autoDiscover?: unknown; registry?: unknown };
+  const root = raw as { plugins?: unknown; autoDiscover?: unknown; registry?: unknown };
+  if (root.plugins === undefined) {
+    if (!options?.allowOptionalPlugins) {
+      throw new Error("配置格式非法: 根节点必须包含 plugins 数组");
+    }
+  } else if (!Array.isArray(root.plugins)) {
+    throw new Error("配置格式非法: plugins 必须是数组");
+  }
+
+  const rawPlugins = Array.isArray(root.plugins) ? root.plugins : [];
   const plugins: PluginEntryConfig[] = [];
 
-  for (const item of root.plugins) {
+  for (const item of rawPlugins) {
     if (typeof item !== "object" || item === null || typeof (item as { id?: unknown }).id !== "string") {
       throw new Error("配置格式非法: 每个插件项必须包含字符串 id");
     }
@@ -225,7 +237,11 @@ export function validateAppConfig(raw: unknown): AppConfig {
 /**
  * 解析并校验配置文件文本（自动识别 .json / .yaml / .yml）。
  */
-export function parseAppConfigText(rawText: string, filePath?: string): AppConfig {
+export function parseAppConfigText(
+  rawText: string,
+  filePath?: string,
+  options?: { allowOptionalPlugins?: boolean | undefined }
+): AppConfig {
   const ext = filePath ? extname(filePath).toLowerCase() : "";
   let parsed: unknown;
 
@@ -238,7 +254,7 @@ export function parseAppConfigText(rawText: string, filePath?: string): AppConfi
     parsed = trimmed.startsWith("{") || trimmed.startsWith("[") ? JSON.parse(rawText) : parseYaml(rawText);
   }
 
-  return validateAppConfig(parsed);
+  return validateAppConfig(parsed, options);
 }
 
 export async function loadAppConfigFile(filePath: string): Promise<AppConfig> {

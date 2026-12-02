@@ -338,4 +338,68 @@ describe("P14-3 创造者模式 (Creator Mode) 热加载闭环", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("P21-2 scaffold_plugin 支持生成独立 npm 插件包并通过 npm run plugin:check 校验", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-npm-scaffold-"));
+    try {
+      const runtime = await startFromAppConfig(
+        {
+          plugins: [
+            { id: "model-mock", config: { replies: [] } },
+            { id: "mode-manager", config: { defaultMode: "build" } },
+            { id: "policy-mode", config: { rootDir: dir, requireApprovalInBuild: false } },
+            { id: "tools" },
+            { id: "plugin-manager", config: { rootDir: dir, persistState: false } },
+            { id: "plugin-builder", config: { rootDir: dir } }
+          ]
+        },
+        { includeCli: false, silentLogger: true, rootDir: dir }
+      );
+
+      const executor = runtime.getService(ToolExecutorKey);
+      // @ts-expect-error scripts/verify-plugin-pkg.mjs is pure ESM JS
+      const { verifyPluginPackage } = await import("../../scripts/verify-plugin-pkg.mjs");
+
+      for (const style of ["native", "dsh"] as const) {
+        const pkgRel = `packages/demo-${style}`;
+        const pluginId = `demo-${style}`;
+        const res = await executor.execute({
+          id: `npm-${style}`,
+          name: "scaffold_plugin",
+          rawArguments: JSON.stringify({
+            targetPath: pkgRel,
+            pluginId,
+            style,
+            kind: "tool",
+            packageFormat: "npm",
+            permissionTier: "workspace-write",
+            description: `Standalone ${style} npm plugin`
+          })
+        });
+        assert.equal(res.ok, true);
+        const parsed = JSON.parse(res.output) as {
+          packageFormat: string;
+          packageName: string;
+          permissionTier: string;
+          files: string[];
+          verifyCommand: string;
+        };
+        assert.equal(parsed.packageFormat, "npm");
+        assert.equal(parsed.packageName, `lincode-plugin-${pluginId}`);
+        assert.equal(parsed.permissionTier, "workspace-write");
+        assert.ok(parsed.files.includes(`${pkgRel}/package.json`));
+        assert.ok(parsed.files.includes(`${pkgRel}/index.mjs`));
+        assert.ok(parsed.verifyCommand.includes(pkgRel));
+
+        const info = await verifyPluginPackage(join(dir, pkgRel));
+        assert.equal(info.name, `lincode-plugin-${pluginId}`);
+        assert.equal(info.pluginId, pluginId);
+        assert.equal(info.permissionTier, "workspace-write");
+      }
+
+      await runtime.shutdown();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

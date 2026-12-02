@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-P0–P20、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声明式生命周期钩子（`hooks` + `/hooks`）、RAG 混合检索与离线评测基线、打包分发（`npm run build` / `plugin:check` / `pack:check`）、CI 自动化（`.github/workflows/ci.yml`）及独立 npm 插件示例已全部完成（当前版本 **v1.2.14**，含 P14 时空可组合微内核、P15 多 Agent 与插件生态、P16 本地 Web UI、P17 长上下文自动压缩、P18 Web UI 与 TUI 1:1 视觉孪生对齐、P19 确定性评测基线与长程回归、P20 MCP 远程传输与声明式钩子/多 Agent 观测），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
+P0–P21、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声明式生命周期钩子（`hooks` + `/hooks`）、RAG 混合检索与离线评测基线、打包分发（`npm run build` / `plugin:check` / `pack:check`）、CI 自动化（`.github/workflows/ci.yml`）及独立 npm 插件示例与脚手架已全部完成（当前版本 **v1.2.15**，含 P14 时空可组合微内核、P15 多 Agent 与插件生态、P16 本地 Web UI、P17 长上下文自动压缩、P18 Web UI 与 TUI 1:1 视觉孪生对齐、P19 确定性评测基线与长程回归、P20 MCP 远程传输与声明式钩子/多 Agent 观测、P21 工作区配置安全发现与 Creator Mode 独立包脚手架），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
 - **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
 - **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出；P10–P11 已完成工具输出折叠/展开（`Ctrl+O`）、Diff 预览、会话级审批记忆、快捷键面板（`Ctrl+K` / `F1` / `/keys`）以及右下角锚定权限浮层（`Ctrl+P` / `Shift+Tab` / `/perm`）。
 - **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`delete_path`、`glob`、`grep`、`run_command`、`question`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
@@ -56,11 +56,14 @@ P0–P20、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声�
 - **P19 确定性评测基线与长程回归（2026-12-03，v1.2.13）**：
   - [x] **5 任务端到端评测引擎**：新增 `src/eval/agent-eval.ts`（`runAgentEvalSuite`、`formatAgentEvalReportMarkdown`）与 `scripts/eval-agent.mjs`（`npm.cmd run eval:agent`），每轮隔离创建合成文档、外层诱饵 `.env` 与崩溃 JSONL 夹具，覆盖 `calc`、`doc_qa`、`controlled_write`、`crash_recovery`、`policy_and_budget` 五大端到端任务；支持离线 Mock 确定性 3 轮门禁（15/15 通过，统计耗时与 token 用量）及 `--mode live --config <path>` 真实模型跑分。
   - [x] **多轮压缩与分叉长程回归**：新增 `tests/unit/agent-eval.test.ts` 与 `tests/integration/compaction-fork-regression.test.ts`，验证连续两次 `/compact` 与未闭合 `toolCalls` 切点 `/fork` 后工具配对零拆散、原始历史零篡改、关键事实保留及分叉会话独立续跑。
-- **P20 MCP 远程传输、声明式钩子与多 Agent 可观测性（2026-12-03）**：
+- **P20 MCP 远程传输、声明式钩子与多 Agent 可观测性（2026-12-03，v1.2.14）**：
   - [x] **MCP 远程传输与自动重连**：新增 [mcp-transport.ts](file:///e:/LinCode/src/tools/mcp-transport.ts) 抽离 `McpTransport`（`StdioMcpConnection` + `StreamableHttpMcpConnection`），扩展 [mcp-client.ts](file:///e:/LinCode/src/plugins/mcp-client.ts) 支持 `transport: "http"` 远程连接、`Mcp-Session-Id` 会话保持与 404/410 会话过期自动重新 `initialize`、`text/event-stream` SSE 响应解析、自定义请求头及指数退避重连，`/mcp` 弹窗与 `/mcp servers` 实时展示传输协议、连接状态与重连计数。
   - [x] **声明式生命周期钩子 (`hooks`)**：在 [services.ts](file:///e:/LinCode/src/contracts/services.ts) 与 [sdk.ts](file:///e:/LinCode/src/sdk.ts) 新增 `HookServiceKey` / `HookPhase` / `HookOutcome` / `HookRuleInfo` 契约，新增 [hooks.ts](file:///e:/LinCode/src/plugins/hooks.ts)（注册为 `"hooks"` 内置插件与 `/hooks` 命令），在 [tools.ts](file:///e:/LinCode/src/plugins/tools.ts) 中以 `optionalRequires` 接入 `PreToolUse` / `PostToolUse`（严格置于 `PolicyService.evaluate` 放行之后，不可绕过策略拒绝），并通过 `agent:turn:end` 事件触发 `TurnEnd`，支持 glob/正则工具匹配、超时 `fail-closed` 与环境变量密钥过滤；新增 [hooks.test.ts](file:///e:/LinCode/tests/unit/hooks.test.ts)。
   - [x] **多 Agent 实时观测面板 (TUI + Web UI)**：在 `SubagentService` 扩展 `getBudgetSnapshot()` 与 `subagent:progress` 实时进度追踪；更新 TUI 右侧边栏 [render-sidebar.ts](file:///e:/LinCode/src/plugins/cli-tui/render-sidebar.ts) 与 [subagent.ts](file:///e:/LinCode/src/plugins/subagent.ts) `/agents` 弹窗（共享步数/工具预算、详情子视图与 `c`/`x` 快捷取消）；更新 [api-router.ts](file:///e:/LinCode/src/web/api-router.ts) 与 `src/web/public/`，实现 `subagent:*` SSE 实时更新、侧边栏子代理观测区、`/api/subagents/cancel-all` 与 `/agents` 弹窗全部取消操作。
-- **验证状态**：`npm.cmd run typecheck`、`npm.cmd run build`、`npm.cmd test`（共 275 项测试，37 个套件，Node v24.22.1）、`npm.cmd run eval:agent`（Mock 3 轮 15/15 通过）、真实模型基线 `node scripts/eval-agent.mjs --mode live --config configs/deepseek-tui.json --repeat 3`（`model-deepseek` / `deepseek-flash` 3 轮 15/15 通过，总耗时 `91603.73 ms`，总 Tokens `108320`）、`npm.cmd run pack:check` 与 `npm.cmd run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plugin` 全部通过，进程自动退出无句柄挂起。注意：需使用 Node >= 24 运行测试（Node 22 下 `AbortSignal.timeout` 计时器不保持事件循环，会导致超时类用例被误判挂起）。
+- **P21 工作区配置发现与插件分发打磨（2026-12-03，v1.2.15）**：
+  - [x] **全局 CLI 本地配置安全合并**：新增 [workspace-config.ts](file:///e:/LinCode/src/config/workspace-config.ts) 与 [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts) `resolveBootstrapAppConfig`（支持 `--no-local-config`），全局 `lincode` / `lin` 在任意工作目录启动时自动发现 `.lincode/config.{yaml,yml,json}`（支持省略 `plugins` 的部分配置）并安全合并；严格禁止放宽 `mode-manager` 默认模式/权限档位、`registry.maxPermissionTier`、`registry.allowedPackages`、`autoDiscover.enabled` 或修改/禁用安全、审批、沙箱、钩子、Shell 与删除插件，禁止跨出工作区修改 `rootDir`；新增 [workspace-config.test.ts](file:///e:/LinCode/tests/unit/workspace-config.test.ts)。
+  - [x] **Creator Mode 独立 npm 包脚手架**：扩展 [plugin-builder.ts](file:///e:/LinCode/src/plugins/plugin-builder.ts) `scaffold_plugin` 支持 `packageFormat: "npm"`、`packageName` 与 `permissionTier`，生成含 `package.json`（`type: "module"` + `lincode` 清单）、`index.mjs`（`native` / `dsh` 纯 ESM）与 `README.md` 的标准独立 npm 插件包，与 `npm run plugin:check` 校验规则完全对齐，并在 [creator-mode.test.ts](file:///e:/LinCode/tests/unit/creator-mode.test.ts) 完成验证。
+- **验证状态**：`npm.cmd run typecheck`、`npm.cmd run build`、`npm.cmd test`（共 279 项测试，37 个套件，Node v24.22.1）、`npm.cmd run eval:agent`（Mock 3 轮 15/15 通过）、真实模型基线 `node scripts/eval-agent.mjs --mode live --config configs/deepseek-tui.json --repeat 3`（`model-deepseek` / `deepseek-flash` 3 轮 15/15 通过，总耗时 `91603.73 ms`，总 Tokens `108320`）、`npm.cmd run pack:check`（381 个打包文件）与 `npm.cmd run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plugin` 全部通过，进程自动退出无句柄挂起。注意：需使用 Node >= 24 运行测试（Node 22 下 `AbortSignal.timeout` 计时器不保持事件循环，会导致超时类用例被误判挂起）。
 
 初始化结果：
 
@@ -69,7 +72,7 @@ P0–P20、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声�
 - [x] 查询远程引用，确认初始化时远程为空。
 - [x] 阅读参考项目资料，建立学习路线、架构和验证规格。
 - [x] 添加 README、协作规则和基础忽略/格式配置。
-- [x] 完成本地 Git 历史演进与远程同步节奏由用户控制（已更新至 `v1.2.13`）。
+- [x] 完成本地 Git 历史演进与远程同步节奏由用户控制（已更新至 `v1.2.15`）。
 
 上面的初始化事项不等同于任何应用功能、测试或阶段验收完成。
 

@@ -289,9 +289,9 @@
 - [x] **声明式生命周期钩子 (`hooks`)**：新增 `HookServiceKey`（`src/contracts/services.ts` / `src/sdk.ts`）与 `src/plugins/hooks.ts`（配置注册 `"hooks"`、`/hooks` 命令、`agent:turn:end` 事件触发 `TurnEnd`），在 `tools.ts` 中以 `optionalRequires` 方式在 `PolicyService.evaluate` 放行后执行 `PreToolUse` / `PostToolUse`，支持 glob/正则匹配、超时 `fail-closed` 与环境变量脱敏，严守策略优先与零跨插件耦合边界。
 - [x] **子代理实时观测面板**：扩展 `SubagentService.getBudgetSnapshot` 与 `subagent:progress` 实时进度追踪；TUI 侧边栏与 `/agents` 弹窗支持共享步数/工具预算、实时进度、详情钻取与 `c`/`x` 快捷取消；Web UI 补齐 `subagent:*` SSE 实时刷新、侧边栏子代理观测区、`/api/subagents/cancel-all` 与 `/agents` 弹窗全部取消控制。
 
-### P21：工作区配置发现与插件分发打磨（规划中）
-- [ ] **全局 CLI 本地配置合并**：优化全局 `lincode` / `lin` 在任意工作目录启动时对项目级 `.lincode/config.yaml` / `.lincode/config.json` 的安全合并加载（严格禁止项目配置覆盖安全策略上限）。
-- [ ] **Creator Mode 独立包脚手架**：扩展 `plugin-builder` 的 `scaffold_plugin` 支持可选生成标准 npm 插件包结构，并与 `npm run plugin:check` 校验规则对齐。
+### P21：工作区配置发现与插件分发打磨（已完成）
+- [x] **全局 CLI 本地配置合并**：新增 `src/config/workspace-config.ts` 与 `bootstrap.ts` `resolveBootstrapAppConfig`（支持 `--no-local-config` 关闭），全局 `lincode` / `lin` 在任意工作目录启动时自动按 `.lincode/config.{yaml,yml,json}` 发现并安全合并局部配置（严格禁止放宽 `mode-manager`、`registry.maxPermissionTier`、`registry.allowedPackages`、`autoDiscover.enabled` 或修改受保护安全/审批/沙箱/钩子插件）。
+- [x] **Creator Mode 独立包脚手架**：扩展 `plugin-builder` 的 `scaffold_plugin` 新增 `packageFormat: "npm"`、`packageName` 与 `permissionTier` 参数，生成含 `package.json`（`type: "module"` + `lincode` 清单）、`index.mjs`（支持 `native` / `dsh`）与 `README.md` 的标准独立 npm 插件包，与 `npm run plugin:check` 校验规则完全对齐。
 
 训练模型、微调、浏览器自动化、在线插件市场与桌面壳仍不属于近期必做项。
 

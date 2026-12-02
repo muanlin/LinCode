@@ -7,13 +7,16 @@
  */
 
 import { access, mkdir, realpath, writeFile } from "node:fs/promises";
-import { dirname, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { assertValidNpmPackageName } from "../config/app-config.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
+  PLUGIN_PERMISSION_TIER_RANK,
   PluginManagerKey,
   TaskPlanServiceKey,
-  ToolRegistryKey
+  ToolRegistryKey,
+  type PluginPermissionTier
 } from "../contracts/services.ts";
 import { validatePluginFile } from "../runtime/plugin-validator.ts";
 import { buildFileDiffPreview } from "../tools/diff.ts";
@@ -50,12 +53,14 @@ const CONTRACT_SUMMARY = {
     { key: "PermissionServiceKey", id: "permission.service", dshNames: ["permission", "permission.service"] },
     { key: "TaskPlanServiceKey", id: "task.plan", dshNames: ["plan", "task.plan"] },
     { key: "SandboxServiceKey", id: "sandbox.service", dshNames: ["sandbox", "sandbox.service"] },
+    { key: "HookServiceKey", id: "runtime.hooks", dshNames: ["hooks", "runtime.hooks"] },
     { key: "TrajectoryServiceKey", id: "agent.trajectory", dshNames: ["trajectory", "agent.trajectory"] },
     { key: "PluginManagerKey", id: "plugin.manager", dshNames: ["plugins", "pluginManager", "plugin.manager"] }
   ],
   pluginStyles: {
     native: "export default function createPlugin(): PluginDefinition { id, version, apiVersion: PLUGIN_API_VERSION, requires, optionalRequires, provides, validateConfig, activate(ctx, config) }",
-    dsh: "export const name = '...'; export const inject = ['tools']; export function apply(ctx, config) { ctx.effect(...); }"
+    dsh: "export const name = '...'; export const inject = ['tools']; export function apply(ctx, config) { ctx.effect(...); }",
+    npm: "package.json (type='module', lincode.apiVersion='1.0', lincode.entry='./index.mjs') + index.mjs (ESM createPlugin / apply)"
   }
 };
 
@@ -261,6 +266,222 @@ export function apply(ctx: DshContext): void {
 `;
 }
 
+function renderNpmEntryMjs(
+  pluginId: string,
+  style: "native" | "dsh",
+  kind: "tool" | "command" | "service",
+  description: string
+): string {
+  const toolName = toSafeIdentifier(pluginId);
+  if (style === "dsh") {
+    if (kind === "command") {
+      return `export const name = ${JSON.stringify(pluginId)};
+export const inject = ["commands"];
+
+export function apply(ctx) {
+  ctx.effect(() =>
+    ctx.commands.register({
+      name: "/${pluginId}",
+      description: ${JSON.stringify(description)},
+      usage: "/${pluginId} [arg]",
+      execute(cmdCtx) {
+        cmdCtx.io.info(\`[${pluginId}] 收到参数: \${cmdCtx.rawArgs || "(无)"}\`);
+      }
+    })
+  );
+}
+
+export default { name, inject, apply };
+`;
+    }
+    if (kind === "service") {
+      return `export const name = ${JSON.stringify(pluginId)};
+export const provide = ["custom.${pluginId}"];
+
+export function apply(ctx) {
+  ctx.set("custom.${pluginId}", {
+    ping: () => "pong"
+  });
+}
+
+export default { name, provide, apply };
+`;
+    }
+    return `import { defineTool } from "lincode/sdk";
+
+export const name = ${JSON.stringify(pluginId)};
+export const inject = ["tools"];
+
+export function apply(ctx) {
+  ctx.effect(() =>
+    ctx.tools.register(
+      defineTool({
+        name: ${JSON.stringify(toolName)},
+        description: ${JSON.stringify(description)},
+        parameters: {
+          type: "object",
+          properties: {
+            input: { type: "string", description: "输入文本" }
+          },
+          required: ["input"],
+          additionalProperties: false
+        },
+        async execute(args) {
+          const input = args.input;
+          if (typeof input !== "string") {
+            throw new Error("参数校验失败: input 必须是字符串");
+          }
+          return \`[${pluginId}] \${input}\`;
+        }
+      })
+    )
+  );
+}
+
+export default { name, inject, apply };
+`;
+  }
+
+  if (kind === "command") {
+    return `import {
+  CommandRegistryKey,
+  PLUGIN_API_VERSION
+} from "lincode/sdk";
+
+export function createPlugin() {
+  return {
+    id: ${JSON.stringify(pluginId)},
+    version: "1.0.0",
+    apiVersion: PLUGIN_API_VERSION,
+    requires: [CommandRegistryKey],
+
+    activate(ctx) {
+      const commands = ctx.get(CommandRegistryKey);
+      ctx.onDispose(
+        commands.register({
+          name: "/${pluginId}",
+          description: ${JSON.stringify(description)},
+          usage: "/${pluginId} [arg]",
+          execute(cmdCtx) {
+            cmdCtx.io.info(\`[${pluginId}] 收到参数: \${cmdCtx.rawArgs || "(无)"}\`);
+          }
+        })
+      );
+    }
+  };
+}
+
+export default createPlugin;
+`;
+  }
+
+  if (kind === "service") {
+    return `import {
+  PLUGIN_API_VERSION,
+  defineServiceKey
+} from "lincode/sdk";
+
+export const CustomServiceKey = defineServiceKey("custom.${pluginId}");
+
+export function createPlugin() {
+  return {
+    id: ${JSON.stringify(pluginId)},
+    version: "1.0.0",
+    apiVersion: PLUGIN_API_VERSION,
+    provides: [CustomServiceKey],
+
+    activate(ctx) {
+      ctx.provide(CustomServiceKey, {
+        ping: () => "pong"
+      });
+    }
+  };
+}
+
+export default createPlugin;
+`;
+  }
+
+  return `import {
+  PLUGIN_API_VERSION,
+  ToolRegistryKey
+} from "lincode/sdk";
+
+export function createPlugin() {
+  return {
+    id: ${JSON.stringify(pluginId)},
+    version: "1.0.0",
+    apiVersion: PLUGIN_API_VERSION,
+    requires: [ToolRegistryKey],
+
+    activate(ctx) {
+      const registry = ctx.get(ToolRegistryKey);
+      ctx.onDispose(
+        registry.register({
+          name: ${JSON.stringify(toolName)},
+          description: ${JSON.stringify(description)},
+          parameters: {
+            type: "object",
+            properties: {
+              input: { type: "string", description: "输入文本" }
+            },
+            required: ["input"],
+            additionalProperties: false
+          },
+          async execute(args) {
+            const input = args.input;
+            if (typeof input !== "string") {
+              throw new Error("参数校验失败: input 必须是字符串");
+            }
+            return \`[${pluginId}] \${input}\`;
+          }
+        })
+      );
+    }
+  };
+}
+
+export default createPlugin;
+`;
+}
+
+function renderNpmPackageJson(params: {
+  packageName: string;
+  pluginId: string;
+  permissionTier: PluginPermissionTier;
+  description: string;
+  style: "native" | "dsh";
+  kind: "tool" | "command" | "service";
+}): string {
+  return `${JSON.stringify(
+    {
+      name: params.packageName,
+      version: "1.0.0",
+      description: params.description,
+      type: "module",
+      main: "./index.mjs",
+      exports: {
+        ".": "./index.mjs",
+        "./package.json": "./package.json"
+      },
+      peerDependencies: {
+        lincode: ">=1.0.0"
+      },
+      lincode: {
+        apiVersion: PLUGIN_API_VERSION,
+        pluginId: params.pluginId,
+        entry: "./index.mjs",
+        permissionTier: params.permissionTier,
+        displayName: params.pluginId,
+        description: params.description,
+        tags: ["lincode-plugin", params.style, params.kind]
+      }
+    },
+    null,
+    2
+  )}\n`;
+}
+
 async function resolveSdkImportSpecifier(realRoot: string, targetFile: string): Promise<string> {
   const localSdk = resolve(realRoot, "src/sdk.ts");
   try {
@@ -462,13 +683,14 @@ export function createPluginBuilderPlugin(): PluginDefinition<PluginBuilderConfi
         registry.register({
           name: "scaffold_plugin",
           description:
-            "在工作区安全路径内生成符合 LinCode 契约的插件脚手架（支持 native 与 dsh 风格，可选 autoMount 直接校验并热挂载，需 Build 模式）。",
+            "在工作区安全路径内生成符合 LinCode 契约的插件脚手架（支持单文件与独立 npm 包 packageFormat='npm'，支持 native 与 dsh 风格，单文件支持 autoMount 热挂载，需 Build 模式）。",
           parameters: {
             type: "object",
             properties: {
               targetPath: {
                 type: "string",
-                description: "相对于工作区的输出文件路径，例如 .lincode/plugins/my-tool.ts"
+                description:
+                  "相对于工作区的输出路径：packageFormat='file' 为文件路径（如 .lincode/plugins/my-tool.ts）；packageFormat='npm' 为包目录路径（如 plugins/my-npm-plugin）"
               },
               pluginId: {
                 type: "string",
@@ -482,6 +704,20 @@ export function createPluginBuilderPlugin(): PluginDefinition<PluginBuilderConfi
                 type: "string",
                 description: "插件类型：tool（默认）、command 或 service"
               },
+              packageFormat: {
+                type: "string",
+                enum: ["file", "npm"],
+                description: "脚手架输出形态：file（单文件，默认）或 npm（含 package.json + index.mjs + README.md 的标准独立插件包）"
+              },
+              packageName: {
+                type: "string",
+                description: "packageFormat='npm' 时的包名，默认 lincode-plugin-<pluginId>"
+              },
+              permissionTier: {
+                type: "string",
+                enum: ["readonly", "workspace-write", "exec", "network", "full"],
+                description: "packageFormat='npm' 时在 lincode.permissionTier 声明的权限等级（默认 readonly）"
+              },
               description: {
                 type: "string",
                 description: "插件或工具的功能描述"
@@ -492,7 +728,7 @@ export function createPluginBuilderPlugin(): PluginDefinition<PluginBuilderConfi
               },
               autoMount: {
                 type: "boolean",
-                description: "生成并校验通过后是否立即热挂载生效（默认 false）"
+                description: "单文件模式下生成并校验通过后是否立即热挂载生效（默认 false）"
               },
               skipTypecheck: {
                 type: "boolean",
@@ -516,6 +752,7 @@ export function createPluginBuilderPlugin(): PluginDefinition<PluginBuilderConfi
             const style = args["style"] === "dsh" ? "dsh" : "native";
             const kind =
               args["kind"] === "command" || args["kind"] === "service" ? args["kind"] : "tool";
+            const packageFormat = args["packageFormat"] === "npm" ? "npm" : "file";
             const description =
               typeof args["description"] === "string" && args["description"].trim() !== ""
                 ? args["description"].trim()
@@ -525,6 +762,120 @@ export function createPluginBuilderPlugin(): PluginDefinition<PluginBuilderConfi
             const skipTypecheck = args["skipTypecheck"] === true;
 
             const realRoot = await realpath(config.rootDir);
+
+            if (packageFormat === "npm") {
+              if (autoMount) {
+                throw new Error(
+                  "独立 npm 包脚手架 (packageFormat='npm') 依赖包发布或 node_modules 解析，请先运行 npm run plugin:check 校验，暂不支持 autoMount"
+                );
+              }
+              const rawPkgName = args["packageName"];
+              const defaultPkgName = `lincode-plugin-${pluginId.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}`;
+              const packageName =
+                typeof rawPkgName === "string" && rawPkgName.trim() !== ""
+                  ? rawPkgName.trim()
+                  : defaultPkgName;
+              assertValidNpmPackageName(packageName);
+
+              const rawTier = args["permissionTier"];
+              let permissionTier: PluginPermissionTier = "readonly";
+              if (rawTier !== undefined) {
+                if (typeof rawTier !== "string" || !(rawTier in PLUGIN_PERMISSION_TIER_RANK)) {
+                  throw new Error(
+                    `参数校验失败: permissionTier 非法 ('${String(rawTier)}')`
+                  );
+                }
+                permissionTier = rawTier as PluginPermissionTier;
+              }
+
+              const targetDir = await resolveSafeWritePath(config.rootDir, rawPath);
+              const relDir = relative(realRoot, targetDir).replace(/\\/g, "/");
+              const pkgFiles: Array<{ absPath: string; relPath: string; content: string }> = [
+                {
+                  absPath: join(targetDir, "package.json"),
+                  relPath: `${relDir}/package.json`,
+                  content: renderNpmPackageJson({
+                    packageName,
+                    pluginId,
+                    permissionTier,
+                    description,
+                    style,
+                    kind
+                  })
+                },
+                {
+                  absPath: join(targetDir, "index.mjs"),
+                  relPath: `${relDir}/index.mjs`,
+                  content: renderNpmEntryMjs(pluginId, style, kind, description)
+                },
+                {
+                  absPath: join(targetDir, "README.md"),
+                  relPath: `${relDir}/README.md`,
+                  content: `# ${packageName}\n\n${description}\n\n## 本地校验\n\n\`\`\`bash\nnpm run plugin:check -- ${relDir}\n\`\`\`\n`
+                }
+              ];
+
+              const existingFlags: boolean[] = [];
+              for (const f of pkgFiles) {
+                let exists = false;
+                try {
+                  await access(f.absPath);
+                  exists = true;
+                } catch (err: unknown) {
+                  if (err instanceof Error && !("code" in err && err.code === "ENOENT")) {
+                    throw err;
+                  }
+                }
+                if (exists && !overwrite) {
+                  throw new Error(
+                    `目标文件 '${f.relPath}' 已存在；如需覆盖请传入 overwrite: true`
+                  );
+                }
+                existingFlags.push(exists);
+              }
+
+              await mkdir(targetDir, { recursive: true });
+              for (let i = 0; i < pkgFiles.length; i += 1) {
+                const f = pkgFiles[i]!;
+                const existed = existingFlags[i]!;
+                const diffLines = taskPlan
+                  ? await buildFileDiffPreview(config.rootDir, f.relPath, f.content)
+                  : [];
+                await writeFile(f.absPath, f.content, "utf-8");
+                if (taskPlan) {
+                  if (!existed) {
+                    taskPlan.recordCreatedPath?.(f.relPath);
+                  }
+                  const counts = summarizeDiffCounts(diffLines);
+                  taskPlan.recordFileChange({
+                    path: f.relPath,
+                    kind: existed ? "write" : "create",
+                    addedLines: counts.added,
+                    removedLines: counts.removed,
+                    diffLines
+                  });
+                }
+              }
+
+              return JSON.stringify(
+                {
+                  created: relDir,
+                  packageFormat: "npm",
+                  packageName,
+                  pluginId,
+                  permissionTier,
+                  style,
+                  kind,
+                  mounted: false,
+                  files: pkgFiles.map((f) => f.relPath),
+                  verifyCommand: `npm run plugin:check -- ${relDir}`,
+                  configSnippet: { id: pluginId, packageName, permissionTier }
+                },
+                null,
+                2
+              );
+            }
+
             const targetFile = await resolveSafeWritePath(config.rootDir, rawPath);
             const relPath = relative(realRoot, targetFile).replace(/\\/g, "/");
 
