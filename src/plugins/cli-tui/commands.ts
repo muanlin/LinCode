@@ -67,6 +67,7 @@ const COMMAND_DISPLAY_ORDER: readonly string[] = [
   "/session",
   "/tools",
   "/plugins",
+  "/mcp",
   "/rag",
   "/agents",
   "/perm"

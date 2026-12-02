@@ -4,7 +4,7 @@
 
 本项目参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的插件化思路与 [OpenCode](https://github.com/anomalyco/opencode) 的 TUI / Plan-Build 双模式设计，独立设计和实现。
 
-> 当前状态（v1.2.8）：已完成 P0–P17（含长上下文自动压缩 `compaction-basic`）、RAG 混合检索（BM25 + 向量相似度 + RRF 融合）与离线评测基线、打包分发（`tsconfig.build.json` / `npm run build`）及独立 npm 插件示例（`examples/lincode-plugin-hello`），可运行 `npm.cmd test`（242 项测试）、`npm.cmd run dev:tui`（TUI）或 `npm.cmd run dev:web`（Web 工作台）。
+> 当前状态（v1.2.9）：已完成 P0–P17（含长上下文自动压缩 `compaction-basic`）、MCP（Tools / Resources / Prompts）、RAG 混合检索（BM25 + 向量相似度 + RRF 融合）与离线评测基线、打包分发（`tsconfig.build.json` / `npm run build` / `plugin:check`）及独立 npm 插件示例（`examples/lincode-plugin-hello`），可运行 `npm.cmd test`（245 项测试）、`npm.cmd run dev:tui`（TUI）或 `npm.cmd run dev:web`（Web 工作台）。
 
 ## 项目目标
 

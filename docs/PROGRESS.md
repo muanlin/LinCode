@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-P0–P17、RAG 混合检索与离线评测基线、打包分发及独立 npm 插件示例已全部完成（当前版本 **v1.2.8**，含 P14 时空可组合微内核、P15 多 Agent 与插件生态、P16 本地 Web UI、P17 长上下文自动压缩），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
+P0–P17、MCP（Tools/Resources/Prompts）、RAG 混合检索与离线评测基线、打包分发及独立 npm 插件示例已全部完成（当前版本 **v1.2.9**，含 P14 时空可组合微内核、P15 多 Agent 与插件生态、P16 本地 Web UI、P17 长上下文自动压缩），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
 - **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
 - **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出；P10–P11 已完成工具输出折叠/展开（`Ctrl+O`）、Diff 预览、会话级审批记忆、快捷键面板（`Ctrl+K` / `F1` / `/keys`）以及右下角锚定权限浮层（`Ctrl+P` / `Shift+Tab` / `/perm`）。
 - **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`glob`、`grep`、`run_command`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
@@ -37,7 +37,7 @@ P0–P17、RAG 混合检索与离线评测基线、打包分发及独立 npm 插
   - [x] `P16-4` 文档：新增 `docs/modules/11-web-ui.md`，`ARCHITECTURE.md` 升级为十一大板块（内置插件总数修正为 40），`GEMINI.md` 路由表新增 Web UI 行，`ROADMAP.md` 追加 P16 验收项。
 - **P17 验收记录（2026-12-01）**：
   - [x] `P17` 长上下文自动压缩与 Token 预算治理（参考 DSH `dsh-compaction`）：新增 `CompactionServiceKey` 契约、`src/context/compaction.ts`（混合 Token 估算、Tier 1 `pruneToolResultHeadTail` 头尾剪裁、原子分组切分、结构化摘要提示词与确定性抽取兜底）及 `compaction-basic` 插件（`/compact` 命令、`<sessionId>.compact.json` 旁路持久化与 `context:compacted` 事件）；与 `context-basic` 和 `agent-loop` 通过 `optionalRequires` 零破坏集成，新增 `tests/unit/compaction.test.ts`（5 项测试全绿）。
-- **验证状态**：`npm.cmd run typecheck` 与 `npm.cmd test`（共 242 项测试，Node v24.22.1）全部通过，进程自动退出无句柄挂起。注意：需使用 Node >= 24 运行测试（Node 22 下 `AbortSignal.timeout` 计时器不保持事件循环，会导致超时类用例被误判挂起）。
+- **验证状态**：`npm.cmd run typecheck` 与 `npm.cmd test`（共 245 项测试，Node v24.22.1）全部通过，进程自动退出无句柄挂起。注意：需使用 Node >= 24 运行测试（Node 22 下 `AbortSignal.timeout` 计时器不保持事件循环，会导致超时类用例被误判挂起）。
 
 初始化结果：
 
@@ -115,7 +115,7 @@ P0–P17、RAG 混合检索与离线评测基线、打包分发及独立 npm 插
 | 真实用户数据使用范围 | 先用合成数据 | P3 |
 | 外部插件信任范围 | 只加载明确选择的可信插件 | P8 |
 | 项目开源许可证 | 尚未选择 | 公开发布前 |
-| 是否采用 Cordis | 完成自写运行时后比较 | P9 |
+| 是否采用 Cordis | **已定案**：保留自研 `PluginRuntime` + `dsh-compat`（见 P14-1 与 Cordis 对比评估） | P9 |
 
 没有首次提交版本基线，因此当前不预填发布版本号。阶段编号 P0–P9 是学习进度标识，与提交版本号无关。
 

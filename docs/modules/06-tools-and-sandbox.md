@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：`ToolRegistry` 注册表与 `ToolExecutor` 统一执行流水线（JSON Schema 校验 → 权限评估/审批 → 执行 → 输出裁剪）、内置文件/代码搜索/计算器/Shell 工具、L1/L2 执行沙箱（`sandbox-local` / `sandbox-docker`）、路径与命令安全守卫以及 MCP 客户端适配。
+- **负责**：`ToolRegistry` 注册表与 `ToolExecutor` 统一执行流水线（JSON Schema 校验 → 权限评估/审批 → 执行 → 输出裁剪）、内置文件/代码搜索/计算器/Shell 工具、L1/L2/L3 执行沙箱（`sandbox-local` / `sandbox-docker` / `sandbox-remote`）、路径与命令安全守卫以及 MCP 客户端适配（Tools / Resources / Prompts 与 `/mcp`）。
 - **不负责**：权限策略判定规则与用户交互审批 UI（见 `07-policy-and-approval.md`）。
 
 ## 2. 代码与测试白名单

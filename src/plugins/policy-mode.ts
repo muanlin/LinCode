@@ -45,7 +45,10 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "list_subagents",
   "cancel_subagent",
   "rag_search",
-  "rag_reindex"
+  "rag_reindex",
+  "mcp_list_resources",
+  "mcp_read_resource",
+  "mcp_get_prompt"
 ];
 
 const DEFAULT_BUILD_TOOLS = [

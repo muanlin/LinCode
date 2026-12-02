@@ -4,6 +4,9 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
 import { ModeServiceKey, ToolExecutorKey, ToolRegistryKey } from "../../src/contracts/services.ts";
 
@@ -188,6 +191,117 @@ test("P8 外部插件与 MCP 集成测试", async (t) => {
       assert.match(errRes.output, /远程工具执行失败/);
     } finally {
       await runtime.shutdown();
+    }
+  });
+
+  await t.test("4. mcp-client 支持 Resources 与 Prompts 发现/读取/模板展开及 /mcp 弹窗与命令", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-mcp-rp-"));
+    const srvPath = join(dir, "mcp-rp-server.mjs");
+    await writeFile(
+      srvPath,
+      [
+        'import { createInterface } from "node:readline";',
+        "const rl = createInterface({ input: process.stdin });",
+        'rl.on("line", (line) => {',
+        "  if (!line.trim()) return;",
+        "  const req = JSON.parse(line);",
+        '  if (req.method === "initialize") {',
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { capabilities: { tools: {}, resources: {}, prompts: {} } } }) + '\\n');",
+        '  } else if (req.method === "tools/list") {',
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { tools: [] } }) + '\\n');",
+        '  } else if (req.method === "resources/list") {',
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { resources: [{ uri: 'file:///docs/spec.md', name: 'SpecDoc', description: '架构说明', mimeType: 'text/markdown' }] } }) + '\\n');",
+        '  } else if (req.method === "resources/read") {',
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { contents: [{ uri: req.params.uri, mimeType: 'text/markdown', text: '# LinCode MCP Spec\\nOK' }] } }) + '\\n');",
+        '  } else if (req.method === "prompts/list") {',
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { prompts: [{ name: 'review_pr', description: '代码审查模板', arguments: [{ name: 'target', required: true }] }] } }) + '\\n');",
+        '  } else if (req.method === "prompts/get") {',
+        "    const target = req.params?.arguments?.target ?? 'HEAD';",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { description: 'Review', messages: [{ role: 'user', content: { type: 'text', text: 'Please review ' + target } }] } }) + '\\n');",
+        "  }",
+        "});"
+      ].join("\n"),
+      "utf8"
+    );
+
+    const runtime = await startFromAppConfig(
+      {
+        plugins: [
+          { id: "model-mock", config: { replies: [] } },
+          { id: "commands" },
+          { id: "dialog-selector" },
+          { id: "mode-manager", config: { defaultMode: "plan", defaultPermission: "ask" } },
+          { id: "approval-deny" },
+          { id: "policy-mode" },
+          { id: "tools" },
+          {
+            id: "mcp-client",
+            config: {
+              servers: [{ serverName: "docsrv", command: "node", args: [srvPath], timeoutMs: 3000 }]
+            }
+          }
+        ]
+      },
+      { includeCli: false, silentLogger: true }
+    );
+
+    try {
+      const { CommandRegistryKey, DialogServiceKey } = await import(
+        "../../src/contracts/services.ts"
+      );
+      const registry = runtime.getService(ToolRegistryKey);
+      const executor = runtime.getService(ToolExecutorKey);
+      const commands = runtime.getService(CommandRegistryKey);
+      const dialog = runtime.getService(DialogServiceKey);
+
+      assert.ok(registry.get("mcp_list_resources"));
+      assert.ok(registry.get("mcp_read_resource"));
+      assert.ok(registry.get("mcp_get_prompt"));
+
+      // Plan 模式下允许只读 MCP 资源与 Prompt 工具
+      const listRes = await executor.execute({
+        id: "mcp-res-list",
+        name: "mcp_list_resources",
+        rawArguments: "{}"
+      });
+      assert.equal(listRes.ok, true);
+      assert.match(listRes.output, /file:\/\/\/docs\/spec\.md/);
+
+      const readRes = await executor.execute({
+        id: "mcp-res-read",
+        name: "mcp_read_resource",
+        rawArguments: '{"uri":"file:///docs/spec.md"}'
+      });
+      assert.equal(readRes.ok, true);
+      assert.match(readRes.output, /# LinCode MCP Spec/);
+
+      const promptRes = await executor.execute({
+        id: "mcp-prm-get",
+        name: "mcp_get_prompt",
+        rawArguments: '{"name":"review_pr","arguments":{"target":"src/sdk.ts"}}'
+      });
+      assert.equal(promptRes.ok, true);
+      assert.match(promptRes.output, /Please review src\/sdk\.ts/);
+
+      // /mcp 命令行与弹窗交互
+      const rawLines: string[] = [];
+      const io = {
+        info: (m: string) => rawLines.push(m),
+        warn: (m: string) => rawLines.push(m),
+        error: (m: string) => rawLines.push(m),
+        raw: (m: string) => rawLines.push(m)
+      };
+      assert.equal(await commands.execute("/mcp read file:///docs/spec.md", process.cwd(), io), true);
+      assert.ok(rawLines.some((l) => l.includes("# LinCode MCP Spec")));
+
+      assert.equal(await commands.execute("/mcp", process.cwd(), io), true);
+      assert.equal(dialog.isModalOpen(), true);
+      const modalItems = dialog.getRenderState?.()?.items ?? [];
+      assert.ok(modalItems.some((i) => i.label === "SpecDoc"));
+      assert.ok(modalItems.some((i) => i.label === "review_pr"));
+    } finally {
+      await runtime.shutdown();
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });
