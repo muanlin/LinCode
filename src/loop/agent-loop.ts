@@ -7,7 +7,7 @@
  * 3. 保证每个被接受的 toolCallId 都有对应的 tool 结果消息，避免破坏对话协议
  */
 
-import type { ChatMessage, ModelProvider, ModelToolSpec } from "../contracts/model.ts";
+import type { ChatMessage, ModelProvider, ModelToolSpec, ModelUsage } from "../contracts/model.ts";
 import type { ToolCall, ToolDefinition, ToolResult } from "../contracts/tool.ts";
 
 export interface AgentLoopOptions {
@@ -21,6 +21,7 @@ export interface AgentTurnResult {
   reply: string;
   steps: number;
   toolCallsExecuted: number;
+  usage?: ModelUsage | undefined;
 }
 
 const DEFAULT_MAX_STEPS = 8;

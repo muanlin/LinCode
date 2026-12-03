@@ -7,6 +7,7 @@
 
 import { readdir } from "node:fs/promises";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { buildAtFileContextHint, loadWorkspaceInstructions } from "../context/project-memory.ts";
 import {
   AgentRunnerKey,
   CompactionServiceKey,
@@ -158,6 +159,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             ? "[历史会话恢复提醒] 当前上下文包含先前恢复的历史记录；磁盘文件可能已被外部修改或删除，回答文件状态前必须调用工具实时核验。"
             : undefined;
 
+          const [workspaceInstructions, atFileContext] = await Promise.all([
+            loadWorkspaceInstructions(config.rootDir),
+            buildAtFileContextHint(config.rootDir, trimmed)
+          ]);
+
           session.append({ role: "user", content: trimmed });
           await ctx.emit("agent:turn:start", { userInput: trimmed });
 
@@ -172,21 +178,24 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let accumulatedReply = "";
           let emptyReplyHint: string | undefined;
 
-          const emitTurnEnd = async (payload: {
-            status: AgentTurnResult["status"] | "error";
-            steps: number;
-            toolCallsExecuted: number;
-            error?: string | undefined;
-            endReason?: string | undefined;
-          }): Promise<void> => {
-            lastWorkspaceEntries = await snapshotWorkspaceTopLevel();
-            const usage: ModelUsage | undefined = hasUsage
+          const buildUsage = (): ModelUsage | undefined =>
+            hasUsage
               ? {
                   promptTokens: totalPromptTokens,
                   completionTokens: totalCompletionTokens,
                   totalTokens: totalPromptTokens + totalCompletionTokens
                 }
               : undefined;
+
+          const emitTurnEnd = async (payload: {
+            status: AgentTurnResult["status"] | "error";
+            steps: number;
+            toolCallsExecuted: number;
+            error?: string | undefined;
+            endReason?: string | undefined;
+          }): Promise<ModelUsage | undefined> => {
+            lastWorkspaceEntries = await snapshotWorkspaceTopLevel();
+            const usage = buildUsage();
             await ctx.emit("agent:turn:end", {
               status: payload.status,
               steps: payload.steps,
@@ -195,14 +204,15 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               ...(payload.endReason !== undefined ? { endReason: payload.endReason } : {}),
               ...(payload.error !== undefined ? { error: payload.error } : {})
             });
+            return usage;
           };
 
           const finishTurn = async (
             result: AgentTurnResult,
             endReason?: string
           ): Promise<AgentTurnResult> => {
-            await emitTurnEnd({ ...result, endReason });
-            return result;
+            const usage = await emitTurnEnd({ ...result, endReason });
+            return usage ? { ...result, usage } : result;
           };
 
           const runModelStep = async (req: ModelRequest, step: number): Promise<ModelResponse> => {
@@ -250,7 +260,14 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 : mode === "plan"
                   ? PLAN_MODE_SYSTEM_PROMPT
                   : undefined;
-            const transientSystems = [modePrompt, restoredHint, workspaceDeltaHint, emptyReplyHint]
+            const transientSystems = [
+              modePrompt,
+              workspaceInstructions,
+              atFileContext,
+              restoredHint,
+              workspaceDeltaHint,
+              emptyReplyHint
+            ]
               .filter((text): text is string => typeof text === "string" && text.length > 0)
               .map((content) => ({ role: "system" as const, content }));
             emptyReplyHint = undefined;

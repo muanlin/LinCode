@@ -12,6 +12,7 @@
 - **核心循环与存储辅助**：
   - [agent-loop.ts](file:///e:/LinCode/src/loop/agent-loop.ts)（`AgentLoop`、`AgentTurnResult`、`AgentTurnOptions`）
   - [compaction.ts](file:///e:/LinCode/src/context/compaction.ts)（Token 估算、Tier 1 工具输出头尾剪裁、原子分组切分、摘要提示词与确定性抽取兜底）
+  - [project-memory.ts](file:///e:/LinCode/src/context/project-memory.ts)（`loadWorkspaceInstructions`、`extractAtFileMentions`、`buildAtFileContextHint` 工作区规范与 `@file` 瞬态注入）
   - [trajectory-recorder.ts](file:///e:/LinCode/src/storage/trajectory-recorder.ts)（`TrajectoryRecorder` 事件采集与历史重建）
 - **业务插件**：
   - [agent-loop.ts](file:///e:/LinCode/src/plugins/agent-loop.ts)（`AgentRunnerKey` 实现、系统提示词组装、流式事件发射）
@@ -23,6 +24,7 @@
   - [agent-loop.test.ts](file:///e:/LinCode/tests/unit/agent-loop.test.ts)
   - [context-basic.test.ts](file:///e:/LinCode/tests/unit/context-basic.test.ts)
   - [compaction.test.ts](file:///e:/LinCode/tests/unit/compaction.test.ts)
+  - [project-memory.test.ts](file:///e:/LinCode/tests/unit/project-memory.test.ts)
   - [compaction-fork-regression.test.ts](file:///e:/LinCode/tests/integration/compaction-fork-regression.test.ts)
   - [trajectory.test.ts](file:///e:/LinCode/tests/unit/trajectory.test.ts)
 

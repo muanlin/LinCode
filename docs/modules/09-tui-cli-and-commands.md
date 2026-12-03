@@ -12,6 +12,7 @@
 - **UI 与 CLI 基础设施**：
   - [dialog-controller.ts](file:///e:/LinCode/src/ui/dialog-controller.ts)（`DialogSelectorController` 状态机）
   - [chat.ts](file:///e:/LinCode/src/cli/chat.ts)（基础 REPL 辅助）
+  - [headless.ts](file:///e:/LinCode/src/cli/headless.ts)（无头单轮 CLI 执行 `--print` / `-p`、`--json` 与 `--session`）
 - **插件实现**：
   - [commands.ts](file:///e:/LinCode/src/plugins/commands.ts)（`CommandRegistryKey` / `CommandManagerKey` 实现、`search`、`executeWithResult`）
   - [dialog-selector.ts](file:///e:/LinCode/src/plugins/dialog-selector.ts)（`DialogServiceKey` 实现）
@@ -31,6 +32,7 @@
   - [cli-tui.test.ts](file:///e:/LinCode/tests/unit/cli-tui.test.ts)
   - [command-manager.test.ts](file:///e:/LinCode/tests/unit/command-manager.test.ts)
   - [dialog-selector.test.ts](file:///e:/LinCode/tests/unit/dialog-selector.test.ts)
+  - [headless.test.ts](file:///e:/LinCode/tests/unit/headless.test.ts)
 
 ## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
 

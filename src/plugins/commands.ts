@@ -9,6 +9,7 @@
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
+  DialogServiceKey,
   type CommandExecutionResult,
   type CommandRegistry,
   type SlashCommandDefinition,
@@ -60,8 +61,10 @@ export function createCommandsPlugin(): PluginDefinition {
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
     provides: [CommandRegistryKey],
+    optionalRequires: [DialogServiceKey],
 
     activate(ctx) {
+      const dialog = ctx.getOptional(DialogServiceKey);
       const primary = new Map<string, SlashCommandDefinition>();
       const aliasToPrimary = new Map<string, string>();
 
@@ -174,7 +177,18 @@ export function createCommandsPlugin(): PluginDefinition {
           usage: "/doctor",
           execute: async ({ cwd, io }) => {
             const report = await runDoctorDiagnostics({ workspaceDir: cwd });
-            for (const line of formatDoctorReportLines(report)) {
+            const lines = formatDoctorReportLines(report);
+            if (dialog) {
+              dialog.openModal({
+                title: "环境与配置自检 (/doctor)",
+                subtitle: report.ok ? "关键运行条件正常" : "存在配置或环境告警，请核查以下条目",
+                size: "medium",
+                lines,
+                footerHint: "↑/↓ 滚动 · Esc 关闭"
+              });
+              return;
+            }
+            for (const line of lines) {
               io.raw(line);
             }
           }

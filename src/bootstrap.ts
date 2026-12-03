@@ -21,10 +21,11 @@ import {
   mergeWorkspaceAppConfig
 } from "./config/workspace-config.ts";
 import {
-  applyWebModeOverride,
+  applyCliConfigOverrides,
   formatCliHelpText,
   parseBootstrapCliArgs
 } from "./config/cli-args.ts";
+import { resolveHeadlessPrompt, runHeadlessPrintTurn } from "./cli/headless.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "./diagnostics/doctor.ts";
 import { APP_VERSION } from "./version.ts";
 import type { PluginDefinition } from "./contracts/plugin.ts";
@@ -518,9 +519,32 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
     workspaceDir,
     disableLocalConfig: cli.disableLocalConfig
   });
-  const appConfig = cli.web
-    ? applyWebModeOverride(resolved.appConfig, cli.port)
-    : resolved.appConfig;
+  const appConfig = applyCliConfigOverrides(resolved.appConfig, {
+    web: cli.web,
+    port: cli.port,
+    headless: cli.print,
+    sessionId: cli.sessionId
+  });
+
+  if (cli.print) {
+    const prompt = await resolveHeadlessPrompt(cli.prompt);
+    const runtime = await startFromAppConfig(appConfig, {
+      includeCli: false,
+      silentLogger: true,
+      rootDir: workspaceDir
+    });
+    const execution = await runHeadlessPrintTurn({
+      runtime,
+      prompt,
+      sessionId: cli.sessionId,
+      json: cli.json
+    });
+    if (execution.exitCode !== 0) {
+      process.exitCode = execution.exitCode;
+    }
+    return;
+  }
+
   const runtime = await startFromAppConfig(appConfig, {
     includeCli: !cli.web,
     rootDir: workspaceDir

@@ -478,6 +478,19 @@ export function createHooksPlugin(): PluginDefinition<HooksPluginConfig> {
             usage: "/hooks",
             execute: async ({ io }) => {
               if (compiledRules.length === 0) {
+                if (dialog) {
+                  dialog.openModal({
+                    title: "声明式生命周期钩子 (/hooks)",
+                    subtitle: "共 0 条规则",
+                    size: "medium",
+                    lines: [
+                      "当前未配置任何声明式钩子规则。",
+                      "可在配置文件 `hooks` 插件的 `hooks` 数组中声明 PreToolUse / PostToolUse / TurnEnd 规则。"
+                    ],
+                    footerHint: "Esc 关闭"
+                  });
+                  return;
+                }
                 io.info("当前未配置任何声明式钩子规则。");
                 return;
               }

@@ -4,7 +4,7 @@
 
 本项目参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的插件化思路与 [OpenCode](https://github.com/anomalyco/opencode) 的 TUI / Plan-Build 双模式设计，独立设计和实现。
 
-> 当前状态（v1.2.13）：已完成 P0–P19（含长上下文自动压缩 `compaction-basic`、Web UI / TUI 1:1 视觉孪生对齐及 5 任务端到端评测基线）、MCP（Tools / Resources / Prompts 与 `/mcp`）、RAG 混合检索（BM25 + 向量相似度 + RRF 融合）与离线评测基线、TUI Markdown 流式渲染与 `PromptDock`（审批与 `tool-question` 交互）、内联 API Key 弹窗配置、打包分发（`tsconfig.build.json` / `npm run build` / `plugin:check`）、跨平台 CI 与独立 npm 插件示例（`examples/lincode-plugin-hello`），可运行 `npm.cmd test`（270 项测试）、`npm.cmd run eval:agent`（5 任务 3 轮基线）、`npm.cmd run dev:tui`（TUI）或 `npm.cmd run dev:web`（Web 工作台）。
+> 当前状态（v1.2.17）：已完成 P0–P26（含无头单轮执行 `--print` / `-p`、`--json`、`--session`、`--web`、`--doctor`、工作区 `LINCODE.md` / `AGENTS.md` 与 `@file` 上下文注入、长上下文自动压缩 `compaction-basic`、Web UI / TUI 1:1 视觉孪生对齐、声明式生命周期钩子 `hooks`、热重载状态保活、核心与扩展评测矩阵）、MCP（Stdio / Streamable HTTP & SSE、Tools / Resources / Prompts 与 `/mcp`）、RAG 混合检索（BM25 + 向量相似度 + RRF 融合）、TUI Markdown 流式渲染与 `PromptDock`、内联 API Key 弹窗配置、打包分发（`tsconfig.build.json` / `npm run build` / `plugin:check`）、跨平台 CI 与独立 npm 插件示例（`examples/lincode-plugin-hello`），可运行 `npm.cmd test`（294 项测试）、`npm.cmd run eval:agent`（5 任务 3 轮基线）、`npm.cmd run dev:tui`（TUI）、`npm.cmd run dev:web`（Web 工作台）或 `lincode -p "..." --json`（无头单轮模式）。
 
 ## 项目目标
 
@@ -114,6 +114,12 @@ npm.cmd start -- --config configs/glm-tui.json
 # 9. 全局链接后在任意目录直接输入 lincode 或 lin 启动（默认使用 configs/xfyun-tui.json）
 npm.cmd link
 lincode
+
+# 10. 常用 CLI 快捷参数（支持无头单轮执行、Web 一键切换与离线自检）
+lincode -p "总结 package.json 脚本" --config configs/mock-readonly.json --json
+lincode --config configs/mock-tui.json --web --port 3847
+lincode --doctor
+lincode --session my-session-01
 ```
 
 练习、源码、配置与测试目录分布在 `examples/`、`src/`、`configs/` 与 `tests/` 下。构建或移植插件请先阅读 [插件构建与移植指引](docs/PLUGIN_BUILDING_GUIDE.md)。
@@ -122,7 +128,7 @@ lincode
 
 - 远程仓库：[muanlin/LinCode](https://github.com/muanlin/LinCode)，本地远程名为 `origin`。
 - 本地目录名 `LinCode` 与远程项目名 `LinCode` 不同，不影响 Git 关联。
-- 当前本地分支为 `master`（已演进至 `v1.2.13`）；代理不执行暂存、提交、推送，仅在用户明确要求「生成提交信息」或明确授权时执行。
+- 当前本地分支为 `master`（已演进至 `v1.2.17`）；代理不执行暂存、提交、推送，仅在用户明确要求「生成提交信息」或明确授权时执行。
 - 代理主动执行 `npm.cmd run typecheck`、`npm.cmd test` 等本地检查；真实 API 密钥联调与人工交互验收由用户确认。
 - API 密钥、真实会话、运行日志和本地配置不进入 Git；测试使用合成数据。
 

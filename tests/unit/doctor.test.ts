@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
-import { AgentRunnerKey, CommandRegistryKey } from "../../src/contracts/services.ts";
+import { AgentRunnerKey, CommandRegistryKey, DialogServiceKey } from "../../src/contracts/services.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "../../src/diagnostics/doctor.ts";
 
 test("P24 /doctor 诊断与 /cost Token 统计", async (t) => {
@@ -97,6 +97,45 @@ test("P24 /doctor 诊断与 /cost Token 统计", async (t) => {
       assert.equal(okDoc, true);
       assert.ok(docLines.some((l) => l.includes("LinCode Doctor")));
       assert.ok(docLines.some((l) => l.includes("Node.js 运行环境")));
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  await t.test("3. 装配 dialog-selector 时 /doctor 与空 /hooks 优先弹出交互弹窗", async () => {
+    const runtime = await startFromAppConfig(
+      {
+        plugins: [
+          { id: "dialog-selector" },
+          { id: "commands" },
+          { id: "hooks", config: { hooks: [] } }
+        ]
+      },
+      { includeCli: false, silentLogger: true }
+    );
+
+    try {
+      const commands = runtime.getService(CommandRegistryKey);
+      const dialog = runtime.getService(DialogServiceKey);
+      let modalState: { title: string; lines?: readonly string[] | undefined } | undefined;
+      dialog.onRenderChange?.((state) => {
+        modalState = state ? { title: state.title, lines: state.lines } : undefined;
+      });
+      const io = {
+        info: () => {},
+        warn: () => {},
+        error: () => {},
+        raw: () => {}
+      };
+
+      assert.equal(await commands.execute("/doctor", process.cwd(), io), true);
+      assert.match(modalState?.title ?? "", /\/doctor/);
+      dialog.closeModal();
+
+      assert.equal(await commands.execute("/hooks", process.cwd(), io), true);
+      assert.match(modalState?.title ?? "", /\/hooks/);
+      assert.match((modalState?.lines ?? []).join("\n"), /未配置任何声明式钩子/);
+      dialog.closeModal();
     } finally {
       await runtime.shutdown();
     }

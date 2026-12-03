@@ -11,10 +11,10 @@
 
 - **源码**：
   - [app-config.ts](file:///e:/LinCode/src/config/app-config.ts)（`loadAppConfigFile`、`parseAppConfigText`、`validateAppConfig`、`AppConfig`、`AutoDiscoverConfig`、`PluginEntryConfig`）
-  - [cli-args.ts](file:///e:/LinCode/src/config/cli-args.ts)（`parseBootstrapCliArgs`、`formatCliHelpText`、`applyWebModeOverride`）
+  - [cli-args.ts](file:///e:/LinCode/src/config/cli-args.ts)（`parseBootstrapCliArgs`、`formatCliHelpText`、`applyCliConfigOverrides`、`applyWebModeOverride`）
   - [workspace-config.ts](file:///e:/LinCode/src/config/workspace-config.ts)（`findWorkspaceConfigFile`、`loadWorkspaceConfigFile`、`mergeWorkspaceAppConfig`）
   - [yaml-parser.ts](file:///e:/LinCode/src/config/yaml-parser.ts)（零依赖 YAML 解析器）
-  - [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts)（配置读取、`resolveBootstrapAppConfig` 与插件清单装配部分）
+  - [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts)（配置读取、`resolveBootstrapAppConfig`、`--print`/`--web`/`--doctor`/`--session` 装配分支）
 - **预设配置**：
   - [configs/](file:///e:/LinCode/configs)（如 `mock-tui.json`、`mock-tui.yaml`、`build-tui.json`、`xfyun-tui.json`、`plugin-registry.json`、`p15-multi-agent.yaml`）
 - **测试文件**：

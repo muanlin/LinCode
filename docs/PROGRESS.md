@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-P0–P25、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声明式生命周期钩子（`hooks` + `/hooks`）、RAG 混合检索与扩展评测矩阵、热重载状态保活、CLI `--web`/`--doctor` 参数、`Web` `/cost`/`/doctor` 弹窗、打包分发（`npm run build` / `plugin:check` / `pack:check`）、CI 自动化（`.github/workflows/ci.yml`）及独立 npm 插件示例与脚手架已全部完成（当前工作区版本 **v1.2.16**，已完成 **P22–P25** 开发与全量验证），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
+P0–P26、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声明式生命周期钩子（`hooks` + `/hooks`）、RAG 混合检索与扩展评测矩阵、热重载状态保活、CLI `--print` / `--json` / `--session` / `--web` / `--doctor` 参数、工作区项目记忆 (`LINCODE.md`/`AGENTS.md`) 与 `@file` 上下文引用、`Web` `/hooks` / `/cost` / `/doctor` 弹窗、打包分发（`npm run build` / `plugin:check` / `pack:check`）、CI 自动化（`.github/workflows/ci.yml`）及独立 npm 插件示例与脚手架已全部完成（当前版本 **v1.2.17**），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
 - **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
 - **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出；P10–P11 已完成工具输出折叠/展开（`Ctrl+O`）、Diff 预览、会话级审批记忆、快捷键面板（`Ctrl+K` / `F1` / `/keys`）以及右下角锚定权限浮层（`Ctrl+P` / `Shift+Tab` / `/perm`）。
 - **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`delete_path`、`glob`、`grep`、`run_command`、`question`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
@@ -68,7 +68,11 @@ P0–P25、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声�
   - [x] **P23 分发闭环、热重载状态保活与实时步数**：在 [plugin.ts](file:///e:/LinCode/src/contracts/plugin.ts) 与 [plugin-runtime.ts](file:///e:/LinCode/src/runtime/plugin-runtime.ts) 的 `reload()` 新增 `onSaveState` / `getRestoredState` / `saveState` 状态迁移与回滚保活并在 [task-plan.ts](file:///e:/LinCode/src/plugins/task-plan.ts) / [compaction-basic.ts](file:///e:/LinCode/src/plugins/compaction-basic.ts) 接入；扩展 [runner.ts](file:///e:/LinCode/src/subagent/runner.ts) 与 [subagent.ts](file:///e:/LinCode/src/plugins/subagent.ts) 在 `subagent:progress` 步内实时递推 `steps` / `toolCallsExecuted` / `budget`；在 [packaging-and-npm-plugin.test.ts](file:///e:/LinCode/tests/integration/packaging-and-npm-plugin.test.ts) 补齐 `dist/src/sdk.js` 导出校验。
   - [x] **P24 扩展评测、`/cost` 与 `/doctor` 诊断**：扩展 [agent-eval.ts](file:///e:/LinCode/src/eval/agent-eval.ts) 与 [eval-agent.mjs](file:///e:/LinCode/scripts/eval-agent.mjs) 支持 `--suite extended`（8 项端到端任务，新增 `subagent_collab`、`http_mcp_reconnect`、`hooks_guard`）；在 [trajectory.ts](file:///e:/LinCode/src/plugins/trajectory.ts) 注册 `/cost`；新增 [doctor.ts](file:///e:/LinCode/src/diagnostics/doctor.ts) 并在 [commands.ts](file:///e:/LinCode/src/plugins/commands.ts)（`/doctor`）与 [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts)（`--doctor`）上线自检与 [doctor.test.ts](file:///e:/LinCode/tests/unit/doctor.test.ts)。
   - [x] **P25 CLI 快捷参数切换、Web 弹窗引擎拆层与命令弹窗补齐**：新增 [cli-args.ts](file:///e:/LinCode/src/config/cli-args.ts) 并在 [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts) 支持 `--help`/`-h`、`--version`/`-v`、`--web`、`--port <n>`、`--doctor`、`--no-local-config` 与 `--config`（配 [cli-args.test.ts](file:///e:/LinCode/tests/unit/cli-args.test.ts)）；从 `app.js` 抽离通用弹窗引擎 [modal-engine.js](file:///e:/LinCode/src/web/public/modal-engine.js) 纳入 `STATIC_FILES`，并新增 Web `/cost` 与 `/doctor` 居中弹窗与 `/help` 导航。
-- **验证状态**：`npm.cmd run typecheck`、`npm.cmd run build`、`npm.cmd test`（共 286 项测试，37 个套件，Node v24.22.1）、`npm.cmd run eval:agent`（Core Mock 3 轮 15/15 通过）、扩展评测 `node scripts/eval-agent.mjs --mode mock --suite extended --repeat 1`（8/8 通过）、`node src/bootstrap.ts --version` / `--help` / `--doctor --config configs/mock-readonly.json`（均正常输出）、真实模型基线 `node scripts/eval-agent.mjs --mode live --config configs/deepseek-tui.json --repeat 3`（`model-deepseek` / `deepseek-flash` 3 轮 15/15 通过，总耗时 `91603.73 ms`，总 Tokens `108320`）、`npm.cmd run pack:check`（394 个打包文件）与 `npm.cmd run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plugin` 全部通过，进程自动退出无句柄挂起。注意：需使用 Node >= 24 运行测试（Node 22 下 `AbortSignal.timeout` 计时器不保持事件循环，会导致超时类用例被误判挂起）。
+- **P26 无头单轮 CLI、项目记忆与斜杠弹窗对齐（2026-12-03）**：
+  - [x] **无头单轮执行与会话直达 (`--print`/`-p`, `--json`, `--session`/`--resume`)**：扩展 [cli-args.ts](file:///e:/LinCode/src/config/cli-args.ts)（统一 `applyCliConfigOverrides`）与新增 [headless.ts](file:///e:/LinCode/src/cli/headless.ts) 接入 [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts)，支持内联提示词与管道 `stdin` 输入、结构化 JSON 输出（含 `AgentTurnResult.usage`）与 `--session` 直接绑定/恢复会话并自动释放运行时；新增 [headless.test.ts](file:///e:/LinCode/tests/unit/headless.test.ts)。
+  - [x] **工作区项目记忆与 `@file` 上下文引用**：新增 [project-memory.ts](file:///e:/LinCode/src/context/project-memory.ts) 并在 [agent-loop.ts](file:///e:/LinCode/src/plugins/agent-loop.ts) 瞬态注入 `LINCODE.md` / `.lincode/LINCODE.md` / `AGENTS.md` / `.lincode/rules/*.md` 与用户输入 `@path` 文件片段，严格复用 `path-guard.ts` 拦截 `.env`、`.git`、`../`、UNC、符号链接逃逸与二进制文件，且不污染永久对话历史；新增 [project-memory.test.ts](file:///e:/LinCode/tests/unit/project-memory.test.ts)。
+  - [x] **斜杠命令弹窗与看板对齐**：在 [commands.ts](file:///e:/LinCode/src/plugins/commands.ts) 与 [hooks.ts](file:///e:/LinCode/src/plugins/hooks.ts) 为 `/doctor` 与空 `/hooks` 补齐 `DialogServiceKey` 弹窗对齐，并在 [cli-tui/commands.ts](file:///e:/LinCode/src/plugins/cli-tui/commands.ts) 补全 `/hooks` 显示排序。
+- **验证状态**：`npm.cmd run typecheck`、`npm.cmd run build`、`npm.cmd test`（共 294 项测试，37 个套件，Node v24.22.1）、`npm.cmd run eval:agent`（Core Mock 3 轮 15/15 通过）、扩展评测 `node scripts/eval-agent.mjs --mode mock --suite extended --repeat 1`（8/8 通过）、`node src/bootstrap.ts --version` / `--help` / `--doctor --config configs/mock-readonly.json` / `--config configs/mock-readonly.json -p "..." --json`、真实模型基线 `node scripts/eval-agent.mjs --mode live --config configs/deepseek-tui.json --repeat 3`（`model-deepseek` / `deepseek-flash` 3 轮 15/15 通过，总耗时 `91603.73 ms`，总 Tokens `108320`）、`npm.cmd run pack:check` 与 `npm.cmd run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plugin` 全部通过，进程自动退出无句柄挂起。注意：需使用 Node >= 24 运行测试（Node 22 下 `AbortSignal.timeout` 计时器不保持事件循环，会导致超时类用例被误判挂起）。
 
 初始化结果：
 
@@ -77,7 +81,7 @@ P0–P25、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声�
 - [x] 查询远程引用，确认初始化时远程为空。
 - [x] 阅读参考项目资料，建立学习路线、架构和验证规格。
 - [x] 添加 README、协作规则和基础忽略/格式配置。
-- [x] 完成本地 Git 历史演进与远程同步节奏由用户控制（已更新至 `v1.2.16`）。
+- [x] 完成本地 Git 历史演进与远程同步节奏由用户控制（已更新至 `v1.2.17`）。
 
 上面的初始化事项不等同于任何应用功能、测试或阶段验收完成。
 
@@ -107,10 +111,14 @@ P0–P25、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声�
 | v1.2.9–v1.2.11 交互与工程打磨 | 已验收 | 2026-12-02 | MCP Resources/Prompts、CI 流水线、内联 Key 弹窗、Markdown 渲染、`tool-question`/`PromptDock` 与 `AgentLoop` 重试续写（262 项测试全绿） |
 | P18 Web UI 与 TUI 1:1 对齐 | 已验收 | 2026-12-03 | `WebQuestionBridge`、会话审批记忆、TUI-Twin 双态布局、`PromptDock`、`/` 弹窗与浏览器交互验收通过（267 项测试全绿） |
 | P19 确定性评测基线与长程回归 | 已验收 | 2026-12-03 | Mock 3 轮 15/15 通过；真实模型 `configs/deepseek-tui.json` (`deepseek-flash`) 3 轮 15/15 通过（`108320 tokens`）；`compaction-fork-regression` 与 270 项测试全绿 |
+| P20 远程 MCP、生命周期钩子与多 Agent 观测 | 已验收 | 2026-12-03 | Streamable HTTP / SSE、声明式 `hooks`、TUI/Web `/agents` 预算与取消观测全部通过 |
+| P21 工作区配置合并与独立 npm 包脚手架 | 已验收 | 2026-12-03 | `.lincode/config.*` 安全边界合并、`scaffold_plugin` 独立 npm 包模式与 `plugin:check` 通过 |
+| P22–P25 模块拆分、热重载保活、评测诊断与 CLI/Web 对齐 | 已验收 | 2026-12-03 | `v1.2.16`（`2e71131`）合入并推送前本地收口：前端/模板拆层、有状态 `reload()`、`--suite extended`、`/cost`、`/doctor`、`--web` 全部通过（286 项测试全绿） |
+| P26 无头单轮 CLI、项目记忆与斜杠弹窗对齐 | 已验收 | 2026-12-03 | `v1.2.17` 发布：`--print` / `-p` / `--json` / `--session`、`LINCODE.md` / `AGENTS.md` / `@file` 上下文注入与 `/doctor`/`/hooks` 弹窗对齐（294 项测试全绿） |
 
 阶段状态可用：未开始、学习中、实现中、待验收、已验收、存在阻碍。存在阻碍时记录具体问题，不将后续任务自动标为完成。
 
-## 当前任务：P0–P19 全部完成并验收（下一步规划 P20 远程 MCP / Hooks / 子代理观测）
+## 当前任务：P0–P26 全部完成并验收（准备进入 P27 规划与开发）
 
 - [x] P8-1：导出最小插件 SDK，实现独立示例外部插件并通过配置路径加载。
 - [x] P8-2：实现本地 MCP stdio JSON-RPC 客户端插件与测试服务。

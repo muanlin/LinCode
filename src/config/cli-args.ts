@@ -1,11 +1,14 @@
 /**
- * LinCode - P25 CLI 启动参数解析与 Web 模式覆盖装配
+ * LinCode - P25/P26 CLI 启动参数解析与运行模式覆盖装配
  *
  * 支持 `--help` / `-h`、`--version` / `-v`、`--config <path>`、`--web`、
- * `--port <1024-65535>`、`--doctor` 与 `--no-local-config`。
+ * `--port <1024-65535>`、`--doctor`、`--no-local-config`、
+ * `-p` / `--print [prompt]`、`--json` 与 `--session` / `--resume <id>`。
  */
 
 import type { AppConfig, PluginEntryConfig } from "./app-config.ts";
+
+const VALID_SESSION_ID = /^[a-zA-Z0-9_-]+$/;
 
 export interface BootstrapCliArgs {
   help: boolean;
@@ -13,8 +16,38 @@ export interface BootstrapCliArgs {
   doctor: boolean;
   web: boolean;
   port?: number | undefined;
+  print: boolean;
+  prompt?: string | undefined;
+  json: boolean;
+  sessionId?: string | undefined;
   disableLocalConfig: boolean;
   configPath?: string | undefined;
+}
+
+export interface CliConfigOverrides {
+  web?: boolean | undefined;
+  port?: number | undefined;
+  headless?: boolean | undefined;
+  sessionId?: string | undefined;
+}
+
+function readFlagValue(argv: readonly string[], idx: number, flag: string, missingMsg: string): {
+  value: string;
+  nextIdx: number;
+} {
+  const arg = argv[idx]!;
+  if (arg === flag) {
+    const next = argv[idx + 1];
+    if (!next || next.trim() === "") {
+      throw new Error(missingMsg);
+    }
+    return { value: next.trim(), nextIdx: idx + 1 };
+  }
+  const inline = arg.slice(flag.length + 1).trim();
+  if (!inline) {
+    throw new Error(missingMsg);
+  }
+  return { value: inline, nextIdx: idx };
 }
 
 export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs {
@@ -23,8 +56,13 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
   let doctor = false;
   let web = false;
   let port: number | undefined;
+  let print = false;
+  let prompt: string | undefined;
+  let json = false;
+  let sessionId: string | undefined;
   let disableLocalConfig = false;
   let configPath: string | undefined;
+  const positional: string[] = [];
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
@@ -38,23 +76,78 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
       web = true;
     } else if (arg === "--no-local-config") {
       disableLocalConfig = true;
+    } else if (arg === "--json") {
+      json = true;
+    } else if (arg === "--output-format" || arg.startsWith("--output-format=")) {
+      const { value, nextIdx } = readFlagValue(
+        argv,
+        i,
+        "--output-format",
+        "CLI 参数 --output-format 缺少格式值（支持 text / json）"
+      );
+      i = nextIdx;
+      if (value === "json") {
+        json = true;
+      } else if (value === "text") {
+        json = false;
+      } else {
+        throw new Error(`不支持的输出格式 '${value}'，仅支持 text 或 json`);
+      }
+    } else if (arg === "-p" || arg === "--print" || arg.startsWith("--print=")) {
+      print = true;
+      if (arg.startsWith("--print=")) {
+        const inline = arg.slice("--print=".length).trim();
+        if (inline) {
+          prompt = inline;
+        }
+      } else {
+        const next = argv[i + 1];
+        if (next !== undefined && !next.startsWith("-")) {
+          prompt = next;
+          i += 1;
+        }
+      }
+    } else if (
+      arg === "--session" ||
+      arg.startsWith("--session=") ||
+      arg === "--resume" ||
+      arg.startsWith("--resume=")
+    ) {
+      const flag = arg.startsWith("--resume") ? "--resume" : "--session";
+      const { value, nextIdx } = readFlagValue(argv, i, flag, `CLI 参数 ${flag} 缺少会话 ID`);
+      i = nextIdx;
+      if (!VALID_SESSION_ID.test(value)) {
+        throw new Error(`非法会话 ID '${value}'，仅允许字母、数字、下划线或连字符`);
+      }
+      sessionId = value;
     } else if (arg === "--config" || arg.startsWith("--config=")) {
-      const value = arg === "--config" ? argv[++i] : arg.slice("--config=".length);
-      if (!value || value.trim() === "") {
-        throw new Error("CLI 参数 --config 缺少配置文件路径");
-      }
-      configPath = value.trim();
+      const { value, nextIdx } = readFlagValue(
+        argv,
+        i,
+        "--config",
+        "CLI 参数 --config 缺少配置文件路径"
+      );
+      i = nextIdx;
+      configPath = value;
     } else if (arg === "--port" || arg.startsWith("--port=")) {
-      const rawPort = arg === "--port" ? argv[++i] : arg.slice("--port=".length);
-      if (!rawPort || rawPort.trim() === "") {
-        throw new Error("CLI 参数 --port 缺少端口号");
-      }
-      const parsed = Number(rawPort.trim());
+      const { value: rawPort, nextIdx } = readFlagValue(argv, i, "--port", "CLI 参数 --port 缺少端口号");
+      i = nextIdx;
+      const parsed = Number(rawPort);
       if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) {
         throw new Error(`非法端口号 '${rawPort}'，要求为 1024–65535 的整数`);
       }
       port = parsed;
+    } else if (!arg.startsWith("-")) {
+      positional.push(arg);
     }
+  }
+
+  if (prompt === undefined && print && positional.length > 0) {
+    prompt = positional.join(" ");
+  }
+
+  if (web && print) {
+    throw new Error("CLI 参数 --web 与 --print 不能同时使用");
   }
 
   return {
@@ -63,6 +156,10 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
     doctor,
     web,
     port,
+    print,
+    prompt,
+    json,
+    sessionId,
     disableLocalConfig,
     configPath
   };
@@ -78,6 +175,9 @@ export function formatCliHelpText(version: string): string {
     "",
     "选项:",
     "  --config <path>      指定应用配置文件（支持 .json / .yaml / .yml）",
+    "  -p, --print [prompt] 无头单轮执行：运行一次推理并输出结果后退出（支持 stdin 管道）",
+    "  --json               配合 --print 输出结构化 JSON 结果",
+    "  --session <id>       恢复或绑定指定会话 ID（别名 --resume <id>）",
     "  --web                以 Web UI 浏览器工作台模式启动（停用 CLI/TUI 前台界面）",
     "  --port <port>        配合 --web 指定本地监听端口（1024–65535，默认 3847）",
     "  --doctor             执行离线环境、API Key 与工作区安全配置自检并退出",
@@ -87,33 +187,54 @@ export function formatCliHelpText(version: string): string {
   ].join("\n");
 }
 
-/** 将基础配置中的 CLI/TUI 入口切换为 Web UI 模式，保留全部模型、策略与工具装配 */
-export function applyWebModeOverride(base: AppConfig, port?: number): AppConfig {
+function mergeEntryConfig(
+  entry: PluginEntryConfig,
+  patch: Record<string, unknown>
+): Record<string, unknown> {
+  const prevCfg =
+    typeof entry.config === "object" && entry.config !== null && !Array.isArray(entry.config)
+      ? (entry.config as Record<string, unknown>)
+      : {};
+  return { ...prevCfg, ...patch };
+}
+
+/** 统一应用 CLI 启动模式覆盖（Web / 无头单轮 / 指定会话 ID），保留其余装配 */
+export function applyCliConfigOverrides(base: AppConfig, overrides: CliConfigOverrides): AppConfig {
   let hasWebUi = false;
   const plugins: PluginEntryConfig[] = base.plugins.map((entry) => {
-    if (entry.id === "cli-tui" || entry.id === "cli") {
+    if ((overrides.web || overrides.headless) && (entry.id === "cli-tui" || entry.id === "cli")) {
       return { ...entry, enabled: false };
     }
     if (entry.id === "web-ui") {
       hasWebUi = true;
-      const prevCfg =
-        typeof entry.config === "object" && entry.config !== null && !Array.isArray(entry.config)
-          ? (entry.config as Record<string, unknown>)
-          : {};
+      if (overrides.headless) {
+        return { ...entry, enabled: false };
+      }
+      if (overrides.web) {
+        return {
+          ...entry,
+          enabled: true,
+          config:
+            overrides.port !== undefined
+              ? mergeEntryConfig(entry, { port: overrides.port })
+              : mergeEntryConfig(entry, {})
+        };
+      }
+    }
+    if (entry.id === "storage-jsonl" && overrides.sessionId !== undefined) {
       return {
         ...entry,
-        enabled: true,
-        config: port !== undefined ? { ...prevCfg, port } : { ...prevCfg }
+        config: mergeEntryConfig(entry, { sessionId: overrides.sessionId })
       };
     }
     return { ...entry };
   });
 
-  if (!hasWebUi) {
+  if (overrides.web && !hasWebUi) {
     plugins.push({
       id: "web-ui",
       enabled: true,
-      config: port !== undefined ? { port } : {}
+      config: overrides.port !== undefined ? { port: overrides.port } : {}
     });
   }
 
@@ -121,4 +242,9 @@ export function applyWebModeOverride(base: AppConfig, port?: number): AppConfig 
     ...base,
     plugins
   };
+}
+
+/** 将基础配置中的 CLI/TUI 入口切换为 Web UI 模式，保留全部模型、策略与工具装配 */
+export function applyWebModeOverride(base: AppConfig, port?: number): AppConfig {
+  return applyCliConfigOverrides(base, { web: true, port });
 }

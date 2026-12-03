@@ -310,6 +310,11 @@
 - [x] **CLI 启动参数解析与 `--web` 一键切换**：新增 `src/config/cli-args.ts`（`parseBootstrapCliArgs`、`formatCliHelpText`、`applyWebModeOverride`）并接入 `src/bootstrap.ts`，支持 `--help` / `-h`、`--version` / `-v`、`--web`、`--port <n>`、`--doctor`、`--no-local-config` 与 `--config <path>`，允许任意配置一键切换至浏览器 Web 工作台；新增 `tests/unit/cli-args.test.ts`。
 - [x] **Web 弹窗引擎拆层与 `/cost` / `/doctor` 弹窗对齐**：从 `src/web/public/app.js` 抽离通用弹窗引擎 [modal-engine.js](file:///e:/LinCode/src/web/public/modal-engine.js) 纳入 `STATIC_FILES` 白名单，并新增 Web `/cost` 与 `/doctor` 居中弹窗与 `/help` 导航入口。
 
+### P26：无头单轮 CLI (`--print`)、工作区项目记忆 (`@file`) 与斜杠弹窗对齐（已完成）
+- [x] **无头单轮 CLI 与会话直达 (`--print` / `-p`, `--json`, `--session`)**：扩展 [cli-args.ts](file:///e:/LinCode/src/config/cli-args.ts)（`applyCliConfigOverrides`）与新增 [headless.ts](file:///e:/LinCode/src/cli/headless.ts) 接入 [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts)，支持内联提示词与管道 `stdin` 输入、结构化 JSON 输出（含 `usage`）与 `--session` / `--resume` 直接恢复持久化会话并干净退出；新增 [headless.test.ts](file:///e:/LinCode/tests/unit/headless.test.ts)。
+- [x] **工作区规范记忆与 `@file` 上下文注入**：新增 [project-memory.ts](file:///e:/LinCode/src/context/project-memory.ts) 并在 [agent-loop.ts](file:///e:/LinCode/src/plugins/agent-loop.ts) 瞬态注入 `LINCODE.md` / `.lincode/LINCODE.md` / `AGENTS.md` / `.lincode/rules/*.md` 与用户 `@path` 文件内容，严格复用 `path-guard.ts` 拦截 `.env`、`.git`、`../`、UNC、符号链接逃逸与二进制文件；新增 [project-memory.test.ts](file:///e:/LinCode/tests/unit/project-memory.test.ts)。
+- [x] **TUI 命令弹窗与看板同步收口**：在 [commands.ts](file:///e:/LinCode/src/plugins/commands.ts) 与 [hooks.ts](file:///e:/LinCode/src/plugins/hooks.ts) 为 `/doctor` 与空 `/hooks` 补齐 `DialogServiceKey` 弹窗对齐并在 [cli-tui/commands.ts](file:///e:/LinCode/src/plugins/cli-tui/commands.ts) 补全 `/hooks` 排序，同步更新 `README.md` 与 `docs/PROGRESS.md` 阶段看板。
+
 训练模型、微调、浏览器自动化、在线插件市场与桌面壳仍不属于近期必做项。
 
 ## 14. 每阶段固定复盘
