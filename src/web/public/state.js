@@ -44,7 +44,7 @@ export function post(path, body) {
 }
 
 export const state = {
-  version: "1.2.17",
+  version: "1.2.18",
   cwd: "",
   sessionId: "",
   sessionTitle: "",
@@ -78,6 +78,9 @@ export const state = {
   slashOpen: false,
   slashItems: [],
   slashSelectedIdx: 0,
+  popupKind: "slash",
+  mentionRange: null,
+  mentionFetchTimer: null,
   permOpen: false,
   permSelectedIdx: 0,
   modal: null,

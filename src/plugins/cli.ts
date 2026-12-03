@@ -153,18 +153,22 @@ export function createCliPlugin(options: CliPluginOptions = {}): PluginDefinitio
               if (trimmed === "") {
                 continue;
               }
+              let turnPrompt = trimmed;
               if (trimmed.startsWith("/")) {
                 if (commands) {
                   const res = await commands.executeWithResult(trimmed, process.cwd(), io);
                   if (res.action === "exit") {
                     break;
                   }
-                  if (!res.handled) {
-                    io.warn(`未知命令 '${trimmed.split(/\s+/)[0]}'`);
+                  if (res.action === "prompt" && res.prompt) {
+                    turnPrompt = res.prompt;
+                  } else {
+                    if (!res.handled) {
+                      io.warn(`未知命令 '${trimmed.split(/\s+/)[0]}'`);
+                    }
+                    continue;
                   }
-                  continue;
-                }
-                if (trimmed === "/exit") {
+                } else if (trimmed === "/exit") {
                   console.log("再见！");
                   break;
                 }
@@ -175,7 +179,7 @@ export function createCliPlugin(options: CliPluginOptions = {}): PluginDefinitio
               ctx.signal.addEventListener("abort", onStop, { once: true });
 
               try {
-                const res = await runner.runTurn(trimmed, turnController.signal);
+                const res = await runner.runTurn(turnPrompt, turnController.signal);
                 console.log(`助手> ${res.reply}\n`);
               } catch (err: unknown) {
                 const msg = err instanceof Error ? err.message : String(err);

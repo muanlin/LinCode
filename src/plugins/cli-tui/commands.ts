@@ -849,7 +849,10 @@ export function registerBuiltinSlashCommands(
 export async function handleSlashCommandAsync(
   rawLine: string,
   ctx: SlashCommandContext,
-  hooks?: { onClear?: (() => void) | undefined }
+  hooks?: {
+    onClear?: (() => void) | undefined;
+    onPrompt?: ((prompt: string) => void) | undefined;
+  }
 ): Promise<SlashCommandOutcome> {
   const parts = rawLine.trim().split(/\s+/);
   const cmd = (parts[0] ?? "").toLowerCase();
@@ -867,6 +870,8 @@ export async function handleSlashCommandAsync(
         hooks?.onClear?.();
         ctx.renderer.clearScreen();
         ctx.renderer.renderInfo("会话历史已清空。");
+      } else if (res.action === "prompt" && res.prompt) {
+        hooks?.onPrompt?.(res.prompt);
       }
       return res.action === "exit" ? "exit" : "handled";
     }
@@ -897,6 +902,8 @@ export async function handleSlashCommandAsync(
         hooks?.onClear?.();
         ctx.renderer.clearScreen();
         ctx.renderer.renderInfo("会话历史已清空。");
+      } else if (res.action === "prompt" && res.prompt) {
+        hooks?.onPrompt?.(res.prompt);
       }
       return res.action === "exit" ? "exit" : "handled";
     }

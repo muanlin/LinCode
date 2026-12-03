@@ -128,11 +128,17 @@ export interface SlashCommandContextData {
   io: SlashCommandIo;
 }
 
-export type SlashCommandOutcomeAction = "none" | "clear" | "exit";
+export type SlashCommandOutcomeAction = "none" | "clear" | "exit" | "prompt";
 
 export interface CommandExecutionResult {
   handled: boolean;
   action: SlashCommandOutcomeAction;
+  prompt?: string | undefined;
+}
+
+export interface SlashCommandPromptOutcome {
+  action: "prompt";
+  prompt: string;
 }
 
 export interface SlashCommandDefinition {
@@ -143,7 +149,11 @@ export interface SlashCommandDefinition {
   category?: string | undefined;
   execute(
     ctx: SlashCommandContextData
-  ): Promise<SlashCommandOutcomeAction | void> | SlashCommandOutcomeAction | void;
+  ):
+    | Promise<SlashCommandOutcomeAction | SlashCommandPromptOutcome | void>
+    | SlashCommandOutcomeAction
+    | SlashCommandPromptOutcome
+    | void;
 }
 
 export interface CommandRegistry {

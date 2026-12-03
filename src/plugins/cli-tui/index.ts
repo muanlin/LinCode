@@ -888,7 +888,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           return "continue";
         }
 
+        let turnPrompt = trimmed;
         if (trimmed.startsWith("/")) {
+          let customPrompt: string | undefined;
           const outcome = await handleSlashCommandAsync(
             trimmed,
             {
@@ -908,10 +910,19 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 sessionAlwaysAllowed.clear();
                 sessionTokenTotals.delete(sid);
                 void ctx.emit("session:cleared", {}).catch(() => {});
+              },
+              onPrompt: (prompt) => {
+                customPrompt = prompt;
               }
             }
           );
-          return outcome === "exit" ? "exit" : "continue";
+          if (outcome === "exit") {
+            return "exit";
+          }
+          if (!customPrompt) {
+            return "continue";
+          }
+          turnPrompt = customPrompt;
         }
 
         renderer.appendUserMessage(trimmed);
@@ -925,7 +936,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         renderer.beginTurn();
         const runPromise = (async () => {
           try {
-            await runner.runTurn(trimmed, turnController.signal);
+            await runner.runTurn(turnPrompt, turnController.signal);
           } catch (err: unknown) {
             if (!suppressTurnEndUi) {
               const msg = err instanceof Error ? err.message : String(err);

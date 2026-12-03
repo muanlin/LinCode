@@ -14,7 +14,7 @@
   - [chat.ts](file:///e:/LinCode/src/cli/chat.ts)（基础 REPL 辅助）
   - [headless.ts](file:///e:/LinCode/src/cli/headless.ts)（无头单轮 CLI 执行 `--print` / `-p`、`--json` 与 `--session`）
 - **插件实现**：
-  - [commands.ts](file:///e:/LinCode/src/plugins/commands.ts)（`CommandRegistryKey` / `CommandManagerKey` 实现、`search`、`executeWithResult`）
+  - [commands.ts](file:///e:/LinCode/src/plugins/commands.ts)（`CommandRegistryKey` / `CommandManagerKey` 实现、`search`、`executeWithResult`（含 `prompt` 动作）、`.lincode/commands/*.md` 加载与 `/commands reload`）
   - [dialog-selector.ts](file:///e:/LinCode/src/plugins/dialog-selector.ts)（`DialogServiceKey` 实现）
   - [cli.ts](file:///e:/LinCode/src/plugins/cli.ts)（基础 CLI 入口）
   - `src/plugins/cli-tui/`：
@@ -31,6 +31,7 @@
 - **测试文件**：
   - [cli-tui.test.ts](file:///e:/LinCode/tests/unit/cli-tui.test.ts)
   - [command-manager.test.ts](file:///e:/LinCode/tests/unit/command-manager.test.ts)
+  - [custom-commands.test.ts](file:///e:/LinCode/tests/unit/custom-commands.test.ts)
   - [dialog-selector.test.ts](file:///e:/LinCode/tests/unit/dialog-selector.test.ts)
   - [headless.test.ts](file:///e:/LinCode/tests/unit/headless.test.ts)
 

@@ -5,9 +5,13 @@
  * 复用 `src/tools/path-guard.ts` 路径守卫，严格拦截越界、符号链接逃逸、UNC 与敏感文件。
  */
 
-import { open, readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
-import { resolveSafeExistingPath } from "../tools/path-guard.ts";
+import { open, readdir, realpath, stat } from "node:fs/promises";
+import { join, relative } from "node:path";
+import {
+  isInsideRoot,
+  isSensitivePath,
+  resolveSafeExistingPath
+} from "../tools/path-guard.ts";
 
 const DEFAULT_MAX_INSTRUCTIONS_CHARS = 6_000;
 const DEFAULT_MAX_MENTIONS = 8;
@@ -203,4 +207,85 @@ export async function buildAtFileContextHint(
   }
 
   return `[用户 @文件引用上下文]\n${parts.join("\n\n")}`;
+}
+
+const SKIP_INDEX_DIRS = new Set([".git", ".ssh", "node_modules", "dist"]);
+
+/**
+ * 安全列举工作区相对文件路径（供 Web `@file` 自动补全使用）：
+ * 严格跳过 `.git`、`node_modules`、敏感文件（`.env*` 等）与工作区外符号链接。
+ */
+export async function listSafeWorkspaceFiles(
+  rootDir: string,
+  query = "",
+  limit = 20
+): Promise<string[]> {
+  const realRoot = await realpath(rootDir);
+  const maxResults = Math.max(1, Math.min(50, Math.floor(limit)));
+  const normQuery = query.trim().toLowerCase().replace(/\\/g, "/");
+  const collected: string[] = [];
+  const queue: Array<{ absDir: string; depth: number }> = [{ absDir: realRoot, depth: 0 }];
+  let scannedDirs = 0;
+
+  while (queue.length > 0 && scannedDirs < 200 && collected.length < 400) {
+    const current = queue.shift()!;
+    scannedDirs += 1;
+    let entries;
+    try {
+      entries = await readdir(current.absDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      const childAbs = join(current.absDir, entry.name);
+      if (entry.isDirectory()) {
+        if (SKIP_INDEX_DIRS.has(entry.name) || current.depth >= 5) {
+          continue;
+        }
+        try {
+          const realChild = await realpath(childAbs);
+          if (isInsideRoot(realRoot, realChild) && !isSensitivePath(realRoot, realChild)) {
+            queue.push({ absDir: realChild, depth: current.depth + 1 });
+          }
+        } catch {
+          continue;
+        }
+        continue;
+      }
+
+      if (!entry.isFile() && !entry.isSymbolicLink()) {
+        continue;
+      }
+      try {
+        const realFile = await realpath(childAbs);
+        if (!isInsideRoot(realRoot, realFile) || isSensitivePath(realRoot, realFile)) {
+          continue;
+        }
+        const st = await stat(realFile);
+        if (!st.isFile()) {
+          continue;
+        }
+        const rel = relative(realRoot, childAbs).replace(/\\/g, "/");
+        if (!normQuery || rel.toLowerCase().includes(normQuery)) {
+          collected.push(rel);
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  collected.sort((a, b) => {
+    if (normQuery) {
+      const aStarts = a.toLowerCase().startsWith(normQuery) ? 0 : 1;
+      const bStarts = b.toLowerCase().startsWith(normQuery) ? 0 : 1;
+      if (aStarts !== bStarts) {
+        return aStarts - bStarts;
+      }
+    }
+    return a.localeCompare(b);
+  });
+
+  return collected.slice(0, maxResults);
 }

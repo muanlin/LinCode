@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-P0–P26、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声明式生命周期钩子（`hooks` + `/hooks`）、RAG 混合检索与扩展评测矩阵、热重载状态保活、CLI `--print` / `--json` / `--session` / `--web` / `--doctor` 参数、工作区项目记忆 (`LINCODE.md`/`AGENTS.md`) 与 `@file` 上下文引用、`Web` `/hooks` / `/cost` / `/doctor` 弹窗、打包分发（`npm run build` / `plugin:check` / `pack:check`）、CI 自动化（`.github/workflows/ci.yml`）及独立 npm 插件示例与脚手架已全部完成（当前版本 **v1.2.17**），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
+P0–P27、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声明式生命周期钩子（`hooks` + `/hooks`）、RAG 混合检索与扩展评测矩阵、热重载状态保活、CLI `--print` / `--json` / `--session` / `--web` / `--doctor` 参数、工作区项目记忆 (`LINCODE.md`/`AGENTS.md`) 与 `@file` 检索/注入、自定义 `.lincode/commands/*.md` 命令、`Web` `/hooks` / `/cost` / `/doctor` 弹窗与 `PromptDock` 模块化、打包分发（`npm run build` / `plugin:check` / `pack:check`）、CI 自动化（`.github/workflows/ci.yml`）及独立 npm 插件示例与脚手架已全部完成（当前版本 **v1.2.18**），整体演进规划见 [ROADMAP.md](ROADMAP.md)：
 - **DSH 插件兼容层 (`dsh-compat`)**：支持 `optionalRequires`、`ctx.has` / `ctx.getOptional`、`ctx.effect` 与 DeepSeek Harness (`apply`/`inject`/`provide`) 插件接入。
 - **全屏交互终端 (`cli-tui`) 与多会话管理 (`session-manager`)**：支持 Alternate Screen Buffer、SGR 1006 鼠标交互、`/` 命令弹窗、居中模态弹窗（含实时搜索、分组标题、无延迟 `Esc` 返回）、`/help` 二级菜单、会话热切换与导出；P10–P11 已完成工具输出折叠/展开（`Ctrl+O`）、Diff 预览、会话级审批记忆、快捷键面板（`Ctrl+K` / `F1` / `/keys`）以及右下角锚定权限浮层（`Ctrl+P` / `Shift+Tab` / `/perm`）。
 - **Plan / Build 双模式与开发者工具链**：支持 `Plan` / `Build` 双模式（`Tab` 切换）与四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`）；配备 `read_file`、`list_files`、`write_file`、`edit_file`、`delete_path`、`glob`、`grep`、`run_command`、`question`、`update_plan`（`TaskPlanServiceKey` + 文件变更 Diff 追踪）、`plugin-builder` 与 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
@@ -72,7 +72,10 @@ P0–P26、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声�
   - [x] **无头单轮执行与会话直达 (`--print`/`-p`, `--json`, `--session`/`--resume`)**：扩展 [cli-args.ts](file:///e:/LinCode/src/config/cli-args.ts)（统一 `applyCliConfigOverrides`）与新增 [headless.ts](file:///e:/LinCode/src/cli/headless.ts) 接入 [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts)，支持内联提示词与管道 `stdin` 输入、结构化 JSON 输出（含 `AgentTurnResult.usage`）与 `--session` 直接绑定/恢复会话并自动释放运行时；新增 [headless.test.ts](file:///e:/LinCode/tests/unit/headless.test.ts)。
   - [x] **工作区项目记忆与 `@file` 上下文引用**：新增 [project-memory.ts](file:///e:/LinCode/src/context/project-memory.ts) 并在 [agent-loop.ts](file:///e:/LinCode/src/plugins/agent-loop.ts) 瞬态注入 `LINCODE.md` / `.lincode/LINCODE.md` / `AGENTS.md` / `.lincode/rules/*.md` 与用户输入 `@path` 文件片段，严格复用 `path-guard.ts` 拦截 `.env`、`.git`、`../`、UNC、符号链接逃逸与二进制文件，且不污染永久对话历史；新增 [project-memory.test.ts](file:///e:/LinCode/tests/unit/project-memory.test.ts)。
   - [x] **斜杠命令弹窗与看板对齐**：在 [commands.ts](file:///e:/LinCode/src/plugins/commands.ts) 与 [hooks.ts](file:///e:/LinCode/src/plugins/hooks.ts) 为 `/doctor` 与空 `/hooks` 补齐 `DialogServiceKey` 弹窗对齐，并在 [cli-tui/commands.ts](file:///e:/LinCode/src/plugins/cli-tui/commands.ts) 补全 `/hooks` 显示排序。
-- **验证状态**：`npm.cmd run typecheck`、`npm.cmd run build`、`npm.cmd test`（共 294 项测试，37 个套件，Node v24.22.1）、`npm.cmd run eval:agent`（Core Mock 3 轮 15/15 通过）、扩展评测 `node scripts/eval-agent.mjs --mode mock --suite extended --repeat 1`（8/8 通过）、`node src/bootstrap.ts --version` / `--help` / `--doctor --config configs/mock-readonly.json` / `--config configs/mock-readonly.json -p "..." --json`、真实模型基线 `node scripts/eval-agent.mjs --mode live --config configs/deepseek-tui.json --repeat 3`（`model-deepseek` / `deepseek-flash` 3 轮 15/15 通过，总耗时 `91603.73 ms`，总 Tokens `108320`）、`npm.cmd run pack:check` 与 `npm.cmd run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plugin` 全部通过，进程自动退出无句柄挂起。注意：需使用 Node >= 24 运行测试（Node 22 下 `AbortSignal.timeout` 计时器不保持事件循环，会导致超时类用例被误判挂起）。
+- **P27 自定义斜杠命令、Web `@file` 自动补全与 `PromptDock` 拆层（2026-12-03）**：
+  - [x] **自定义工作区 Markdown 命令 (`.lincode/commands/*.md`)**：新增 [custom-commands.ts](file:///e:/LinCode/src/context/custom-commands.ts) 并扩展 [services.ts](file:///e:/LinCode/src/contracts/services.ts)（`action: "prompt"`）与 [commands.ts](file:///e:/LinCode/src/plugins/commands.ts)（`workspaceDir` 扫描、内置命令防冲突、`/commands reload`），同步接入 `cli`、`cli-tui` 与 `web-ui` 执行渲染后的 `$ARGUMENTS` / `$1..$9` 提示词；新增 [custom-commands.test.ts](file:///e:/LinCode/tests/unit/custom-commands.test.ts)。
+  - [x] **Web `@file` 自动补全与 `PromptDock` 模块抽离**：在 [project-memory.ts](file:///e:/LinCode/src/context/project-memory.ts) 新增 `listSafeWorkspaceFiles` 并接入 [api-router.ts](file:///e:/LinCode/src/web/api-router.ts) `GET /api/files`（[web-ui.ts](file:///e:/LinCode/src/plugins/web-ui.ts) 支持 `cwd`/`rootDir`）；在 [app.js](file:///e:/LinCode/src/web/public/app.js) 支持 `@` 输入实时检索插入，抽离 [prompt-dock.js](file:///e:/LinCode/src/web/public/prompt-dock.js) 纳入 `STATIC_FILES` 固定白名单并补充 E2E 回归。
+- **验证状态**：`npm.cmd run typecheck`、`npm.cmd run build`、`npm.cmd test`（共 298 项测试，37 个套件，Node v24.22.1）、`npm.cmd run eval:agent`（Core Mock 3 轮 15/15 通过）、扩展评测 `node scripts/eval-agent.mjs --mode mock --suite extended --repeat 1`（8/8 通过）、`npm.cmd run pack:check` 与 `npm.cmd run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plugin` 全部通过，进程自动退出无句柄挂起。注意：需使用 Node >= 24 运行测试（Node 22 下 `AbortSignal.timeout` 计时器不保持事件循环，会导致超时类用例被误判挂起）。
 
 初始化结果：
 
@@ -81,7 +84,7 @@ P0–P26、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声�
 - [x] 查询远程引用，确认初始化时远程为空。
 - [x] 阅读参考项目资料，建立学习路线、架构和验证规格。
 - [x] 添加 README、协作规则和基础忽略/格式配置。
-- [x] 完成本地 Git 历史演进与远程同步节奏由用户控制（已更新至 `v1.2.17`）。
+- [x] 完成本地 Git 历史演进与远程同步节奏由用户控制（已更新至 `v1.2.18`）。
 
 上面的初始化事项不等同于任何应用功能、测试或阶段验收完成。
 
@@ -114,11 +117,12 @@ P0–P26、MCP（Stdio/HTTP·SSE、Tools/Resources/Prompts 与 `/mcp`）、声�
 | P20 远程 MCP、生命周期钩子与多 Agent 观测 | 已验收 | 2026-12-03 | Streamable HTTP / SSE、声明式 `hooks`、TUI/Web `/agents` 预算与取消观测全部通过 |
 | P21 工作区配置合并与独立 npm 包脚手架 | 已验收 | 2026-12-03 | `.lincode/config.*` 安全边界合并、`scaffold_plugin` 独立 npm 包模式与 `plugin:check` 通过 |
 | P22–P25 模块拆分、热重载保活、评测诊断与 CLI/Web 对齐 | 已验收 | 2026-12-03 | `v1.2.16`（`2e71131`）合入并推送前本地收口：前端/模板拆层、有状态 `reload()`、`--suite extended`、`/cost`、`/doctor`、`--web` 全部通过（286 项测试全绿） |
-| P26 无头单轮 CLI、项目记忆与斜杠弹窗对齐 | 已验收 | 2026-12-03 | `v1.2.17` 发布：`--print` / `-p` / `--json` / `--session`、`LINCODE.md` / `AGENTS.md` / `@file` 上下文注入与 `/doctor`/`/hooks` 弹窗对齐（294 项测试全绿） |
+| P26 无头单轮 CLI、项目记忆与斜杠弹窗对齐 | 已验收 | 2026-12-03 | `v1.2.17`（`c6fdd66`）已推送：`--print` / `-p` / `--json` / `--session`、`LINCODE.md` / `AGENTS.md` / `@file` 上下文注入与 `/doctor`/`/hooks` 弹窗对齐（294 项测试全绿） |
+| P27 自定义斜杠命令、Web `@file` 补全与 `PromptDock` 拆层 | 已验收 | 2026-12-03 | `v1.2.18` 发布：`.lincode/commands/*.md`（含 `/commands reload`）、`GET /api/files` + Web `@` 补全与 `prompt-dock.js` 拆层（298 项测试全绿） |
 
 阶段状态可用：未开始、学习中、实现中、待验收、已验收、存在阻碍。存在阻碍时记录具体问题，不将后续任务自动标为完成。
 
-## 当前任务：P0–P26 全部完成并验收（准备进入 P27 规划与开发）
+## 当前任务：P0–P27 全部完成并验收（准备进入 P28 规划与开发）
 
 - [x] P8-1：导出最小插件 SDK，实现独立示例外部插件并通过配置路径加载。
 - [x] P8-2：实现本地 MCP stdio JSON-RPC 客户端插件与测试服务。

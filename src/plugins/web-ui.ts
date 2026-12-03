@@ -46,6 +46,7 @@ export interface WebUiPluginConfig {
   approvalTimeoutMs: number;
   maxBodyBytes: number;
   heartbeatIntervalMs: number;
+  cwd?: string | undefined;
 }
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -159,6 +160,13 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         }
       }
 
+      const rawCwd =
+        typeof r["cwd"] === "string" && r["cwd"].trim() !== ""
+          ? r["cwd"].trim()
+          : typeof r["rootDir"] === "string" && r["rootDir"].trim() !== ""
+            ? r["rootDir"].trim()
+            : undefined;
+
       return {
         host,
         port,
@@ -166,7 +174,8 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         authToken,
         approvalTimeoutMs: readPositiveInt(r["approvalTimeoutMs"], 120_000, 1000, 600_000, "approvalTimeoutMs"),
         maxBodyBytes: readPositiveInt(r["maxBodyBytes"], 262_144, 1024, 64 * 1024 * 1024, "maxBodyBytes"),
-        heartbeatIntervalMs: readPositiveInt(r["heartbeatIntervalMs"], 15_000, 1000, 300_000, "heartbeatIntervalMs")
+        heartbeatIntervalMs: readPositiveInt(r["heartbeatIntervalMs"], 15_000, 1000, 300_000, "heartbeatIntervalMs"),
+        ...(rawCwd ? { cwd: resolve(rawCwd) } : {})
       };
     },
 
@@ -226,7 +235,7 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         authToken,
         maxBodyBytes: config.maxBodyBytes,
         publicDir,
-        cwd: process.cwd(),
+        cwd: config.cwd ?? process.cwd(),
         hostCheck,
         onTurnError: (message) => {
           ctx.logger.error(`对话回合执行失败: ${message}`);

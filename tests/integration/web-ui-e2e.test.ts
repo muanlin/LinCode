@@ -120,7 +120,7 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
             { id: "trajectory" },
             { id: "context-basic" },
             { id: "agent-loop", config: { rootDir: dir } },
-            { id: "web-ui", config: { port: 0, approvalTimeoutMs: 30000 } }
+            { id: "web-ui", config: { port: 0, approvalTimeoutMs: 30000, rootDir: dir } }
           ]
         },
         { includeCli: false, silentLogger: true, rootDir: dir, persistPluginState: false }
@@ -378,7 +378,7 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
             { id: "compaction-basic", config: { enableLlmSummary: false } },
             { id: "model-switcher" },
             { id: "agent-loop", config: { rootDir: dir } },
-            { id: "web-ui", config: { port: 0, approvalTimeoutMs: 30000 } }
+            { id: "web-ui", config: { port: 0, approvalTimeoutMs: 30000, rootDir: dir } }
           ]
         },
         { includeCli: false, silentLogger: true, rootDir: dir, persistPluginState: false }
@@ -509,8 +509,14 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       const cancelAllBody = (await cancelAllRes.json()) as { cancelledCount: number };
       assert.equal(cancelAllBody.cancelledCount, 0);
 
-      // P22: 校验拆分的静态 ESM 模块白名单与 /api/hooks 端点
-      for (const assetPath of ["/formatters.js", "/markdown.js", "/modal-engine.js", "/state.js"]) {
+      // P22/P25/P27: 校验拆分的静态 ESM 模块白名单、/api/hooks 与 /api/files 端点
+      for (const assetPath of [
+        "/formatters.js",
+        "/markdown.js",
+        "/modal-engine.js",
+        "/prompt-dock.js",
+        "/state.js"
+      ]) {
         const assetRes = await fetch(`${baseUrl}${assetPath}`);
         assert.equal(assetRes.status, 200);
         assert.match(assetRes.headers.get("content-type") ?? "", /text\/javascript/);
@@ -519,6 +525,11 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       assert.equal(hooksRes.status, 200);
       const hooksBody = (await hooksRes.json()) as { hooks: unknown[] };
       assert.ok(Array.isArray(hooksBody.hooks));
+
+      const filesRes = await api("/api/files?q=a");
+      assert.equal(filesRes.status, 200);
+      const filesBody = (await filesRes.json()) as { files: string[] };
+      assert.ok(filesBody.files.includes("a.txt"));
 
       await runtime.shutdown();
       await ssePromise;

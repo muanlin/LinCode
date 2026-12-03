@@ -10,6 +10,7 @@ import { join } from "node:path";
 import {
   buildAtFileContextHint,
   extractAtFileMentions,
+  listSafeWorkspaceFiles,
   loadWorkspaceInstructions
 } from "../../src/context/project-memory.ts";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
@@ -111,6 +112,29 @@ test("P26 工作区项目记忆与 @file 上下文引用", async (t) => {
       } finally {
         await runtime.shutdown();
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
+  await t.test("listSafeWorkspaceFiles 过滤敏感/依赖目录并按前缀优先返回安全相对路径", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lincode-list-files-"));
+    try {
+      mkdirSync(join(dir, "src"), { recursive: true });
+      mkdirSync(join(dir, ".git"), { recursive: true });
+      mkdirSync(join(dir, "node_modules", "pkg"), { recursive: true });
+      writeFileSync(join(dir, "src", "app.ts"), "export {};\n", "utf8");
+      writeFileSync(join(dir, "src", "api.ts"), "export {};\n", "utf8");
+      writeFileSync(join(dir, "README.md"), "# readme\n", "utf8");
+      writeFileSync(join(dir, ".env"), "SECRET=1\n", "utf8");
+      writeFileSync(join(dir, ".git", "HEAD"), "ref: refs/heads/master\n", "utf8");
+      writeFileSync(join(dir, "node_modules", "pkg", "index.js"), "", "utf8");
+
+      const allSafe = await listSafeWorkspaceFiles(dir, "", 20);
+      assert.deepEqual(allSafe, ["README.md", "src/api.ts", "src/app.ts"]);
+
+      const queried = await listSafeWorkspaceFiles(dir, "src/ap", 10);
+      assert.deepEqual(queried, ["src/api.ts", "src/app.ts"]);
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }

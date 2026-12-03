@@ -315,6 +315,10 @@
 - [x] **工作区规范记忆与 `@file` 上下文注入**：新增 [project-memory.ts](file:///e:/LinCode/src/context/project-memory.ts) 并在 [agent-loop.ts](file:///e:/LinCode/src/plugins/agent-loop.ts) 瞬态注入 `LINCODE.md` / `.lincode/LINCODE.md` / `AGENTS.md` / `.lincode/rules/*.md` 与用户 `@path` 文件内容，严格复用 `path-guard.ts` 拦截 `.env`、`.git`、`../`、UNC、符号链接逃逸与二进制文件；新增 [project-memory.test.ts](file:///e:/LinCode/tests/unit/project-memory.test.ts)。
 - [x] **TUI 命令弹窗与看板同步收口**：在 [commands.ts](file:///e:/LinCode/src/plugins/commands.ts) 与 [hooks.ts](file:///e:/LinCode/src/plugins/hooks.ts) 为 `/doctor` 与空 `/hooks` 补齐 `DialogServiceKey` 弹窗对齐并在 [cli-tui/commands.ts](file:///e:/LinCode/src/plugins/cli-tui/commands.ts) 补全 `/hooks` 排序，同步更新 `README.md` 与 `docs/PROGRESS.md` 阶段看板。
 
+### P27：自定义项目斜杠命令、Web `@file` 自动补全与 `PromptDock` 拆层（已完成）
+- [x] **自定义 Markdown 斜杠命令 (`.lincode/commands/*.md`)**：新增 [custom-commands.ts](file:///e:/LinCode/src/context/custom-commands.ts) 并扩展 [services.ts](file:///e:/LinCode/src/contracts/services.ts)（`action: "prompt"`）与 [commands.ts](file:///e:/LinCode/src/plugins/commands.ts)（自动扫描、前置冲突保护、`/commands reload` 热重载），打通 `cli`、`cli-tui` 与 `web-ui` 的 `$ARGUMENTS` / `$1..$9` Prompt 自动提交闭环；新增 [custom-commands.test.ts](file:///e:/LinCode/tests/unit/custom-commands.test.ts)。
+- [x] **Web `@file` 自动补全与 `PromptDock` 模块拆层**：在 [project-memory.ts](file:///e:/LinCode/src/context/project-memory.ts) 新增 `listSafeWorkspaceFiles` 并接入 [api-router.ts](file:///e:/LinCode/src/web/api-router.ts) `GET /api/files`；在 [app.js](file:///e:/LinCode/src/web/public/app.js) 实现输入 `@` 时实时防抖检索并插入 `@path`；抽离 [prompt-dock.js](file:///e:/LinCode/src/web/public/prompt-dock.js) 纳入 `STATIC_FILES` 白名单并补充 E2E 校验。
+
 训练模型、微调、浏览器自动化、在线插件市场与桌面壳仍不属于近期必做项。
 
 ## 14. 每阶段固定复盘

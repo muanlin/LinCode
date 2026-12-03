@@ -6,6 +6,7 @@
  * 配合 PluginScope 与 ctx.onDispose 实现动态/外部插件命令的自动注册与卸载清理。
  */
 
+import { resolve } from "node:path";
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
@@ -16,7 +17,15 @@ import {
   type SlashCommandIo,
   type SlashCommandOutcomeAction
 } from "../contracts/services.ts";
+import {
+  loadCustomMarkdownCommands,
+  renderCustomCommandTemplate
+} from "../context/custom-commands.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "../diagnostics/doctor.ts";
+
+export interface CommandsPluginConfig {
+  workspaceDir?: string | undefined;
+}
 
 function normalizeCommandName(name: string): string {
   const trimmed = name.trim().toLowerCase();
@@ -55,7 +64,7 @@ function scoreCommandMatch(cmd: SlashCommandDefinition, rawQuery: string): numbe
   return 0;
 }
 
-export function createCommandsPlugin(): PluginDefinition {
+export function createCommandsPlugin(): PluginDefinition<CommandsPluginConfig> {
   return {
     id: "commands",
     version: "1.0.0",
@@ -63,8 +72,19 @@ export function createCommandsPlugin(): PluginDefinition {
     provides: [CommandRegistryKey],
     optionalRequires: [DialogServiceKey],
 
-    activate(ctx) {
+    validateConfig(raw: unknown): CommandsPluginConfig {
+      const r = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+      return {
+        workspaceDir:
+          typeof r["workspaceDir"] === "string" && r["workspaceDir"].trim() !== ""
+            ? resolve(r["workspaceDir"])
+            : undefined
+      };
+    },
+
+    async activate(ctx, config) {
       const dialog = ctx.getOptional(DialogServiceKey);
+      const workspaceDir = config.workspaceDir ?? process.cwd();
       const primary = new Map<string, SlashCommandDefinition>();
       const aliasToPrimary = new Map<string, string>();
 
@@ -157,6 +177,14 @@ export function createCommandsPlugin(): PluginDefinition {
           }
 
           const outcome = await cmd.execute({ args, rawArgs, cwd, io });
+          if (
+            typeof outcome === "object" &&
+            outcome !== null &&
+            outcome.action === "prompt" &&
+            typeof outcome.prompt === "string"
+          ) {
+            return { handled: true, action: "prompt", prompt: outcome.prompt };
+          }
           const action: SlashCommandOutcomeAction =
             outcome === "exit" || outcome === "clear" ? outcome : "none";
           return { handled: true, action };
@@ -190,6 +218,77 @@ export function createCommandsPlugin(): PluginDefinition {
             }
             for (const line of lines) {
               io.raw(line);
+            }
+          }
+        })
+      );
+
+      let customDisposers: Disposer[] = [];
+      const disposeCustomCommands = (): void => {
+        for (let i = customDisposers.length - 1; i >= 0; i -= 1) {
+          customDisposers[i]!();
+        }
+        customDisposers = [];
+      };
+      ctx.onDispose(disposeCustomCommands);
+
+      const reloadCustomCommands = async (dir: string): Promise<{ loaded: string[]; skipped: string[] }> => {
+        disposeCustomCommands();
+        const specs = await loadCustomMarkdownCommands(dir);
+        const loaded: string[] = [];
+        const skipped: string[] = [];
+        for (const spec of specs) {
+          if (registry.get(spec.name)) {
+            skipped.push(`${spec.name} (与已有命令冲突，跳过 ${spec.sourceRelPath})`);
+            continue;
+          }
+          const disposer = registry.register({
+            name: spec.name,
+            description: spec.description,
+            usage: spec.usage,
+            category: "custom",
+            execute: ({ args, rawArgs }) => ({
+              action: "prompt",
+              prompt: renderCustomCommandTemplate(spec.template, args, rawArgs)
+            })
+          });
+          customDisposers.push(disposer);
+          loaded.push(spec.name);
+        }
+        return { loaded, skipped };
+      };
+
+      const initialCustom = await reloadCustomCommands(workspaceDir);
+      for (const msg of initialCustom.skipped) {
+        ctx.logger.warn(msg);
+      }
+
+      ctx.onDispose(
+        registry.register({
+          name: "/commands",
+          description: "列出或重载工作区 .lincode/commands/*.md 自定义命令",
+          usage: "/commands [reload]",
+          execute: async ({ args, cwd, io }) => {
+            if (args[0]?.toLowerCase() === "reload") {
+              const res = await reloadCustomCommands(workspaceDir);
+              io.info(
+                res.loaded.length > 0
+                  ? `已重新加载 ${res.loaded.length} 个自定义命令: ${res.loaded.join(", ")}`
+                  : "未在 .lincode/commands/*.md 发现可加载的自定义命令。"
+              );
+              for (const warnMsg of res.skipped) {
+                io.warn(warnMsg);
+              }
+              return;
+            }
+            const customSpecs = await loadCustomMarkdownCommands(cwd || workspaceDir);
+            if (customSpecs.length === 0) {
+              io.info("当前未发现自定义命令。可在 `.lincode/commands/<name>.md` 创建模板并使用 `/commands reload` 重载。");
+              return;
+            }
+            io.raw(`自定义命令 (${customSpecs.length}):`);
+            for (const item of customSpecs) {
+              io.raw(`  ${item.usage.padEnd(20)} ${item.description} (${item.sourceRelPath})`);
             }
           }
         })

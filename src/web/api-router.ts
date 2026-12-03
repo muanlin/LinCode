@@ -34,6 +34,7 @@ import type {
   TrajectoryService
 } from "../contracts/services.ts";
 import type { ChatMessage as ModelChatMessage, ThinkingLevel } from "../contracts/model.ts";
+import { listSafeWorkspaceFiles } from "../context/project-memory.ts";
 import { APP_VERSION } from "../version.ts";
 import type { ApprovalScope, WebApprovalBridge } from "./approval-bridge.ts";
 import type { WebQuestionBridge } from "./question-bridge.ts";
@@ -91,6 +92,7 @@ const STATIC_FILES: Readonly<Record<string, { file: string; contentType: string 
   "/formatters.js": { file: "formatters.js", contentType: "text/javascript; charset=utf-8" },
   "/markdown.js": { file: "markdown.js", contentType: "text/javascript; charset=utf-8" },
   "/modal-engine.js": { file: "modal-engine.js", contentType: "text/javascript; charset=utf-8" },
+  "/prompt-dock.js": { file: "prompt-dock.js", contentType: "text/javascript; charset=utf-8" },
   "/state.js": { file: "state.js", contentType: "text/javascript; charset=utf-8" }
 };
 
@@ -603,7 +605,22 @@ export function createWebApiHandler(
         raw: (msg) => lines.push({ kind: "raw", text: msg })
       };
       const result = await registry.executeWithResult(line.trim(), deps.cwd ?? process.cwd(), io);
-      sendJson(res, 200, { handled: result.handled, action: result.action, lines });
+      sendJson(res, 200, {
+        handled: result.handled,
+        action: result.action,
+        ...(result.prompt !== undefined ? { prompt: result.prompt } : {}),
+        lines
+      });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/files") {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const q = url.searchParams.get("q") ?? "";
+      const rawLimit = Number(url.searchParams.get("limit") ?? "20");
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(50, Math.floor(rawLimit)) : 20;
+      const files = await listSafeWorkspaceFiles(deps.cwd ?? process.cwd(), q, limit);
+      sendJson(res, 200, { files });
       return;
     }
 
