@@ -34,13 +34,13 @@ import { DialogSelectorController } from "../../ui/dialog-controller.ts";
 import {
   getVisibleTools,
   handleSlashCommandAsync,
-  listAllSlashCommands,
   openFileDiffDetailModal,
   openFileDiffListModal,
   openShortcutsModal,
-  registerBuiltinSlashCommands,
-  type SlashCommandItem
+  registerBuiltinSlashCommands
 } from "./commands.ts";
+import { TuiAutocompleteController } from "./autocomplete.ts";
+import { listSafeWorkspaceFiles } from "../../context/project-memory.ts";
 import { RawTuiInput, type SgrMouseEvent } from "./input.ts";
 import {
   PERMISSION_MENU_OPTIONS,
@@ -59,6 +59,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
   const tuiIn = options.input ?? defaultInput;
   let rl: Interface | undefined;
   let rawInput: RawTuiInput | undefined;
+  let activeAutocomplete: TuiAutocompleteController | undefined;
   let resizeHandler: (() => void) | undefined;
   let running = false;
   let activeTurnController: AbortController | undefined;
@@ -805,6 +806,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       const cleanup = (): void => {
         running = false;
         activeTurnController?.abort();
+        activeAutocomplete?.dispose();
+        activeAutocomplete = undefined;
         if (resizeHandler) {
           defaultOutput.off("resize", resizeHandler);
           resizeHandler = undefined;
@@ -1006,38 +1009,21 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             }
           };
 
-          let currentInputText = "";
-          let popupItems: SlashCommandItem[] = [];
-          let popupSelectedIdx = 0;
-          let popupDismissedText: string | undefined;
+          const autocomplete = new TuiAutocompleteController({
+            commands,
+            listWorkspaceFiles: (query) => listSafeWorkspaceFiles(process.cwd(), query, 12),
+            onRender: (items, selectedIdx) => {
+              renderer.setPopupState([...items], selectedIdx);
+            }
+          });
+          activeAutocomplete = autocomplete;
 
           const closePopup = (): void => {
-            popupItems = [];
-            popupSelectedIdx = 0;
-            renderer.setPopupState([], 0);
+            autocomplete.close();
           };
 
-          const syncPopup = (text: string): void => {
-            const textChanged = text !== currentInputText;
-            currentInputText = text;
-            if (popupDismissedText !== undefined && text !== popupDismissedText) {
-              popupDismissedText = undefined;
-            }
-            if (!text.startsWith("/") || /\s/.test(text) || popupDismissedText === text) {
-              if (popupItems.length > 0) {
-                closePopup();
-              }
-              return;
-            }
-            const q = text.toLowerCase();
-            const matched = listAllSlashCommands(commands, q);
-            popupItems = matched;
-            if (textChanged) {
-              popupSelectedIdx = 0;
-            } else if (popupItems.length > 0) {
-              popupSelectedIdx = Math.min(popupSelectedIdx, popupItems.length - 1);
-            }
-            renderer.setPopupState(popupItems, popupSelectedIdx);
+          const syncPopup = (text: string, cursor: number): void => {
+            autocomplete.sync(text, cursor);
           };
 
           const submitLine = (line: string): void => {
@@ -1049,23 +1035,25 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             })();
           };
 
-          const applyPopupSelection = (item: SlashCommandItem, mode: "tab" | "enter"): void => {
-            const needsArg = item.usage?.includes("<") ?? false;
-            if (mode === "tab" || (needsArg && currentInputText.trim() !== item.name)) {
-              closePopup();
-              rawInput?.setText(`${item.name} `);
-              return;
+          const applyPopupSelection = (mode: "tab" | "enter"): boolean => {
+            const outcome = autocomplete.confirm(mode);
+            if (outcome.type === "replace") {
+              rawInput?.setText(outcome.text, outcome.cursor);
+              return true;
             }
-            closePopup();
-            rawInput?.setText("");
-            submitLine(item.name);
+            if (outcome.type === "submit") {
+              rawInput?.setText("");
+              submitLine(outcome.line);
+              return true;
+            }
+            return false;
           };
 
           rawInput = new RawTuiInput(tuiIn, {
             isBusy: () => activeTurnController !== undefined,
             onChange: (text, cursor) => {
               renderer.setInputState(text, cursor);
-              syncPopup(text);
+              syncPopup(text, cursor);
             },
             onScroll: (deltaLines) => {
               renderer.scrollBy(deltaLines);
@@ -1079,33 +1067,20 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 activeTurnController.abort();
                 return;
               }
+              autocomplete.dispose();
               void shutdownGracefully();
             },
             onSubmit: (line) => {
               closePopup();
               submitLine(line);
             },
-            isPopupOpen: () => popupItems.length > 0,
+            isPopupOpen: () => autocomplete.isOpen(),
             onPopupNavigate: (delta) => {
-              if (popupItems.length === 0) {
-                return;
-              }
-              popupSelectedIdx =
-                (((popupSelectedIdx + delta) % popupItems.length) + popupItems.length) %
-                popupItems.length;
-              renderer.setPopupState(popupItems, popupSelectedIdx);
+              autocomplete.navigate(delta);
             },
-            onPopupConfirm: (mode) => {
-              const item = popupItems[popupSelectedIdx];
-              if (!item) {
-                return false;
-              }
-              applyPopupSelection(item, mode);
-              return true;
-            },
+            onPopupConfirm: (mode) => applyPopupSelection(mode),
             onPopupDismiss: () => {
-              popupDismissedText = currentInputText;
-              closePopup();
+              autocomplete.dismiss();
             },
             onModeToggle: () => {
               if (!modeService) {
@@ -1232,14 +1207,11 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                   return;
                 }
                 if (
-                  popupItems.length > 0 &&
+                  autocomplete.isOpen() &&
                   (hit.target === "popup_item" || hit.target === "popup_box")
                 ) {
                   const delta = ev.button === "wheelUp" ? -1 : 1;
-                  popupSelectedIdx =
-                    (((popupSelectedIdx + delta) % popupItems.length) + popupItems.length) %
-                    popupItems.length;
-                  renderer.setPopupState(popupItems, popupSelectedIdx);
+                  autocomplete.navigate(delta);
                 } else {
                   renderer.scrollBy(ev.button === "wheelUp" ? 3 : -3);
                 }
@@ -1266,8 +1238,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                   return;
                 }
                 if (hit.target === "popup_item") {
-                  popupSelectedIdx = hit.index;
-                  applyPopupSelection(hit.item, "enter");
+                  autocomplete.setSelectedIndex(hit.index);
+                  applyPopupSelection("enter");
                 } else if (hit.target === "sidebar_file") {
                   if (hit.index !== renderer.getSelectedFileIndex()) {
                     renderer.selectSidebarFile(hit.index);
@@ -1306,9 +1278,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                   renderer.scrollToLatest();
                 } else if (hit.target === "input") {
                   rawInput?.setCursor(hit.cursorIndex);
-                } else if (hit.target === "outside" && popupItems.length > 0) {
-                  popupDismissedText = currentInputText;
-                  closePopup();
+                } else if (hit.target === "outside" && autocomplete.isOpen()) {
+                  autocomplete.dismiss();
                 }
               }
             }

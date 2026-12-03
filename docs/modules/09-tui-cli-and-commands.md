@@ -27,6 +27,7 @@
     - [render-modal.ts](file:///e:/LinCode/src/plugins/cli-tui/render-modal.ts)（紧凑自适应弹窗与内联输入渲染）
     - [input.ts](file:///e:/LinCode/src/plugins/cli-tui/input.ts)（按键、中文 IME/粘贴、SGR 鼠标与快捷键解析）
     - [commands.ts](file:///e:/LinCode/src/plugins/cli-tui/commands.ts)（TUI 内置命令与工具目录展示）
+    - [autocomplete.ts](file:///e:/LinCode/src/plugins/cli-tui/autocomplete.ts)（`/` 斜杠命令与 `@file` 工作区文件实时自动补全控制器）
     - [ansi.ts](file:///e:/LinCode/src/plugins/cli-tui/ansi.ts)（ANSI 宽度计算与安全截断）
 - **测试文件**：
   - [cli-tui.test.ts](file:///e:/LinCode/tests/unit/cli-tui.test.ts)

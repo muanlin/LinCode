@@ -282,6 +282,55 @@ export function createCommandsPlugin(): PluginDefinition<CommandsPluginConfig> {
               return;
             }
             const customSpecs = await loadCustomMarkdownCommands(cwd || workspaceDir);
+            if (dialog) {
+              if (customSpecs.length === 0) {
+                dialog.openModal({
+                  title: "工作区自定义斜杠命令 (/commands)",
+                  subtitle: "共 0 个模板 (.lincode/commands/*.md)",
+                  size: "medium",
+                  lines: [
+                    "当前工作区未发现自定义斜杠命令模板。",
+                    "可在 `.lincode/commands/<name>.md` 创建 Markdown 模板（支持 $ARGUMENTS / $1..$9 替换），",
+                    "随后运行 `/commands reload` 即时加载生效。"
+                  ],
+                  footerHint: "Esc 关闭"
+                });
+                return;
+              }
+              dialog.openModal({
+                title: "工作区自定义斜杠命令 (/commands)",
+                subtitle: `共 ${customSpecs.length} 个模板 (.lincode/commands/*.md)`,
+                searchable: true,
+                size: "medium",
+                items: customSpecs.map((item) => ({
+                  id: item.name,
+                  label: item.usage,
+                  description: item.description,
+                  badge: item.sourceRelPath
+                })),
+                footerHint: "↑/↓ 选择 · Enter 预览模板 · Esc 关闭",
+                onSelect: (selected) => {
+                  const spec = customSpecs.find((s) => s.name === selected.id);
+                  if (!spec) {
+                    return;
+                  }
+                  const openDetail = dialog.pushModal ?? dialog.openModal;
+                  openDetail({
+                    title: `${spec.name} · ${spec.sourceRelPath}`,
+                    size: "medium",
+                    lines: [
+                      `用法: ${spec.usage}`,
+                      `说明: ${spec.description}`,
+                      "",
+                      "── 模板正文 ──────────────────────────",
+                      ...spec.template.split("\n")
+                    ],
+                    footerHint: "Esc 返回列表"
+                  });
+                }
+              });
+              return;
+            }
             if (customSpecs.length === 0) {
               io.info("当前未发现自定义命令。可在 `.lincode/commands/<name>.md` 创建模板并使用 `/commands reload` 重载。");
               return;

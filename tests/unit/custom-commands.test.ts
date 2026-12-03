@@ -13,7 +13,8 @@ import {
 } from "../../src/context/custom-commands.ts";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
 import { createCommandsPlugin } from "../../src/plugins/commands.ts";
-import { CommandRegistryKey } from "../../src/contracts/services.ts";
+import { createDialogSelectorPlugin } from "../../src/plugins/dialog-selector.ts";
+import { CommandRegistryKey, DialogServiceKey } from "../../src/contracts/services.ts";
 
 test("P27 自定义工作区斜杠命令 (.lincode/commands/*.md)", async (t) => {
   await t.test("loadCustomMarkdownCommands 解析 Frontmatter、摘要与 $ARGUMENTS / $1 占位符", async () => {
@@ -102,6 +103,38 @@ test("P27 自定义工作区斜杠命令 (.lincode/commands/*.md)", async (t) =>
       const explainRes = await registry.executeWithResult("/explain runtime", dir, io);
       assert.equal(explainRes.action, "prompt");
       assert.equal(explainRes.prompt, "解释 runtime");
+    } finally {
+      await runtime.shutdown();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
+  await t.test("装配 dialog-selector 时 /commands 打开自定义命令列表与模板预览弹窗", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lincode-cmd-modal-"));
+    const runtime = new PluginRuntime();
+    try {
+      mkdirSync(join(dir, ".lincode", "commands"), { recursive: true });
+      writeFileSync(join(dir, ".lincode", "commands", "audit.md"), "审计 $1 安全问题", "utf8");
+
+      await runtime.startAll([
+        { plugin: createDialogSelectorPlugin() },
+        { plugin: createCommandsPlugin(), config: { workspaceDir: dir } }
+      ]);
+
+      const registry = runtime.getService(CommandRegistryKey);
+      const dialog = runtime.getService(DialogServiceKey);
+      let modalTitle = "";
+      dialog.onRenderChange?.((state) => {
+        modalTitle = state?.title ?? "";
+      });
+      await registry.executeWithResult("/commands", dir, {
+        info: () => {},
+        warn: () => {},
+        error: () => {},
+        raw: () => {}
+      });
+      assert.match(modalTitle, /\/commands/);
+      dialog.closeModal();
     } finally {
       await runtime.shutdown();
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });

@@ -44,7 +44,7 @@ export function post(path, body) {
 }
 
 export const state = {
-  version: "1.2.18",
+  version: "1.2.19",
   cwd: "",
   sessionId: "",
   sessionTitle: "",

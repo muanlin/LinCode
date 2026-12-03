@@ -120,6 +120,27 @@ export async function loadWorkspaceInstructions(
   return `[工作区项目规范与记忆]\n${sections.join("\n\n")}`;
 }
 
+export interface AtMentionMatch {
+  query: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * 匹配光标前正在输入的 `@path` 片段（用于 TUI / Web 自动补全；自动排除邮箱地址等）
+ */
+export function findAtMentionBeforeCursor(text: string, cursorPos: number): AtMentionMatch | undefined {
+  const safeCursor = Math.max(0, Math.min(text.length, cursorPos));
+  const before = text.slice(0, safeCursor);
+  const m = /(?:^|[\s(\[{"'`:,，；：])@([^\s"'`<>()[\]{}，。；：、,!?;]*)$/.exec(before);
+  if (!m) {
+    return undefined;
+  }
+  const query = m[1] ?? "";
+  const atIdx = before.length - query.length - 1;
+  return { query, start: atIdx, end: safeCursor };
+}
+
 /**
  * 从用户输入中提取相对路径式的 `@path` 引用（自动排除邮箱地址等）
  */

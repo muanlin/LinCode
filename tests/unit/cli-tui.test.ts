@@ -2291,4 +2291,56 @@ describe("cli-tui 插件与渲染器", () => {
     assert.deepEqual(resolvedAnswers, [["TypeScript", "和 Go"], ["确认"]]);
     await runtime.shutdown();
   });
+
+  it("P28 TuiAutocompleteController 支持 / 命令、@file 行内补全与防抖竞态丢弃", async () => {
+    const { TuiAutocompleteController } = await import(
+      "../../src/plugins/cli-tui/autocomplete.ts"
+    );
+    const rendered: Array<{ items: string[]; idx: number }> = [];
+    let resolveSlow: ((files: string[]) => void) | undefined;
+    let callCount = 0;
+
+    const ac = new TuiAutocompleteController({
+      mentionDebounceMs: 0,
+      listWorkspaceFiles: (query) => {
+        callCount += 1;
+        if (callCount === 1 && query === "s") {
+          return new Promise<string[]>((resolve) => {
+            resolveSlow = resolve;
+          });
+        }
+        return Promise.resolve(["src/bootstrap.ts", "src/sdk.ts"].filter((f) => f.includes(query)));
+      },
+      onRender: (items, idx) => {
+        rendered.push({ items: items.map((i) => i.name), idx });
+      }
+    });
+
+    // 1. "/" 命令过滤与回车提交
+    ac.sync("/he", 3);
+    assert.equal(ac.isOpen(), true);
+    assert.ok(ac.getState().items.some((i) => i.name === "/help"));
+    assert.deepEqual(ac.confirm("tab"), { type: "replace", text: "/help ", cursor: 6 });
+
+    // 2. "@" 竞态：先触发慢查询 "s"，后触发快查询 "sdk"，慢结果返回不得覆盖新弹窗
+    ac.sync("请看 @s 后面的代码", 5);
+    ac.sync("请看 @sdk 后面的代码", 7);
+    await new Promise((r) => setTimeout(r, 10));
+    resolveSlow?.(["stale/file.ts"]);
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(ac.getState().kind, "mention");
+    assert.deepEqual(
+      ac.getState().items.map((i) => i.name),
+      ["@src/sdk.ts"]
+    );
+    const replaced = ac.confirm("enter");
+    assert.deepEqual(replaced, {
+      type: "replace",
+      text: "请看 @src/sdk.ts  后面的代码",
+      cursor: "请看 @src/sdk.ts ".length
+    });
+    assert.equal(ac.isOpen(), false);
+    ac.dispose();
+  });
 });

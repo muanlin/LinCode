@@ -67,6 +67,7 @@ const COMMAND_DISPLAY_ORDER: readonly string[] = [
   "/cost",
   "/doctor",
   "/hooks",
+  "/commands",
   "/session",
   "/tools",
   "/plugins",
@@ -89,8 +90,8 @@ export function listAllSlashCommands(
   commands?: CommandRegistry,
   query?: string
 ): SlashCommandItem[] {
-  if (commands && query !== undefined) {
-    const matched = commands.search(query);
+  if (query !== undefined) {
+    const matched = commands ? commands.search(query) : [];
     const seen = new Set(matched.map((c) => c.name));
     const result: SlashCommandItem[] = matched.map((ext) => ({
       name: ext.name,
@@ -99,7 +100,7 @@ export function listAllSlashCommands(
     }));
     const q = query.trim().toLowerCase();
     for (const item of BUILTIN_SLASH_COMMANDS) {
-      if (!commands.get(item.name) && !seen.has(item.name)) {
+      if (!commands?.get(item.name) && !seen.has(item.name)) {
         if (q === "" || q === "/" || item.name.toLowerCase().includes(q)) {
           seen.add(item.name);
           result.push(item);

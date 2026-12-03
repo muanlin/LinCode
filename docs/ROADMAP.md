@@ -319,6 +319,10 @@
 - [x] **自定义 Markdown 斜杠命令 (`.lincode/commands/*.md`)**：新增 [custom-commands.ts](file:///e:/LinCode/src/context/custom-commands.ts) 并扩展 [services.ts](file:///e:/LinCode/src/contracts/services.ts)（`action: "prompt"`）与 [commands.ts](file:///e:/LinCode/src/plugins/commands.ts)（自动扫描、前置冲突保护、`/commands reload` 热重载），打通 `cli`、`cli-tui` 与 `web-ui` 的 `$ARGUMENTS` / `$1..$9` Prompt 自动提交闭环；新增 [custom-commands.test.ts](file:///e:/LinCode/tests/unit/custom-commands.test.ts)。
 - [x] **Web `@file` 自动补全与 `PromptDock` 模块拆层**：在 [project-memory.ts](file:///e:/LinCode/src/context/project-memory.ts) 新增 `listSafeWorkspaceFiles` 并接入 [api-router.ts](file:///e:/LinCode/src/web/api-router.ts) `GET /api/files`；在 [app.js](file:///e:/LinCode/src/web/public/app.js) 实现输入 `@` 时实时防抖检索并插入 `@path`；抽离 [prompt-dock.js](file:///e:/LinCode/src/web/public/prompt-dock.js) 纳入 `STATIC_FILES` 白名单并补充 E2E 校验。
 
+### P28：TUI `@file` 实时自动补全、`/commands` 弹窗与 Web `modals.js` 拆层（已完成）
+- [x] **TUI `@file` 实时补全与竞态丢弃**：在 [project-memory.ts](file:///e:/LinCode/src/context/project-memory.ts) 抽离共享 `findAtMentionBeforeCursor`；新增 [autocomplete.ts](file:///e:/LinCode/src/plugins/cli-tui/autocomplete.ts)（`TuiAutocompleteController`）并接入 [cli-tui/index.ts](file:///e:/LinCode/src/plugins/cli-tui/index.ts)，支持 `/` 命令与 `@file` 工作区文件实时防抖补全、防乱序竞态丢弃与鼠标滚轮/点击联动，并修复 [cli-tui/commands.ts](file:///e:/LinCode/src/plugins/cli-tui/commands.ts) 无 `CommandRegistry` 时忽略斜杠过滤词的问题。
+- [x] **`/commands` 交互弹窗与 Web `modals.js` 拆层**：在 [commands.ts](file:///e:/LinCode/src/plugins/commands.ts) 为 `/commands` 接入 `DialogServiceKey` 搜索与模板正文二级预览弹窗并同步排序；将全部业务弹窗视图从 [app.js](file:///e:/LinCode/src/web/public/app.js) 抽离至独立原生 ESM 模块 [modals.js](file:///e:/LinCode/src/web/public/modals.js) 纳入 `STATIC_FILES` 固定白名单并补充 E2E 校验。
+
 训练模型、微调、浏览器自动化、在线插件市场与桌面壳仍不属于近期必做项。
 
 ## 14. 每阶段固定复盘

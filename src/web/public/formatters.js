@@ -12,7 +12,7 @@ export const PERMISSION_OPTIONS = [
 export const COMMAND_ORDER = [
   "/models", "/thinking", "/sessions", "/new", "/fork", "/compact",
   "/tasks", "/diff", "/keys", "/help", "/clear", "/trajectory", "/cost", "/doctor",
-  "/tools", "/plugins", "/mcp", "/hooks", "/rag", "/agents", "/perm"
+  "/tools", "/plugins", "/mcp", "/hooks", "/commands", "/rag", "/agents", "/perm"
 ];
 
 export const BUILTIN_WEB_COMMANDS = [

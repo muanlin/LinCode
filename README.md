@@ -4,7 +4,7 @@
 
 本项目参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的插件化思路与 [OpenCode](https://github.com/anomalyco/opencode) 的 TUI / Plan-Build 双模式设计，独立设计和实现。
 
-> 当前状态（v1.2.18）：已完成 P0–P27（含自定义 `.lincode/commands/*.md` 斜杠命令与 `/commands reload`、Web `@file` 自动补全与 `PromptDock` 拆层、无头单轮执行 `--print` / `-p`、`--json`、`--session`、`--web`、`--doctor`、工作区 `LINCODE.md` / `AGENTS.md` 与 `@file` 上下文注入、长上下文自动压缩 `compaction-basic`、Web UI / TUI 1:1 视觉孪生对齐、声明式生命周期钩子 `hooks`、热重载状态保活、核心与扩展评测矩阵）、MCP（Stdio / Streamable HTTP & SSE、Tools / Resources / Prompts 与 `/mcp`）、RAG 混合检索（BM25 + 向量相似度 + RRF 融合）、TUI Markdown 流式渲染与 `PromptDock`、内联 API Key 弹窗配置、打包分发（`tsconfig.build.json` / `npm run build` / `plugin:check`）、跨平台 CI 与独立 npm 插件示例（`examples/lincode-plugin-hello`），可运行 `npm.cmd test`（298 项测试）、`npm.cmd run eval:agent`（5 任务 3 轮基线）、`npm.cmd run dev:tui`（TUI）、`npm.cmd run dev:web`（Web 工作台）或 `lincode -p "..." --json`（无头单轮模式）。
+> 当前状态（v1.2.19）：已完成 P0–P28（含 TUI 与 Web 双向 `@file` 实时自动补全、自定义 `.lincode/commands/*.md` 斜杠命令与 `/commands` 弹窗/热重载、Web `PromptDock`/`modals.js` 模块拆层、无头单轮执行 `--print` / `-p`、`--json`、`--session`、`--web`、`--doctor`、工作区 `LINCODE.md` / `AGENTS.md` 与 `@file` 上下文注入、长上下文自动压缩 `compaction-basic`、Web UI / TUI 1:1 视觉孪生对齐、声明式生命周期钩子 `hooks`、热重载状态保活、核心与扩展评测矩阵）、MCP（Stdio / Streamable HTTP & SSE、Tools / Resources / Prompts 与 `/mcp`）、RAG 混合检索（BM25 + 向量相似度 + RRF 融合）、TUI Markdown 流式渲染与 `PromptDock`、内联 API Key 弹窗配置、打包分发（`tsconfig.build.json` / `npm run build` / `plugin:check`）、跨平台 CI 与独立 npm 插件示例（`examples/lincode-plugin-hello`），可运行 `npm.cmd test`（300 项测试）、`npm.cmd run eval:agent`（5 任务 3 轮基线）、`npm.cmd run dev:tui`（TUI）、`npm.cmd run dev:web`（Web 工作台）或 `lincode -p "..." --json`（无头单轮模式）。
 
 ## 项目目标
 
@@ -128,7 +128,7 @@ lincode --session my-session-01
 
 - 远程仓库：[muanlin/LinCode](https://github.com/muanlin/LinCode)，本地远程名为 `origin`。
 - 本地目录名 `LinCode` 与远程项目名 `LinCode` 不同，不影响 Git 关联。
-- 当前本地分支为 `master`（已演进至 `v1.2.18`）；代理不执行暂存、提交、推送，仅在用户明确要求「生成提交信息」或明确授权时执行。
+- 当前本地分支为 `master`（已演进至 `v1.2.19`）；代理不执行暂存、提交、推送，仅在用户明确要求「生成提交信息」或明确授权时执行。
 - 代理主动执行 `npm.cmd run typecheck`、`npm.cmd test` 等本地检查；真实 API 密钥联调与人工交互验收由用户确认。
 - API 密钥、真实会话、运行日志和本地配置不进入 Git；测试使用合成数据。
 
