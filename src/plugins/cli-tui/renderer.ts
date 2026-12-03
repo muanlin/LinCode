@@ -401,7 +401,11 @@ export class TuiRenderer {
     this.welcomeNotice = undefined;
     this.entries.length = 0;
     this.scrollOffset = 0;
-    this.lastTokens = Math.max(0, restoredTokens);
+    const computedTokens =
+      restoredTokens > 0
+        ? restoredTokens
+        : messages.reduce((sum, m) => sum + (m.usage?.totalTokens ?? 0), 0);
+    this.lastTokens = Math.max(0, computedTokens);
     this.toolStarts.clear();
     this.isBusy = false;
     this.busyLabel = "";

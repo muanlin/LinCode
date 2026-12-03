@@ -44,15 +44,19 @@ test("P25/P26 CLI 启动参数解析与运行模式覆盖", () => {
   assert.equal(parseBootstrapCliArgs(["-h"]).help, true);
   assert.equal(parseBootstrapCliArgs(["--version"]).version, true);
   assert.equal(parseBootstrapCliArgs(["--doctor"]).doctor, true);
+  assert.equal(parseBootstrapCliArgs(["-c"]).continueSession, true);
+  assert.equal(parseBootstrapCliArgs(["--continue"]).continueSession, true);
 
   assert.throws(() => parseBootstrapCliArgs(["--port", "80"]), /1024–65535/);
   assert.throws(() => parseBootstrapCliArgs(["--config"]), /缺少配置文件路径/);
   assert.throws(() => parseBootstrapCliArgs(["--web", "--print", "hi"]), /不能同时使用/);
+  assert.throws(() => parseBootstrapCliArgs(["-c", "--session", "s1"]), /不能同时使用/);
   assert.throws(() => parseBootstrapCliArgs(["--session", "../escape"]), /非法会话 ID/);
   assert.throws(() => parseBootstrapCliArgs(["--output-format", "xml"]), /不支持的输出格式/);
 
   const helpText = formatCliHelpText("1.2.16");
   assert.match(helpText, /LinCode v1\.2\.16/);
+  assert.match(helpText, /--continue/);
   assert.match(helpText, /--print/);
   assert.match(helpText, /--json/);
   assert.match(helpText, /--session/);

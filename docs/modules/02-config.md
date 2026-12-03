@@ -11,7 +11,7 @@
 
 - **源码**：
   - [app-config.ts](file:///e:/LinCode/src/config/app-config.ts)（`loadAppConfigFile`、`parseAppConfigText`、`validateAppConfig`、`AppConfig`、`AutoDiscoverConfig`、`PluginEntryConfig`）
-  - [cli-args.ts](file:///e:/LinCode/src/config/cli-args.ts)（`parseBootstrapCliArgs`、`formatCliHelpText`、`applyCliConfigOverrides`、`applyWebModeOverride`）
+  - [cli-args.ts](file:///e:/LinCode/src/config/cli-args.ts)（`parseBootstrapCliArgs`、`formatCliHelpText`、`applyCliConfigOverrides`、`applyWebModeOverride`，含 `-c`/`--continue`、`--session`/`--resume`）
   - [workspace-config.ts](file:///e:/LinCode/src/config/workspace-config.ts)（`findWorkspaceConfigFile`、`loadWorkspaceConfigFile`、`mergeWorkspaceAppConfig`）
   - [yaml-parser.ts](file:///e:/LinCode/src/config/yaml-parser.ts)（零依赖 YAML 解析器）
   - [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts)（配置读取、`resolveBootstrapAppConfig`、`--print`/`--web`/`--doctor`/`--session` 装配分支）

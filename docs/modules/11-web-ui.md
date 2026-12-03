@@ -20,7 +20,7 @@
 - **前端 SPA（原生 ESM，零依赖）**：
   - [index.html](file:///e:/LinCode/src/web/public/index.html)（TUI-Twin 双态视图、原地 `PromptDock`、居中模态弹窗与会话抽屉骨架）
   - [styles.css](file:///e:/LinCode/src/web/public/styles.css)（对齐 `cli-tui` 配色与等宽终端布局，Plan 蓝 / Build 紫）
-  - [formatters.js](file:///e:/LinCode/src/web/public/formatters.js) / [markdown.js](file:///e:/LinCode/src/web/public/markdown.js) / [modal-engine.js](file:///e:/LinCode/src/web/public/modal-engine.js) / [modals.js](file:///e:/LinCode/src/web/public/modals.js) / [prompt-dock.js](file:///e:/LinCode/src/web/public/prompt-dock.js) / [state.js](file:///e:/LinCode/src/web/public/state.js) / [app.js](file:///e:/LinCode/src/web/public/app.js)（纯函数格式化、零 `innerHTML` DOM/Markdown 渲染、通用弹窗引擎、业务弹窗集合、`PromptDock` 交互组件、状态与 REST/SSE 订阅、结构化工具分组/Diff 折叠、`/` 命令与 `@file` 自动补全）
+  - [formatters.js](file:///e:/LinCode/src/web/public/formatters.js) / [markdown.js](file:///e:/LinCode/src/web/public/markdown.js) / [modal-engine.js](file:///e:/LinCode/src/web/public/modal-engine.js) / [modals.js](file:///e:/LinCode/src/web/public/modals.js) / [prompt-dock.js](file:///e:/LinCode/src/web/public/prompt-dock.js) / [transcript.js](file:///e:/LinCode/src/web/public/transcript.js) / [state.js](file:///e:/LinCode/src/web/public/state.js) / [app.js](file:///e:/LinCode/src/web/public/app.js)（纯函数格式化、零 `innerHTML` DOM/Markdown 渲染、通用弹窗引擎、业务弹窗集合、`PromptDock` 交互组件、对话流与工具分组渲染、状态与 REST/SSE 订阅、`/` 与 `@file` 自动补全）
 - **配置预设**：[mock-web.yaml](file:///e:/LinCode/configs/mock-web.yaml)、[deepseek-web.yaml](file:///e:/LinCode/configs/deepseek-web.yaml)
 - **测试文件**：
   - [web-security.test.ts](file:///e:/LinCode/tests/unit/web-security.test.ts)
@@ -44,7 +44,7 @@
    - 除 `GET /api/health` 与静态资源外全部端点需 `Authorization: Bearer <token>`（`crypto.timingSafeEqual` 恒定时间比对）；`/api/events` 例外改用一次性 SSE 票据（30s TTL、单次消费）。
    - `allowRemote === false`（默认）时 Host 头必须匹配回环地址（防 DNS Rebinding）；携带 `Origin` 头必须精确匹配允许来源（防 CSRF）；非回环绑定必须显式 `allowRemote: true` 且提供长度 >= 32 的固定令牌。
    - 令牌经启动横幅 `#token=` 传递，前端存入 `sessionStorage` 后立即 `history.replaceState` 抹除地址栏；日志、错误与 `/api/health` 绝不包含令牌；`model:switched` 事件脱敏后才广播（原始载荷含 provider 实例）。
-   - 请求体限流（默认 256 KB，超出 `413`）；静态资源仅允许 `index.html` / `styles.css` / `app.js` / `formatters.js` / `markdown.js` / `modal-engine.js` / `modals.js` / `prompt-dock.js` / `state.js` 固定白名单，严禁拼接用户输入路径。
+   - 请求体限流（默认 256 KB，超出 `413`）；静态资源仅允许 `index.html` / `styles.css` / `app.js` / `formatters.js` / `markdown.js` / `modal-engine.js` / `modals.js` / `prompt-dock.js` / `state.js` / `transcript.js` 固定白名单，严禁拼接用户输入路径。
 4. **前端 XSS 防线**：所有模型输出、工具参数、文件路径与 Diff 一律 `textContent` / `createElement` 渲染，严禁对不可信内容拼接 `innerHTML`（防 Prompt Injection 窃取 Bearer Token）。
 5. **并发与边界**：单实例 `activeTurnController` 防止并发 `runTurn` 污染同一会话（运行中返回 `409`）；所有 Body/Query/路径参数以 `unknown` 接收并运行时收窄；SSE 心跳定时器 `unref`，单客户端写入异常自动移除不连累其他客户端。
 

@@ -20,6 +20,7 @@ export interface BootstrapCliArgs {
   prompt?: string | undefined;
   json: boolean;
   sessionId?: string | undefined;
+  continueSession: boolean;
   disableLocalConfig: boolean;
   configPath?: string | undefined;
 }
@@ -60,6 +61,7 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
   let prompt: string | undefined;
   let json = false;
   let sessionId: string | undefined;
+  let continueSession = false;
   let disableLocalConfig = false;
   let configPath: string | undefined;
   const positional: string[] = [];
@@ -74,6 +76,8 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
       doctor = true;
     } else if (arg === "--web") {
       web = true;
+    } else if (arg === "-c" || arg === "--continue") {
+      continueSession = true;
     } else if (arg === "--no-local-config") {
       disableLocalConfig = true;
     } else if (arg === "--json") {
@@ -149,6 +153,9 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
   if (web && print) {
     throw new Error("CLI 参数 --web 与 --print 不能同时使用");
   }
+  if (continueSession && sessionId !== undefined) {
+    throw new Error("CLI 参数 --continue (-c) 与 --session / --resume 不能同时使用");
+  }
 
   return {
     help,
@@ -160,6 +167,7 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
     prompt,
     json,
     sessionId,
+    continueSession,
     disableLocalConfig,
     configPath
   };
@@ -177,6 +185,7 @@ export function formatCliHelpText(version: string): string {
     "  --config <path>      指定应用配置文件（支持 .json / .yaml / .yml）",
     "  -p, --print [prompt] 无头单轮执行：运行一次推理并输出结果后退出（支持 stdin 管道）",
     "  --json               配合 --print 输出结构化 JSON 结果",
+    "  -c, --continue       自动恢复工作区最近一次持久化会话",
     "  --session <id>       恢复或绑定指定会话 ID（别名 --resume <id>）",
     "  --web                以 Web UI 浏览器工作台模式启动（停用 CLI/TUI 前台界面）",
     "  --port <port>        配合 --web 指定本地监听端口（1024–65535，默认 3847）",

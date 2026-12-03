@@ -10,8 +10,8 @@
  *    - 存在未完成的工具调用时注入“效果未知（未自动重放）”的合成结果，绝不重放副作用工具。
  */
 
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { appendFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import type { ChatMessage } from "../contracts/model.ts";
 
 export const SESSION_FORMAT_VERSION = 1;
@@ -263,4 +263,43 @@ export class JsonlSessionStore {
     // 只等待队列排空；历史写入错误已由 appendMessage/clear 的调用方处理。
     await this.writeChain;
   }
+}
+
+const VALID_JSONL_SESSION_ID = /^[a-zA-Z0-9_-]+$/;
+
+/** 从 JSONL 会话目录选取最近修改的有效非空会话 ID（供 `--continue` / `-c` 使用） */
+export async function findLatestSessionId(dir: string): Promise<string | undefined> {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return undefined;
+  }
+
+  let latest: { id: string; mtimeMs: number } | undefined;
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".jsonl")) {
+      continue;
+    }
+    const id = entry.name.slice(0, -".jsonl".length);
+    if (!VALID_JSONL_SESSION_ID.test(id)) {
+      continue;
+    }
+    try {
+      const info = await stat(join(dir, entry.name));
+      if (info.size <= 0) {
+        continue;
+      }
+      if (
+        !latest ||
+        info.mtimeMs > latest.mtimeMs ||
+        (info.mtimeMs === latest.mtimeMs && id.localeCompare(latest.id) > 0)
+      ) {
+        latest = { id, mtimeMs: info.mtimeMs };
+      }
+    } catch {
+      continue;
+    }
+  }
+  return latest?.id;
 }

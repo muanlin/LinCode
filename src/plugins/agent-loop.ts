@@ -338,7 +338,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             session.append({
               role: "assistant",
               content: response.content,
-              toolCalls: response.toolCalls
+              toolCalls: response.toolCalls,
+              ...(response.usage ? { usage: response.usage } : {})
             });
 
             if (toolCalls.length === 0) {

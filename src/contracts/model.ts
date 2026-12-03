@@ -13,6 +13,7 @@ export interface ChatMessage {
   content: string;
   toolCalls?: ToolCall[] | undefined;
   toolCallId?: string | undefined;
+  usage?: ModelUsage | undefined;
 }
 
 export interface ModelToolSpec {

@@ -94,7 +94,8 @@ const STATIC_FILES: Readonly<Record<string, { file: string; contentType: string 
   "/modal-engine.js": { file: "modal-engine.js", contentType: "text/javascript; charset=utf-8" },
   "/modals.js": { file: "modals.js", contentType: "text/javascript; charset=utf-8" },
   "/prompt-dock.js": { file: "prompt-dock.js", contentType: "text/javascript; charset=utf-8" },
-  "/state.js": { file: "state.js", contentType: "text/javascript; charset=utf-8" }
+  "/state.js": { file: "state.js", contentType: "text/javascript; charset=utf-8" },
+  "/transcript.js": { file: "transcript.js", contentType: "text/javascript; charset=utf-8" }
 };
 
 function asRecord(raw: unknown): Record<string, unknown> {

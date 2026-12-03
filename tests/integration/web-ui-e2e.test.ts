@@ -516,7 +516,8 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
         "/modal-engine.js",
         "/modals.js",
         "/prompt-dock.js",
-        "/state.js"
+        "/state.js",
+        "/transcript.js"
       ]) {
         const assetRes = await fetch(`${baseUrl}${assetPath}`);
         assert.equal(assetRes.status, 200);

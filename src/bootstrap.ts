@@ -27,6 +27,7 @@ import {
 } from "./config/cli-args.ts";
 import { resolveHeadlessPrompt, runHeadlessPrintTurn } from "./cli/headless.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "./diagnostics/doctor.ts";
+import { findLatestSessionId } from "./storage/jsonl-store.ts";
 import { APP_VERSION } from "./version.ts";
 import type { PluginDefinition } from "./contracts/plugin.ts";
 import { ToolRegistryKey } from "./contracts/services.ts";
@@ -519,11 +520,30 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
     workspaceDir,
     disableLocalConfig: cli.disableLocalConfig
   });
+
+  let effectiveSessionId = cli.sessionId;
+  if (cli.continueSession && !effectiveSessionId) {
+    const jsonlEntry = resolved.appConfig.plugins.find(
+      (p) => p.id === "storage-jsonl" && p.enabled !== false
+    );
+    const jsonlCfg =
+      typeof jsonlEntry?.config === "object" &&
+      jsonlEntry.config !== null &&
+      !Array.isArray(jsonlEntry.config)
+        ? (jsonlEntry.config as Record<string, unknown>)
+        : undefined;
+    const sessionDir =
+      typeof jsonlCfg?.["dir"] === "string" && jsonlCfg["dir"].trim() !== ""
+        ? resolve(jsonlCfg["dir"])
+        : resolve(workspaceDir, ".lincode", "sessions");
+    effectiveSessionId = await findLatestSessionId(sessionDir);
+  }
+
   const appConfig = applyCliConfigOverrides(resolved.appConfig, {
     web: cli.web,
     port: cli.port,
     headless: cli.print,
-    sessionId: cli.sessionId
+    sessionId: effectiveSessionId
   });
 
   if (cli.print) {
@@ -536,7 +556,7 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
     const execution = await runHeadlessPrintTurn({
       runtime,
       prompt,
-      sessionId: cli.sessionId,
+      sessionId: effectiveSessionId,
       json: cli.json
     });
     if (execution.exitCode !== 0) {

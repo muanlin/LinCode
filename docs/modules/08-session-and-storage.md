@@ -10,7 +10,7 @@
 开发本板块时，**仅需按需读取以下文件**：
 
 - **存储与分叉核心**：
-  - [jsonl-store.ts](file:///e:/LinCode/src/storage/jsonl-store.ts)（JSONL 读写、半行尾部修复、单写者串行队列）
+  - [jsonl-store.ts](file:///e:/LinCode/src/storage/jsonl-store.ts)（JSONL 读写、半行尾部修复、单写者串行队列、`findLatestSessionId` 最近会话检索）
   - [fork-helper.ts](file:///e:/LinCode/src/storage/fork-helper.ts)（`buildForkSlice`、`sanitizeForkMessages`）
 - **业务插件**：
   - [session-memory.ts](file:///e:/LinCode/src/plugins/session-memory.ts)（纯内存 `SessionServiceKey` 实现）

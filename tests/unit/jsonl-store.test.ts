@@ -4,10 +4,14 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JsonlSessionStore, SESSION_FORMAT_VERSION } from "../../src/storage/jsonl-store.ts";
+import {
+  JsonlSessionStore,
+  SESSION_FORMAT_VERSION,
+  findLatestSessionId
+} from "../../src/storage/jsonl-store.ts";
 import { startFromAppConfig, type AppConfig } from "../../src/bootstrap.ts";
 import { AgentRunnerKey, SessionServiceKey } from "../../src/contracts/services.ts";
 
@@ -315,6 +319,31 @@ test("P6 JSONL 会话持久化与恢复测试", async (t) => {
       assert.equal(report.messages[2]?.toolCallId, "tc_lost");
     } finally {
       await rm(switchDir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("9. P29 findLatestSessionId 按修改时间选取最近非空有效会话并忽略空/非法文件", async () => {
+    const latestDir = await mkdtemp(join(tmpdir(), "lincode-latest-jsonl-"));
+    try {
+      assert.equal(await findLatestSessionId(join(latestDir, "missing")), undefined);
+
+      const sOld = new JsonlSessionStore(latestDir, "session-old");
+      await sOld.appendMessage({ role: "user", content: "old" });
+      await sOld.flush();
+
+      const sNew = new JsonlSessionStore(latestDir, "session-new");
+      await sNew.appendMessage({ role: "user", content: "new" });
+      await sNew.flush();
+
+      await writeFile(join(latestDir, "empty-zero.jsonl"), "", "utf8");
+      await writeFile(join(latestDir, "bad name.jsonl"), "ignored", "utf8");
+
+      const past = new Date(Date.now() - 60_000);
+      await utimes(join(latestDir, "session-old.jsonl"), past, past);
+
+      assert.equal(await findLatestSessionId(latestDir), "session-new");
+    } finally {
+      await rm(latestDir, { recursive: true, force: true });
     }
   });
 });

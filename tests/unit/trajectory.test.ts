@@ -73,17 +73,22 @@ describe("独立执行轨迹插件与采集器 (Trajectory)", () => {
     assert.equal(rec.getTurns("s1-fork").length, 1);
   });
 
-  it("buildTrajectoryFromHistory 能从持久化消息重建基础轨迹", () => {
+  it("buildTrajectoryFromHistory 能从持久化消息重建基础轨迹与 Token 用量", () => {
     const turns = buildTrajectoryFromHistory([
       { role: "system", content: "sys" },
       { role: "user", content: "搜索代码" },
       {
         role: "assistant",
         content: "",
-        toolCalls: [{ id: "t1", name: "grep", rawArguments: '{"pattern":"foo"}' }]
+        toolCalls: [{ id: "t1", name: "grep", rawArguments: '{"pattern":"foo"}' }],
+        usage: { promptTokens: 80, completionTokens: 20, totalTokens: 100 }
       },
       { role: "tool", toolCallId: "t1", content: "src/a.ts:1" },
-      { role: "assistant", content: "找到 1 处匹配" }
+      {
+        role: "assistant",
+        content: "找到 1 处匹配",
+        usage: { promptTokens: 90, completionTokens: 30, totalTokens: 120 }
+      }
     ]);
 
     assert.equal(turns.length, 1);
@@ -91,6 +96,8 @@ describe("独立执行轨迹插件与采集器 (Trajectory)", () => {
     assert.equal(turns[0]?.steps.length, 2);
     assert.equal(turns[0]?.steps[0]?.tools[0]?.name, "grep");
     assert.equal(turns[0]?.steps[0]?.tools[0]?.ok, true);
+    assert.equal(turns[0]?.steps[0]?.usage?.totalTokens, 100);
+    assert.equal(turns[0]?.steps[1]?.usage?.totalTokens, 120);
   });
 
   it("trajectory 插件端到端采集工具与审批轨迹，并支持弹窗钻取与纯文本输出", async () => {

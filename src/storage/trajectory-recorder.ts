@@ -223,6 +223,7 @@ export function buildTrajectoryFromHistory(messages: readonly ChatMessage[]): Tr
             ? { messageCount: messages.length, systemPrompts, toolNames: [] }
             : undefined,
         replyPreview: msg.content.slice(0, 160),
+        ...(msg.usage ? { usage: msg.usage } : {}),
         tools: (msg.toolCalls ?? []).map((tc) => ({
           callId: tc.id,
           name: tc.name,

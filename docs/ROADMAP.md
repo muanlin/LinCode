@@ -321,7 +321,11 @@
 
 ### P28：TUI `@file` 实时自动补全、`/commands` 弹窗与 Web `modals.js` 拆层（已完成）
 - [x] **TUI `@file` 实时补全与竞态丢弃**：在 [project-memory.ts](file:///e:/LinCode/src/context/project-memory.ts) 抽离共享 `findAtMentionBeforeCursor`；新增 [autocomplete.ts](file:///e:/LinCode/src/plugins/cli-tui/autocomplete.ts)（`TuiAutocompleteController`）并接入 [cli-tui/index.ts](file:///e:/LinCode/src/plugins/cli-tui/index.ts)，支持 `/` 命令与 `@file` 工作区文件实时防抖补全、防乱序竞态丢弃与鼠标滚轮/点击联动，并修复 [cli-tui/commands.ts](file:///e:/LinCode/src/plugins/cli-tui/commands.ts) 无 `CommandRegistry` 时忽略斜杠过滤词的问题。
-- [x] **`/commands` 交互弹窗与 Web `modals.js` 拆层**：在 [commands.ts](file:///e:/LinCode/src/plugins/commands.ts) 为 `/commands` 接入 `DialogServiceKey` 搜索与模板正文二级预览弹窗并同步排序；将全部业务弹窗视图从 [app.js](file:///e:/LinCode/src/web/public/app.js) 抽离至独立原生 ESM 模块 [modals.js](file:///e:/LinCode/src/web/public/modals.js) 纳入 `STATIC_FILES` 固定白名单并补充 E2E 校验。
+- [x] **`/commands` 弹窗对齐与 Web `modals.js` 拆层**：在 [commands.ts](file:///e:/LinCode/src/plugins/commands.ts) 为 `/commands` 接入 `DialogServiceKey` 搜索与模板正文二级预览弹窗并同步排序；将全部业务弹窗视图从 [app.js](file:///e:/LinCode/src/web/public/app.js) 抽离至独立原生 ESM 模块 [modals.js](file:///e:/LinCode/src/web/public/modals.js) 纳入 `STATIC_FILES` 固定白名单并补充 E2E 校验。
+
+### P29：`--continue` 最近会话恢复、历史 Token 持久回溯与 Web `transcript.js` 拆层（已完成）
+- [x] **`--continue` / `-c` 最近会话直达**：在 [jsonl-store.ts](file:///e:/LinCode/src/storage/jsonl-store.ts) 新增 `findLatestSessionId` 并在 [cli-args.ts](file:///e:/LinCode/src/config/cli-args.ts) 与 [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts) 支持 `-c` / `--continue` 自动绑定工作区最近一次持久化会话（支持 TUI / Web / 无头 `--print`），新增单元测试。
+- [x] **历史 Token 用量持久回溯与 `transcript.js` 拆层**：在 [model.ts](file:///e:/LinCode/src/contracts/model.ts) 为 `ChatMessage` 扩展可选 `usage` 元数据（各模型 Wire 序列化器仍严格裁剪不外发），在 [agent-loop.ts](file:///e:/LinCode/src/plugins/agent-loop.ts)、[trajectory-recorder.ts](file:///e:/LinCode/src/storage/trajectory-recorder.ts) 与 [renderer.ts](file:///e:/LinCode/src/plugins/cli-tui/renderer.ts) 联动实现重启后 `/cost`、执行轨迹与 TUI/Web Token 计数自动回溯；抽离 [transcript.js](file:///e:/LinCode/src/web/public/transcript.js) 纳入 `STATIC_FILES` 固定白名单并完成 E2E 验证。
 
 训练模型、微调、浏览器自动化、在线插件市场与桌面壳仍不属于近期必做项。
 

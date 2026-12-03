@@ -1552,6 +1552,20 @@ describe("cli-tui 插件与渲染器", () => {
     assert.ok(ttyBuf.includes("✓ # LinCode"));
     assert.ok(ttyBuf.includes("已读取完成。"));
 
+    // P29: 当持久化消息包含 usage 元数据时，loadSessionMessages 自动累计历史 Token 用量
+    ttyRenderer.loadSessionMessages(
+      [
+        { role: "user", content: "继续" },
+        {
+          role: "assistant",
+          content: "已续接",
+          usage: { promptTokens: 40, completionTokens: 15, totalTokens: 55 }
+        }
+      ],
+      "beta"
+    );
+    assert.equal(ttyRenderer.getLastTokens(), 55);
+
     ttyRenderer.dispose();
     renderer.dispose();
   });
