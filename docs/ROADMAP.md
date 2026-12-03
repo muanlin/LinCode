@@ -293,6 +293,23 @@
 - [x] **全局 CLI 本地配置合并**：新增 `src/config/workspace-config.ts` 与 `bootstrap.ts` `resolveBootstrapAppConfig`（支持 `--no-local-config` 关闭），全局 `lincode` / `lin` 在任意工作目录启动时自动按 `.lincode/config.{yaml,yml,json}` 发现并安全合并局部配置（严格禁止放宽 `mode-manager`、`registry.maxPermissionTier`、`registry.allowedPackages`、`autoDiscover.enabled` 或修改受保护安全/审批/沙箱/钩子插件）。
 - [x] **Creator Mode 独立包脚手架**：扩展 `plugin-builder` 的 `scaffold_plugin` 新增 `packageFormat: "npm"`、`packageName` 与 `permissionTier` 参数，生成含 `package.json`（`type: "module"` + `lincode` 清单）、`index.mjs`（支持 `native` / `dsh`）与 `README.md` 的标准独立 npm 插件包，与 `npm run plugin:check` 校验规则完全对齐。
 
+### P22：大文件模块化拆分与可维护性治理（已完成）
+- [x] **Web 前端原生 ESM 拆分与纯单测**：将 `src/web/public/app.js` 中的纯函数格式化/校验、DOM/Markdown/Diff 渲染与全局状态/REST 封装抽离至 `formatters.js`、`markdown.js`、`state.js`，纳入 `src/web/api-router.ts` `STATIC_FILES` 固定白名单；新增 `tests/unit/web-frontend-helpers.test.ts`，并补齐 `GET /api/hooks`（`HookServiceKey`）、`/hooks` 弹窗与 `/mcp servers` 连接/重连状态展示。
+- [x] **构建器模板拆层**：将 `src/plugins/plugin-builder.ts` 的契约摘要与单文件/独立 npm 包模板生成器抽离至 `src/plugins/plugin-builder-templates.ts`，保持零跨插件耦合与契约完全兼容。
+
+### P23：插件分发闭环、热重载状态保活与实时可观测增强（已完成）
+- [x] **独立 `dist/` 产物与外部 npm 插件真实消费回归**：在 `tests/integration/packaging-and-npm-plugin.test.ts` 验证 `npm run build` 编译后的 `dist/src/sdk.js` 关键契约导出与独立 npm 插件包端到端执行闭环。
+- [x] **PluginRuntime 热重载状态快照保活**：在 `src/contracts/plugin.ts` 与 `src/runtime/plugin-runtime.ts` 的 `reload()` 新增 `onSaveState` / `getRestoredState`（及 `PluginDefinition.saveState`）状态快照迁移与回滚保活能力，并在 `task-plan.ts` 与 `compaction-basic.ts` 接入。
+- [x] **子代理步内实时步数与预算递增广播**：在 `src/subagent/runner.ts` 与 `src/plugins/subagent.ts` 实现每步/每次工具调用实时递增并随 `subagent:progress` 广播 `steps`、`toolCallsExecuted` 与 `budget` 快照，联动 TUI 与 Web UI 实时刷新。
+
+### P24：评测扩展、Token/成本看板与 `/doctor` 自检（已完成）
+- [x] **进阶 Agent 评测矩阵与 `/cost` 统计**：扩展 `src/eval/agent-eval.ts` 与 `scripts/eval-agent.mjs` 支持 `suite: "extended"`（8 项任务，新增 `subagent_collab`、`http_mcp_reconnect`、`hooks_guard`）；在 `src/plugins/trajectory.ts` 注册 `/cost` 统计当前会话每回合与累计 Token/步数开销。
+- [x] **离线诊断命令 `/doctor` 与 `--doctor`**：新增 `src/diagnostics/doctor.ts`，并在 `src/plugins/commands.ts`（`/doctor`）与 `src/bootstrap.ts`（`--doctor`）提供 Node 环境、API Key 就绪度（零明文回传）与 `.lincode/config.*` 工作区安全边界诊断；新增 `tests/unit/doctor.test.ts`。
+
+### P25：CLI 快捷参数切换、Web 弹窗引擎拆层与双向命令补齐（已完成）
+- [x] **CLI 启动参数解析与 `--web` 一键切换**：新增 `src/config/cli-args.ts`（`parseBootstrapCliArgs`、`formatCliHelpText`、`applyWebModeOverride`）并接入 `src/bootstrap.ts`，支持 `--help` / `-h`、`--version` / `-v`、`--web`、`--port <n>`、`--doctor`、`--no-local-config` 与 `--config <path>`，允许任意配置一键切换至浏览器 Web 工作台；新增 `tests/unit/cli-args.test.ts`。
+- [x] **Web 弹窗引擎拆层与 `/cost` / `/doctor` 弹窗对齐**：从 `src/web/public/app.js` 抽离通用弹窗引擎 [modal-engine.js](file:///e:/LinCode/src/web/public/modal-engine.js) 纳入 `STATIC_FILES` 白名单，并新增 Web `/cost` 与 `/doctor` 居中弹窗与 `/help` 导航入口。
+
 训练模型、微调、浏览器自动化、在线插件市场与桌面壳仍不属于近期必做项。
 
 ## 14. 每阶段固定复盘

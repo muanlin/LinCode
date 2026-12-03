@@ -13,6 +13,7 @@ import type {
   AgentRunner,
   CommandRegistry,
   CompactionService,
+  HookService,
   ManagedPluginRecord,
   ModeService,
   ModelSwitcherService,
@@ -58,6 +59,7 @@ export interface WebApiDeps {
   subagentService?: SubagentService | undefined;
   compactionService?: CompactionService | undefined;
   ragService?: RagService | undefined;
+  hookService?: HookService | undefined;
   commandRegistry?: CommandRegistry | undefined;
   toolRegistry?: ToolRegistry | undefined;
   sseHub: SseHub;
@@ -85,7 +87,11 @@ const STATIC_FILES: Readonly<Record<string, { file: string; contentType: string 
   "/": { file: "index.html", contentType: "text/html; charset=utf-8" },
   "/index.html": { file: "index.html", contentType: "text/html; charset=utf-8" },
   "/styles.css": { file: "styles.css", contentType: "text/css; charset=utf-8" },
-  "/app.js": { file: "app.js", contentType: "text/javascript; charset=utf-8" }
+  "/app.js": { file: "app.js", contentType: "text/javascript; charset=utf-8" },
+  "/formatters.js": { file: "formatters.js", contentType: "text/javascript; charset=utf-8" },
+  "/markdown.js": { file: "markdown.js", contentType: "text/javascript; charset=utf-8" },
+  "/modal-engine.js": { file: "modal-engine.js", contentType: "text/javascript; charset=utf-8" },
+  "/state.js": { file: "state.js", contentType: "text/javascript; charset=utf-8" }
 };
 
 function asRecord(raw: unknown): Record<string, unknown> {
@@ -616,6 +622,11 @@ export function createWebApiHandler(
     if (method === "GET" && pathname === "/api/plugins") {
       const plugins: readonly ManagedPluginRecord[] = deps.pluginManager?.listPlugins() ?? [];
       sendJson(res, 200, { plugins });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/hooks") {
+      sendJson(res, 200, { hooks: deps.hookService?.listHooks() ?? [] });
       return;
     }
 

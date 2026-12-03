@@ -509,6 +509,17 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       const cancelAllBody = (await cancelAllRes.json()) as { cancelledCount: number };
       assert.equal(cancelAllBody.cancelledCount, 0);
 
+      // P22: 校验拆分的静态 ESM 模块白名单与 /api/hooks 端点
+      for (const assetPath of ["/formatters.js", "/markdown.js", "/modal-engine.js", "/state.js"]) {
+        const assetRes = await fetch(`${baseUrl}${assetPath}`);
+        assert.equal(assetRes.status, 200);
+        assert.match(assetRes.headers.get("content-type") ?? "", /text\/javascript/);
+      }
+      const hooksRes = await api("/api/hooks");
+      assert.equal(hooksRes.status, 200);
+      const hooksBody = (await hooksRes.json()) as { hooks: unknown[] };
+      assert.ok(Array.isArray(hooksBody.hooks));
+
       await runtime.shutdown();
       await ssePromise;
       baseUrl = "";

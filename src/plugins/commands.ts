@@ -15,6 +15,7 @@ import {
   type SlashCommandIo,
   type SlashCommandOutcomeAction
 } from "../contracts/services.ts";
+import { formatDoctorReportLines, runDoctorDiagnostics } from "../diagnostics/doctor.ts";
 
 function normalizeCommandName(name: string): string {
   const trimmed = name.trim().toLowerCase();
@@ -165,6 +166,20 @@ export function createCommandsPlugin(): PluginDefinition {
       };
 
       ctx.provide(CommandRegistryKey, registry);
+
+      ctx.onDispose(
+        registry.register({
+          name: "/doctor",
+          description: "执行环境、API Key 与工作区配置安全自检",
+          usage: "/doctor",
+          execute: async ({ cwd, io }) => {
+            const report = await runDoctorDiagnostics({ workspaceDir: cwd });
+            for (const line of formatDoctorReportLines(report)) {
+              io.raw(line);
+            }
+          }
+        })
+      );
     }
   };
 }

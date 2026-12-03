@@ -632,7 +632,12 @@ export interface SubagentBackend {
       sessionId: string;
       depth: number;
       signal: AbortSignal;
-      onProgress?: ((message: string) => void) | undefined;
+      onProgress?:
+        | ((
+            message: string,
+            metrics?: { steps?: number | undefined; toolCallsExecuted?: number | undefined }
+          ) => void)
+        | undefined;
     }
   ): Promise<{
     status: Exclude<SubagentStatus, "queued" | "running">;

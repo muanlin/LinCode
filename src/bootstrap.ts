@@ -20,6 +20,13 @@ import {
   loadWorkspaceConfigFile,
   mergeWorkspaceAppConfig
 } from "./config/workspace-config.ts";
+import {
+  applyWebModeOverride,
+  formatCliHelpText,
+  parseBootstrapCliArgs
+} from "./config/cli-args.ts";
+import { formatDoctorReportLines, runDoctorDiagnostics } from "./diagnostics/doctor.ts";
+import { APP_VERSION } from "./version.ts";
 import type { PluginDefinition } from "./contracts/plugin.ts";
 import { ToolRegistryKey } from "./contracts/services.ts";
 import { PluginRuntime } from "./runtime/plugin-runtime.ts";
@@ -474,26 +481,53 @@ export async function resolveBootstrapAppConfig(options: {
 }
 
 export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
-  const args = process.argv.slice(2);
-  const configIdx = args.indexOf("--config");
-  const disableLocalConfig = args.includes("--no-local-config");
-  const workspaceDir = process.cwd();
-  const configPath =
-    configIdx !== -1 && args[configIdx + 1]
-      ? resolve(args[configIdx + 1]!)
-      : defaultConfigPath ?? resolve(workspaceDir, "configs/mock-readonly.json");
+  const cli = parseBootstrapCliArgs(process.argv.slice(2));
+  if (cli.help) {
+    console.log(formatCliHelpText(APP_VERSION));
+    return;
+  }
+  if (cli.version) {
+    console.log(`LinCode v${APP_VERSION}`);
+    return;
+  }
 
-  const { appConfig } = await resolveBootstrapAppConfig({
+  const workspaceDir = process.cwd();
+  const configPath = cli.configPath
+    ? resolve(cli.configPath)
+    : defaultConfigPath ?? resolve(workspaceDir, "configs/mock-readonly.json");
+
+  if (cli.doctor) {
+    let baseConfig: AppConfig | undefined;
+    try {
+      baseConfig = await loadAppConfigFile(configPath);
+    } catch {
+      baseConfig = undefined;
+    }
+    const report = await runDoctorDiagnostics({ workspaceDir, baseConfig });
+    for (const line of formatDoctorReportLines(report)) {
+      console.log(line);
+    }
+    if (!report.ok) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  const resolved = await resolveBootstrapAppConfig({
     configPath,
     workspaceDir,
-    disableLocalConfig
+    disableLocalConfig: cli.disableLocalConfig
   });
+  const appConfig = cli.web
+    ? applyWebModeOverride(resolved.appConfig, cli.port)
+    : resolved.appConfig;
   const runtime = await startFromAppConfig(appConfig, {
-    includeCli: true,
+    includeCli: !cli.web,
     rootDir: workspaceDir
   });
 
-  const hasCliTui = appConfig.plugins.some((p) => p.id === "cli-tui" && p.enabled !== false);
+  const hasCliTui =
+    !cli.web && appConfig.plugins.some((p) => p.id === "cli-tui" && p.enabled !== false);
   if (!hasCliTui) {
     process.once("SIGINT", () => {
       void runtime.shutdown();

@@ -77,4 +77,22 @@ describe("P19 Agent 5大任务确定性评测基线", () => {
     assert.ok(md.includes("`calc`"));
     assert.ok(md.includes("`doc_qa`"));
   });
+
+  it("P24 扩展评测套件 (suite='extended') 覆盖全部 8 项端到端任务 (8/8 通过)", async () => {
+    const report = await runAgentEvalSuite({
+      mode: "mock",
+      suite: "extended",
+      repeatCount: 1
+    });
+
+    assert.equal(report.tasks.length, 8);
+    assert.equal(report.totalRuns, 8);
+    assert.equal(report.passedRuns, 8);
+    assert.equal(report.overallPassRate, 1);
+
+    const md = formatAgentEvalReportMarkdown(report);
+    assert.ok(md.includes("`subagent_collab`"));
+    assert.ok(md.includes("`http_mcp_reconnect`"));
+    assert.ok(md.includes("`hooks_guard`"));
+  });
 });

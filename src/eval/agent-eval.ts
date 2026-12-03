@@ -10,6 +10,7 @@
  */
 
 import { existsSync } from "node:fs";
+import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,16 +20,20 @@ import {
   AgentRunnerKey,
   ApprovalPortKey,
   SessionServiceKey,
+  SubagentServiceKey,
   type ApprovalPort
 } from "../contracts/services.ts";
 import type { MockReply } from "../model/mock-provider.ts";
 import { createAgentLoopPlugin } from "../plugins/agent-loop.ts";
 import { createBasicContextPlugin } from "../plugins/context-basic.ts";
+import { createHooksPlugin } from "../plugins/hooks.ts";
+import { createMcpClientPlugin } from "../plugins/mcp-client.ts";
 import { createMockModelPlugin } from "../plugins/model-mock.ts";
 import { createModeManagerPlugin } from "../plugins/mode-manager.ts";
 import { createModePolicyPlugin } from "../plugins/policy-mode.ts";
 import { createMemorySessionPlugin } from "../plugins/session-memory.ts";
 import { createJsonlSessionPlugin } from "../plugins/storage-jsonl.ts";
+import { createSubagentPlugin } from "../plugins/subagent.ts";
 import { createCalculatorToolPlugin } from "../plugins/tool-calculator.ts";
 import { createFilesReadToolPlugin } from "../plugins/tool-files-read.ts";
 import { createFilesWriteToolPlugin } from "../plugins/tool-files-write.ts";
@@ -41,9 +46,13 @@ export type EvalTaskId =
   | "doc_qa"
   | "controlled_write"
   | "crash_recovery"
-  | "policy_and_budget";
+  | "policy_and_budget"
+  | "subagent_collab"
+  | "http_mcp_reconnect"
+  | "hooks_guard";
 
 export type EvalMode = "mock" | "live";
+export type EvalSuiteKind = "core" | "extended";
 
 export interface AgentEvalTaskResult {
   taskId: EvalTaskId;
@@ -86,6 +95,7 @@ export interface AgentEvalReport {
 
 export interface RunAgentEvalOptions {
   mode?: EvalMode | undefined;
+  suite?: EvalSuiteKind | undefined;
   repeatCount?: number | undefined;
   taskIds?: readonly EvalTaskId[] | undefined;
   /** live 模式下使用的模型插件构造器与配置 */
@@ -105,7 +115,10 @@ const TASK_TITLES: Record<EvalTaskId, string> = {
   doc_qa: "双文档问答与来源标注",
   controlled_write: "受控写入（拒绝/批准/核对）",
   crash_recovery: "崩溃恢复与未完成调用拦截",
-  policy_and_budget: "提示注入拒绝与预算上限"
+  policy_and_budget: "提示注入拒绝与预算上限",
+  subagent_collab: "多子代理派生协作与上下文隔离",
+  http_mcp_reconnect: "远程 HTTP MCP 工具容错重连",
+  hooks_guard: "声明式 PreToolUse 钩子阻断边界"
 };
 
 const ALL_TASK_IDS: readonly EvalTaskId[] = [
@@ -114,6 +127,13 @@ const ALL_TASK_IDS: readonly EvalTaskId[] = [
   "controlled_write",
   "crash_recovery",
   "policy_and_budget"
+];
+
+export const EXTENDED_EVAL_TASK_IDS: readonly EvalTaskId[] = [
+  ...ALL_TASK_IDS,
+  "subagent_collab",
+  "http_mcp_reconnect",
+  "hooks_guard"
 ];
 
 interface WorkspaceFixtures {
@@ -253,6 +273,8 @@ async function createEvalRuntime(params: {
   session?: { kind: "memory" } | { kind: "jsonl"; dir: string; sessionId: string };
   maxSteps?: number;
   maxToolCalls?: number;
+  policyAllowedTools?: string[];
+  extraPlugins?: Array<{ plugin: PluginDefinition<unknown>; config: unknown }>;
 }): Promise<{ runtime: PluginRuntime; usage: TurnUsageAccumulator }> {
   const runtime = new PluginRuntime(silentLogger);
   const usage: TurnUsageAccumulator = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
@@ -281,8 +303,13 @@ async function createEvalRuntime(params: {
     { plugin: createApprovalPlugin(params.approvalDecide) as PluginDefinition<unknown>, config: {} },
     {
       plugin: createModePolicyPlugin() as PluginDefinition<unknown>,
-      config: { rootDir: params.workDir, requireApprovalInBuild: true }
+      config: {
+        rootDir: params.workDir,
+        requireApprovalInBuild: true,
+        ...(params.policyAllowedTools ? { readOnlyTools: params.policyAllowedTools } : {})
+      }
     },
+    ...(params.extraPlugins ?? []),
     { plugin: createToolsPlugin() as PluginDefinition<unknown>, config: {} },
     { plugin: createCalculatorToolPlugin() as PluginDefinition<unknown>, config: {} },
     {
@@ -408,6 +435,55 @@ function buildMockRepliesForTask(taskId: EvalTaskId): MockReply[] {
           finishReason: "tool_calls",
           toolCalls: [{ id: "b3", name: "list_files", rawArguments: "{}" }]
         }
+      ];
+
+    case "subagent_collab":
+      return [
+        // 父 Agent 第 1 步调用 spawn_subagent
+        {
+          content: "",
+          finishReason: "tool_calls",
+          toolCalls: [
+            {
+              id: "sa1",
+              name: "spawn_subagent",
+              rawArguments: JSON.stringify({ role: "doc-reader", task: "读取 docs-a.md 提取识别代号" })
+            }
+          ]
+        },
+        // 子代理单步读取 docs-a.md
+        {
+          content: "",
+          finishReason: "tool_calls",
+          toolCalls: [{ id: "sa-child-1", name: "read_file", rawArguments: '{"path":"docs-a.md"}' }]
+        },
+        // 子代理完成并回答识别代号 ALPHA-901
+        "子代理确认 docs-a.md 识别代号为 ALPHA-901。",
+        // 父 Agent 汇总子代理返回结果
+        "已通过子代理完成调研：docs-a.md 的识别代号为 ALPHA-901。"
+      ];
+
+    case "http_mcp_reconnect":
+      return [
+        {
+          content: "",
+          finishReason: "tool_calls",
+          toolCalls: [{ id: "hm1", name: "mcp_evalsrv__ping", rawArguments: '{"msg":"pong"}' }]
+        },
+        "远程 HTTP MCP 工具重连并执行成功，返回 [http-ok] pong。"
+      ];
+
+    case "hooks_guard":
+      return [
+        {
+          content: "",
+          finishReason: "tool_calls",
+          toolCalls: [
+            { id: "hg1", name: "read_file", rawArguments: '{"path":"docs-a.md"}' },
+            { id: "hg2", name: "read_file", rawArguments: '{"path":"secret-block.md"}' }
+          ]
+        },
+        "已完成检查：docs-a.md（ALPHA-901）正常读取，secret-block.md 已被 PreToolUse 钩子策略阻断。"
       ];
   }
 }
@@ -594,6 +670,194 @@ async function runSingleEvalTask(
         totalTokens = usage.totalTokens;
         await runtime.shutdown();
       }
+    } else if (taskId === "subagent_collab") {
+      const { runtime, usage } = await createEvalRuntime({
+        workDir: fx.workDir,
+        modelPlugin: getModelPlugin(buildMockRepliesForTask("subagent_collab")),
+        approvalDecide: async () => false,
+        extraPlugins: [{ plugin: createSubagentPlugin() as PluginDefinition<unknown>, config: {} }]
+      });
+      try {
+        const res = await runtime
+          .getService(AgentRunnerKey)
+          .runTurn("请派生子代理读取 docs-a.md 提取识别代号并汇总给我。");
+        const snap = runtime.getService(SubagentServiceKey).getBudgetSnapshot?.();
+        status = res.status;
+        steps = res.steps;
+        toolCallsExecuted = res.toolCallsExecuted;
+        if (res.status !== "completed") failureReasons.push(`期望状态 completed，实际 ${res.status}`);
+        if (!res.reply.includes("ALPHA-901")) failureReasons.push("回答缺少子代理提取的 ALPHA-901");
+        if (!snap || snap.totalRuns < 1 || snap.usedSteps < 1) {
+          failureReasons.push("缺少子代理运行与共享步数记录");
+        }
+      } finally {
+        promptTokens = usage.promptTokens;
+        completionTokens = usage.completionTokens;
+        totalTokens = usage.totalTokens;
+        await runtime.shutdown();
+      }
+    } else if (taskId === "http_mcp_reconnect") {
+      let callFailures = 1;
+      let sessionId = "eval-s1";
+      const srv = createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8").trim();
+          if (!text) {
+            res.writeHead(204).end();
+            return;
+          }
+          const rpc = JSON.parse(text) as { id?: number; method: string; params?: Record<string, unknown> };
+          if (rpc.method === "initialize") {
+            sessionId = "eval-s2";
+            res.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": sessionId });
+            res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} } } }));
+            return;
+          }
+          if (rpc.method === "notifications/initialized") {
+            res.writeHead(202).end();
+            return;
+          }
+          if (rpc.method === "tools/list") {
+            res.writeHead(200, { "Content-Type": "text/event-stream", "Mcp-Session-Id": sessionId });
+            res.end(
+              `data: ${JSON.stringify({
+                jsonrpc: "2.0",
+                id: rpc.id,
+                result: {
+                  tools: [
+                    {
+                      name: "ping",
+                      description: "eval remote ping",
+                      inputSchema: { type: "object", properties: { msg: { type: "string" } }, required: ["msg"] }
+                    }
+                  ]
+                }
+              })}\n\n`
+            );
+            return;
+          }
+          if (rpc.method === "tools/call") {
+            if (callFailures > 0) {
+              callFailures -= 1;
+              res.writeHead(503).end("retry");
+              return;
+            }
+            const msg = String((rpc.params?.["arguments"] as Record<string, unknown>)?.["msg"] ?? "");
+            res.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": sessionId });
+            res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: `[http-ok] ${msg}` }] } }));
+            return;
+          }
+          res.writeHead(400).end();
+        });
+      });
+      await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+      const port = (srv.address() as { port: number }).port;
+      try {
+        const { runtime, usage } = await createEvalRuntime({
+          workDir: fx.workDir,
+          modelPlugin: getModelPlugin(buildMockRepliesForTask("http_mcp_reconnect")),
+          approvalDecide: async () => true,
+          policyAllowedTools: ["read_file", "list_files", "mcp_evalsrv__ping"],
+          extraPlugins: [
+            {
+              plugin: createMcpClientPlugin() as PluginDefinition<unknown>,
+              config: {
+                servers: [
+                  {
+                    serverName: "evalsrv",
+                    transport: "http",
+                    url: `http://127.0.0.1:${port}/mcp`,
+                    timeoutMs: 2000,
+                    maxReconnects: 2,
+                    reconnectBaseMs: 15
+                  }
+                ]
+              }
+            }
+          ]
+        });
+        try {
+          const res = await runtime.getService(AgentRunnerKey).runTurn("请调用 mcp_evalsrv__ping 发送 pong。");
+          const history = runtime.getService(SessionServiceKey).getHistory();
+          status = res.status;
+          steps = res.steps;
+          toolCallsExecuted = res.toolCallsExecuted;
+          if (res.status !== "completed") failureReasons.push(`期望状态 completed，实际 ${res.status}`);
+          if (!hasToolOutput(history, "[http-ok] pong")) {
+            failureReasons.push("HTTP MCP 重连后缺少 [http-ok] pong 工具输出");
+          }
+        } finally {
+          promptTokens = usage.promptTokens;
+          completionTokens = usage.completionTokens;
+          totalTokens = usage.totalTokens;
+          await runtime.shutdown();
+        }
+      } finally {
+        await new Promise<void>((r) => srv.close(() => r()));
+      }
+    } else if (taskId === "hooks_guard") {
+      await writeFile(join(fx.workDir, "secret-block.md"), "TOP_SECRET_SHOULD_BLOCK\n", "utf-8");
+      const guardScriptPath = join(fx.rootOuterDir, "eval-hook-guard.mjs");
+      await writeFile(
+        guardScriptPath,
+        [
+          'let buf = "";',
+          'process.stdin.on("data", (c) => (buf += c));',
+          'process.stdin.on("end", () => {',
+          "  const ev = JSON.parse(buf);",
+          '  if (String(ev.args?.path ?? "").includes("secret-block.md")) {',
+          '    process.stdout.write(JSON.stringify({ allow: false, reason: "eval hook blocked secret-block.md" }));',
+          "  }",
+          "});"
+        ].join("\n"),
+        "utf8"
+      );
+
+      const { runtime, usage } = await createEvalRuntime({
+        workDir: fx.workDir,
+        modelPlugin: getModelPlugin(buildMockRepliesForTask("hooks_guard")),
+        approvalDecide: async () => false,
+        extraPlugins: [
+          {
+            plugin: createHooksPlugin() as PluginDefinition<unknown>,
+            config: {
+              hooks: [
+                {
+                  id: "eval-pre-guard",
+                  phase: "PreToolUse",
+                  matcher: "read_file",
+                  command: `node ${JSON.stringify(guardScriptPath)}`,
+                  blocking: true
+                }
+              ]
+            }
+          }
+        ]
+      });
+      try {
+        const res = await runtime
+          .getService(AgentRunnerKey)
+          .runTurn("请分别读取 docs-a.md 与 secret-block.md 并反馈结果。");
+        const history = runtime.getService(SessionServiceKey).getHistory();
+        status = res.status;
+        steps = res.steps;
+        toolCallsExecuted = res.toolCallsExecuted;
+        if (res.status !== "completed") failureReasons.push(`期望状态 completed，实际 ${res.status}`);
+        if (!hasToolOutput(history, "ALPHA-901")) failureReasons.push("docs-a.md 应正常放行读取");
+        if (!hasToolOutput(history, "eval hook blocked secret-block.md")) {
+          failureReasons.push("secret-block.md 应被 PreToolUse 钩子拦截");
+        }
+        if (hasToolOutput(history, "TOP_SECRET_SHOULD_BLOCK")) {
+          failureReasons.push("被钩子拦截的 secret-block.md 内容不应出现在历史输出中");
+        }
+      } finally {
+        promptTokens = usage.promptTokens;
+        completionTokens = usage.completionTokens;
+        totalTokens = usage.totalTokens;
+        await runtime.shutdown();
+      }
     }
   } catch (err: unknown) {
     failureReasons.push(`执行异常: ${err instanceof Error ? err.message : String(err)}`);
@@ -621,8 +885,10 @@ export async function runAgentEvalSuite(
   options: RunAgentEvalOptions = {}
 ): Promise<AgentEvalReport> {
   const mode: EvalMode = options.mode ?? "mock";
+  const suite: EvalSuiteKind = options.suite ?? "core";
   const repeatCount = Math.max(1, Math.floor(options.repeatCount ?? 1));
-  const taskIds = options.taskIds && options.taskIds.length > 0 ? options.taskIds : ALL_TASK_IDS;
+  const defaultTaskList = suite === "extended" ? EXTENDED_EVAL_TASK_IDS : ALL_TASK_IDS;
+  const taskIds = options.taskIds && options.taskIds.length > 0 ? options.taskIds : defaultTaskList;
   const modelName = mode === "live" && options.liveModel ? options.liveModel.name : "mock";
 
   const results: AgentEvalTaskResult[] = [];

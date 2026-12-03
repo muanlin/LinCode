@@ -66,6 +66,10 @@ export interface PluginContext {
     listener: (payload: TPayload) => void | Promise<void>
   ): Disposer;
   emit<TPayload>(event: string, payload: TPayload): Promise<void>;
+  /** 读取热重载前保存的运行态快照（仅在 reload 重建周期内可用） */
+  getRestoredState?<T = unknown>(): T | undefined;
+  /** 注册热重载前导出运行态快照的回调（随 PluginScope 自动清理） */
+  onSaveState?(saver: () => Promise<unknown> | unknown): Disposer;
 }
 
 export interface PluginDefinition<TConfig = unknown> {
@@ -80,4 +84,5 @@ export interface PluginDefinition<TConfig = unknown> {
   activate(ctx: PluginContext, config: TConfig): Promise<void> | void;
   start?(): Promise<void> | void;
   stop?(): Promise<void> | void;
+  saveState?(): Promise<unknown> | unknown;
 }

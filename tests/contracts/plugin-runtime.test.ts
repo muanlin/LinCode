@@ -857,4 +857,45 @@ test("P14-1 Cordis 时空可组合内核契约测试", async (t) => {
     assert.equal(runtime.getState("broken-cleanup"), "failed");
     await runtime.shutdown();
   });
+
+  await t.test("20. P23 热重载状态快照保活：onSaveState / getRestoredState 在成功重载与失败回滚时均保留状态", async () => {
+    const runtime = new PluginRuntime(silentLogger);
+    let currentValue = "init";
+
+    const createStateful = (version: string, shouldFail = false): PluginDefinition => ({
+      id: "stateful",
+      version,
+      apiVersion: PLUGIN_API_VERSION,
+      provides: [ServiceAKey],
+      activate(ctx) {
+        if (shouldFail) {
+          throw new Error("v3 激活故障");
+        }
+        const restored = ctx.getRestoredState?.<{ count: number }>();
+        let count = restored?.count ?? 0;
+        ctx.onSaveState?.(() => ({ count }));
+        ctx.provide(ServiceAKey, {
+          get value() {
+            count += 1;
+            currentValue = `${version}:${count}`;
+            return currentValue;
+          }
+        });
+      }
+    });
+
+    await runtime.mount(createStateful("v1"));
+    assert.equal(runtime.getService(ServiceAKey).value, "v1:1");
+    assert.equal(runtime.getService(ServiceAKey).value, "v1:2");
+
+    // 1) 成功 reload 到 v2：延续 count=2 -> 3
+    await runtime.reload(createStateful("v2"));
+    assert.equal(runtime.getService(ServiceAKey).value, "v2:3");
+
+    // 2) reload 到损坏的 v3：回滚到 v2 且仍保留 count=3 -> 4
+    await assert.rejects(() => runtime.reload(createStateful("v3", true)), /已回滚至旧版本/);
+    assert.equal(runtime.getService(ServiceAKey).value, "v2:4");
+
+    await runtime.shutdown();
+  });
 });

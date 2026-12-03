@@ -369,15 +369,22 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
             sessionId: childSessionId,
             depth,
             signal: combinedSignal,
-            onProgress: (message) => {
+            onProgress: (message, metrics) => {
               record.lastProgress = message;
+              if (typeof metrics?.steps === "number") {
+                record.steps = metrics.steps;
+              }
+              if (typeof metrics?.toolCallsExecuted === "number") {
+                record.toolCallsExecuted = metrics.toolCallsExecuted;
+              }
               void ctx.emit("subagent:progress", {
                 runId,
                 role,
                 backend: backendId,
                 message,
                 steps: record.steps,
-                toolCallsExecuted: record.toolCallsExecuted
+                toolCallsExecuted: record.toolCallsExecuted,
+                budget: service.getBudgetSnapshot?.()
               });
             }
           });

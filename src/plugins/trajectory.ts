@@ -275,6 +275,63 @@ export function createTrajectoryPlugin(): PluginDefinition {
             }
           })
         );
+
+        ctx.onDispose(
+          commands.register({
+            name: "/cost",
+            description: "统计当前会话各回合 Token 与工具调用开销",
+            usage: "/cost",
+            execute: ({ io }) => {
+              const sid = activeSid();
+              const turns = service.getTurns(sid);
+              let promptTokens = 0;
+              let completionTokens = 0;
+              let totalTokens = 0;
+              let totalSteps = 0;
+              let totalTools = 0;
+
+              const lines: string[] = [`会话 ${sid} Token 与步数统计 (共 ${turns.length} 个回合):`, ""];
+              for (const t of turns) {
+                let turnPrompt = 0;
+                let turnCompletion = 0;
+                let turnTools = 0;
+                for (const s of t.steps) {
+                  turnTools += s.tools.length;
+                  if (s.usage) {
+                    turnPrompt += s.usage.promptTokens;
+                    turnCompletion += s.usage.completionTokens;
+                  }
+                }
+                const turnTotal = turnPrompt + turnCompletion;
+                promptTokens += turnPrompt;
+                completionTokens += turnCompletion;
+                totalTokens += turnTotal;
+                totalSteps += t.steps.length;
+                totalTools += turnTools;
+                lines.push(
+                  `  Turn #${t.turnIndex} [${t.status}] · steps=${t.steps.length} · tools=${turnTools} · tokens=${turnTotal} (prompt=${turnPrompt}, completion=${turnCompletion})`
+                );
+              }
+              lines.push("");
+              lines.push(
+                `累计合计: turns=${turns.length}, steps=${totalSteps}, tools=${totalTools}, promptTokens=${promptTokens}, completionTokens=${completionTokens}, totalTokens=${totalTokens}`
+              );
+
+              if (dialog) {
+                dialog.openModal({
+                  title: "会话 Token 与开销统计 (/cost)",
+                  subtitle: `会话 ${sid} · 累计 ${totalTokens} tokens`,
+                  size: "medium",
+                  lines
+                });
+              } else {
+                for (const line of lines) {
+                  io.raw(line);
+                }
+              }
+            }
+          })
+        );
       }
     }
   };

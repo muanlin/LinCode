@@ -38,6 +38,8 @@ interface ManagedPlugin {
   activationSeq: number;
   started: boolean;
   pendingTasks: Promise<void>[];
+  stateSaver?: (() => Promise<unknown> | unknown) | undefined;
+  restoredState?: unknown;
 }
 
 export interface StartAllOptions {
@@ -55,6 +57,8 @@ export interface MountOptions {
    * 默认 false：缺失必需服务时进入 dormant 休眠态，待依赖就绪后自动激活。
    */
   strict?: boolean | undefined;
+  /** 热重载传入的上次实例状态快照 */
+  restoredState?: unknown;
 }
 
 export interface MountFailure {
@@ -455,6 +459,8 @@ export class PluginRuntime {
         prev && (prev.state === "active" || prev.state === "dormant")
           ? { plugin: prev.plugin, config: prev.validatedConfig }
           : undefined;
+      const savedState =
+        prev && prev.state === "active" ? await this.capturePluginState(reg.plugin.id) : undefined;
 
       if (prev && prev.state !== "disposed") {
         const unmountRes = await this.runUnmount(reg.plugin.id);
@@ -465,7 +471,7 @@ export class PluginRuntime {
       }
 
       try {
-        return await this.runMount(reg, options);
+        return await this.runMount(reg, { ...options, restoredState: savedState });
       } catch (mountErr: unknown) {
         const origMsg = mountErr instanceof Error ? mountErr.message : String(mountErr);
         if (prevSnapshot) {
@@ -475,7 +481,7 @@ export class PluginRuntime {
           try {
             await this.runMount(
               { plugin: prevSnapshot.plugin, config: prevSnapshot.config },
-              {}
+              { restoredState: savedState }
             );
           } catch (rollbackErr: unknown) {
             const rbMsg = rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr);
@@ -524,6 +530,24 @@ export class PluginRuntime {
       .filter((id) => !this.services.has(id));
   }
 
+  private async capturePluginState(pluginId: string): Promise<unknown> {
+    const entry = this.managed.get(pluginId);
+    if (!entry) {
+      return undefined;
+    }
+    const saver = entry.stateSaver ?? entry.plugin.saveState;
+    if (!saver) {
+      return undefined;
+    }
+    try {
+      return await saver();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.loggerFactory(pluginId).warn(`热重载保存状态快照失败，将跳过状态迁移: ${msg}`);
+      return undefined;
+    }
+  }
+
   private async runMount(reg: PluginRegistration, options: MountOptions): Promise<MountResult> {
     if (this.shuttingDown) {
       throw new Error("PluginRuntime 已停机，无法挂载插件");
@@ -551,7 +575,8 @@ export class PluginRuntime {
       state: "dormant",
       activationSeq: 0,
       started: false,
-      pendingTasks: []
+      pendingTasks: [],
+      restoredState: options.restoredState
     };
 
     if (missing.length > 0) {
@@ -859,8 +884,19 @@ export class PluginRuntime {
     entry.started = false;
     entry.pendingTasks = [];
 
-    const ctx = this.createContext(plugin, scope, controller.signal, undefined, entry.pendingTasks);
-    await plugin.activate(ctx, entry.validatedConfig);
+    const ctx = this.createContext(
+      plugin,
+      scope,
+      controller.signal,
+      undefined,
+      entry.pendingTasks,
+      entry
+    );
+    try {
+      await plugin.activate(ctx, entry.validatedConfig);
+    } finally {
+      entry.restoredState = undefined;
+    }
 
     while (entry.pendingTasks.length > 0) {
       const batch = entry.pendingTasks.splice(0, entry.pendingTasks.length);
@@ -952,7 +988,8 @@ export class PluginRuntime {
     scope: PluginScope,
     signal: AbortSignal,
     extraRequires?: readonly ServiceKey<unknown>[],
-    pendingTasks?: Promise<void>[]
+    pendingTasks?: Promise<void>[],
+    entryRef?: ManagedPlugin
   ): PluginContext {
     const allowedRequires = new Set([
       ...(plugin.requires ?? []).map((k) => k.id),
@@ -1269,6 +1306,22 @@ export class PluginRuntime {
 
       emit: async <TPayload>(event: string, payload: TPayload): Promise<void> => {
         await this.emitLifecycle(event, payload);
+      },
+
+      getRestoredState: <T = unknown>(): T | undefined => {
+        return entryRef?.restoredState as T | undefined;
+      },
+
+      onSaveState: (saver: () => Promise<unknown> | unknown): Disposer => {
+        if (scope.isClosed || !entryRef) {
+          return () => {};
+        }
+        entryRef.stateSaver = saver;
+        return scope.add(() => {
+          if (entryRef.stateSaver === saver) {
+            entryRef.stateSaver = undefined;
+          }
+        });
       }
     };
   }

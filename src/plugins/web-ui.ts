@@ -16,6 +16,7 @@ import {
   AgentRunnerKey,
   CommandRegistryKey,
   CompactionServiceKey,
+  HookServiceKey,
   ModeServiceKey,
   ModelSwitcherKey,
   PermissionServiceKey,
@@ -110,6 +111,7 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
       SubagentServiceKey,
       CompactionServiceKey,
       RagServiceKey,
+      HookServiceKey,
       CommandRegistryKey,
       ToolRegistryKey
     ],
@@ -214,6 +216,7 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         subagentService: ctx.getOptional(SubagentServiceKey),
         compactionService: ctx.getOptional(CompactionServiceKey),
         ragService: ctx.getOptional(RagServiceKey),
+        hookService: ctx.getOptional(HookServiceKey),
         commandRegistry: ctx.getOptional(CommandRegistryKey),
         toolRegistry: ctx.getOptional(ToolRegistryKey),
         sseHub,

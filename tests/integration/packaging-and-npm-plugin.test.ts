@@ -86,6 +86,16 @@ test("独立 npm 插件：examples/lincode-plugin-hello 安装到 node_modules �
     } finally {
       await runtime.shutdown();
     }
+
+    // P23-1: 验证编译产物 dist/src/sdk.js 关键契约导出完整
+    const distSdkMod = (await import(pathToFileURL(resolve(ROOT_DIR, "dist/src/sdk.js")).href)) as Record<
+      string,
+      unknown
+    >;
+    assert.equal(typeof distSdkMod["defineServiceKey"], "function");
+    assert.equal(typeof distSdkMod["adaptDshPlugin"], "function");
+    assert.ok(distSdkMod["HookServiceKey"]);
+    assert.ok(distSdkMod["SubagentServiceKey"]);
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

@@ -479,6 +479,30 @@ describe("P15-1 子代理编排服务 (SubagentServiceKey)", () => {
       dialog.handleSelectItem?.(0, state!.items[0]!);
       assert.ok(dialog.getRenderState?.()?.title.includes("子代理详情"));
       dialog.popModal?.();
+
+      // P23-3: 验证 subagent:progress 实时广播 steps / toolCallsExecuted / budget 快照
+      const progressEvents: Array<{ steps?: number; toolCallsExecuted?: number; budget?: { usedSteps: number } }> = [];
+      await runtime.mount({
+        plugin: {
+          id: "progress-observer",
+          version: "1.0.0",
+          apiVersion: PLUGIN_API_VERSION,
+          activate(ctx) {
+            ctx.onDispose(
+              ctx.on<{ steps?: number; toolCallsExecuted?: number; budget?: { usedSteps: number } }>(
+                "subagent:progress",
+                (ev) => {
+                  progressEvents.push(ev);
+                }
+              )
+            );
+          }
+        }
+      });
+      await service.spawn({ task: "quick progress check", role: "tracer" });
+      assert.ok(
+        progressEvents.some((ev) => typeof ev.steps === "number" && ev.steps >= 1 && (ev.budget?.usedSteps ?? 0) >= 1)
+      );
     } finally {
       await runtime.shutdown();
     }

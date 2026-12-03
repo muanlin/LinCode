@@ -1,484 +1,41 @@
 /**
- * LinCode P18 Web 工作台前端逻辑（TUI-Twin 1:1 视觉孪生，原生 ESM 零依赖）。
+ * LinCode P18/P22 Web 工作台前端逻辑（TUI-Twin 1:1 视觉孪生，原生 ESM 零依赖）。
  *
  * 安全约束：所有模型输出、工具参数、文件路径与 Diff 一律通过
  * textContent / createElement 渲染，严禁对不可信内容拼接 innerHTML，
  * 防止 Prompt Injection / 恶意文件内容触发 XSS 窃取 Bearer Token。
  */
 
-// ── 令牌管理：读取 URL hash 后立即抹除地址栏 ─────────────────────
-const TOKEN_KEY = "lincode-web-token";
-
-function readHashToken() {
-  const match = /[#&]token=([A-Za-z0-9]+)/.exec(location.hash);
-  if (match) {
-    sessionStorage.setItem(TOKEN_KEY, match[1]);
-    history.replaceState(null, "", "/");
-  }
-  return sessionStorage.getItem(TOKEN_KEY) ?? "";
-}
-
-let token = readHashToken();
-const $ = (id) => document.getElementById(id);
-
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function showToast(message, kind = "ok") {
-  const container = $("toast-container");
-  if (!container) return;
-  const item = el("div", `toast ${kind}`, message);
-  container.append(item);
-  setTimeout(() => item.remove(), 2600);
-}
-
-async function copyText(text, btn) {
-  try {
-    await navigator.clipboard.writeText(text);
-    if (btn) {
-      const prev = btn.textContent;
-      btn.textContent = "已复制";
-      setTimeout(() => {
-        btn.textContent = prev;
-      }, 1200);
-    }
-    showToast("已复制到剪贴板", "ok");
-  } catch {
-    showToast("复制失败，请手动选中文本", "error");
-  }
-}
-
-// ── REST 封装 ────────────────────────────────────────────────────
-async function api(path, options = {}) {
-  const res = await fetch(path, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(options.headers ?? {})
-    }
-  });
-  let data = null;
-  try {
-    data = await res.json();
-  } catch {
-    /* 空响应体 */
-  }
-  if (!res.ok) {
-    const message = data && typeof data.error === "string" ? data.error : `HTTP ${res.status}`;
-    const err = new Error(message);
-    err.status = res.status;
-    throw err;
-  }
-  return data;
-}
-
-function post(path, body) {
-  return api(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
-}
-
-// ── 常量与格式化（与 cli-tui/renderer-types.ts 保持 1:1） ──────
-const PERMISSION_OPTIONS = [
-  { mode: "ask", icon: "⚑", label: "每次询问", badge: "默认", description: "写入与命令均弹窗确认" },
-  { mode: "auto-safe", icon: "◈", label: "自动审批", description: "安全写入与只读命令自动放行" },
-  { mode: "allow-all", icon: "⚡", label: "全部允许", description: "除高危确认外均自动放行" },
-  { mode: "deny-all", icon: "✕", label: "严格拦截", description: "仅允许只读分析工具" }
-];
-
-const COMMAND_ORDER = [
-  "/models", "/thinking", "/sessions", "/new", "/fork", "/compact",
-  "/tasks", "/diff", "/keys", "/help", "/clear", "/trajectory",
-  "/tools", "/plugins", "/mcp", "/rag", "/agents", "/perm"
-];
-
-const BUILTIN_WEB_COMMANDS = [
-  { name: "/models", description: "切换模型、配置 API Key 与思考强度", usage: "/models" },
-  { name: "/thinking", description: "调整当前模型思考强度", usage: "/thinking" },
-  { name: "/sessions", description: "浏览、切换、分叉、导出或删除会话", usage: "/sessions" },
-  { name: "/new", description: "创建并切换至新空白会话", usage: "/new" },
-  { name: "/fork", description: "从当前会话派生分叉会话", usage: "/fork" },
-  { name: "/compact", description: "压缩长上下文历史释放 Token 空间", usage: "/compact [补充指令]" },
-  { name: "/tasks", description: "查看结构化任务规划与进度", usage: "/tasks" },
-  { name: "/diff", description: "查看本会话文件变更完整 Diff", usage: "/diff" },
-  { name: "/keys", description: "查看键盘快捷键面板", usage: "/keys" },
-  { name: "/help", description: "命令导航与环境诊断", usage: "/help" },
-  { name: "/clear", description: "清空当前会话视图", usage: "/clear" },
-  { name: "/trajectory", description: "查看执行轨迹与审批决策", usage: "/trajectory" },
-  { name: "/tools", description: "查看已装配工具清单", usage: "/tools" },
-  { name: "/plugins", description: "管理与热重载已装配插件", usage: "/plugins" },
-  { name: "/mcp", description: "查看 MCP 服务工具/资源/提示词", usage: "/mcp" },
-  { name: "/rag", description: "工作区混合代码检索与重建索引", usage: "/rag [查询词]" },
-  { name: "/agents", description: "查看运行中子代理与后端", usage: "/agents" },
-  { name: "/perm", description: "切换权限策略档位", usage: "/perm" }
-];
-
-const KNOWN_MODEL_TOKENS = {
-  deepseek: "DeepSeek",
-  openai: "OpenAI",
-  qwen: "Qwen",
-  claude: "Claude",
-  gemini: "Gemini",
-  gpt: "GPT",
-  glm: "GLM"
-};
-
-function formatModelDisplayName(rawName) {
-  const trimmed = (rawName || "").trim();
-  if (!trimmed) return "LinCode";
-  const colonIdx = trimmed.indexOf(":");
-  const core = colonIdx !== -1 ? trimmed.slice(colonIdx + 1).trim() : trimmed;
-  if (!core) return trimmed;
-  const lower = core.toLowerCase();
-  if (lower === "deepseek-flash") return "DeepSeek-V4.1-Flash-1017";
-  if (lower === "deepseek-v4-pro") return "DeepSeek-V4-Pro-0813";
-  return core
-    .split(/[-_]+/)
-    .filter(Boolean)
-    .map((part) => {
-      const pLower = part.toLowerCase();
-      if (KNOWN_MODEL_TOKENS[pLower]) return KNOWN_MODEL_TOKENS[pLower];
-      if (/^\d/.test(part)) return part;
-      return part.charAt(0).toUpperCase() + part.slice(1);
-    })
-    .join(" ");
-}
-
-function formatThinkingLabel(level) {
-  switch (level) {
-    case "enabled": return { text: "思考: 开启", isDefault: false };
-    case "disabled": return { text: "思考: 关闭", isDefault: false };
-    case "low": return { text: "思考: 低", isDefault: false };
-    case "medium": return { text: "思考: 中", isDefault: false };
-    case "high": return { text: "思考: 高", isDefault: false };
-    default: return { text: "默认", isDefault: true };
-  }
-}
-
-function formatArgsPreview(raw) {
-  if (!raw) return "";
-  try {
-    const obj = JSON.parse(raw);
-    if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-      const pairs = Object.entries(obj).slice(0, 2).map(([k, v]) => {
-        const str = typeof v === "string" ? v : JSON.stringify(v);
-        const clipped = str.length > 36 ? `${str.slice(0, 33)}...` : str;
-        return `${k}: ${clipped}`;
-      });
-      return pairs.join(", ");
-    }
-  } catch {
-    /* 忽略半截 JSON */
-  }
-  const clean = String(raw).replace(/\s+/g, " ").trim();
-  return clean.length > 48 ? `${clean.slice(0, 45)}...` : clean;
-}
-
-function parseJsonObject(raw) {
-  if (!raw) return undefined;
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
-  } catch {
-    /* 忽略非 JSON */
-  }
-  return undefined;
-}
-
-// ── 全局状态 ─────────────────────────────────────────────────────
-const state = {
-  version: "1.2.15",
-  cwd: "",
-  sessionId: "",
-  sessionTitle: "",
-  mode: "build",
-  permissionMode: "ask",
-  isRunning: false,
-  turnStartMs: 0,
-  lastTokens: 0,
-  maxContextTokens: 128000,
-  toolNames: [],
-  models: [],
-  currentModel: null,
-  sessions: [],
-  taskPlan: { steps: [], updatedAt: "" },
-  fileDiffs: [],
-  selectedFileIndex: 0,
-  subagents: [],
-  subagentBudget: null,
-  plugins: [],
-  serverCommands: [],
-  entries: [], // 结构化时间线条目（与 cli-tui TranscriptEntry 对齐）
-  collapsedToolGroups: new Set(),
-  expandedToolGroups: new Set(),
-  userScrolledUp: false,
-  pendingApprovals: [],
-  pendingQuestions: [],
-  questionDraft: null,
-  dockSelectedIdx: 0,
-  approvalTicker: null,
-  approvalDeadline: 0,
-  slashOpen: false,
-  slashItems: [],
-  slashSelectedIdx: 0,
-  permOpen: false,
-  permSelectedIdx: 0,
-  modal: null,
-  modalStack: [],
-  modalSelectedIdx: 0,
-  modalSearch: "",
-  eventSource: null,
-  reconnectTimer: null,
-  pulseTimer: null,
-  pulseFrame: 0,
-  renderRaf: 0,
-  imeComposing: false,
-  inputHistory: [],
-  inputHistoryIdx: -1
-};
-
-// ── Logo 渲染（与 cli-tui buildBigLogoLines 像素同源） ───────────
-function createLinCodeLogoSvg(className) {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 49 8");
-  svg.setAttribute("class", className);
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "LinCode");
-
-  const linGlyphs = [
-    ["MM....", "MM....", "MM....", "MM....", "MM....", "MM....", "MMSSSS", "MMMMMM"],
-    ["MMMMMM", "SSMMSS", "..MM..", "..MM..", "..MM..", "..MM..", "SSMMSS", "MMMMMM"],
-    ["MM..MM", "MMM.MM", "MMMMMM", "MM.MMM", "MM..MM", "MM..MM", "MM..MM", "MM..MM"]
-  ];
-  const codeGlyphs = [
-    ["MMMMMM", "MMSSSS", "MM....", "MM....", "MM....", "MM....", "MMSSSS", "MMMMMM"],
-    ["MMMMMM", "MMSSMM", "MM..MM", "MM..MM", "MM..MM", "MM..MM", "MMSSMM", "MMMMMM"],
-    ["MMMMM.", "MMSSMM", "MM..MM", "MM..MM", "MM..MM", "MM..MM", "MMSSMM", "MMMMM."],
-    ["MMMMMM", "MMSSSS", "MM....", "MMMMM.", "MMSSSS", "MM....", "MMSSSS", "MMMMMM"]
-  ];
-
-  const drawGroup = (glyphs, startX, mainColor) => {
-    let offsetX = startX;
-    for (const bitmap of glyphs) {
-      for (let y = 0; y < bitmap.length; y++) {
-        const row = bitmap[y];
-        for (let x = 0; x < row.length; x++) {
-          const ch = row[x];
-          if (ch !== "M" && ch !== "S") continue;
-          const rect = document.createElementNS(ns, "rect");
-          rect.setAttribute("x", String(offsetX + x));
-          rect.setAttribute("y", String(y));
-          rect.setAttribute("width", "1");
-          rect.setAttribute("height", "1");
-          rect.setAttribute("fill", ch === "M" ? mainColor : "#46464f");
-          svg.append(rect);
-        }
-      }
-      offsetX += 7;
-    }
-  };
-
-  drawGroup(linGlyphs, 0, "#9ca3af");
-  drawGroup(codeGlyphs, 22, "#f4f4f6");
-  return svg;
-}
-
-// ── 安全 DOM Markdown 渲染（零 innerHTML，支持表格/引用/列表/代码块） ──
-function appendInlineFormatted(parent, text) {
-  const tokenRe = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
-  let lastIndex = 0;
-  let match;
-  while ((match = tokenRe.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      parent.append(document.createTextNode(text.slice(lastIndex, match.index)));
-    }
-    const raw = match[0];
-    if (raw.startsWith("`")) {
-      parent.append(el("code", "md-code-inline", raw.slice(1, -1)));
-    } else if (raw.startsWith("**")) {
-      parent.append(el("strong", "", raw.slice(2, -2)));
-    } else {
-      parent.append(el("em", "", raw.slice(1, -1)));
-    }
-    lastIndex = tokenRe.lastIndex;
-  }
-  if (lastIndex < text.length) {
-    parent.append(document.createTextNode(text.slice(lastIndex)));
-  }
-}
-
-function splitTableCells(line) {
-  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-  return trimmed.split("|").map((cell) => cell.trim());
-}
-
-function isTableSeparatorLine(line) {
-  const cells = splitTableCells(line);
-  return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c));
-}
-
-function appendTextBlock(container, text) {
-  const lines = text.split("\n");
-  let listEl = null;
-  let listTag = "";
-  let quoteLines = [];
-  let paraLines = [];
-
-  const flushPara = () => {
-    if (paraLines.length === 0) return;
-    const p = el("p", "md-p");
-    appendInlineFormatted(p, paraLines.join("\n"));
-    container.append(p);
-    paraLines = [];
-  };
-  const flushList = () => {
-    if (listEl) {
-      container.append(listEl);
-      listEl = null;
-      listTag = "";
-    }
-  };
-  const flushQuote = () => {
-    if (quoteLines.length === 0) return;
-    const q = el("blockquote", "md-quote");
-    appendInlineFormatted(q, quoteLines.join("\n"));
-    container.append(q);
-    quoteLines = [];
-  };
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-
-    // Markdown 表格识别
-    if (
-      line.includes("|") &&
-      i + 1 < lines.length &&
-      isTableSeparatorLine(lines[i + 1])
-    ) {
-      flushPara();
-      flushList();
-      flushQuote();
-      const headers = splitTableCells(line);
-      const wrap = el("div", "md-table-wrap");
-      const table = el("table", "md-table");
-      const thead = el("thead");
-      const hr = el("tr");
-      for (const h of headers) {
-        const th = el("th");
-        appendInlineFormatted(th, h);
-        hr.append(th);
-      }
-      thead.append(hr);
-      table.append(thead);
-      const tbody = el("tbody");
-      i += 2;
-      while (i < lines.length && lines[i].includes("|") && lines[i].trim() !== "") {
-        const rowCells = splitTableCells(lines[i]);
-        const tr = el("tr");
-        for (let c = 0; c < headers.length; c++) {
-          const td = el("td");
-          appendInlineFormatted(td, rowCells[c] ?? "");
-          tr.append(td);
-        }
-        tbody.append(tr);
-        i++;
-      }
-      i -= 1;
-      table.append(tbody);
-      wrap.append(table);
-      container.append(wrap);
-      continue;
-    }
-
-    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(line);
-    if (headingMatch) {
-      flushPara();
-      flushList();
-      flushQuote();
-      const level = Math.min(3, headingMatch[1].length);
-      const h = el("div", `md-h md-h${level}`);
-      appendInlineFormatted(h, headingMatch[2]);
-      container.append(h);
-      continue;
-    }
-
-    const quoteMatch = /^\s*>\s?(.*)$/.exec(line);
-    if (quoteMatch) {
-      flushPara();
-      flushList();
-      quoteLines.push(quoteMatch[1]);
-      continue;
-    }
-    flushQuote();
-
-    const ulMatch = /^\s*[-*]\s+(.+)$/.exec(line);
-    const olMatch = /^\s*\d+\.\s+(.+)$/.exec(line);
-    if (ulMatch || olMatch) {
-      flushPara();
-      const nextTag = olMatch ? "ol" : "ul";
-      if (!listEl || listTag !== nextTag) {
-        flushList();
-        listTag = nextTag;
-        listEl = el(nextTag, nextTag === "ol" ? "md-ol" : "md-ul");
-      }
-      const li = el("li");
-      appendInlineFormatted(li, (ulMatch ?? olMatch)[1]);
-      listEl.append(li);
-      continue;
-    }
-
-    if (line.trim() === "") {
-      flushPara();
-      flushList();
-      continue;
-    }
-
-    flushList();
-    paraLines.push(line);
-  }
-  flushPara();
-  flushList();
-  flushQuote();
-}
-
-function renderSafeMarkdown(container, text) {
-  container.replaceChildren();
-  container.classList.add("md-body");
-  if (!text) return;
-
-  const fenceRe = /```([^\n`]*)\n([\s\S]*?)```/g;
-  let lastIndex = 0;
-  let match;
-  while ((match = fenceRe.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      appendTextBlock(container, text.slice(lastIndex, match.index));
-    }
-    const lang = match[1].trim() || "text";
-    const codeText = match[2].replace(/\n$/, "");
-    const block = el("div", "md-code-block");
-    const head = el("div", "md-code-head");
-    head.append(el("span", "", lang));
-    const copyBtn = el("button", "tui-btn small", "复制");
-    copyBtn.addEventListener("click", () => copyText(codeText, copyBtn));
-    head.append(copyBtn);
-    block.append(head);
-    block.append(el("pre", "md-code-pre", codeText));
-    container.append(block);
-    lastIndex = fenceRe.lastIndex;
-  }
-  if (lastIndex < text.length) {
-    appendTextBlock(container, text.slice(lastIndex));
-  }
-}
+import {
+  PERMISSION_OPTIONS,
+  formatArgsPreview,
+  formatModelDisplayName,
+  formatThinkingLabel,
+  isToolExpandable,
+  isToolGroupCollapsed as checkToolGroupCollapsed,
+  mergeSlashCommandLists,
+  parseJsonObject,
+  resolveToolDisplay
+} from "./formatters.js";
+import {
+  $,
+  copyText,
+  createLinCodeLogoSvg,
+  el,
+  renderDiffLinesInto,
+  renderSafeMarkdown,
+  showToast
+} from "./markdown.js";
+import {
+  closeModal,
+  getCurrentSelectedModalItem,
+  getFilteredModalItems,
+  openModal,
+  renderModal
+} from "./modal-engine.js";
+import { api, hasActiveDock, post, state } from "./state.js";
 
 // ── 双态视图切换与共享 InputCard 迁移 ─────────────────────────────
-function hasActiveDock() {
-  return state.pendingApprovals.length > 0 || state.pendingQuestions.length > 0;
-}
 
 function syncViewMode() {
   const showChat = state.entries.length > 0 || hasActiveDock();
@@ -608,79 +165,8 @@ function setRunning(running) {
 }
 
 // ── 工具显示与 Transcript 1:1 渲染 ──────────────────────────────
-function resolveToolDisplay(entry) {
-  const args = parseJsonObject(entry.rawArguments);
-  if (entry.name === "write_file" && args) {
-    const filePath = typeof args.path === "string" ? args.path : "";
-    const content = typeof args.content === "string" ? args.content : undefined;
-    const lineCount = content ? content.replace(/\r\n/g, "\n").split("\n").length : 0;
-    return {
-      headerArgs: filePath || entry.argsPreview,
-      expandableText: content && content.length > 0 ? content : entry.fullOutput,
-      collapsedSuffix: lineCount > 0 ? ` · ${lineCount} 行` : "",
-      colorizeDiff: false,
-      showLineNumbers: true
-    };
-  }
-  if (entry.name === "edit_file" && args) {
-    const filePath = typeof args.path === "string" ? args.path : "";
-    let expandableText = entry.fullOutput;
-    if ((!expandableText || !expandableText.includes("\n")) && typeof args.target === "string") {
-      const targetLines = args.target.replace(/\r\n/g, "\n").split("\n").map((l) => `- ${l}`);
-      const replLines = typeof args.replacement === "string"
-        ? args.replacement.replace(/\r\n/g, "\n").split("\n").map((l) => `+ ${l}`)
-        : [];
-      expandableText = [...targetLines, ...replLines].join("\n");
-    }
-    return {
-      headerArgs: filePath || entry.argsPreview,
-      expandableText,
-      collapsedSuffix: "",
-      colorizeDiff: true,
-      showLineNumbers: false
-    };
-  }
-  if (entry.name === "question" && args) {
-    const qList = Array.isArray(args.questions) ? args.questions : undefined;
-    let summary = "";
-    if (qList && qList.length > 0) {
-      const firstQ = qList[0] && typeof qList[0].question === "string" ? qList[0].question.trim() : "";
-      summary = qList.length === 1 && firstQ ? firstQ : `${qList.length} 个问题`;
-    } else if (typeof args.question === "string") {
-      summary = args.question.trim();
-    }
-    return {
-      headerArgs: summary || entry.argsPreview,
-      expandableText: entry.fullOutput,
-      collapsedSuffix: "",
-      colorizeDiff: false,
-      showLineNumbers: false
-    };
-  }
-  return {
-    headerArgs: entry.argsPreview,
-    expandableText: entry.fullOutput,
-    collapsedSuffix: "",
-    colorizeDiff: false,
-    showLineNumbers: false
-  };
-}
-
-function isToolExpandable(entry) {
-  if (entry.status === "running") return false;
-  const resolved = resolveToolDisplay(entry);
-  const text = resolved.expandableText;
-  if (!text) return false;
-  if (entry.name === "write_file" || entry.name === "edit_file") return text.length > 0;
-  return text.includes("\n") || text.length > 72;
-}
-
 function isToolGroupCollapsed(group) {
-  const groupId = group[0]?.callId;
-  if (!groupId || group.length < 2) return false;
-  if (state.expandedToolGroups.has(groupId)) return false;
-  if (state.collapsedToolGroups.has(groupId)) return true;
-  return group.length >= 3;
+  return checkToolGroupCollapsed(group, state.collapsedToolGroups, state.expandedToolGroups);
 }
 
 function buildToolBoxNode(entry) {
@@ -1017,16 +503,6 @@ function loadHistoryIntoEntries(messages) {
 }
 
 // ── 右侧边栏 1:1 渲染（renderRightSidebar） ──────────────────────
-function renderDiffLinesInto(pre, lines) {
-  pre.replaceChildren();
-  for (const line of lines) {
-    let cls = "";
-    if (line.startsWith("+") && !line.startsWith("+++")) cls = "dl-add";
-    else if (line.startsWith("-") && !line.startsWith("---")) cls = "dl-del";
-    else if (line.startsWith("@@")) cls = "dl-hunk";
-    pre.append(el("span", cls, line));
-  }
-}
 
 function renderSidebar() {
   const titleNode = $("sb-session-title");
@@ -1465,20 +941,7 @@ function renderPromptDock() {
 
 // ── 斜杠命令菜单 & 权限浮层 ────────────────────────────────────
 function getMergedSlashCommands(query = "") {
-  const map = new Map();
-  for (const c of BUILTIN_WEB_COMMANDS) map.set(c.name, c);
-  for (const c of state.serverCommands) {
-    map.set(c.name, { name: c.name, description: c.description, usage: c.usage || c.name });
-  }
-  const rank = new Map(COMMAND_ORDER.map((n, idx) => [n, idx]));
-  const q = query.trim().toLowerCase();
-  const list = [...map.values()].filter((c) => {
-    if (!q || q === "/") return true;
-    const bare = q.startsWith("/") ? q.slice(1) : q;
-    return c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(bare);
-  });
-  list.sort((a, b) => (rank.get(a.name) ?? 100) - (rank.get(b.name) ?? 100) || a.name.localeCompare(b.name));
-  return list;
+  return mergeSlashCommandLists(state.serverCommands, query);
 }
 
 function updateSlashPopupFromInput() {
@@ -1555,145 +1018,7 @@ function renderPermPopup() {
   });
 }
 
-// ── 统一居中模态弹窗体系（DialogModal） ───────────────────────────
-function openModal(spec, pushHistory = false) {
-  if (pushHistory && state.modal) {
-    state.modalStack.push(state.modal);
-  } else if (!pushHistory) {
-    state.modalStack = [];
-  }
-  state.modal = spec;
-  state.modalSelectedIdx = 0;
-  state.modalSearch = "";
-  renderModal();
-}
-
-function closeModal(popBack = false) {
-  if (popBack && state.modalStack.length > 0) {
-    state.modal = state.modalStack.pop();
-    state.modalSelectedIdx = 0;
-    state.modalSearch = "";
-    renderModal();
-    return;
-  }
-  state.modal = null;
-  state.modalStack = [];
-  $("dialog-modal")?.classList.add("hidden");
-}
-
-function getFilteredModalItems() {
-  const m = state.modal;
-  if (!m || !m.items) return [];
-  const q = state.modalSearch.trim().toLowerCase();
-  if (!q) return m.items;
-  return m.items.filter((it) => {
-    if (it.isHeader) return false;
-    return (
-      it.label.toLowerCase().includes(q) ||
-      (it.description ?? "").toLowerCase().includes(q) ||
-      it.id.toLowerCase().includes(q)
-    );
-  });
-}
-
-function renderModal() {
-  const overlay = $("dialog-modal");
-  const box = $("dialog-box");
-  const m = state.modal;
-  if (!overlay || !box || !m) {
-    overlay?.classList.add("hidden");
-    return;
-  }
-  overlay.classList.remove("hidden");
-  box.className = `dialog-box size-${m.size || "medium"}`;
-
-  $("dialog-title").textContent = m.title || "";
-  $("dialog-subtitle").textContent = m.subtitle || "";
-  $("dialog-back-btn").classList.toggle("hidden", state.modalStack.length === 0);
-
-  const searchRow = $("dialog-search-row");
-  const searchInput = $("dialog-search-input");
-  const showSearch = Boolean(m.searchable) && !m.inputMode;
-  searchRow.classList.toggle("hidden", !showSearch);
-  if (showSearch) {
-    searchInput.placeholder = m.searchPlaceholder || "输入关键字过滤…";
-    if (searchInput.value !== state.modalSearch) searchInput.value = state.modalSearch;
-  }
-
-  const inputModeWrap = $("dialog-input-mode");
-  const valueInput = $("dialog-value-input");
-  inputModeWrap.classList.toggle("hidden", !m.inputMode);
-  if (m.inputMode) {
-    $("dialog-input-hint").textContent = m.inputHint || "";
-    valueInput.type = m.maskInput ? "password" : "text";
-    valueInput.placeholder = m.inputPlaceholder || "";
-    valueInput.value = m.initialValue || "";
-    setTimeout(() => valueInput.focus(), 0);
-  } else if (m.searchable) {
-    setTimeout(() => searchInput.focus(), 0);
-  }
-
-  const body = $("dialog-body");
-  body.replaceChildren();
-  if (m.preLines) {
-    const pre = el("pre", "dialog-pre");
-    renderDiffLinesInto(pre, m.preLines);
-    body.append(pre);
-  } else if (m.items) {
-    const items = getFilteredModalItems();
-    const selectable = items.filter((it) => !it.isHeader);
-    if (selectable.length === 0) {
-      body.append(el("div", "dim-text", m.emptyText || "无匹配项"));
-    } else {
-      const clampedSel = Math.max(0, Math.min(selectable.length - 1, state.modalSelectedIdx));
-      state.modalSelectedIdx = clampedSel;
-      const activeItem = selectable[clampedSel];
-
-      for (const item of items) {
-        if (item.isHeader) {
-          if (item.label) body.append(el("div", "dialog-group-header", item.label));
-          continue;
-        }
-        const isSel = item === activeItem;
-        const row = el("div", `dialog-item${isSel ? " selected" : ""}`);
-        const main = el("div", "dialog-item-main");
-        main.append(el("span", "dialog-item-label", item.label));
-        if (item.description) main.append(el("span", "dialog-item-desc", item.description));
-        row.append(main);
-        if (item.badge) {
-          row.append(el("span", `dialog-item-badge${item.badgeWarn ? " warn" : ""}`, item.badge));
-        }
-        row.addEventListener("click", () => {
-          state.modalSelectedIdx = selectable.indexOf(item);
-          m.onSelect?.(item);
-        });
-        body.append(row);
-        if (isSel) {
-          row.scrollIntoView({ block: "nearest" });
-        }
-      }
-    }
-  }
-
-  const statusNode = $("dialog-status");
-  statusNode.classList.toggle("hidden", !m.statusMessage);
-  statusNode.textContent = m.statusMessage || "";
-  $("dialog-hint").textContent = m.footerHint || "↑↓ 选择 · Enter 确认 · Esc 关闭";
-
-  const actions = $("dialog-actions");
-  actions.replaceChildren();
-  for (const act of m.actions ?? []) {
-    const btn = el("button", `tui-btn small${act.danger ? " danger" : ""}`, act.label);
-    btn.type = "button";
-    btn.addEventListener("click", () => act.onClick(getCurrentSelectedModalItem()));
-    actions.append(btn);
-  }
-}
-
-function getCurrentSelectedModalItem() {
-  const selectable = getFilteredModalItems().filter((it) => !it.isHeader);
-  return selectable[state.modalSelectedIdx];
-}
+// ── 统一居中模态弹窗体系（由 modal-engine.js 提供） ──────────────────
 
 // ── 各类居中模态业务视图（与 cli-tui 逐项对齐） ──────────────────
 async function openModelsModal(pushHistory = false) {
@@ -2178,17 +1503,70 @@ async function openAgentsModal(pushHistory = false) {
 
 async function openMcpModal(pushHistory = false) {
   try {
-    const res = await post("/api/commands/execute", { line: "/mcp" });
+    const [res, srvRes] = await Promise.all([
+      post("/api/commands/execute", { line: "/mcp" }),
+      post("/api/commands/execute", { line: "/mcp servers" }).catch(() => ({ lines: [] }))
+    ]);
+    const srvLines = (srvRes.lines ?? []).map((l) => l.text);
     const lines = (res.lines ?? []).map((l) => l.text);
+    const merged = [
+      ...(srvLines.length > 0 ? ["[服务连接与重连状态]", ...srvLines, ""] : []),
+      ...lines
+    ];
     openModal({
       title: "MCP 服务与资源 (/mcp)",
-      subtitle: "已连接 MCP 服务器、工具、Resources 与 Prompts",
+      subtitle: "已连接 MCP 服务器（Stdio/HTTP）、工具、Resources 与 Prompts",
       size: "large",
-      preLines: lines.length > 0 ? lines : ["未配置或未发现 MCP 服务输出"]
+      preLines: merged.length > 0 ? merged : ["未配置或未发现 MCP 服务输出"]
     }, pushHistory);
   } catch (err) {
     showToast(`查询 MCP 失败: ${err.message}`, "error");
   }
+}
+
+async function openHooksModal(pushHistory = false) {
+  try {
+    const data = await api("/api/hooks");
+    const hooks = data.hooks ?? [];
+    openModal({
+      title: "声明式生命周期钩子 (/hooks)",
+      subtitle: `共 ${hooks.length} 条规则`,
+      size: "large",
+      searchable: true,
+      items: hooks.map((h) => ({
+        id: h.id,
+        label: `[${h.phase}] ${h.id}`,
+        description: `matcher=${h.matcher || "*"} · blocking=${h.blocking} · failClosed=${h.failClosed} · cmd=${h.command}`,
+        badge: `${h.timeoutMs}ms`
+      })),
+      emptyText: "当前未配置声明式钩子规则"
+    }, pushHistory);
+  } catch (err) {
+    showToast(`查询钩子失败: ${err.message}`, "error");
+  }
+}
+
+async function openCommandLinesModal(line, title, subtitle, pushHistory = false) {
+  try {
+    const res = await post("/api/commands/execute", { line });
+    const lines = (res.lines ?? []).map((l) => l.text);
+    openModal({
+      title,
+      subtitle,
+      size: "medium",
+      preLines: lines.length > 0 ? lines : [`命令 ${line} 暂无输出`]
+    }, pushHistory);
+  } catch (err) {
+    showToast(`执行 ${line} 失败: ${err.message}`, "error");
+  }
+}
+
+function openCostModal(pushHistory = false) {
+  return openCommandLinesModal("/cost", "会话 Token 与开销统计 (/cost)", `当前会话 ${state.sessionId || "default"}`, pushHistory);
+}
+
+function openDoctorModal(pushHistory = false) {
+  return openCommandLinesModal("/doctor", "LinCode 运行诊断 (/doctor)", `工作目录: ${state.cwd}`, pushHistory);
 }
 
 function openKeysModal(pushHistory = false) {
@@ -2220,7 +1598,10 @@ function openHelpModal() {
       { id: "sessions", label: "多会话管理 (/sessions)", description: "搜索、切换、分叉、导出或删除会话", badge: `${state.sessions.length} 个` },
       { id: "tools", label: "已装配工具 (/tools)", description: "查看全部可用工具清单", badge: `${state.toolNames.length} 个` },
       { id: "plugins", label: "插件管理 (/plugins)", description: "启停或热重载插件", badge: `${state.plugins.length} 个` },
-      { id: "mcp", label: "MCP 能力 (/mcp)", description: "查看 MCP 工具、Resources 与 Prompts" },
+      { id: "mcp", label: "MCP 能力 (/mcp)", description: "查看 MCP 服务、重连状态、Resources 与 Prompts" },
+      { id: "hooks", label: "生命周期钩子 (/hooks)", description: "查看 PreToolUse / PostToolUse / TurnEnd 规则" },
+      { id: "cost", label: "Token 开销统计 (/cost)", description: "查看当前会话各回合与累计 Token 消耗" },
+      { id: "doctor", label: "运行诊断自检 (/doctor)", description: "检查 Node 环境、API Key 与工作区安全配置" },
       { id: "rag", label: "代码检索 (/rag)", description: "混合 BM25 + 向量检索工作区资料" },
       { id: "keys", label: "快捷键面板 (/keys)", description: "查看全部键盘快捷键" }
     ],
@@ -2230,6 +1611,9 @@ function openHelpModal() {
       else if (item.id === "tools") void openToolsModal(true);
       else if (item.id === "plugins") void openPluginsModal(true);
       else if (item.id === "mcp") void openMcpModal(true);
+      else if (item.id === "hooks") void openHooksModal(true);
+      else if (item.id === "cost") void openCostModal(true);
+      else if (item.id === "doctor") void openDoctorModal(true);
       else if (item.id === "rag") void openRagModal("", true);
       else if (item.id === "keys") openKeysModal(true);
     }
@@ -2282,9 +1666,12 @@ async function runSlashCommand(rawLine) {
   if (cmd === "/keys" || cmd === "/shortcuts") { openKeysModal(); return; }
   if (cmd === "/help") { openHelpModal(); return; }
   if (cmd === "/trajectory" || cmd === "/trace") { await openTrajectoryModal(); return; }
+  if (cmd === "/cost") { await openCostModal(); return; }
+  if (cmd === "/doctor") { await openDoctorModal(); return; }
   if (cmd === "/tools") { await openToolsModal(); return; }
   if (cmd === "/plugins") { await openPluginsModal(); return; }
   if (cmd === "/mcp" && !arg) { await openMcpModal(); return; }
+  if (cmd === "/hooks") { await openHooksModal(); return; }
   if (cmd === "/rag") { await openRagModal(arg); return; }
   if (cmd === "/agents") { await openAgentsModal(); return; }
   if (cmd === "/perm") { togglePermPopup(true); return; }
@@ -2669,11 +2056,14 @@ function handleSseEvent(name, data) {
     }
 
     case "subagent:progress": {
+      if (data.budget) state.subagentBudget = data.budget;
       const target = state.subagents.find((r) => r.runId === data.runId);
       if (target) {
         if (typeof data.message === "string") target.lastProgress = data.message;
         if (typeof data.steps === "number") target.steps = data.steps;
         if (typeof data.toolCallsExecuted === "number") target.toolCallsExecuted = data.toolCallsExecuted;
+        renderSidebar();
+      } else if (data.budget) {
         renderSidebar();
       }
       if (state.modal?.kind === "agents") {

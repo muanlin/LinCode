@@ -17,6 +17,7 @@ import {
 
 function parseCliArgs(argv) {
   let mode = "mock";
+  let suite = "core";
   let repeatCount = 3;
   let configPath;
   let jsonOut;
@@ -30,6 +31,12 @@ function parseCliArgs(argv) {
         throw new Error(`非法 --mode '${next}'，仅支持 mock | live`);
       }
       mode = next;
+    } else if (arg === "--suite" && argv[i + 1]) {
+      const next = argv[++i];
+      if (next !== "core" && next !== "extended") {
+        throw new Error(`非法 --suite '${next}'，仅支持 core | extended`);
+      }
+      suite = next;
     } else if (arg === "--repeat" && argv[i + 1]) {
       const n = Number(argv[++i]);
       if (!Number.isInteger(n) || n < 1 || n > 20) {
@@ -44,7 +51,7 @@ function parseCliArgs(argv) {
       mdOut = resolve(argv[++i]);
     }
   }
-  return { mode, repeatCount, configPath, jsonOut, mdOut };
+  return { mode, suite, repeatCount, configPath, jsonOut, mdOut };
 }
 
 async function main() {
@@ -76,6 +83,7 @@ async function main() {
 
   const report = await runAgentEvalSuite({
     mode: opts.mode,
+    suite: opts.suite,
     repeatCount: opts.repeatCount,
     liveModel
   });

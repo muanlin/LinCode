@@ -35,7 +35,12 @@ export interface IsolatedSubagentRunOptions {
   restrictToReadOnlyTools?: ReadonlySet<string> | undefined;
   signal: AbortSignal;
   persistStore?: JsonlSessionStore | undefined;
-  onProgress?: ((message: string) => void) | undefined;
+  onProgress?:
+    | ((
+        message: string,
+        metrics?: { steps?: number | undefined; toolCallsExecuted?: number | undefined }
+      ) => void)
+    | undefined;
 }
 
 export interface IsolatedSubagentRunResult {
@@ -164,7 +169,10 @@ export async function runIsolatedSubagentTurn(
       }
 
       steps += 1;
-      options.onProgress?.(`step ${steps}/${options.effectiveBudget.maxSteps}`);
+      options.onProgress?.(`step ${steps}/${options.effectiveBudget.maxSteps}`, {
+        steps,
+        toolCallsExecuted
+      });
       const modelMessages = options.contextBuilder.buildMessages(messages);
       const response = await runModelOnce(options.model, modelMessages, allowedTools, options.signal);
 
@@ -233,6 +241,7 @@ export async function runIsolatedSubagentTurn(
         }
 
         toolCallsExecuted += 1;
+        options.onProgress?.(`tool ${call.name}`, { steps, toolCallsExecuted });
         let result: ToolResult;
         try {
           result = await options.executor.execute(call, options.signal);

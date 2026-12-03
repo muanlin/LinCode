@@ -64,6 +64,8 @@ const COMMAND_DISPLAY_ORDER: readonly string[] = [
   "/clear",
   "/exit",
   "/trajectory",
+  "/cost",
+  "/doctor",
   "/session",
   "/tools",
   "/plugins",

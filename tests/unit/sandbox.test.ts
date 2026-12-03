@@ -109,7 +109,7 @@ test("P13-1: L1 本地沙箱支持环境变量隔离、路径越界拦截、超�
     } else {
       process.env.DEEPSEEK_API_KEY = prevSecret;
     }
-    rmSync(rootDir, { recursive: true, force: true });
+    rmSync(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -200,7 +200,7 @@ test("P13-1: buildDockerRunArgs 与 sandbox-docker 插件构造安全的容器�
       await runtime.shutdown();
     }
   } finally {
-    rmSync(rootDir, { recursive: true, force: true });
+    rmSync(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -238,6 +238,6 @@ test("P13-1: sandbox-local 插件与默认配置文件装配就绪", async () =>
       );
     }
   } finally {
-    rmSync(rootDir, { recursive: true, force: true });
+    rmSync(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });

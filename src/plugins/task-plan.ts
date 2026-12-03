@@ -57,6 +57,25 @@ export function createTaskPlanPlugin(): PluginDefinition {
       };
       const fileChangesMap = new Map<string, FileChangeDiffRecord>();
       const createdPathsSet = new Set<string>();
+      const restored = ctx.getRestoredState?.<{
+        plan?: TaskPlanSnapshot;
+        fileChanges?: FileChangeDiffRecord[];
+        createdPaths?: string[];
+      }>();
+      if (restored?.plan) {
+        currentPlan = clonePlan(restored.plan);
+      }
+      for (const ch of restored?.fileChanges ?? []) {
+        fileChangesMap.set(ch.path, { ...ch, diffLines: [...ch.diffLines] });
+      }
+      for (const p of restored?.createdPaths ?? []) {
+        createdPathsSet.add(p);
+      }
+      ctx.onSaveState?.(() => ({
+        plan: clonePlan(currentPlan),
+        fileChanges: cloneFileChanges([...fileChangesMap.values()]),
+        createdPaths: [...createdPathsSet]
+      }));
       const planListeners = new Set<(plan: TaskPlanSnapshot) => void>();
       const fileListeners = new Set<(changes: readonly FileChangeDiffRecord[]) => void>();
 

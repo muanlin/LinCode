@@ -20,19 +20,20 @@
 - **前端 SPA（原生 ESM，零依赖）**：
   - [index.html](file:///e:/LinCode/src/web/public/index.html)（TUI-Twin 双态视图、原地 `PromptDock`、居中模态弹窗与会话抽屉骨架）
   - [styles.css](file:///e:/LinCode/src/web/public/styles.css)（对齐 `cli-tui` 配色与等宽终端布局，Plan 蓝 / Build 紫）
-  - [app.js](file:///e:/LinCode/src/web/public/app.js)（令牌管理、SSE 订阅重连、结构化工具分组/Diff 折叠、`PromptDock`、`/` 命令弹窗与零 `innerHTML` 安全渲染）
+  - [formatters.js](file:///e:/LinCode/src/web/public/formatters.js) / [markdown.js](file:///e:/LinCode/src/web/public/markdown.js) / [modal-engine.js](file:///e:/LinCode/src/web/public/modal-engine.js) / [state.js](file:///e:/LinCode/src/web/public/state.js) / [app.js](file:///e:/LinCode/src/web/public/app.js)（纯函数格式化、零 `innerHTML` DOM/Markdown 渲染、通用弹窗引擎、状态与 REST/SSE 订阅、结构化工具分组/Diff 折叠、`PromptDock`、`/` 命令弹窗与 `/hooks` `/mcp` `/cost` `/doctor` 观测视图）
 - **配置预设**：[mock-web.yaml](file:///e:/LinCode/configs/mock-web.yaml)、[deepseek-web.yaml](file:///e:/LinCode/configs/deepseek-web.yaml)
 - **测试文件**：
   - [web-security.test.ts](file:///e:/LinCode/tests/unit/web-security.test.ts)
   - [web-approval-bridge.test.ts](file:///e:/LinCode/tests/unit/web-approval-bridge.test.ts)
   - [web-question-bridge.test.ts](file:///e:/LinCode/tests/unit/web-question-bridge.test.ts)
+  - [web-frontend-helpers.test.ts](file:///e:/LinCode/tests/unit/web-frontend-helpers.test.ts)
   - [web-ui-e2e.test.ts](file:///e:/LinCode/tests/integration/web-ui-e2e.test.ts)
 
 ## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
 
 - **提供**：`WebServerServiceKey`（`"ui.web.server"`），接口 `WebServerService`（`getInfo(): WebServerInfo`、`getAuthToken()` 仅供进程内集成方读取，严禁写入日志）。
 - **必需消费**：`AgentRunnerKey`、`SessionServiceKey`。
-- **可选消费**：`SessionManagerKey`、`ModeServiceKey`、`PermissionServiceKey`、`TaskPlanServiceKey`、`ModelSwitcherKey`、`TrajectoryServiceKey`、`PluginManagerKey`、`SubagentServiceKey`、`CompactionServiceKey`、`RagServiceKey`、`CommandRegistryKey`、`ToolRegistryKey`（未装配时对应 API 返回 `null`/`[]` 或 `501`）。
+- **可选消费**：`SessionManagerKey`、`ModeServiceKey`、`PermissionServiceKey`、`TaskPlanServiceKey`、`ModelSwitcherKey`、`TrajectoryServiceKey`、`PluginManagerKey`、`SubagentServiceKey`、`CompactionServiceKey`、`RagServiceKey`、`HookServiceKey`、`CommandRegistryKey`、`ToolRegistryKey`（未装配时对应 API 返回 `null`/`[]` 或 `501`）。
 - **审批与提问协作**：复用 `approval-tui` 发出的 `ui:approval:request`（`ApprovalUiEvent`）与 `tool-question` 发出的 `ui:question:request`（`QuestionUiEvent`），不直接依赖具体端口或工具实现。
 
 ## 4. 核心机制与不变量
@@ -43,7 +44,7 @@
    - 除 `GET /api/health` 与静态资源外全部端点需 `Authorization: Bearer <token>`（`crypto.timingSafeEqual` 恒定时间比对）；`/api/events` 例外改用一次性 SSE 票据（30s TTL、单次消费）。
    - `allowRemote === false`（默认）时 Host 头必须匹配回环地址（防 DNS Rebinding）；携带 `Origin` 头必须精确匹配允许来源（防 CSRF）；非回环绑定必须显式 `allowRemote: true` 且提供长度 >= 32 的固定令牌。
    - 令牌经启动横幅 `#token=` 传递，前端存入 `sessionStorage` 后立即 `history.replaceState` 抹除地址栏；日志、错误与 `/api/health` 绝不包含令牌；`model:switched` 事件脱敏后才广播（原始载荷含 provider 实例）。
-   - 请求体限流（默认 256 KB，超出 `413`）；静态资源仅允许 `index.html` / `styles.css` / `app.js` 固定白名单，严禁拼接用户输入路径。
+   - 请求体限流（默认 256 KB，超出 `413`）；静态资源仅允许 `index.html` / `styles.css` / `app.js` / `formatters.js` / `markdown.js` / `modal-engine.js` / `state.js` 固定白名单，严禁拼接用户输入路径。
 4. **前端 XSS 防线**：所有模型输出、工具参数、文件路径与 Diff 一律 `textContent` / `createElement` 渲染，严禁对不可信内容拼接 `innerHTML`（防 Prompt Injection 窃取 Bearer Token）。
 5. **并发与边界**：单实例 `activeTurnController` 防止并发 `runTurn` 污染同一会话（运行中返回 `409`）；所有 Body/Query/路径参数以 `unknown` 接收并运行时收窄；SSE 心跳定时器 `unref`，单客户端写入异常自动移除不连累其他客户端。
 

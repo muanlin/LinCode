@@ -114,6 +114,20 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
 
       const states = new Map<string, CompactionState>();
       const usages = new Map<string, RecordedUsage>();
+      const restored = ctx.getRestoredState?.<{
+        states?: Array<[string, CompactionState]>;
+        usages?: Array<[string, RecordedUsage]>;
+      }>();
+      for (const [k, v] of restored?.states ?? []) {
+        states.set(k, { ...v });
+      }
+      for (const [k, v] of restored?.usages ?? []) {
+        usages.set(k, { ...v });
+      }
+      ctx.onSaveState?.(() => ({
+        states: [...states.entries()].map(([k, v]) => [k, { ...v }]),
+        usages: [...usages.entries()].map(([k, v]) => [k, { ...v }])
+      }));
 
       ctx.on<{ provider?: ModelProvider }>("model:switched", (ev) => {
         if (ev.provider) {
