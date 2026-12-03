@@ -37,6 +37,7 @@ import {
   openDoctorModal,
   openHelpModal,
   openHooksModal,
+  openInitModal,
   openKeysModal,
   openMcpModal,
   openModelsModal,
@@ -544,6 +545,7 @@ async function runSlashCommand(rawLine) {
   if (cmd === "/trajectory" || cmd === "/trace") { await openTrajectoryModal(); return; }
   if (cmd === "/cost") { await openCostModal(); return; }
   if (cmd === "/doctor") { await openDoctorModal(); return; }
+  if (cmd === "/init" && !arg) { await openInitModal(); return; }
   if (cmd === "/tools") { await openToolsModal(); return; }
   if (cmd === "/plugins") { await openPluginsModal(); return; }
   if (cmd === "/mcp" && !arg) { await openMcpModal(); return; }

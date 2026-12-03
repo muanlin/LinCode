@@ -315,4 +315,53 @@ test("agent-loop 在取消或执行器异常时补齐同一批 toolCalls 的结�
       await runtime.shutdown();
     }
   });
+
+  await t.test("7. P30 流式输出中途取消时保留已生成部分内容到会话历史", async () => {
+    const controller = new AbortController();
+    const createStreamCancelModel = (): PluginDefinition => ({
+      id: "stream-cancel-model",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      provides: [ModelProviderKey],
+      activate(ctx) {
+        ctx.provide(ModelProviderKey, {
+          name: "stream-cancel",
+          async complete() {
+            throw new Error("should use completeStream");
+          },
+          async *completeStream() {
+            yield { type: "text_delta" as const, delta: "前半段分析完成，" };
+            controller.abort();
+            throw new Error("aborted");
+          }
+        });
+      }
+    });
+
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    try {
+      await runtime.startAll([
+        { plugin: createStreamCancelModel() },
+        { plugin: createMemorySessionPlugin(), config: { systemPrompt: "" } },
+        { plugin: createBasicContextPlugin() },
+        { plugin: createThrowingExecutorPlugin() },
+        { plugin: createAgentLoopPlugin(), config: { maxSteps: 3, maxToolCalls: 5 } }
+      ]);
+
+      const runner = runtime.getService(AgentRunnerKey);
+      const session = runtime.getService(SessionServiceKey);
+      const res = await runner.runTurn("测试中途取消", controller.signal);
+
+      assert.equal(res.status, "cancelled");
+      assert.equal(res.reply, "前半段分析完成，");
+
+      const history = session.getHistory();
+      assert.equal(history.length, 2);
+      assert.equal(history[1]?.role, "assistant");
+      assert.match(history[1]?.content ?? "", /前半段分析完成，/);
+      assert.match(history[1]?.content ?? "", /\[生成已取消\]/);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
 });

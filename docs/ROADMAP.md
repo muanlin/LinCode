@@ -327,6 +327,11 @@
 - [x] **`--continue` / `-c` 最近会话直达**：在 [jsonl-store.ts](file:///e:/LinCode/src/storage/jsonl-store.ts) 新增 `findLatestSessionId` 并在 [cli-args.ts](file:///e:/LinCode/src/config/cli-args.ts) 与 [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts) 支持 `-c` / `--continue` 自动绑定工作区最近一次持久化会话（支持 TUI / Web / 无头 `--print`），新增单元测试。
 - [x] **历史 Token 用量持久回溯与 `transcript.js` 拆层**：在 [model.ts](file:///e:/LinCode/src/contracts/model.ts) 为 `ChatMessage` 扩展可选 `usage` 元数据（各模型 Wire 序列化器仍严格裁剪不外发），在 [agent-loop.ts](file:///e:/LinCode/src/plugins/agent-loop.ts)、[trajectory-recorder.ts](file:///e:/LinCode/src/storage/trajectory-recorder.ts) 与 [renderer.ts](file:///e:/LinCode/src/plugins/cli-tui/renderer.ts) 联动实现重启后 `/cost`、执行轨迹与 TUI/Web Token 计数自动回溯；抽离 [transcript.js](file:///e:/LinCode/src/web/public/transcript.js) 纳入 `STATIC_FILES` 固定白名单并完成 E2E 验证。
 
+### P30：流式取消部分内容保留、`/init` 项目引导与 `/mcp ping` 探活（已完成）
+- [x] **流式取消部分输出持久化保留**：在 [agent-loop.ts](file:///e:/LinCode/src/plugins/agent-loop.ts) 新增 `savePartialAndCancel` 与步内 `stepStreamedText` 累计，在 `AbortSignal` 取消时（不破坏未闭合 `toolCalls` 配对前提下）保留已流式输出的文本并附 `[生成已取消]` 存入会话历史，在 [plugin-agent.test.ts](file:///e:/LinCode/tests/integration/plugin-agent.test.ts) 补充回归测试。
+- [x] **`/init` 工作区 `LINCODE.md` 规范引导**：新增 [project-init.ts](file:///e:/LinCode/src/context/project-init.ts) 扫描工作区 `package.json`、`tsconfig.json` 与目录生成精简 `LINCODE.md` 模板（复用 `path-guard.ts`，默认防误覆盖并支持 `--force`），在 [commands.ts](file:///e:/LinCode/src/plugins/commands.ts)、[cli-tui/commands.ts](file:///e:/LinCode/src/plugins/cli-tui/commands.ts)、[formatters.js](file:///e:/LinCode/src/web/public/formatters.js)、[modals.js](file:///e:/LinCode/src/web/public/modals.js) 与 [app.js](file:///e:/LinCode/src/web/public/app.js) 完成 TUI/Web/CLI 对齐，新增 [project-init.test.ts](file:///e:/LinCode/tests/unit/project-init.test.ts)。
+- [x] **`/mcp ping` 服务探活子命令**：在 [mcp-client.ts](file:///e:/LinCode/src/plugins/mcp-client.ts) 扩展 `/mcp ping [server]`（发送 JSON-RPC `ping` 请求测算往返时延，遇 `-32601 Method not found` 自动降级探测 `tools/list`），并在 [external-and-mcp.test.ts](file:///e:/LinCode/tests/integration/external-and-mcp.test.ts) 完成 HTTP MCP 端到端验证。
+
 训练模型、微调、浏览器自动化、在线插件市场与桌面壳仍不属于近期必做项。
 
 ## 14. 每阶段固定复盘

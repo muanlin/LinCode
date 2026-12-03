@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：`ToolRegistry` 注册表与 `ToolExecutor` 统一执行流水线（JSON Schema 校验 → 权限评估/审批 → `PreToolUse` / `PostToolUse` 钩子 → 执行 → 输出裁剪）、内置文件/代码搜索/计算器/Shell/交互提问工具（`tool-question`）、混合检索（`rag-basic`：BM25 + 向量相似度 + RRF 融合）、L1/L2/L3 执行沙箱（`sandbox-local` / `sandbox-docker` / `sandbox-remote`）、C 扩展桥接（`tool-native-c`）、声明式生命周期钩子（`hooks` + `/hooks`）、路径与命令安全守卫以及 MCP 客户端适配（Stdio / Streamable HTTP·SSE 传输、自动重连、Tools / Resources / Prompts 与 `/mcp`）。
+- **负责**：`ToolRegistry` 注册表与 `ToolExecutor` 统一执行流水线（JSON Schema 校验 → 权限评估/审批 → `PreToolUse` / `PostToolUse` 钩子 → 执行 → 输出裁剪）、内置文件/代码搜索/计算器/Shell/交互提问工具（`tool-question`）、混合检索（`rag-basic`：BM25 + 向量相似度 + RRF 融合）、L1/L2/L3 执行沙箱（`sandbox-local` / `sandbox-docker` / `sandbox-remote`）、C 扩展桥接（`tool-native-c`）、声明式生命周期钩子（`hooks` + `/hooks`）、路径与命令安全守卫以及 MCP 客户端适配（Stdio / Streamable HTTP·SSE 传输、自动重连、Tools / Resources / Prompts 与 `/mcp`（含 `ping` 探活））。
 - **不负责**：权限策略判定规则与用户交互审批 UI（见 `07-policy-and-approval.md`）。
 
 ## 2. 代码与测试白名单

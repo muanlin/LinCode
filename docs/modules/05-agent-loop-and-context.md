@@ -13,10 +13,11 @@
   - [agent-loop.ts](file:///e:/LinCode/src/loop/agent-loop.ts)（`AgentLoop`、`AgentTurnResult`、`AgentTurnOptions`）
   - [compaction.ts](file:///e:/LinCode/src/context/compaction.ts)（Token 估算、Tier 1 工具输出头尾剪裁、原子分组切分、摘要提示词与确定性抽取兜底）
   - [project-memory.ts](file:///e:/LinCode/src/context/project-memory.ts)（`loadWorkspaceInstructions`、`findAtMentionBeforeCursor`、`extractAtFileMentions`、`buildAtFileContextHint`、`listSafeWorkspaceFiles` 工作区规范与 `@file` 安全列举/注入）
+  - [project-init.ts](file:///e:/LinCode/src/context/project-init.ts)（`generateStarterLincodeMd`、`writeStarterLincodeMd` 工作区 `LINCODE.md` 引导生成与防误覆盖写入）
   - [custom-commands.ts](file:///e:/LinCode/src/context/custom-commands.ts)（`loadCustomMarkdownCommands`、`renderCustomCommandTemplate` 工作区 `.lincode/commands/*.md` 模板解析）
   - [trajectory-recorder.ts](file:///e:/LinCode/src/storage/trajectory-recorder.ts)（`TrajectoryRecorder` 事件采集与历史重建）
 - **业务插件**：
-  - [agent-loop.ts](file:///e:/LinCode/src/plugins/agent-loop.ts)（`AgentRunnerKey` 实现、系统提示词组装、流式事件发射）
+  - [agent-loop.ts](file:///e:/LinCode/src/plugins/agent-loop.ts)（`AgentRunnerKey` 实现、系统提示词组装、流式事件发射与取消时部分流式文本安全保留）
   - [context-basic.ts](file:///e:/LinCode/src/plugins/context-basic.ts)（`ContextBuilderKey` 实现、配对消息裁剪与摘要投影）
   - [compaction-basic.ts](file:///e:/LinCode/src/plugins/compaction-basic.ts)（`CompactionServiceKey` 实现、自动/手动 `/compact` 压缩与 `.compact.json` 旁路持久化）
   - [task-plan.ts](file:///e:/LinCode/src/plugins/task-plan.ts)（`TaskPlanServiceKey` 实现、`update_plan` 工具、`/tasks` 命令、文件变更 Diff 记录）

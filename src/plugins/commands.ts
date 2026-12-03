@@ -21,6 +21,10 @@ import {
   loadCustomMarkdownCommands,
   renderCustomCommandTemplate
 } from "../context/custom-commands.ts";
+import {
+  generateStarterLincodeMd,
+  writeStarterLincodeMd
+} from "../context/project-init.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "../diagnostics/doctor.ts";
 
 export interface CommandsPluginConfig {
@@ -339,6 +343,44 @@ export function createCommandsPlugin(): PluginDefinition<CommandsPluginConfig> {
             for (const item of customSpecs) {
               io.raw(`  ${item.usage.padEnd(20)} ${item.description} (${item.sourceRelPath})`);
             }
+          }
+        })
+      );
+
+      ctx.onDispose(
+        registry.register({
+          name: "/init",
+          description: "预览或生成工作区 LINCODE.md 规范模板",
+          usage: "/init [--write] [--force]",
+          execute: async ({ args, cwd, io }) => {
+            const targetDir = cwd || workspaceDir;
+            const force = args.includes("--force");
+            const shouldWrite = force || args.includes("--write");
+            if (shouldWrite) {
+              const result = await writeStarterLincodeMd(targetDir, { force });
+              if (result.written) {
+                io.info(`已生成 ${result.path}`);
+              } else {
+                io.warn(`工作区已存在 LINCODE.md (${result.path})，如需覆盖请运行 /init --force`);
+              }
+              return;
+            }
+            const preview = await generateStarterLincodeMd(targetDir);
+            if (dialog) {
+              dialog.openModal({
+                title: "初始化工作区规范 (/init)",
+                subtitle: `目标路径: ${resolve(targetDir, "LINCODE.md")}`,
+                size: "medium",
+                lines: [
+                  "── LINCODE.md 预览 ──────────────────────",
+                  ...preview.trimEnd().split("\n")
+                ],
+                footerHint: "Esc 关闭 · 运行 /init --write 或 /init --force 写入"
+              });
+              return;
+            }
+            io.raw(preview.trimEnd());
+            io.info("以上为 LINCODE.md 预览；运行 `/init --write` 写入文件（已存在时使用 `--force`）。");
           }
         })
       );

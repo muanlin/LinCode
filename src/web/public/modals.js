@@ -576,6 +576,10 @@ export function openCommandsModal(pushHistory = false) {
   return openCommandLinesModal("/commands", "自定义工作区斜杠命令 (/commands)", ".lincode/commands/*.md", pushHistory);
 }
 
+export function openInitModal(pushHistory = false) {
+  return openCommandLinesModal("/init", "初始化工作区规范 (/init)", `工作目录: ${state.cwd}`, pushHistory);
+}
+
 export function openKeysModal(pushHistory = false) {
   openModal({
     title: "快捷键面板 (Shortcuts)",
@@ -610,6 +614,7 @@ export function openHelpModal() {
       { id: "commands", label: "自定义命令 (/commands)", description: "查看并重载 .lincode/commands/*.md 模板" },
       { id: "cost", label: "Token 开销统计 (/cost)", description: "查看当前会话各回合与累计 Token 消耗" },
       { id: "doctor", label: "运行诊断自检 (/doctor)", description: "检查 Node 环境、API Key 与工作区安全配置" },
+      { id: "init", label: "初始化工作区规范 (/init)", description: "预览或生成项目根目录 LINCODE.md 协作模板" },
       { id: "rag", label: "代码检索 (/rag)", description: "混合 BM25 + 向量检索工作区资料" },
       { id: "keys", label: "快捷键面板 (/keys)", description: "查看全部键盘快捷键" }
     ],
@@ -623,6 +628,7 @@ export function openHelpModal() {
       else if (item.id === "commands") void openCommandsModal(true);
       else if (item.id === "cost") void openCostModal(true);
       else if (item.id === "doctor") void openDoctorModal(true);
+      else if (item.id === "init") void openInitModal(true);
       else if (item.id === "rag") void openRagModal("", true);
       else if (item.id === "keys") openKeysModal(true);
     }

@@ -11,7 +11,7 @@ export const PERMISSION_OPTIONS = [
 
 export const COMMAND_ORDER = [
   "/models", "/thinking", "/sessions", "/new", "/fork", "/compact",
-  "/tasks", "/diff", "/keys", "/help", "/clear", "/trajectory", "/cost", "/doctor",
+  "/tasks", "/diff", "/keys", "/help", "/clear", "/trajectory", "/cost", "/doctor", "/init",
   "/tools", "/plugins", "/mcp", "/hooks", "/commands", "/rag", "/agents", "/perm"
 ];
 

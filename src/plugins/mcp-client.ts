@@ -512,8 +512,8 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
         ctx.onDispose(
           commands.register({
             name: "/mcp",
-            description: "查看 MCP 服务、资源与提示词",
-            usage: "/mcp [servers|resources|prompts|read <uri>|prompt <name>]",
+            description: "查看 MCP 服务、探活、资源与提示词",
+            usage: "/mcp [servers|ping [server]|resources|prompts|read <uri>|prompt <name>]",
             execute: async ({ args, io }) => {
               const sub = (args[0] ?? "").toLowerCase();
 
@@ -527,6 +527,52 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
                   io.raw(
                     `  [${s.serverName}] transport=${st.transport} status=${st.connected ? "connected" : "disconnected"} tools=${s.toolCount} resources=${s.resourceCount} prompts=${s.promptCount} reconnects=${st.reconnectCount}${st.sessionId ? ` session=${st.sessionId}` : ""}`
                   );
+                }
+                return;
+              }
+
+              if (sub === "ping") {
+                const targetServer = args[1]?.trim();
+                const targets = targetServer
+                  ? serverSummaries.filter((s) => s.serverName === targetServer)
+                  : serverSummaries;
+                if (targets.length === 0) {
+                  io.warn(
+                    targetServer
+                      ? `未找到名为 "${targetServer}" 的 MCP 服务。`
+                      : "当前未配置任何 MCP 服务。"
+                  );
+                  return;
+                }
+                for (const s of targets) {
+                  const st = s.conn.getStatus();
+                  const startedAt = Date.now();
+                  try {
+                    await s.conn.request("ping", {}, AbortSignal.timeout(5000));
+                    const latencyMs = Math.max(0, Date.now() - startedAt);
+                    io.raw(
+                      `  [✓] ${s.serverName} (${st.transport}) · ${latencyMs}ms · tools=${s.toolCount}`
+                    );
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : String(err);
+                    // 部分极简 MCP 服务未实现 ping（Method not found），降级尝试 tools/list 探活
+                    if (/method not found|-32601/i.test(msg)) {
+                      try {
+                        await s.conn.request("tools/list", {}, AbortSignal.timeout(5000));
+                        const latencyMs = Math.max(0, Date.now() - startedAt);
+                        io.raw(
+                          `  [✓] ${s.serverName} (${st.transport}) · ${latencyMs}ms (tools/list) · tools=${s.toolCount}`
+                        );
+                        continue;
+                      } catch (fallbackErr) {
+                        const fallbackMsg =
+                          fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+                        io.raw(`  [✗] ${s.serverName} (${st.transport}) · 失败: ${fallbackMsg}`);
+                        continue;
+                      }
+                    }
+                    io.raw(`  [✗] ${s.serverName} (${st.transport}) · 失败: ${msg}`);
+                  }
                 }
                 return;
               }

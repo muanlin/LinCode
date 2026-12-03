@@ -423,6 +423,21 @@ test("P8 外部插件与 MCP 集成测试", async (t) => {
           return;
         }
 
+        if (rpc.method === "ping") {
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Mcp-Session-Id": activeSessionId
+          });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              result: {}
+            })
+          );
+          return;
+        }
+
         res.writeHead(400).end("unknown method");
       });
     });
@@ -496,6 +511,24 @@ test("P8 外部插件与 MCP 集成测试", async (t) => {
       };
       await commands.execute("/mcp servers", process.cwd(), io);
       assert.ok(lines.some((l) => l.includes("[remote]") && l.includes("transport=http") && l.includes("reconnects=2")));
+
+      // /mcp ping 对指定服务与全部服务探活
+      const pingLines: string[] = [];
+      const pingIo = {
+        info: (m: string) => pingLines.push(m),
+        warn: (m: string) => pingLines.push(`[warn] ${m}`),
+        error: (m: string) => pingLines.push(m),
+        raw: (m: string) => pingLines.push(m)
+      };
+      await commands.execute("/mcp ping remote", process.cwd(), pingIo);
+      assert.ok(pingLines.some((l) => l.includes("[✓] remote (http)") && l.includes("tools=1")));
+
+      const unknownLines: string[] = [];
+      await commands.execute("/mcp ping missing-srv", process.cwd(), {
+        ...pingIo,
+        warn: (m: string) => unknownLines.push(m)
+      });
+      assert.ok(unknownLines.some((l) => l.includes("未找到名为 \"missing-srv\" 的 MCP 服务")));
     } finally {
       await runtime.shutdown();
       await new Promise<void>((resolve) => server.close(() => resolve()));

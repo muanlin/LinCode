@@ -20,7 +20,7 @@
 - **前端 SPA（原生 ESM，零依赖）**：
   - [index.html](file:///e:/LinCode/src/web/public/index.html)（TUI-Twin 双态视图、原地 `PromptDock`、居中模态弹窗与会话抽屉骨架）
   - [styles.css](file:///e:/LinCode/src/web/public/styles.css)（对齐 `cli-tui` 配色与等宽终端布局，Plan 蓝 / Build 紫）
-  - [formatters.js](file:///e:/LinCode/src/web/public/formatters.js) / [markdown.js](file:///e:/LinCode/src/web/public/markdown.js) / [modal-engine.js](file:///e:/LinCode/src/web/public/modal-engine.js) / [modals.js](file:///e:/LinCode/src/web/public/modals.js) / [prompt-dock.js](file:///e:/LinCode/src/web/public/prompt-dock.js) / [transcript.js](file:///e:/LinCode/src/web/public/transcript.js) / [state.js](file:///e:/LinCode/src/web/public/state.js) / [app.js](file:///e:/LinCode/src/web/public/app.js)（纯函数格式化、零 `innerHTML` DOM/Markdown 渲染、通用弹窗引擎、业务弹窗集合、`PromptDock` 交互组件、对话流与工具分组渲染、状态与 REST/SSE 订阅、`/` 与 `@file` 自动补全）
+  - [formatters.js](file:///e:/LinCode/src/web/public/formatters.js) / [markdown.js](file:///e:/LinCode/src/web/public/markdown.js) / [modal-engine.js](file:///e:/LinCode/src/web/public/modal-engine.js) / [modals.js](file:///e:/LinCode/src/web/public/modals.js) / [prompt-dock.js](file:///e:/LinCode/src/web/public/prompt-dock.js) / [transcript.js](file:///e:/LinCode/src/web/public/transcript.js) / [state.js](file:///e:/LinCode/src/web/public/state.js) / [app.js](file:///e:/LinCode/src/web/public/app.js)（纯函数格式化、零 `innerHTML` DOM/Markdown 渲染、通用弹窗引擎、业务弹窗集合含 `/init` 与 `/help`、交互组件 `PromptDock`、对话流与工具分组渲染、状态与 REST/SSE 订阅、`/` 与 `@file` 自动补全）
 - **配置预设**：[mock-web.yaml](file:///e:/LinCode/configs/mock-web.yaml)、[deepseek-web.yaml](file:///e:/LinCode/configs/deepseek-web.yaml)
 - **测试文件**：
   - [web-security.test.ts](file:///e:/LinCode/tests/unit/web-security.test.ts)

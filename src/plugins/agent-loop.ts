@@ -176,6 +176,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let lengthContinueRetries = 0;
           let modelTimeoutRetries = 0;
           let accumulatedReply = "";
+          let stepStreamedText = "";
           let emptyReplyHint: string | undefined;
 
           const buildUsage = (): ModelUsage | undefined =>
@@ -215,11 +216,35 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             return usage ? { ...result, usage } : result;
           };
 
+          const savePartialAndCancel = async (): Promise<AgentTurnResult> => {
+            const partial = (accumulatedReply + stepStreamedText).trim();
+            stepStreamedText = "";
+            accumulatedReply = "";
+            if (partial.length > 0) {
+              const historyNow = session.getHistory();
+              const tailMsg = historyNow[historyNow.length - 1];
+              const hasOpenToolCalls =
+                tailMsg?.role === "assistant" && (tailMsg.toolCalls?.length ?? 0) > 0;
+              if (!hasOpenToolCalls) {
+                session.append({
+                  role: "assistant",
+                  content: `${partial}\n\n[生成已取消]`
+                });
+              }
+            }
+            return finishTurn(
+              { status: "cancelled", reply: partial, steps, toolCallsExecuted },
+              "用户已取消生成"
+            );
+          };
+
           const runModelStep = async (req: ModelRequest, step: number): Promise<ModelResponse> => {
+            stepStreamedText = "";
             if (typeof model.completeStream === "function") {
               let finalResponse: ModelResponse | undefined;
               for await (const ev of model.completeStream(req)) {
                 if (ev.type === "text_delta") {
+                  stepStreamedText += ev.delta;
                   await ctx.emit("agent:text:delta", { delta: ev.delta, step });
                 } else if (ev.type === "done") {
                   finalResponse = ev.response;
@@ -232,6 +257,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             }
             const res = await model.complete(req);
             if (res.content.length > 0) {
+              stepStreamedText = res.content;
               await ctx.emit("agent:text:delta", { delta: res.content, step });
             }
             return res;
@@ -240,10 +266,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           try {
           while (steps < config.maxSteps) {
             if (signal?.aborted || ctx.signal.aborted) {
-              return finishTurn(
-                { status: "cancelled", reply: "", steps, toolCallsExecuted },
-                "用户已取消生成"
-              );
+              return savePartialAndCancel();
             }
 
             steps += 1;
@@ -335,6 +358,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               }
             }
 
+            stepStreamedText = "";
             session.append({
               role: "assistant",
               content: response.content,
@@ -492,10 +516,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           );
           } catch (err: unknown) {
             if (signal?.aborted || ctx.signal.aborted) {
-              return finishTurn(
-                { status: "cancelled", reply: "", steps, toolCallsExecuted },
-                "用户已取消生成"
-              );
+              return savePartialAndCancel();
             }
             const errMsg = err instanceof Error ? err.message : String(err);
             await emitTurnEnd({
