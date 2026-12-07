@@ -10,19 +10,19 @@
 开发本板块时，**仅需按需读取以下文件**：
 
 - **运行时发现与校验**：
-  - [plugin-discovery.ts](file:///e:/LinCode/src/runtime/plugin-discovery.ts)（`scanLocalPluginFiles`、`loadExternalPluginModule`、`loadDisabledPluginIds`）
-  - [package-loader.ts](file:///e:/LinCode/src/runtime/package-loader.ts)（`loadNpmPluginModule`、`lincode` 字段校验）
-  - [plugin-validator.ts](file:///e:/LinCode/src/runtime/plugin-validator.ts)（路径守卫、隔离边界静态检查、`tsc --noEmit` 单文件类型校验、服务冲突检查）
+  - [plugin-discovery.ts](../../src/runtime/plugin-discovery.ts)（`scanLocalPluginFiles`、`loadExternalPluginModule`、`loadDisabledPluginIds`）
+  - [package-loader.ts](../../src/runtime/package-loader.ts)（`loadNpmPluginModule`、`lincode` 字段校验）
+  - [plugin-validator.ts](../../src/runtime/plugin-validator.ts)（路径守卫、隔离边界静态检查、`tsc --noEmit` 单文件类型校验、服务冲突检查）
 - **业务插件**：
-  - [plugin-manager.ts](file:///e:/LinCode/src/plugins/plugin-manager.ts)（`PluginManagerKey` 实现、`/plugins` 命令与弹窗、核心插件保护、外部插件挂载）
-  - [plugin-builder.ts](file:///e:/LinCode/src/plugins/plugin-builder.ts)（`scaffold_plugin`、`validate_plugin`、`mount_plugin` 工具）与 [plugin-builder-templates.ts](file:///e:/LinCode/src/plugins/plugin-builder-templates.ts)（模板与契约摘要渲染）
+  - [plugin-manager.ts](../../src/plugins/plugin-manager.ts)（`PluginManagerKey` 实现、`/plugins` 命令与弹窗、核心插件保护、外部插件挂载）
+  - [plugin-builder.ts](../../src/plugins/plugin-builder.ts)（`scaffold_plugin`、`validate_plugin`、`mount_plugin` 工具）与 [plugin-builder-templates.ts](../../src/plugins/plugin-builder-templates.ts)（模板与契约摘要渲染）
 - **测试文件**：
-  - [plugin-discovery.test.ts](file:///e:/LinCode/tests/unit/plugin-discovery.test.ts)
-  - [npm-plugin-loader.test.ts](file:///e:/LinCode/tests/unit/npm-plugin-loader.test.ts)
-  - [creator-mode.test.ts](file:///e:/LinCode/tests/unit/creator-mode.test.ts)
-  - [build-mode.test.ts](file:///e:/LinCode/tests/unit/build-mode.test.ts)
+  - [plugin-discovery.test.ts](../../tests/unit/plugin-discovery.test.ts)
+  - [npm-plugin-loader.test.ts](../../tests/unit/npm-plugin-loader.test.ts)
+  - [creator-mode.test.ts](../../tests/unit/creator-mode.test.ts)
+  - [build-mode.test.ts](../../tests/unit/build-mode.test.ts)
 
-## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
+## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
   - `PluginManagerKey`（L483），接口 `PluginManagerService`（L463–L478）：`listPlugins`、`enablePlugin`、`disablePlugin`、`reloadPlugin`、`rescanLocalPlugins`、`mountExternalPlugin`。

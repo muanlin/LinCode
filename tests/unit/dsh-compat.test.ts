@@ -4,11 +4,23 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
-import { adaptDshPlugin, adaptPluginModule, defineTool } from "../../src/runtime/dsh-compat.ts";
+import {
+  adaptDshPlugin,
+  adaptPluginModule,
+  defineTool,
+  resolveDshServiceKey
+} from "../../src/runtime/dsh-compat.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { createReadOnlyPolicyPlugin } from "../../src/plugins/policy-readonly.ts";
 import { createCommandsPlugin } from "../../src/plugins/commands.ts";
-import { CommandRegistryKey, ToolRegistryKey } from "../../src/contracts/services.ts";
+import { CONTRACT_SUMMARY } from "../../src/plugins/plugin-builder-templates.ts";
+import {
+  CommandRegistryKey,
+  CompactionServiceKey,
+  HookServiceKey,
+  ToolRegistryKey,
+  WebServerServiceKey
+} from "../../src/contracts/services.ts";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
 
 describe("DSH (deepseek-harness / Cordis 风格) 插件兼容层", () => {
@@ -245,5 +257,23 @@ describe("DSH (deepseek-harness / Cordis 风格) 插件兼容层", () => {
     assert.ok(events.includes("sub:down"));
 
     await runtime.shutdown();
+  });
+
+  it("DSH_SERVICE_MAP 与 CONTRACT_SUMMARY 保持同步（覆盖 hooks / compaction / web 等全部 ServiceKey）", () => {
+    assert.equal(resolveDshServiceKey("hooks"), HookServiceKey);
+    assert.equal(resolveDshServiceKey("runtime.hooks"), HookServiceKey);
+    assert.equal(resolveDshServiceKey("compaction"), CompactionServiceKey);
+    assert.equal(resolveDshServiceKey("web"), WebServerServiceKey);
+
+    for (const item of CONTRACT_SUMMARY.serviceKeys) {
+      for (const alias of item.dshNames) {
+        const resolved = resolveDshServiceKey(alias);
+        assert.equal(
+          resolved.id,
+          item.id,
+          `CONTRACT_SUMMARY 声明的 DSH 别名 '${alias}' 应映射到 '${item.id}'，实际为 '${resolved.id}'`
+        );
+      }
+    }
   });
 });

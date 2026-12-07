@@ -10,24 +10,24 @@
 开发本板块时，**仅需按需读取以下文件**：
 
 - **契约与传输层**：
-  - [model.ts](file:///e:/LinCode/src/contracts/model.ts)（`ModelProvider`、`ChatMessage`、`ModelResponse`、`ModelStreamEvent`、`ModelCatalogEntry`、`ModelUsage`）
-  - [http-transport.ts](file:///e:/LinCode/src/model/http-transport.ts)（共享 HTTP 请求、超时/取消与 SSE 流解析）
-  - [model-catalog.ts](file:///e:/LinCode/src/model/model-catalog.ts)（内置厂商与模型预设元数据）
+  - [model.ts](../../src/contracts/model.ts)（`ModelProvider`、`ChatMessage`、`ModelResponse`、`ModelStreamEvent`、`ModelCatalogEntry`、`ModelUsage`）
+  - [http-transport.ts](../../src/model/http-transport.ts)（共享 HTTP 请求、超时/取消与 SSE 流解析）
+  - [model-catalog.ts](../../src/model/model-catalog.ts)（内置厂商与模型预设元数据）
 - **Provider 实现**：
-  - [mock-provider.ts](file:///e:/LinCode/src/model/mock-provider.ts)
-  - [openai-compatible-provider.ts](file:///e:/LinCode/src/model/openai-compatible-provider.ts)
-  - [anthropic-provider.ts](file:///e:/LinCode/src/model/anthropic-provider.ts)
-  - [deepseek-provider.ts](file:///e:/LinCode/src/model/deepseek-provider.ts)
-  - [glm-provider.ts](file:///e:/LinCode/src/model/glm-provider.ts)
-  - [xfyun-provider.ts](file:///e:/LinCode/src/model/xfyun-provider.ts)
+  - [mock-provider.ts](../../src/model/mock-provider.ts)
+  - [openai-compatible-provider.ts](../../src/model/openai-compatible-provider.ts)
+  - [anthropic-provider.ts](../../src/model/anthropic-provider.ts)
+  - [deepseek-provider.ts](../../src/model/deepseek-provider.ts)
+  - [glm-provider.ts](../../src/model/glm-provider.ts)
+  - [xfyun-provider.ts](../../src/model/xfyun-provider.ts)
 - **模型插件**：
-  - [model-mock.ts](file:///e:/LinCode/src/plugins/model-mock.ts)、[model-openai.ts](file:///e:/LinCode/src/plugins/model-openai.ts)、[model-anthropic.ts](file:///e:/LinCode/src/plugins/model-anthropic.ts)、[model-presets.ts](file:///e:/LinCode/src/plugins/model-presets.ts)
-  - [model-switcher.ts](file:///e:/LinCode/src/plugins/model-switcher.ts)（`ModelSwitcherKey` 实现与 `/models` 命令/弹窗）
+  - [model-mock.ts](../../src/plugins/model-mock.ts)、[model-openai.ts](../../src/plugins/model-openai.ts)、[model-anthropic.ts](../../src/plugins/model-anthropic.ts)、[model-presets.ts](../../src/plugins/model-presets.ts)
+  - [model-switcher.ts](../../src/plugins/model-switcher.ts)（`ModelSwitcherKey` 实现与 `/models` 命令/弹窗）
 - **测试文件**：
-  - [mock-chat.test.ts](file:///e:/LinCode/tests/unit/mock-chat.test.ts)、[anthropic-provider.test.ts](file:///e:/LinCode/tests/unit/anthropic-provider.test.ts)、[deepseek-provider.test.ts](file:///e:/LinCode/tests/unit/deepseek-provider.test.ts)
-  - [streaming-provider.test.ts](file:///e:/LinCode/tests/unit/streaming-provider.test.ts)、[model-presets.test.ts](file:///e:/LinCode/tests/unit/model-presets.test.ts)、[models-command.test.ts](file:///e:/LinCode/tests/unit/models-command.test.ts)
+  - [mock-chat.test.ts](../../tests/unit/mock-chat.test.ts)、[anthropic-provider.test.ts](../../tests/unit/anthropic-provider.test.ts)、[deepseek-provider.test.ts](../../tests/unit/deepseek-provider.test.ts)
+  - [streaming-provider.test.ts](../../tests/unit/streaming-provider.test.ts)、[model-presets.test.ts](../../tests/unit/model-presets.test.ts)、[models-command.test.ts](../../tests/unit/models-command.test.ts)
 
-## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
+## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
   - `ModelProviderKey`（L480）：注册当前活跃的模型提供商实例。

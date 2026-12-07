@@ -1,58 +1,28 @@
 /**
- * LinCode - P15-3 独立 npm 包插件加载器与兼容预检
+ * LinCode - 独立 npm 包插件加载器与兼容预检
  *
  * 仅从本地已安装的 node_modules 解析插件包（绝不自动执行 npm install），
  * 并在执行插件代码前完成包名白名单、apiVersion 兼容性与 permissionTier 校验。
  */
 
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { dirname, resolve } from "node:path";
+import {
+  PLUGIN_API_VERSION,
+  isApiVersionCompatible,
+  type PluginDefinition
+} from "../contracts/plugin.ts";
 import {
   PLUGIN_PERMISSION_TIER_RANK,
   type PluginPackageManifestMeta,
   type PluginPermissionTier
 } from "../contracts/services.ts";
-import { assertValidNpmPackageName } from "../config/app-config.ts";
+import { assertValidNpmPackageName } from "../core/shared/npm-name.ts";
+import { isInsideRoot } from "../core/shared/path-guard.ts";
 import { loadExternalPluginModule } from "./plugin-discovery.ts";
 
-const VALID_TIERS = new Set<PluginPermissionTier>([
-  "readonly",
-  "workspace-write",
-  "exec",
-  "network",
-  "full"
-]);
-
-export function isApiVersionCompatible(
-  declared: string,
-  host: string = PLUGIN_API_VERSION
-): boolean {
-  const parse = (v: string): [number, number] | undefined => {
-    const m = /^(\d+)\.(\d+)$/.exec(v.trim());
-    if (!m) return undefined;
-    return [Number(m[1]), Number(m[2])];
-  };
-  const d = parse(declared);
-  const h = parse(host);
-  if (!d || !h) {
-    return false;
-  }
-  return d[0] === h[0] && d[1] <= h[1];
-}
-
-function isInsideDir(baseDir: string, target: string): boolean {
-  const rel = relative(baseDir, target);
-  if (rel === "") return true;
-  return (
-    rel !== ".." &&
-    !rel.startsWith(`..${sep}`) &&
-    !rel.startsWith("../") &&
-    !rel.startsWith("..\\") &&
-    !isAbsolute(rel)
-  );
-}
+export { isApiVersionCompatible };
 
 function parseManifestMeta(raw: unknown): PluginPackageManifestMeta | undefined {
   if (typeof raw !== "object" || raw === null) {
@@ -65,7 +35,7 @@ function parseManifestMeta(raw: unknown): PluginPackageManifestMeta | undefined 
       : PLUGIN_API_VERSION;
   const tierRaw = r["permissionTier"];
   const permissionTier: PluginPermissionTier =
-    typeof tierRaw === "string" && VALID_TIERS.has(tierRaw as PluginPermissionTier)
+    typeof tierRaw === "string" && Object.hasOwn(PLUGIN_PERMISSION_TIER_RANK, tierRaw)
       ? (tierRaw as PluginPermissionTier)
       : "workspace-write";
 
@@ -154,15 +124,22 @@ export async function resolveNpmPluginPackage(options: {
     entryAbsPath = req.resolve(options.packageName);
   }
 
-  if (!isInsideDir(pkgDir, entryAbsPath)) {
+  if (!isInsideRoot(pkgDir, entryAbsPath)) {
     throw new Error(`npm 插件包 '${options.packageName}' 入口路径超出包目录边界`);
+  }
+
+  // 解析真实路径以拦截包内符号链接逃逸到包目录之外
+  const realPkgDir = await realpath(pkgDir);
+  const realEntryAbsPath = await realpath(entryAbsPath);
+  if (!isInsideRoot(realPkgDir, realEntryAbsPath)) {
+    throw new Error(`npm 插件包 '${options.packageName}' 入口符号链接超出包目录边界`);
   }
 
   return {
     packageName: options.packageName,
     packageVersion,
-    pkgDir,
-    entryAbsPath,
+    pkgDir: realPkgDir,
+    entryAbsPath: realEntryAbsPath,
     permissionTier: effectiveTier,
     manifestMeta
   };

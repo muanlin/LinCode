@@ -155,8 +155,9 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
             states.set(sessionId, parsed);
             return parsed;
           }
-        } catch {
-          // 旁路文件损坏或不可读时安全忽略，不影响主会话运行
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          ctx.logger.warn(`读取会话 '${sessionId}' 压缩侧车文件失败，已跳过恢复: ${msg}`);
         }
         return undefined;
       };
@@ -170,8 +171,9 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
           }
           mkdirSync(storageDir, { recursive: true });
           writeFileSync(path, `${JSON.stringify(state, null, 2)}\n`, "utf8");
-        } catch {
-          // 持久化失败不阻断上下文压缩主路径
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          ctx.logger.warn(`写入会话 '${state.sessionId}' 压缩侧车文件失败: ${msg}`);
         }
       };
 
@@ -181,8 +183,9 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
           if (path && existsSync(path)) {
             unlinkSync(path);
           }
-        } catch {
-          // 忽略删除异常
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          ctx.logger.warn(`删除会话 '${sessionId}' 压缩侧车文件失败: ${msg}`);
         }
       };
 
@@ -237,8 +240,9 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
       ctx.on("session:cleared", () => {
         clearSessionState(getActiveSessionId());
       });
-      ctx.on<{ sessionId?: string }>("session:active-deleted", (ev) => {
-        clearSessionState(ev.sessionId ?? getActiveSessionId());
+      ctx.on<{ oldSessionId?: string; sessionId?: string }>("session:active-deleted", (ev) => {
+        // session-manager 派发的是 oldSessionId；保留 sessionId 兼容回退，避免误清新建会话状态
+        clearSessionState(ev.oldSessionId ?? ev.sessionId ?? getActiveSessionId());
       });
 
       const service: CompactionService = {
@@ -414,7 +418,7 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
 
       if (commands) {
         const disposeCmd = commands.register({
-          name: "compact",
+          name: "/compact",
           description: "压缩早期对话为摘要",
           usage: "/compact [指令]",
           category: "session",

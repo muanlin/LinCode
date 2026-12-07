@@ -1,139 +1,116 @@
 # LinCode
 
-从零构建一个「一切皆插件」的 Agent，同时记录从 C 语言基础走向 TypeScript、异步编程和 Agent 工程的学习过程。
+**「牢固的基础框架 + 可插拔的业务插件」** —— 基于 Node.js >= 24 与严格 TypeScript 的零运行时依赖本地 AI Agent 框架。
 
-本项目参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的插件化思路与 [OpenCode](https://github.com/anomalyco/opencode) 的 TUI / Plan-Build 双模式设计，独立设计和实现。
+> 当前版本：`v1.2.21`（由 [package.json](package.json) 单一维护，[src/version.ts](src/version.ts) 运行时读取）。  
+> LinCode 核心仅维护高内聚、低耦合、强容错的微内核与契约层；模型、工具、权限策略、审批交互、会话存储、沙箱、MCP、子代理、RAG、TUI 与 Web 控制面全部以**可替换插件**形态按配置装配。
 
-> 当前状态（v1.2.21）：已完成 P0–P30（含流式输出中途取消部分文本保留、`/init` 项目 `LINCODE.md` 引导与 `/mcp ping` 探活、`-c` / `--continue` 最近会话直达、JSONL Token 用量持久回溯、Web `transcript.js` / `modals.js` / `PromptDock` 模块拆层、TUI 与 Web 双向 `@file` 实时自动补全、自定义 `.lincode/commands/*.md` 斜杠命令与 `/commands` 弹窗/热重载、无头单轮执行 `--print` / `-p`、`--json`、`--session`、`--web`、`--doctor`、工作区 `LINCODE.md` / `AGENTS.md` 与 `@file` 上下文注入、长上下文自动压缩 `compaction-basic`、Web UI / TUI 1:1 视觉孪生对齐、声明式生命周期钩子 `hooks`、热重载状态保活、核心与扩展评测矩阵）、MCP（Stdio / Streamable HTTP & SSE、Tools / Resources / Prompts 与 `/mcp`）、RAG 混合检索（BM25 + 向量相似度 + RRF 融合）、TUI Markdown 流式渲染与 `PromptDock`、内联 API Key 弹窗配置、打包分发（`tsconfig.build.json` / `npm run build` / `plugin:check`）、跨平台 CI 与独立 npm 插件示例（`examples/lincode-plugin-hello`），可运行 `npm.cmd test`（306 项测试）、`npm.cmd run eval:agent`（5 任务 3 轮基线）、`npm.cmd run dev:tui`（TUI）、`npm.cmd run dev:web`（Web 工作台）或 `lincode -p "..." --json`（无头单轮模式）。
+---
 
-## 项目目标
+## 核心特性
 
-构建一个本地运行、以命令行为入口的 Agent：接收任务，调用模型，按需执行工具，记录过程，输出结果。进一步让模型、工具、会话存储、策略、Agent 循环和交互入口都通过插件组合。
+- **微内核与防御边界（Core / Harness）**：
+  - 静态依赖图拓扑排序、循环依赖与单值服务冲突拦截；
+  - `PluginScope` LIFO 逆序资源回收、`ctx.effect` / `ctx.inject` 局部响应式作用域、`ctx.plugin` 作用域绑定子树；
+  - 事务性热重载（`reload()` 状态快照保活与失败自动回滚）、生命周期超时保护、`opQueue` 重入死锁拦截、`runtime:*` 事件命名空间隔离；
+  - 自动化架构边界守卫测试（`tests/contracts/architecture-boundaries.test.ts`）强制零 `any`、零跨插件直接耦合与严格单向分层。
+- **开箱即用的 46 个内置插件**：
+  - **模型层**：DeepSeek / 讯飞星辰 / 智谱 GLM / Anthropic Claude / 通用 OpenAI 兼容 / Mock，支持 SSE 流式输出与 `/models` 热切换；
+  - **工具与安全**：文件读写编辑删除、代码检索（`glob`/`grep`）、受控 Shell、本地/Docker/远程沙箱、MCP（stdio & Streamable HTTP/SSE）、原生外部进程桥接、Plan/Build 双模式策略与 4 档权限审批；
+  - **上下文与持久化**：内存 / JSONL 会话存储、会话分叉（`/fork`）、非破坏性长上下文压缩（`/compact`）、项目记忆（`LINCODE.md` / `@file`）、任务计划与 Diff 追踪、执行轨迹（`/trajectory`）；
+  - **多代理与检索**：内置/外部 CLI 子代理编排与共享预算隔离、混合检索 RAG（BM25 + Vector）、声明式生命周期钩子（`PreToolUse`/`PostToolUse`/`TurnEnd`）；
+  - **多端控制面**：全屏交互式 TUI（`cli-tui`）、基础 CLI（`cli`）、无头单轮执行（`--print` / `--json`）以及本地 Web 工作台（`web-ui`，REST + SSE + 安全防护）。
+- **低门槛插件扩展**：
+  - 通过 `lincode/sdk` 的 `definePlugin()` 与类型化 `ServiceKey` 编写原生插件（同时保留 DeepSeek Harness / Cordis 风格次级兼容层）；
+  - 支持工作区 `.lincode/plugins/` 自动发现、显式 `modulePath`、独立 npm 插件包（`packageName` + `npm run plugin:check` 发布校验）以及运行时热挂载。
 
-「一切皆插件」仍需要一个小型运行时负责装配、依赖和资源生命周期。业务能力放在插件里，运行时不依赖某家模型或某个工具。
+---
 
-第一版完整验收场景：在限定工作目录内，让 Agent 查找并阅读几份示例文本、回答问题并标注来源；用户批准后写入一份总结；重启后可以查看历史，并能通过配置切换模型或存储插件。
+## 5 分钟快速上手
 
-## 从这里开始
+> 环境要求：**Node.js >= 24.0.0**（无需全局打包工具，零第三方运行时依赖）。Windows PowerShell 下如遇到策略限制可将 `npm` 替换为 `npm.cmd`。
 
-1. 阅读 [学习与开发路线](docs/ROADMAP.md)，了解阶段、预计投入和验收门槛。
-2. 按 [入门与第一周任务](docs/GETTING_STARTED.md) 完成环境检查和第一个 JavaScript 练习。
-3. 配合 [从 C 到 Agent 的知识地图](docs/LEARNING_GUIDE.md) 学习当前阶段需要的概念。
-4. 到插件化阶段再精读 [架构设计](docs/ARCHITECTURE.md) 和 [插件契约](docs/PLUGIN_CONTRACT.md)。
-5. 每完成一个阶段，更新 [进度与学习记录](docs/PROGRESS.md)，按 [验证方案](docs/TESTING.md) 留下验收证据。
+```bash
+# 1. 安装开发依赖（仅 TypeScript 与 @types/node）
+npm install
 
-不需要先学完机器学习、训练大模型或读完整个参考仓库。前期使用离线假模型完成流程练习，真实模型调用从 P2 开始。
+# 2. 离线体验全屏 TUI（使用内置 Mock 模型，无需任何 API Key）
+npm run dev:tui
 
-## 技术路线
+# 3. 离线体验本地 Web 工作台（默认监听 127.0.0.1:3847）
+npm run dev:web
 
-| 项目 | 当前计划 | 原因 |
-| --- | --- | --- |
-| 语言 | JavaScript 入门，TypeScript 主开发 | 学会运行时语义后再引入类型；方便阅读参考项目 |
-| 运行环境 | Node.js 24 LTS，Windows / PowerShell 优先 | 当前机器已有 Node 24；文件、网络、进程 API 集中 |
-| 工程组织 | 初期单包，npm 管理依赖 | 减少同时学习 monorepo 和构建系统的负担 |
-| 交互方式 | CLI 优先，Web 后续可选 | 先验证 Agent 行为与插件边界 |
-| 模型 | 脚本化 Mock + 首个 DeepSeek 适配器 | 核心验收不依赖网络和付费 API |
-| 存储 | 内存起步，之后 JSONL | 先理解状态，再加入恢复与版本管理 |
-| 插件系统 | 自写有限的教学运行时 | 亲手理解注册、依赖、释放；后续评估 Cordis |
-| 测试 | 计划采用 Node 内置测试工具 | 前期减少框架数量；由用户执行验证 |
+# 4. 离线无头单轮执行（适合脚本与 CI 管道）
+node src/bootstrap.ts --config configs/mock-readonly.json -p "计算 12 * 34" --json
 
-环境与资料核对日期：2026-10-25。Node 24 在核对时属于 LTS；依赖精确版本在对应阶段创建工程配置和锁文件时确定。[Node 官方发布状态](https://nodejs.org/en/about/previous-releases)
+# 5. 运行环境与 API Key 自检（绝不输出明文密钥）
+node src/bootstrap.ts --doctor
+```
 
-## 阶段概览
+> **入口默认配置差异提示**：
+> - `npm start`（`node src/bootstrap.ts`）默认加载 `configs/mock-readonly.json`（免 Key 离线只读）；
+> - 全局 CLI 命令 `lincode` / `lin`（`bin/lincode.ts` → 编译后 `dist/bin/lincode.js`）默认加载 `configs/xfyun-tui.json`（需配置 `XFYUN_API_KEY`，或通过 `--config configs/deepseek-tui.json` 等切换）。
 
-默认每周 8–10 小时，约 28 周、224–280 小时；这是学习预算，不是交付承诺。以验收通过为推进条件。
+配置真实模型密钥（详见 [.env.example](.env.example)）：
 
-| 阶段 | 参考周次 | 交付目标 |
-| --- | --- | --- |
-| P0 | 1 | 环境、Git 基础和第一个小程序 |
-| P1 | 2–4 | JS / TS / 异步 / 文件读写基础 |
-| P2 | 5–6 | Mock 与真实 API 的命令行聊天 |
-| P3 | 7–9 | 带工具调用和停止条件的最小 Agent |
-| P4 | 10–13 | 插件运行时、依赖、作用域与清理 |
-| P5 | 14–17 | Agent 各能力插件化和配置装配 |
-| P6 | 18–20 | 事件记录、会话恢复、流式与上下文管理 |
-| P7 | 21–23 | 受控文件写入、审批、故障恢复和评测 |
-| P8 | 24–26 | 外部插件与 MCP 接入 |
-| P9 | 27–28 | 集成演示、文档整理和发布准备 |
+```bash
+# macOS / Linux
+export DEEPSEEK_API_KEY="sk-..."
+node src/bootstrap.ts --config configs/deepseek-tui.json
 
-P3 是「最小 Agent」里程碑，P5 是「插件架构」里程碑，P7 才开始完整的受控写入场景。Web、向量检索、多 Agent、远程执行与热重载属于之后的选修方向。
+# Windows PowerShell
+$env:DEEPSEEK_API_KEY="sk-..."
+node src/bootstrap.ts --config configs/deepseek-tui.json
+```
 
-## 当前仓库
+---
+
+## 仓库目录结构
 
 ```text
 LinCode/
-├── README.md
-├── AGENTS.md                 # 协作约束
-├── GEMINI.md                 # 项目背景与按需阅读入口
-├── CONTRIBUTING.md           # 开发与学习协作方式
-├── .gitignore
-├── .gitattributes
-├── .editorconfig
-└── docs/
-    ├── ROADMAP.md
-    ├── GETTING_STARTED.md
-    ├── LEARNING_GUIDE.md
-    ├── ARCHITECTURE.md
-    ├── PLUGIN_CONTRACT.md
-    ├── PLUGIN_BUILDING_GUIDE.md  # Build 模式与插件构建/移植指引
-    ├── TESTING.md
-    ├── REFERENCES.md
-    └── PROGRESS.md
+├── bin/                   # 全局 CLI 入口 (lincode / lin)
+├── configs/               # 开箱即用的 JSON / YAML 装配配置与市场清单示例
+├── docs/                  # 框架架构、插件契约、开发指南、配置手册与模块索引
+│   └── modules/           # 11 个核心板块的按需开发索引
+├── examples/              # 单文件插件、独立 npm 插件包、Mock MCP / 外部子代理示例
+├── scripts/               # 构建 (build.mjs)、插件包校验 (verify-plugin-pkg.mjs) 与离线评测
+├── src/
+│   ├── core/shared/       # 零依赖公共基础工具（路径守卫、YAML 解析、包根定位、npm 包名校验）
+│   ├── contracts/         # 纯契约层（plugin / model / tool / errors / events / services/*）
+│   ├── runtime/           # 微内核运行时（PluginRuntime / Scope / EventBus / DependencyGraph / 发现与加载）
+│   ├── sdk.ts             # 面向第三方插件的唯一公共 SDK 出口 (lincode/sdk)
+│   ├── catalog.ts         # 46 个内置插件组合目录
+│   ├── bootstrap.ts       # 配置合并、CLI 解析与运行时装配根
+│   ├── config/            # AppConfig、工作区安全合并 (.lincode/config.*)、CLI 参数解析
+│   ├── plugins/           # 全部 46 个内置业务插件（严格零跨插件直接导入）
+│   └── model/tools/storage/context/subagent/rag/ui/web/cli/diagnostics/eval/
+└── tests/                 # 契约测试、架构边界守卫、单元测试与端到端集成测试
 ```
 
-## 快速运行（Node.js >= 24）
+---
 
-```powershell
-# 1. 安装开发依赖（TypeScript 与 Node 类型定义）
-npm.cmd install
+## 常用研发命令
 
-# 2. 静态类型检查与全量测试（离线确定性运行）
-npm.cmd run typecheck
-npm.cmd test
-
-# 3. 启动全屏交互终端 TUI（默认 Mock + Plan/Build 模式，支持 Tab 切换模式及 /models 热切换提供商/模型）
-npm.cmd run dev:tui
-
-# 4. 直接以 Build 模式启动 TUI（允许新建/修改本地插件与客户端）
-npm.cmd start -- --config configs/build-tui.json
-
-# 5. 通过显式插件配置启动基础 CLI（默认 Mock 只读模式）
-npm.cmd start
-
-# 6. 使用 JSONL 会话持久化配置启动
-npm.cmd start -- --config configs/mock-jsonl.json
-
-# 7. 使用讯飞星辰 spark-x2.6-4b TUI 配置启动（需先设置 $env:XFYUN_API_KEY）
-npm.cmd start -- --config configs/xfyun-tui.json
-
-# 8. 使用 Anthropic / DeepSeek / 智谱 GLM 官方适配器 TUI 配置启动（需先设置对应 API_KEY）
-npm.cmd start -- --config configs/anthropic-tui.json
-npm.cmd start -- --config configs/deepseek-tui.json
-npm.cmd start -- --config configs/glm-tui.json
-
-# 9. 全局链接后在任意目录直接输入 lincode 或 lin 启动（默认使用 configs/xfyun-tui.json）
-npm.cmd link
-lincode
-
-# 10. 常用 CLI 快捷参数（支持无头单轮执行、Web 一键切换与离线自检）
-lincode -p "总结 package.json 脚本" --config configs/mock-readonly.json --json
-lincode --config configs/mock-tui.json --web --port 3847
-lincode --doctor
-lincode --session my-session-01
+```bash
+npm run typecheck          # 严格 TypeScript 类型检查 (tsc --noEmit)
+npm run build              # 编译生成 dist/ 产物与声明文件 (.d.ts)
+npm test                   # 运行全量契约、架构边界、单元与集成测试
+npm run plugin:check -- examples/lincode-plugin-hello   # 校验独立 npm 插件包发布契约
+npm run eval:agent         # 运行确定性 Agent 端到端评测基线
 ```
 
-练习、源码、配置与测试目录分布在 `examples/`、`src/`、`configs/` 与 `tests/` 下。构建或移植插件请先阅读 [插件构建与移植指引](docs/PLUGIN_BUILDING_GUIDE.md)。
+---
 
-## 仓库与协作约定
+## 文档导航
 
-- 远程仓库：[muanlin/LinCode](https://github.com/muanlin/LinCode)，本地远程名为 `origin`。
-- 本地目录名 `LinCode` 与远程项目名 `LinCode` 不同，不影响 Git 关联。
-- 当前本地分支为 `master`（已演进至 `v1.2.20`）；代理不执行暂存、提交、推送，仅在用户明确要求「生成提交信息」或明确授权时执行。
-- 代理主动执行 `npm.cmd run typecheck`、`npm.cmd test` 等本地检查；真实 API 密钥联调与人工交互验收由用户确认。
-- API 密钥、真实会话、运行日志和本地配置不进入 Git；测试使用合成数据。
-
-## 参考与许可
-
-参考项目的插件设计和阅读顺序见 [资料索引](docs/REFERENCES.md)。本次没有复制上游源码。
-
-本项目采用 [MIT License](LICENSE) 开源许可；参考项目的 MIT 许可证与本仓库独立维护的许可文件各自生效。
+| 文档 | 适用对象与内容 |
+| :--- | :--- |
+| [快速上手指南](docs/GETTING_STARTED.md) | 首次运行 TUI / Web / Headless、配置模型密钥与诊断排错 |
+| [架构总览](docs/ARCHITECTURE.md) | 四层依赖边界、ServiceKey 分层图、工具流水线、Turn 数据流与热重载机制 |
+| [插件开发指南](docs/PLUGIN_BUILDING_GUIDE.md) | **推荐**：5 分钟手写第一个原生插件、自定义 ServiceKey、事件目录、单测配方与 npm 发布 |
+| [插件核心契约](docs/PLUGIN_CONTRACT.md) | `PluginDefinition` / `PluginContext` / `PluginScope` / 错误码 / 权限档位与防故障保证 |
+| [配置与环境变量手册](docs/CONFIGURATION.md) | `AppConfig` 全量 Schema、46 个内置插件速查、`.lincode/` 安全合并规则与 CLI 参数 |
+| [测试与验收规范](docs/TESTING.md) | 契约测试、架构守卫、端到端评测基线与 CI 流程 |
+| [贡献指南](CONTRIBUTING.md) | 开发工作流、分支提交规范与代码边界要求 |
+| [示例索引](examples/README.md) | 单文件外部插件、独立 npm 插件包、Mock MCP 与外部子代理示例 |

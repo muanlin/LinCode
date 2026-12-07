@@ -10,34 +10,34 @@
 开发本板块时，**仅需按需读取以下文件**：
 
 - **UI 与 CLI 基础设施**：
-  - [dialog-controller.ts](file:///e:/LinCode/src/ui/dialog-controller.ts)（`DialogSelectorController` 状态机）
-  - [chat.ts](file:///e:/LinCode/src/cli/chat.ts)（基础 REPL 辅助）
-  - [headless.ts](file:///e:/LinCode/src/cli/headless.ts)（无头单轮 CLI 执行 `--print` / `-p`、`--json` 与 `--session`）
+  - [dialog-controller.ts](../../src/ui/dialog-controller.ts)（`DialogSelectorController` 状态机）
+  - [chat.ts](../../src/cli/chat.ts)（基础 REPL 辅助）
+  - [headless.ts](../../src/cli/headless.ts)（无头单轮 CLI 执行 `--print` / `-p`、`--json` 与 `--session`）
 - **插件实现**：
-  - [commands.ts](file:///e:/LinCode/src/plugins/commands.ts)（`CommandRegistryKey` / `CommandManagerKey` 实现、`search`、`executeWithResult`（含 `prompt` 动作）、`.lincode/commands/*.md` 加载、`/commands reload` 与 `/init [--write] [--force]` 引导）
-  - [dialog-selector.ts](file:///e:/LinCode/src/plugins/dialog-selector.ts)（`DialogServiceKey` 实现）
-  - [cli.ts](file:///e:/LinCode/src/plugins/cli.ts)（基础 CLI 入口）
+  - [commands.ts](../../src/plugins/commands.ts)（`CommandRegistryKey` / `CommandManagerKey` 实现、`search`、`executeWithResult`（含 `prompt` 动作）、`.lincode/commands/*.md` 加载、`/commands reload` 与 `/init [--write] [--force]` 引导）
+  - [dialog-selector.ts](../../src/plugins/dialog-selector.ts)（`DialogServiceKey` 实现）
+  - [cli.ts](../../src/plugins/cli.ts)（基础 CLI 入口）
   - `src/plugins/cli-tui/`：
-    - [index.ts](file:///e:/LinCode/src/plugins/cli-tui/index.ts)（TUI 插件装配、`PromptDock` 审批/提问协调与主循环）
-    - [renderer.ts](file:///e:/LinCode/src/plugins/cli-tui/renderer.ts)（差量帧重绘 `composeDiffFrame`、视口、脉冲进度条与 `PromptDock`）
-    - [renderer-types.ts](file:///e:/LinCode/src/plugins/cli-tui/renderer-types.ts)（TUI 状态、消息/工具分组与渲染类型）
-    - [render-markdown.ts](file:///e:/LinCode/src/plugins/cli-tui/render-markdown.ts)（终端 Markdown 流式解析、Box-Drawing 表格与词边界折行）
-    - [render-transcript.ts](file:///e:/LinCode/src/plugins/cli-tui/render-transcript.ts)（消息流、Diff 预览与连续 3+ 工具分组折叠）
-    - [render-sidebar.ts](file:///e:/LinCode/src/plugins/cli-tui/render-sidebar.ts)（自适应右侧边栏、任务/变更/上下文占比展示）
-    - [render-modal.ts](file:///e:/LinCode/src/plugins/cli-tui/render-modal.ts)（紧凑自适应弹窗与内联输入渲染）
-    - [input.ts](file:///e:/LinCode/src/plugins/cli-tui/input.ts)（按键、中文 IME/粘贴、SGR 鼠标与快捷键解析）
-    - [commands.ts](file:///e:/LinCode/src/plugins/cli-tui/commands.ts)（TUI 内置命令与工具目录展示）
-    - [autocomplete.ts](file:///e:/LinCode/src/plugins/cli-tui/autocomplete.ts)（`/` 斜杠命令与 `@file` 工作区文件实时自动补全控制器）
-    - [ansi.ts](file:///e:/LinCode/src/plugins/cli-tui/ansi.ts)（ANSI 宽度计算与安全截断）
+    - [index.ts](../../src/plugins/cli-tui/index.ts)（TUI 插件装配、`PromptDock` 审批/提问协调与主循环）
+    - [renderer.ts](../../src/plugins/cli-tui/renderer.ts)（差量帧重绘 `composeDiffFrame`、视口、脉冲进度条与 `PromptDock`）
+    - [renderer-types.ts](../../src/plugins/cli-tui/renderer-types.ts)（TUI 状态、消息/工具分组与渲染类型）
+    - [render-markdown.ts](../../src/plugins/cli-tui/render-markdown.ts)（终端 Markdown 流式解析、Box-Drawing 表格与词边界折行）
+    - [render-transcript.ts](../../src/plugins/cli-tui/render-transcript.ts)（消息流、Diff 预览与连续 3+ 工具分组折叠）
+    - [render-sidebar.ts](../../src/plugins/cli-tui/render-sidebar.ts)（自适应右侧边栏、任务/变更/上下文占比展示）
+    - [render-modal.ts](../../src/plugins/cli-tui/render-modal.ts)（紧凑自适应弹窗与内联输入渲染）
+    - [input.ts](../../src/plugins/cli-tui/input.ts)（按键、中文 IME/粘贴、SGR 鼠标与快捷键解析）
+    - [commands.ts](../../src/plugins/cli-tui/commands.ts)（TUI 内置命令与工具目录展示）
+    - [autocomplete.ts](../../src/plugins/cli-tui/autocomplete.ts)（`/` 斜杠命令与 `@file` 工作区文件实时自动补全控制器）
+    - [ansi.ts](../../src/plugins/cli-tui/ansi.ts)（ANSI 宽度计算与安全截断）
 - **测试文件**：
-  - [cli-tui.test.ts](file:///e:/LinCode/tests/unit/cli-tui.test.ts)
-  - [command-manager.test.ts](file:///e:/LinCode/tests/unit/command-manager.test.ts)
-  - [custom-commands.test.ts](file:///e:/LinCode/tests/unit/custom-commands.test.ts)
-  - [project-init.test.ts](file:///e:/LinCode/tests/unit/project-init.test.ts)
-  - [dialog-selector.test.ts](file:///e:/LinCode/tests/unit/dialog-selector.test.ts)
-  - [headless.test.ts](file:///e:/LinCode/tests/unit/headless.test.ts)
+  - [cli-tui.test.ts](../../tests/unit/cli-tui.test.ts)
+  - [command-manager.test.ts](../../tests/unit/command-manager.test.ts)
+  - [custom-commands.test.ts](../../tests/unit/custom-commands.test.ts)
+  - [project-init.test.ts](../../tests/unit/project-init.test.ts)
+  - [dialog-selector.test.ts](../../tests/unit/dialog-selector.test.ts)
+  - [headless.test.ts](../../tests/unit/headless.test.ts)
 
-## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
+## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
   - `CommandRegistryKey` / `CommandManagerKey`（L490–L491），接口 `CommandRegistry`（L125–L139）

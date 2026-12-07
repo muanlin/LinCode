@@ -10,18 +10,18 @@
 开发本板块时，**仅需按需读取以下文件**：
 
 - **核心契约与 SDK**：
-  - [plugin.ts](file:///e:/LinCode/src/contracts/plugin.ts)（`PluginDefinition`、`PluginContext`、`ServiceKey`、`PluginLifecycleState`）
-  - [sdk.ts](file:///e:/LinCode/src/sdk.ts)（外部插件公共入口）
-  - [bootstrap.ts](file:///e:/LinCode/src/bootstrap.ts)（内置插件目录 `createBuiltinCatalog` 与应用启动装配）
+  - [plugin.ts](../../src/contracts/plugin.ts)（`PluginDefinition`、`PluginContext`、`ServiceKey`、`PluginLifecycleState`）
+  - [sdk.ts](../../src/sdk.ts)（外部插件公共入口）
+  - [bootstrap.ts](../../src/bootstrap.ts)（内置插件目录 `createBuiltinCatalog` 与应用启动装配）
 - **运行时内核**：
-  - [plugin-runtime.ts](file:///e:/LinCode/src/runtime/plugin-runtime.ts)（`PluginRuntime`：`mount` / `mountAll` / `unmount` / `reload` / `startAll` / `startDeferred`）
-  - [dependency-graph.ts](file:///e:/LinCode/src/runtime/dependency-graph.ts)（`sortPluginsTopological`、`collectRequiredDependentIds`、`allowMissingRequires`）
-  - [scope.ts](file:///e:/LinCode/src/runtime/scope.ts)（`PluginScope`：`fork`、`activeCount`、LIFO 释放）
-  - [dsh-compat.ts](file:///e:/LinCode/src/runtime/dsh-compat.ts)（`adaptDshPlugin`、`apply`/`inject`/`provide` 兼容）
-  - [plugin-manifest.ts](file:///e:/LinCode/src/runtime/plugin-manifest.ts)（插件清单/元数据辅助）
+  - [plugin-runtime.ts](../../src/runtime/plugin-runtime.ts)（`PluginRuntime`：`mount` / `mountAll` / `unmount` / `reload` / `startAll` / `startDeferred`）
+  - [dependency-graph.ts](../../src/runtime/dependency-graph.ts)（`sortPluginsTopological`、`collectRequiredDependentIds`、`allowMissingRequires`）
+  - [scope.ts](../../src/runtime/scope.ts)（`PluginScope`：`fork`、`activeCount`、LIFO 释放）
+  - [dsh-compat.ts](../../src/runtime/dsh-compat.ts)（`adaptDshPlugin`、`apply`/`inject`/`provide` 兼容）
+  - [plugin-manifest.ts](../../src/runtime/plugin-manifest.ts)（插件清单/元数据辅助）
 - **测试文件**：
-  - [plugin-runtime.test.ts](file:///e:/LinCode/tests/contracts/plugin-runtime.test.ts)
-  - [dsh-compat.test.ts](file:///e:/LinCode/tests/unit/dsh-compat.test.ts)
+  - [plugin-runtime.test.ts](../../tests/contracts/plugin-runtime.test.ts)
+  - [dsh-compat.test.ts](../../tests/unit/dsh-compat.test.ts)
 
 ## 3. 契约接口与事件
 

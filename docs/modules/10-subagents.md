@@ -10,21 +10,21 @@
 开发本板块时，**仅需按需读取以下文件**：
 
 - **子代理核心**：
-  - [runner.ts](file:///e:/LinCode/src/subagent/runner.ts)（`SubagentRunner` 调度与并发/生命周期管理）
-  - [budget.ts](file:///e:/LinCode/src/subagent/budget.ts)（`SubagentBudgetSpec` 步数、超时与嵌套深度预算）
-  - [external-adapters.ts](file:///e:/LinCode/src/subagent/external-adapters.ts)（外部 CLI 子代理进程通信与输出解析）
+  - [runner.ts](../../src/subagent/runner.ts)（`SubagentRunner` 调度与并发/生命周期管理）
+  - [budget.ts](../../src/subagent/budget.ts)（`SubagentBudgetSpec` 步数、超时与嵌套深度预算）
+  - [external-adapters.ts](../../src/subagent/external-adapters.ts)（外部 CLI 子代理进程通信与输出解析）
 - **业务插件**：
-  - [subagent.ts](file:///e:/LinCode/src/plugins/subagent.ts)（`SubagentServiceKey` 实现与内置子代理工具注册）
-  - [subagent-external.ts](file:///e:/LinCode/src/plugins/subagent-external.ts)（外部 CLI 子代理后端注册）
+  - [subagent.ts](../../src/plugins/subagent.ts)（`SubagentServiceKey` 实现与内置子代理工具注册）
+  - [subagent-external.ts](../../src/plugins/subagent-external.ts)（外部 CLI 子代理后端注册）
 - **示例与配置**：
-  - [mock-cli-agent.mjs](file:///e:/LinCode/examples/06-mock-external-agent/mock-cli-agent.mjs)
-  - [p15-multi-agent.yaml](file:///e:/LinCode/configs/p15-multi-agent.yaml)
+  - [mock-cli-agent.mjs](../../examples/06-mock-external-agent/mock-cli-agent.mjs)
+  - [p15-multi-agent.yaml](../../configs/p15-multi-agent.yaml)
 - **测试文件**：
-  - [subagent.test.ts](file:///e:/LinCode/tests/unit/subagent.test.ts)
-  - [external-subagent.test.ts](file:///e:/LinCode/tests/integration/external-subagent.test.ts)
-  - [p15-e2e.test.ts](file:///e:/LinCode/tests/integration/p15-e2e.test.ts)
+  - [subagent.test.ts](../../tests/unit/subagent.test.ts)
+  - [external-subagent.test.ts](../../tests/integration/external-subagent.test.ts)
+  - [p15-e2e.test.ts](../../tests/integration/p15-e2e.test.ts)
 
-## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
+## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
   - `SubagentServiceKey`，接口 `SubagentService`：`spawn`、`spawnParallel`、`listRuns`、`getRun`、`cancelRun`、`cancelAll`、`getBudgetSnapshot`（实时共享步数/工具预算与活跃数快照）、`registerBackend`、`listBackends`。

@@ -10,18 +10,18 @@
 开发本板块时，**仅需按需读取以下文件**：
 
 - **插件实现**：
-  - [mode-manager.ts](file:///e:/LinCode/src/plugins/mode-manager.ts)（`ModeServiceKey` 实现、`Plan` / `Build` 切换与命令）
-  - [policy-mode.ts](file:///e:/LinCode/src/plugins/policy-mode.ts)（`PolicyServiceKey` + `PermissionServiceKey` 实现、动态插件工具权限统一管控）
-  - [policy-local.ts](file:///e:/LinCode/src/plugins/policy-local.ts)（本地基础策略）
-  - [policy-readonly.ts](file:///e:/LinCode/src/plugins/policy-readonly.ts)（只读演示策略）
-  - [approval-tui.ts](file:///e:/LinCode/src/plugins/approval-tui.ts)（`ApprovalPortKey` 交互实现、事件总线转发至 TUI 与会话级记忆）
-  - [approval-deny.ts](file:///e:/LinCode/src/plugins/approval-deny.ts)（非交互环境默认拒绝）
+  - [mode-manager.ts](../../src/plugins/mode-manager.ts)（`ModeServiceKey` 实现、`Plan` / `Build` 切换与命令）
+  - [policy-mode.ts](../../src/plugins/policy-mode.ts)（`PolicyServiceKey` + `PermissionServiceKey` 实现、动态插件工具权限统一管控）
+  - [policy-local.ts](../../src/plugins/policy-local.ts)（本地基础策略）
+  - [policy-readonly.ts](../../src/plugins/policy-readonly.ts)（只读演示策略）
+  - [approval-tui.ts](../../src/plugins/approval-tui.ts)（`ApprovalPortKey` 交互实现、事件总线转发至 TUI 与会话级记忆）
+  - [approval-deny.ts](../../src/plugins/approval-deny.ts)（非交互环境默认拒绝）
 - **相关辅助与测试**：
-  - [approval-hash.ts](file:///e:/LinCode/src/tools/approval-hash.ts)（`computeArgsHash` 参数摘要）
-  - [files-write-approval.test.ts](file:///e:/LinCode/tests/unit/files-write-approval.test.ts)
-  - [build-mode.test.ts](file:///e:/LinCode/tests/unit/build-mode.test.ts)
+  - [approval-hash.ts](../../src/tools/approval-hash.ts)（`computeArgsHash` 参数摘要）
+  - [files-write-approval.test.ts](../../tests/unit/files-write-approval.test.ts)
+  - [build-mode.test.ts](../../tests/unit/build-mode.test.ts)
 
-## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
+## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
   - `ModeServiceKey`（L495），接口 `ModeService`（L332–L338）

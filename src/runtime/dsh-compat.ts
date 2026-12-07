@@ -11,6 +11,7 @@
 import {
   PLUGIN_API_VERSION,
   defineServiceKey,
+  isTaggedPluginDefinition,
   type Disposer,
   type PluginContext,
   type PluginDefinition,
@@ -20,8 +21,10 @@ import {
   AgentRunnerKey,
   ApprovalPortKey,
   CommandRegistryKey,
+  CompactionServiceKey,
   ContextBuilderKey,
   DialogServiceKey,
+  HookServiceKey,
   ModeServiceKey,
   ModelProviderKey,
   ModelSwitcherKey,
@@ -37,6 +40,7 @@ import {
   ToolExecutorKey,
   ToolRegistryKey,
   TrajectoryServiceKey,
+  WebServerServiceKey,
   type AgentRunner,
   type ApprovalPort,
   type CommandRegistry,
@@ -149,7 +153,15 @@ const DSH_SERVICE_MAP = new Map<string, ServiceKey<unknown>>([
   ["plan", TaskPlanServiceKey],
   ["task.plan", TaskPlanServiceKey],
   ["sandbox", SandboxServiceKey],
-  ["sandbox.service", SandboxServiceKey]
+  ["sandbox.service", SandboxServiceKey],
+  ["hooks", HookServiceKey],
+  ["runtime.hooks", HookServiceKey],
+  ["compaction", CompactionServiceKey],
+  ["context.compaction", CompactionServiceKey],
+  ["web", WebServerServiceKey],
+  ["webServer", WebServerServiceKey],
+  ["web.server", WebServerServiceKey],
+  ["ui.web.server", WebServerServiceKey]
 ]);
 
 export function resolveDshServiceKey(keyOrName: string | ServiceKey<unknown>): ServiceKey<unknown> {
@@ -323,12 +335,10 @@ function isDshPluginObject(value: unknown): value is DshPluginSpec<unknown> {
 }
 
 /**
- * 统一适配外部插件模块：
- * 1. LinCode 工厂函数 `export default () => PluginDefinition`
- * 2. LinCode 对象定义 `export default { id, apiVersion, activate, ... }`
- * 3. DSH 函数插件 `export default Object.assign(function apply(ctx, cfg) {}, { name, inject })`
- * 4. DSH 对象插件 `export default { name, inject, apply }`
- * 5. DSH 命名导出 `export const name = ...; export const inject = ...; export function apply(ctx, cfg) {}`
+ * 统一适配外部插件模块（与 scripts/verify-plugin-pkg.mjs 保持严格一致）：
+ * 1. LinCode 原生定义：`export default definePlugin({ ... })` / `export const plugin = definePlugin({ ... })`
+ * 2. LinCode 工厂函数：`export default () => PluginDefinition` / `export function createPlugin()`
+ * 3. DSH 次级兼容：对象导出、函数式导出或命名导出 (`export function apply(ctx, cfg) {}`)
  */
 export function adaptPluginModule(
   mod: Record<string, unknown>,
@@ -336,7 +346,7 @@ export function adaptPluginModule(
 ): PluginDefinition<unknown> {
   const def = mod["default"];
 
-  if (isLinCodePluginDefinition(def)) {
+  if (isTaggedPluginDefinition(def) || isLinCodePluginDefinition(def)) {
     return def;
   }
 
@@ -382,13 +392,32 @@ export function adaptPluginModule(
     }
 
     const produced = fn();
-    if (isLinCodePluginDefinition(produced)) {
+    if (isTaggedPluginDefinition(produced) || isLinCodePluginDefinition(produced)) {
       return produced;
     }
     if (isDshPluginObject(produced)) {
       return adaptDshPlugin(produced, fallbackId);
     }
     throw new Error(`外部插件 '${fallbackId}' 的默认导出工厂未返回有效的插件定义`);
+  }
+
+  // 支持命名导出 `export const plugin = definePlugin(...)` 与 `export function createPlugin()`
+  const namedPlugin = mod["plugin"];
+  if (isTaggedPluginDefinition(namedPlugin) || isLinCodePluginDefinition(namedPlugin)) {
+    return namedPlugin;
+  }
+  if (isDshPluginObject(namedPlugin)) {
+    return adaptDshPlugin(namedPlugin, fallbackId);
+  }
+  if (typeof mod["createPlugin"] === "function") {
+    const produced = (mod["createPlugin"] as () => unknown)();
+    if (isTaggedPluginDefinition(produced) || isLinCodePluginDefinition(produced)) {
+      return produced;
+    }
+    if (isDshPluginObject(produced)) {
+      return adaptDshPlugin(produced, fallbackId);
+    }
+    throw new Error(`外部插件 '${fallbackId}' 的 createPlugin() 未返回有效的插件定义`);
   }
 
   if (typeof mod["apply"] === "function") {

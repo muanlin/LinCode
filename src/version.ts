@@ -5,27 +5,21 @@
  */
 
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
+import { resolveLinCodePackageRoot } from "./core/shared/package-root.ts";
 
 function readPackageVersion(): string {
-  const dir = dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    resolve(dir, "..", "package.json"),
-    resolve(dir, "..", "..", "package.json")
-  ];
-  for (const candidate of candidates) {
-    try {
-      const raw = readFileSync(candidate, "utf-8");
-      const pkg = JSON.parse(raw) as { version?: unknown };
-      if (typeof pkg.version === "string" && pkg.version.trim() !== "") {
-        return pkg.version.trim();
-      }
-    } catch {
-      // 尝试下一个候选路径
+  const pkgPath = resolve(resolveLinCodePackageRoot(import.meta.url), "package.json");
+  try {
+    const raw = readFileSync(pkgPath, "utf-8");
+    const pkg = JSON.parse(raw) as { version?: unknown };
+    if (typeof pkg.version === "string" && pkg.version.trim() !== "") {
+      return pkg.version.trim();
     }
+  } catch {
+    // 兜底返回未知版本，避免初始化阶段阻断启动
   }
-  return "1.2.6";
+  return "0.0.0-unknown";
 }
 
 export const APP_VERSION = readPackageVersion();

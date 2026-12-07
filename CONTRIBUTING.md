@@ -5,7 +5,7 @@
 ## 1. 一次任务的节奏
 
 1. 先运行 `git status --short` 检查当前工作树，不覆盖归属不明或无关的未提交修改。
-2. 从 [进度表](docs/PROGRESS.md) 与 [开发路线](docs/ROADMAP.md) 确认当前阶段与目标任务，按 [GEMINI.md](GEMINI.md) 的路由先读主文档，再检索相关符号、契约与调用方。
+2. 先按 [GEMINI.md](GEMINI.md) 的板块路由阅读对应主文档，再检索相关符号、契约与调用方。
 3. 先完成一个可验证的纵向闭环，再按需抽象复用；不为了抽象引入无消费者的接口或占位文件。
 4. 代理修改代码后，**必须主动执行本地类型检查（`npm.cmd run typecheck`）与测试套件（`npm.cmd test`）并自行修复全部报错**，再向用户交付结果。
 5. 仅真实 API 密钥联调、人工 TUI 交互演示或硬件/平台验收交由用户确认。
@@ -21,13 +21,13 @@
 - **严格 TypeScript**：遵守 `tsconfig.json` 的 `strict`、`noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`、`verbatimModuleSyntax`；边界输入（JSON/YAML/tool args/外部配置）使用 `unknown` 并做运行时校验，禁用类型断言掩盖缺字段。
 - **插件隔离边界**：业务协作仅通过 [src/contracts/services.ts](src/contracts/services.ts) 的 `ServiceKey` 与 [src/sdk.ts](src/sdk.ts) 完成，禁止插件之间互相导入内部实现。
 - **时空可组合生命周期**：所有工具、命令、事件监听、定时器与子进程在取得时立即通过 `ctx.onDispose`、`ctx.effect`、`ctx.inject` 或 `ctx.plugin` 纳入 `PluginScope`，保证卸载、休眠与事务性热重载（`reload`）时精确回收。
-- **安全边界**：文件与路径操作必须经过 [src/tools/path-guard.ts](src/tools/path-guard.ts)，命令执行受 `PolicyServiceKey` 与沙箱管控，严禁绕过策略向模型暴露无边界写入或命令能力。
+- **安全边界**：文件与路径操作必须经过 [src/core/shared/path-guard.ts](src/core/shared/path-guard.ts)，命令执行受 `PolicyServiceKey` 与沙箱管控，严禁绕过策略向模型暴露无边界写入或命令能力。
 - **零运行依赖优先**：优先使用 Node.js >= 24 内置能力，避免引入重型第三方运行时依赖。
 
 ## 4. 文档同步与版本管理
 
-- **版本号单一来源**：[src/version.ts](src/version.ts) 运行时直接读取 [package.json](package.json) 的 `version`；升级版本时同步更新 `package.json`、[README.md](README.md) 与 [docs/PROGRESS.md](docs/PROGRESS.md)。
-- **按需同步文档**：每次功能或契约变更同步更新受影响的架构、契约、指引与进度文档，记录实际已验证结果与已知限制。
+- **版本号单一来源**：[src/version.ts](src/version.ts) 运行时直接读取 [package.json](package.json) 的 `version`；升级版本时同步更新 `package.json` 与受影响的文档（如 [README.md](README.md)）。
+- **按需同步文档**：每次功能或契约变更同步更新受影响的架构、契约、配置与指南文档，记录实际已验证结果与已知限制。
 
 ## 5. Git 与提交规范
 
@@ -36,9 +36,9 @@
   - 第 1 行为语义化版本号（如 `1.1.9`），第 2 行留空，第 3 行起按 `1.`、`2.` 编号简述改动。
   - 每条说明对应文件、修改内容、实现机制与改动原因；不单列常规编译/测试通过流水账，不引用外部参考项目名称。
 
-## 6. 学习与协作提问建议
+## 6. 排错与协作建议
 
-- 阶段复盘需能回答：数据由谁拥有、生命周期由谁创建与释放、失败路径如何触发并回滚。
-- 向助手排查问题时提供：复现命令、相关文件、完整报错与预期/实际结果；注意脱敏，勿粘贴真实 API 密钥或私密会话。
+- 设计评审与排错需明确：数据由谁拥有、生命周期由谁创建与释放、失败路径如何触发并回滚。
+- 提交问题或协作排查时提供：复现命令、相关文件、完整报错与预期/实际结果；注意脱敏，勿粘贴真实 API 密钥或私密会话。
 
 公开发布前需确认本项目开源许可证、插件兼容策略与支持范围。

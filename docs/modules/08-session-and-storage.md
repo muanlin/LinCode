@@ -10,21 +10,21 @@
 开发本板块时，**仅需按需读取以下文件**：
 
 - **存储与分叉核心**：
-  - [jsonl-store.ts](file:///e:/LinCode/src/storage/jsonl-store.ts)（JSONL 读写、半行尾部修复、单写者串行队列、`findLatestSessionId` 最近会话检索）
-  - [fork-helper.ts](file:///e:/LinCode/src/storage/fork-helper.ts)（`buildForkSlice`、`sanitizeForkMessages`）
+  - [jsonl-store.ts](../../src/storage/jsonl-store.ts)（JSONL 读写、半行尾部修复、单写者串行队列、`findLatestSessionId` 最近会话检索）
+  - [fork-helper.ts](../../src/storage/fork-helper.ts)（`buildForkSlice`、`sanitizeForkMessages`）
 - **业务插件**：
-  - [session-memory.ts](file:///e:/LinCode/src/plugins/session-memory.ts)（纯内存 `SessionServiceKey` 实现）
-  - [storage-jsonl.ts](file:///e:/LinCode/src/plugins/storage-jsonl.ts)（磁盘 JSONL `SessionServiceKey` 实现）
-  - [session-manager.ts](file:///e:/LinCode/src/plugins/session-manager.ts) 与子模块：
-    - [index.ts](file:///e:/LinCode/src/plugins/session-manager/index.ts)
-    - [helpers.ts](file:///e:/LinCode/src/plugins/session-manager/helpers.ts)
-    - [modals.ts](file:///e:/LinCode/src/plugins/session-manager/modals.ts)
+  - [session-memory.ts](../../src/plugins/session-memory.ts)（纯内存 `SessionServiceKey` 实现）
+  - [storage-jsonl.ts](../../src/plugins/storage-jsonl.ts)（磁盘 JSONL `SessionServiceKey` 实现）
+  - [session-manager.ts](../../src/plugins/session-manager.ts) 与子模块：
+    - [index.ts](../../src/plugins/session-manager/index.ts)
+    - [helpers.ts](../../src/plugins/session-manager/helpers.ts)
+    - [modals.ts](../../src/plugins/session-manager/modals.ts)
 - **测试文件**：
-  - [jsonl-store.test.ts](file:///e:/LinCode/tests/unit/jsonl-store.test.ts)
-  - [session-manager.test.ts](file:///e:/LinCode/tests/unit/session-manager.test.ts)
-  - [session-fork.test.ts](file:///e:/LinCode/tests/unit/session-fork.test.ts)
+  - [jsonl-store.test.ts](../../tests/unit/jsonl-store.test.ts)
+  - [session-manager.test.ts](../../tests/unit/session-manager.test.ts)
+  - [session-fork.test.ts](../../tests/unit/session-fork.test.ts)
 
-## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
+## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
   - `SessionServiceKey`（L488），接口 `SessionService`（L80–L91）：`getHistory`、`append`、`clear`、`switchSession`、`forkSession`、`listSessionIds`、`getSessionMessages`、`deleteSession`。

@@ -1288,10 +1288,16 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           return;
         }
 
-        // 非 TTY 降级模式：使用 readline 线性输出
+        // 非 TTY 降级模式：使用 readline 线性输出（仅当自定义 output 实现 WritableStream 时透传）
+        const isWritable = (out: unknown): out is NodeJS.WritableStream =>
+          typeof out === "object" &&
+          out !== null &&
+          typeof (out as { write?: unknown }).write === "function" &&
+          typeof (out as { end?: unknown }).end === "function" &&
+          typeof (out as { on?: unknown }).on === "function";
         rl = createInterface({
           input: tuiIn,
-          output: defaultOutput,
+          output: isWritable(tuiOut) ? tuiOut : defaultOutput,
           terminal: false
         });
 
@@ -1311,7 +1317,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           cwd: process.cwd(),
           toolNames: getVisibleTools(tools).map((t) => t.name),
           sessionCount: session.getHistory().length,
-          mode: modeService?.getMode()
+          mode: modeService?.getMode(),
+          permissionMode: permissionService?.getPermissionMode()
         });
 
         void (async () => {

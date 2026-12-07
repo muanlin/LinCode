@@ -9,7 +9,11 @@
  * 5. 无循环依赖（存在环时输出完整环路链）
  */
 
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import {
+  PLUGIN_API_VERSION,
+  isApiVersionCompatible,
+  type PluginDefinition
+} from "../contracts/plugin.ts";
 
 export interface PluginRegistration<TConfig = unknown> {
   plugin: PluginDefinition<TConfig>;
@@ -72,7 +76,7 @@ export function resolveActivationOrder(
     if (byId.has(plugin.id)) {
       throw new Error(`插件 ID 重复: '${plugin.id}'`);
     }
-    if (plugin.apiVersion !== PLUGIN_API_VERSION) {
+    if (!isApiVersionCompatible(plugin.apiVersion)) {
       throw new Error(
         `插件 '${plugin.id}' 的 apiVersion '${plugin.apiVersion}' 不受支持（当前运行时要求 '${PLUGIN_API_VERSION}'）`
       );

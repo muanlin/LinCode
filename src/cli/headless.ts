@@ -1,16 +1,16 @@
 /**
- * LinCode - P26 无头单轮 CLI 执行辅助 (`--print` / `-p` 与 `--json`)
+ * LinCode - 无头单轮 CLI 执行辅助 (`--print` / `-p` 与 `--json`)
  *
  * 允许在 CI、Shell 管道与脚本场景下免除交互式 TUI/Web 界面，
  * 执行单轮 Agent 推理、可选绑定/恢复指定会话并干净关闭运行时。
  */
 
 import type { ModelUsage } from "../contracts/model.ts";
-import type { AgentTurnResult } from "../loop/agent-loop.ts";
 import {
   AgentRunnerKey,
   SessionManagerKey,
-  SessionServiceKey
+  SessionServiceKey,
+  type AgentTurnResult
 } from "../contracts/services.ts";
 import type { PluginRuntime } from "../runtime/plugin-runtime.ts";
 

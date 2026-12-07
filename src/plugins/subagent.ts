@@ -320,7 +320,18 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
         const childSessionId =
           request.sessionId && SESSION_ID_PATTERN.test(request.sessionId)
             ? request.sessionId
-            : `sub-${runId}`;
+            : runId;
+
+        // 限制历史运行记录上限，优先淘汰最早已结束的记录以防长驻会话内存增长
+        if (runs.size >= 200) {
+          for (const [oldId, oldRec] of runs.entries()) {
+            if (oldRec.status !== "running" && oldRec.status !== "queued") {
+              runs.delete(oldId);
+              childRunIds.delete(oldId);
+              if (runs.size < 200) break;
+            }
+          }
+        }
 
         const record: SubagentRunRecord = {
           runId,
@@ -628,14 +639,14 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
           }
 
           if (dialog) {
-            const renderModal = (statusMessage?: string): void => {
+            const buildAgentsModalSpec = (statusMessage?: string) => {
               const latestRuns = service.listRuns();
               const budget = service.getBudgetSnapshot?.();
               const subtitle = budget
                 ? `活跃 ${budget.activeRuns} · 排队 ${budget.queuedRuns} · 共享步数 ${budget.usedSteps}/${budget.maxTotalSteps} · 工具 ${budget.usedToolCalls}/${budget.maxTotalToolCalls}`
                 : `共 ${latestRuns.length} 条记录`;
 
-              dialog.openModal({
+              return {
                 title: "子代理实时观测 (/agents)",
                 subtitle,
                 searchable: true,
@@ -651,20 +662,20 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
                   { key: "x", label: "全部取消" }
                 ],
                 footerHint: "↑/↓ 选择 · Enter 查看详情 · c 取消 · x 全部取消 · Esc 关闭",
-                onAction(actionKey, item) {
+                onAction(actionKey: string, item: { id: string }) {
                   if (actionKey === "x") {
                     const count = service.cancelAll();
-                    renderModal(`已请求取消 ${count} 个活跃子代理`);
+                    refreshModal(`已请求取消 ${count} 个活跃子代理`);
                     return;
                   }
                   if (actionKey === "c") {
                     const ok = service.cancelRun(item.id);
-                    renderModal(
+                    refreshModal(
                       ok ? `已取消子代理 ${item.id}` : `子代理 ${item.id} 当前不在运行状态`
                     );
                   }
                 },
-                onSelect(option) {
+                onSelect(option: { id: string }) {
                   const rec = service.getRun(option.id);
                   if (!rec) return;
                   const push = dialog.pushModal ?? dialog.openModal;
@@ -683,9 +694,17 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
                     ]
                   });
                 }
-              });
+              };
             };
-            renderModal();
+            const refreshModal = (statusMessage?: string): void => {
+              const spec = buildAgentsModalSpec(statusMessage);
+              if (dialog.isModalOpen()) {
+                dialog.updateModal(spec);
+              } else {
+                dialog.openModal(spec);
+              }
+            };
+            dialog.openModal(buildAgentsModalSpec());
             return;
           }
 
@@ -698,8 +717,8 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
 
         ctx.onDispose(
           commands.register({
-            name: "agents",
-            aliases: ["subagents"],
+            name: "/agents",
+            aliases: ["/subagents"],
             description: "管理与查看子代理",
             usage: "/agents [子命令]",
             execute: handleAgentsCommand

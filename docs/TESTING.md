@@ -103,4 +103,4 @@ node scripts/eval-agent.mjs --mode live --config configs/deepseek-tui.json --rep
 脱敏证据位置：
 ```
 
-初始化阶段不预建 CI 构建流水线。等实际脚本稳定后，由用户决定将哪些验证接入 CI，避免一个空仓库显示误导性的构建状态。
+CI 流水线位于 [.github/workflows/ci.yml](../.github/workflows/ci.yml)，在 `ubuntu-latest` 与 `windows-latest` 双平台上自动执行 `npm run typecheck`、`npm run build`、`npm test` 与 `npm run plugin:check`。

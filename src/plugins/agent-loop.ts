@@ -16,7 +16,8 @@ import {
   ModelProviderKey,
   SessionServiceKey,
   ToolExecutorKey,
-  ToolRegistryKey
+  ToolRegistryKey,
+  type AgentTurnResult
 } from "../contracts/services.ts";
 import type {
   ModelProvider,
@@ -25,7 +26,6 @@ import type {
   ModelUsage
 } from "../contracts/model.ts";
 import type { ToolResult } from "../contracts/tool.ts";
-import type { AgentTurnResult } from "../loop/agent-loop.ts";
 
 export interface AgentLoopPluginConfig {
   maxSteps: number;

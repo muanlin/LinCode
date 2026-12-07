@@ -1,75 +1,201 @@
-# LinCode 基础架构与板块索引
+# LinCode 架构总览
 
-状态：已实现（对应 `src/` 微内核、47 个内置插件与 `configs/` 装配）。
+LinCode 的核心架构信条是 **「牢固的基础框架（Core/Harness）+ 可插拔的业务插件（Plugins）」**：
+- 微内核不关心具体的大模型厂商、工具集、权限策略、存储介质或前端界面，只负责依赖拓扑装配、作用域资源回收、事件派发与故障隔离；
+- 所有业务能力通过 [src/contracts/services.ts](../src/contracts/services.ts) 中的类型化 `ServiceKey` 与 [src/sdk.ts](../src/sdk.ts) 协作，**严格禁止插件之间直接导入彼此实现**（由自动化测试 [architecture-boundaries.test.ts](../tests/contracts/architecture-boundaries.test.ts) 永久守卫）。
 
-> **按需阅读原则**：日常开发某个功能时，**不要通读全仓代码**。请先通过下表定位目标板块，只阅读对应板块文档及其列出的代码白名单。
+---
 
-## 1. 设计边界
-
-LinCode 是面向单机单用户的本地 TypeScript Agent（Node.js >= 24）。
-
-「一切皆插件」的可检验定义：**模型、工具、沙箱、会话存储、上下文策略、权限审批、Agent 循环、子代理与交互界面均通过配置替换；插件之间禁止互相导入实现，所有业务协作仅通过 [services.ts](file:///e:/LinCode/src/contracts/services.ts) 中的 `ServiceKey` 与事件总线完成。**
-
-## 2. 总体结构
+## 1. 四层单向依赖边界
 
 ```mermaid
 flowchart TD
-  Boot["启动入口 (bootstrap.ts / bin/lincode.ts)"] --> Config["配置解析 (src/config)"]
-  Boot --> Runtime["微内核运行时 (src/runtime)"]
-  Runtime --> Bus["ServiceKey 服务总线与事件总线"]
-  Bus --> UI["TUI / CLI / 命令 / 弹窗"]
-  Bus --> WebUI["Web UI / HTTP·SSE 控制面"]
-  Bus --> Loop["Agent 循环 / 上下文 / 轨迹"]
-  Bus --> Models["模型提供商与热切换"]
-  Bus --> Tools["工具执行 / 沙箱 / MCP"]
-  Bus --> Policy["权限策略 / 模式 / 审批"]
-  Bus --> Session["会话管理 / JSONL 存储"]
-  Bus --> Subagent["子代理编排 / 外部 CLI"]
-  Bus --> PluginMgr["插件发现 / 校验 / Creator Mode"]
+  subgraph Core["Core / Harness 基础内核层（零业务依赖）"]
+    Shared["src/core/shared/*<br/>(path-guard / yaml-parser / package-root / npm-name)"]
+    Contracts["src/contracts/*<br/>(plugin / model / tool / errors / events / services/*)"]
+    Runtime["src/runtime/*<br/>(PluginRuntime / PluginScope / EventBus / DependencyGraph)"]
+    SDK["src/sdk.ts<br/>(唯一面向插件的公共出口 lincode/sdk)"]
+  end
+
+  subgraph App["组合根与应用装配层"]
+    Bootstrap["src/bootstrap.ts + src/catalog.ts<br/>(配置合并 / CLI 解析 / 内置插件目录)"]
+    Config["src/config/* + src/cli/headless.ts + src/diagnostics/*"]
+  end
+
+  subgraph Domain["可复用领域能力库"]
+    Libs["src/model/* · src/tools/* · src/storage/* · src/context/*<br/>src/subagent/* · src/rag/* · src/ui/* · src/web/*"]
+  end
+
+  subgraph Plugins["可插拔业务插件层（46 个内置插件 + 外部/npm 插件）"]
+    Builtins["src/plugins/*<br/>(严格零跨插件直接导入)"]
+  end
+
+  Runtime --> Contracts
+  Runtime --> Shared
+  SDK --> Contracts
+  SDK --> Runtime
+  Bootstrap --> Runtime
+  Bootstrap --> Config
+  Bootstrap --> Builtins
+  Plugins --> SDK
+  Plugins --> Libs
+  Libs --> Contracts
+  Libs --> Shared
 ```
 
-## 3. 十一大独立开发板块
+**强制架构不变量（CI 自动检验）**：
+1. `src/contracts/**` 不得导入契约层以外的任何内部文件；
+2. `src/core/**` 不得依赖任何业务实现；
+3. `src/runtime/**` 仅允许依赖 `runtime/`、`contracts/` 与 `core/`；
+4. `src/plugins/<A>` 不得直接导入 `src/plugins/<B>`；
+5. 非组合根模块（如 `src/eval/**`）不得直接导入 `src/plugins/**`；
+6. `src/**` 全仓保持严格 `0` 处 `any`。
 
-| 编号 | 板块名称 | 职责摘要 | 板块开发文档 |
-| :--- | :--- | :--- | :--- |
-| 01 | **微内核与运行时** | 生命周期状态机、拓扑排序、Scope、热重载、`sdk.ts`、`bootstrap.ts` | [01-runtime.md](file:///e:/LinCode/docs/modules/01-runtime.md) |
-| 02 | **配置解析与装配** | JSON / 零依赖 YAML 解析、配置校验、`configs/` 预设 | [02-config.md](file:///e:/LinCode/docs/modules/02-config.md) |
-| 03 | **插件管理与热挂载** | `.lincode/plugins` 发现、npm 加载、`/plugins`、Creator Mode 校验 | [03-plugin-management.md](file:///e:/LinCode/docs/modules/03-plugin-management.md) |
-| 04 | **模型接入与切换** | Mock / OpenAI / Anthropic / DeepSeek / GLM / 讯飞、SSE、`/models` | [04-models.md](file:///e:/LinCode/docs/modules/04-models.md) |
-| 05 | **循环、上下文与轨迹** | 多轮 turn 控制、历史裁剪、`update_plan`、`/trajectory` | [05-agent-loop-and-context.md](file:///e:/LinCode/docs/modules/05-agent-loop-and-context.md) |
-| 06 | **工具、沙箱与 MCP** | `ToolRegistry`/`ToolExecutor`、Schema 校验、声明式 `hooks`、读写删搜、BM25 RAG、本地/Docker/远程沙箱、MCP (Stdio/HTTP·SSE)、C 扩展桥接 | [06-tools-and-sandbox.md](file:///e:/LinCode/docs/modules/06-tools-and-sandbox.md) |
-| 07 | **权限策略与审批** | `Plan`/`Build` 模式、4 档权限策略、`ApprovalPort` 审批交互 | [07-policy-and-approval.md](file:///e:/LinCode/docs/modules/07-policy-and-approval.md) |
-| 08 | **会话管理与存储** | 内存/JSONL 懒落盘、多会话切换与导出、Append-only 会话分叉 | [08-session-and-storage.md](file:///e:/LinCode/docs/modules/08-session-and-storage.md) |
-| 09 | **TUI、CLI 与命令** | 全屏 TUI（边栏/鼠标/快捷键）、基础 CLI、命令管理器、弹窗服务 | [09-tui-cli-and-commands.md](file:///e:/LinCode/docs/modules/09-tui-cli-and-commands.md) |
-| 10 | **子代理与外部适配** | `SubagentServiceKey` 编排、预算与上下文隔离、外部 CLI 适配器 | [10-subagents.md](file:///e:/LinCode/docs/modules/10-subagents.md) |
-| 11 | **Web UI 与控制面** | 浏览器三栏工作台、REST + SSE 实时事件流、令牌/Origin 防护与 Web 审批桥接 | [11-web-ui.md](file:///e:/LinCode/docs/modules/11-web-ui.md) |
+---
 
-## 4. 一个 Turn 的核心执行流
+## 2. 核心 ServiceKey 依赖分层（DAG）
 
-```text
-用户输入 → 记录到 SessionService → 创建 Turn 预算与 AbortSignal
-  → ContextBuilder 生成本轮消息与可见工具快照
-  → ModelProvider 请求模型（支持流式与取消）
-      ├─ 仅文本：记录并结束 (completed)
-      └─ 工具调用：ToolExecutor 逐个执行 [Schema校验 → Policy评估 → Approval审批 → 执行 → 输出截断]
-            ├─ 未超预算：回填结果并进入下一轮请求
-            └─ 已超预算 / 取消 / 异常：收尾并进入对应终态
+```mermaid
+flowchart LR
+  subgraph Foundation["基础服务层"]
+    Model["ModelProviderKey<br/>(model-*)"]
+    Session["SessionServiceKey<br/>(session-memory / storage-jsonl)"]
+    Mode["ModeServiceKey & PermissionServiceKey<br/>(mode-manager)"]
+    Approval["ApprovalPortKey<br/>(approval-tui / approval-deny)"]
+    Sandbox["SandboxServiceKey<br/>(sandbox-local / docker / remote)"]
+    Hooks["HookServiceKey<br/>(hooks)"]
+    Commands["CommandRegistryKey<br/>(commands)"]
+    Dialog["DialogServiceKey<br/>(dialog-selector)"]
+  end
+
+  subgraph Governance["工具与治理层"]
+    Policy["PolicyServiceKey<br/>(policy-mode / readonly / local)"]
+    Tools["ToolRegistryKey & ToolExecutorKey<br/>(tools)"]
+    ToolPlugins["tool-* / mcp-client / rag-basic / plugin-builder"]
+  end
+
+  subgraph Orchestration["推理与编排层"]
+    Context["ContextBuilderKey & CompactionServiceKey<br/>(context-basic / compaction-basic)"]
+    Loop["AgentRunnerKey<br/>(agent-loop)"]
+    Subagent["SubagentServiceKey<br/>(subagent / subagent-external)"]
+  end
+
+  subgraph Surface["交互与控制面层"]
+    TUI["cli-tui / cli"]
+    Web["web-ui (WebServerServiceKey)"]
+    Headless["cli/headless (-p / --json)"]
+  end
+
+  Policy --> Mode
+  Policy --> Approval
+  Tools --> Policy
+  Tools -.-> Hooks
+  ToolPlugins --> Tools
+  ToolPlugins -.-> Sandbox
+  Context --> Session
+  Loop --> Model
+  Loop --> Tools
+  Loop --> Session
+  Loop --> Context
+  Subagent --> Model
+  Subagent --> Tools
+  TUI --> Loop
+  TUI --> Commands
+  TUI --> Dialog
+  Web --> Loop
+  Web --> Commands
+  Headless --> Loop
 ```
 
-核心状态机：`idle → requesting → executing → requesting ... → completed | failed | cancelled | budget_exhausted`。
+---
 
-## 5. 跨板块通用契约与参考文档
+## 3. 工具执行与安全治理流水线
 
-- **公共契约源码**：[plugin.ts](file:///e:/LinCode/src/contracts/plugin.ts)、[services.ts](file:///e:/LinCode/src/contracts/services.ts)、[model.ts](file:///e:/LinCode/src/contracts/model.ts)、[tool.ts](file:///e:/LinCode/src/contracts/tool.ts)
-- **进阶规范**：[插件契约](file:///e:/LinCode/docs/PLUGIN_CONTRACT.md) | [插件构建指引](file:///e:/LinCode/docs/PLUGIN_BUILDING_GUIDE.md) | [测试与验证](file:///e:/LinCode/docs/TESTING.md)
+```mermaid
+sequenceDiagram
+  participant Loop as AgentRunner (agent-loop)
+  participant Exec as ToolExecutor (tools)
+  participant Schema as SchemaValidator
+  participant Policy as PolicyService (policy-mode)
+  participant Appr as ApprovalPort (approval-tui/web)
+  participant Hooks as HookService (hooks)
+  participant Tool as ToolDefinition
 
-## 6. 架构融合与标杆对齐
+  Loop->>Exec: execute(ToolCall, signal)
+  Exec->>Schema: validateToolArguments(schema, args)
+  alt 参数非法
+    Schema-->>Exec: 返回结构化参数错误
+  else 参数合法
+    Exec->>Policy: evaluate(toolName, args, signal)
+    opt 需要人工审批（如 Build + ask / 删除 / 越权）
+      Policy->>Appr: requestApproval(request, signal)
+      Appr-->>Policy: approved / denied
+    end
+    alt 策略拒绝
+      Policy-->>Exec: deny(reason)
+    else 策略放行
+      opt 已装配 hooks 插件
+        Exec->>Hooks: runPreToolUse(callId, toolName, args)
+      end
+      Exec->>Tool: execute(args, combinedSignal) [受超时与取消竞态保护]
+      Tool-->>Exec: raw output
+      opt 已装配 hooks 插件
+        Exec->>Hooks: runPostToolUse(callId, toolName, ok, output)
+      end
+      Exec-->>Loop: 统一截断后的 ToolResult
+    end
+  end
+```
 
-LinCode 集成了当前主流编码 Agent 与插件微内核的核心优秀设计：
+---
 
-| 参考来源 | 吸收的核心设计 | LinCode 对应实现 |
+## 4. 单轮对话（Turn）与热重载数据流
+
+### 4.1 Turn 主流程
+1. **输入与瞬态上下文**：接收用户输入（TUI / Web / Headless），加载工作区记忆（`LINCODE.md` / `AGENTS.md` / `.lincode/rules/*.md`）与 `@file` 引用提示，写入 `SessionService` 并派发 `agent:turn:start`。
+2. **上下文构建与自动压缩**：若装配 `CompactionService` 且估算 Token 超出阈值，先执行非破坏性摘要压缩（不改写原始 JSONL 历史）；再由 `ContextBuilder` 组装发送给模型的消息切片。
+3. **流式推理与工具闭环**：调用 `ModelProvider.completeStream()`（回退 `complete()`），推送 `agent:text:delta`；若返回 `toolCalls`，经 `ToolExecutor` 完成参数校验、策略审批、前后置 `HookService` 与执行，结果写回会话并进入下一步；遇到 `question` 交互工具或用户取消（`AbortSignal`）时妥善保存已完成部分文本并结束本轮。
+4. **收尾与观测**：派发 `agent:turn:end`（携带 `status`/`steps`/`toolCallsExecuted`/`usage`），触发 `TurnEnd` 钩子、轨迹记录与工作区变更快照更新。
+
+### 4.2 事务性热重载（`PluginRuntime.reload()`）
+
+```mermaid
+sequenceDiagram
+  participant Caller as PluginManager / Host
+  participant RT as PluginRuntime (opQueue)
+  participant Old as 旧插件实例 & 强依赖消费者
+  participant New as 新插件实例
+
+  Caller->>RT: reload(newPlugin, newConfig)
+  RT->>RT: 1. 静态图校验 + 单次 validateConfig()
+  RT->>Old: 2. capturePluginState() (onSaveState / saveState)
+  RT->>Old: 3. 派发 runtime:service:disposing -> 消费者级联休眠 -> 旧实例 stop() + Scope LIFO 释放
+  RT->>New: 4. 挂载新实例并传入 restoredState，按波次唤醒休眠消费者
+  alt 新实例激活或启动失败
+    RT->>New: 5a. 清理失败实例 Scope
+    RT->>Old: 5b. 自动回滚挂载旧实例 + 恢复状态快照 + 唤醒原消费者
+    RT-->>Caller: 抛出含 cause 的回滚错误
+  else 成功
+    RT-->>Caller: 返回 MountResult (active)
+  end
+```
+
+---
+
+## 5. 按需阅读模块索引
+
+各板块的详细设计、源码白名单与测试入口维护在 `docs/modules/`：
+
+| 板块 | 文档 | 核心范围 |
 | :--- | :--- | :--- |
-| **OpenCode** | `Plan` / `Build` 双主模式隔离、工具输出折叠与变更 Diff 预览 | `mode-manager` + `policy-mode`（`Tab` 一键切换）、`cli-tui` 折叠卡片与右侧 Diff 面板 |
-| **DeepSeek Harness / Cordis** | 时空可组合微内核、协效应作用域与事务性热重载 | `PluginRuntime`（`mount`/`unmount`/`reload`/`ctx.inject`/`ctx.plugin`）、`PluginScope` 与 `dsh-compat` |
-| **Codex** | 纵深沙箱隔离、命令递归审计与最小权限子代理 | L1 本地 / L2 Docker / L3 远程沙箱、`command-guard`、`sandbox-local` 密钥清洗与 `SubagentServiceKey` |
-| **Antigravity** | 极简暗色三栏工作台、结构化任务拆解与可追溯执行轨迹 | `web-ui`（面包屑、`Review` 胶囊、悬浮输入卡片、零 `innerHTML` Markdown）、`task-plan` 与 `trajectory` |
+| 01 微内核与运行时 | [01-runtime.md](modules/01-runtime.md) | `src/runtime/*`, `src/contracts/plugin.ts`, `src/sdk.ts`, `src/bootstrap.ts`, `src/catalog.ts` |
+| 02 配置解析与装配 | [02-config.md](modules/02-config.md) | `src/config/*`, `src/core/shared/yaml-parser.ts`, `configs/*` |
+| 03 插件管理与热挂载 | [03-plugin-management.md](modules/03-plugin-management.md) | `src/runtime/{plugin-discovery,package-loader,plugin-validator}.ts`, `src/plugins/{plugin-manager,plugin-builder}.ts` |
+| 04 模型接入与切换 | [04-models.md](modules/04-models.md) | `src/model/*`, `src/contracts/model.ts`, `src/plugins/model-*.ts` |
+| 05 循环、上下文与轨迹 | [05-agent-loop-and-context.md](modules/05-agent-loop-and-context.md) | `src/context/*`, `src/storage/trajectory-recorder.ts`, `src/plugins/{agent-loop,context-basic,compaction-basic,task-plan,trajectory}.ts` |
+| 06 工具、沙箱与 MCP | [06-tools-and-sandbox.md](modules/06-tools-and-sandbox.md) | `src/tools/*`, `src/contracts/tool.ts`, `src/plugins/{tools,tool-*,sandbox-*,mcp-client}.ts` |
+| 07 权限策略与审批 | [07-policy-and-approval.md](modules/07-policy-and-approval.md) | `src/plugins/{mode-manager,policy-*,approval-*}.ts` |
+| 08 会话管理与存储 | [08-session-and-storage.md](modules/08-session-and-storage.md) | `src/storage/*`, `src/plugins/{session-memory,storage-jsonl,session-manager/*}.ts` |
+| 09 TUI、CLI 与命令 | [09-tui-cli-and-commands.md](modules/09-tui-cli-and-commands.md) | `src/ui/*`, `src/cli/headless.ts`, `src/plugins/{cli,cli-tui/*,commands,dialog-selector}.ts` |
+| 10 子代理与外部适配 | [10-subagents.md](modules/10-subagents.md) | `src/subagent/*`, `src/plugins/{subagent,subagent-external}.ts` |
+| 11 Web UI 与控制面 | [11-web-ui.md](modules/11-web-ui.md) | `src/web/*`, `src/plugins/web-ui.ts` |

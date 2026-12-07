@@ -39,61 +39,16 @@ import {
   scanLocalPluginFiles
 } from "./runtime/plugin-discovery.ts";
 import { loadNpmPluginModule } from "./runtime/package-loader.ts";
-import { createMockModelPlugin } from "./plugins/model-mock.ts";
-import { createOpenAIModelPlugin } from "./plugins/model-openai.ts";
-import { createAnthropicModelPlugin } from "./plugins/model-anthropic.ts";
-import {
-  createDeepSeekModelPlugin,
-  createGlmModelPlugin,
-  createXfyunModelPlugin
-} from "./plugins/model-presets.ts";
-import { createReadOnlyPolicyPlugin } from "./plugins/policy-readonly.ts";
-import { createLocalPolicyPlugin } from "./plugins/policy-local.ts";
-import { createModePolicyPlugin } from "./plugins/policy-mode.ts";
-import { createDenyApprovalPlugin } from "./plugins/approval-deny.ts";
-import { createTuiApprovalPlugin } from "./plugins/approval-tui.ts";
-import { createToolsPlugin } from "./plugins/tools.ts";
-import { createCalculatorToolPlugin } from "./plugins/tool-calculator.ts";
-import { createFilesReadToolPlugin } from "./plugins/tool-files-read.ts";
-import { createFilesEditToolPlugin } from "./plugins/tool-files-edit.ts";
-import { createFilesWriteToolPlugin } from "./plugins/tool-files-write.ts";
-import { createFilesDeleteToolPlugin } from "./plugins/tool-files-delete.ts";
-import { createCodeSearchToolPlugin } from "./plugins/tool-code-search.ts";
-import { createShellToolPlugin } from "./plugins/tool-shell.ts";
-import { createQuestionToolPlugin } from "./plugins/tool-question.ts";
-import { createLocalSandboxPlugin } from "./plugins/sandbox-local.ts";
-import { createDockerSandboxPlugin } from "./plugins/sandbox-docker.ts";
-import { createPluginBuilderPlugin } from "./plugins/plugin-builder.ts";
+import { createBuiltinCatalog } from "./catalog.ts";
 import {
   CORE_PROTECTED_PLUGIN_IDS,
   createPluginManagerPlugin,
   type PluginInventorySeed,
   type PluginManagerController
 } from "./plugins/plugin-manager.ts";
-import { createMemorySessionPlugin } from "./plugins/session-memory.ts";
-import { createJsonlSessionPlugin } from "./plugins/storage-jsonl.ts";
-import { createCommandsPlugin } from "./plugins/commands.ts";
-import { createModeManagerPlugin } from "./plugins/mode-manager.ts";
-import { createTaskPlanPlugin } from "./plugins/task-plan.ts";
-import { createSessionManagerPlugin } from "./plugins/session-manager.ts";
-import { createBasicContextPlugin } from "./plugins/context-basic.ts";
-import { createCompactionBasicPlugin } from "./plugins/compaction-basic.ts";
-import { createAgentLoopPlugin } from "./plugins/agent-loop.ts";
-import { createMcpClientPlugin } from "./plugins/mcp-client.ts";
-import { createHooksPlugin } from "./plugins/hooks.ts";
-import { createCliPlugin } from "./plugins/cli.ts";
-import { createCliTuiPlugin } from "./plugins/cli-tui/index.ts";
-import { createWebUiPlugin } from "./plugins/web-ui.ts";
-import { createDialogSelectorPlugin } from "./plugins/dialog-selector.ts";
-import { createModelSwitcherPlugin } from "./plugins/model-switcher.ts";
-import { createTrajectoryPlugin } from "./plugins/trajectory.ts";
-import { createSubagentPlugin } from "./plugins/subagent.ts";
-import { createExternalSubagentPlugin } from "./plugins/subagent-external.ts";
-import { createRagBasicPlugin } from "./plugins/rag-basic.ts";
-import { createRemoteSandboxPlugin } from "./plugins/sandbox-remote.ts";
-import { createNativeCToolPlugin } from "./plugins/tool-native-c.ts";
 
 export {
+  createBuiltinCatalog,
   loadAppConfigFile,
   parseAppConfigText,
   validateAppConfig,
@@ -102,73 +57,11 @@ export {
   type PluginEntryConfig
 };
 
-export type PluginFactory = (runtime: PluginRuntime) => PluginDefinition<never>;
-
 export interface StartAppOptions {
   includeCli?: boolean | undefined;
   silentLogger?: boolean | undefined;
   rootDir?: string | undefined;
   persistPluginState?: boolean | undefined;
-}
-
-export function createBuiltinCatalog(
-  onCliExit?: () => Promise<void>,
-  pluginManagerController?: PluginManagerController
-): Map<string, () => PluginDefinition<unknown>> {
-  const catalog = new Map<string, () => PluginDefinition<unknown>>();
-  catalog.set("model-mock", () => createMockModelPlugin() as PluginDefinition<unknown>);
-  catalog.set("model-openai", () => createOpenAIModelPlugin() as PluginDefinition<unknown>);
-  catalog.set("model-anthropic", () => createAnthropicModelPlugin() as PluginDefinition<unknown>);
-  catalog.set("model-deepseek", () => createDeepSeekModelPlugin() as PluginDefinition<unknown>);
-  catalog.set("model-glm", () => createGlmModelPlugin() as PluginDefinition<unknown>);
-  catalog.set("model-xfyun", () => createXfyunModelPlugin() as PluginDefinition<unknown>);
-  catalog.set("policy-readonly", () => createReadOnlyPolicyPlugin() as PluginDefinition<unknown>);
-  catalog.set("policy-local", () => createLocalPolicyPlugin());
-  catalog.set("policy-mode", () => createModePolicyPlugin() as PluginDefinition<unknown>);
-  catalog.set("approval-deny", () => createDenyApprovalPlugin());
-  catalog.set("approval-tui", () => createTuiApprovalPlugin());
-  catalog.set("tools", () => createToolsPlugin() as PluginDefinition<unknown>);
-  catalog.set("tool-calculator", () => createCalculatorToolPlugin());
-  catalog.set("tool-files-read", () => createFilesReadToolPlugin() as PluginDefinition<unknown>);
-  catalog.set("tool-files-edit", () => createFilesEditToolPlugin() as PluginDefinition<unknown>);
-  catalog.set("tool-files-write", () => createFilesWriteToolPlugin() as PluginDefinition<unknown>);
-  catalog.set("tool-files-delete", () => createFilesDeleteToolPlugin() as PluginDefinition<unknown>);
-  catalog.set("tool-code-search", () => createCodeSearchToolPlugin() as PluginDefinition<unknown>);
-  catalog.set("tool-shell", () => createShellToolPlugin() as PluginDefinition<unknown>);
-  catalog.set("tool-question", () => createQuestionToolPlugin());
-  catalog.set("sandbox-local", () => createLocalSandboxPlugin() as PluginDefinition<unknown>);
-  catalog.set("sandbox-docker", () => createDockerSandboxPlugin() as PluginDefinition<unknown>);
-  catalog.set("plugin-builder", () => createPluginBuilderPlugin() as PluginDefinition<unknown>);
-  catalog.set(
-    "plugin-manager",
-    () =>
-      createPluginManagerPlugin({ controller: pluginManagerController }) as PluginDefinition<unknown>
-  );
-  catalog.set("session-memory", () => createMemorySessionPlugin() as PluginDefinition<unknown>);
-  catalog.set("storage-jsonl", () => createJsonlSessionPlugin() as PluginDefinition<unknown>);
-  catalog.set("commands", () => createCommandsPlugin());
-  catalog.set("mode-manager", () => createModeManagerPlugin() as PluginDefinition<unknown>);
-  catalog.set("task-plan", () => createTaskPlanPlugin());
-  catalog.set("session-manager", () => createSessionManagerPlugin() as PluginDefinition<unknown>);
-  catalog.set("context-basic", () => createBasicContextPlugin() as PluginDefinition<unknown>);
-  catalog.set("compaction-basic", () => createCompactionBasicPlugin() as PluginDefinition<unknown>);
-  catalog.set("agent-loop", () => createAgentLoopPlugin() as PluginDefinition<unknown>);
-  catalog.set("hooks", () => createHooksPlugin() as PluginDefinition<unknown>);
-  catalog.set("mcp-client", () => createMcpClientPlugin() as PluginDefinition<unknown>);
-  catalog.set("cli", () => createCliPlugin({ onExit: onCliExit }));
-  catalog.set("dialog-selector", () => createDialogSelectorPlugin() as PluginDefinition<unknown>);
-  catalog.set("model-switcher", () => createModelSwitcherPlugin() as PluginDefinition<unknown>);
-  catalog.set("trajectory", () => createTrajectoryPlugin() as PluginDefinition<unknown>);
-  catalog.set("subagent", () => createSubagentPlugin() as PluginDefinition<unknown>);
-  catalog.set("subagent-external", () => createExternalSubagentPlugin() as PluginDefinition<unknown>);
-  catalog.set("rag-basic", () => createRagBasicPlugin() as PluginDefinition<unknown>);
-  catalog.set("sandbox-remote", () => createRemoteSandboxPlugin() as PluginDefinition<unknown>);
-  catalog.set("tool-native-c", () => createNativeCToolPlugin() as PluginDefinition<unknown>);
-  catalog.set("cli-tui", () => createCliTuiPlugin({ onExit: onCliExit }));
-  // P16: Web UI 仅在配置显式装配时启动；includeCli === false 只过滤 cli/cli-tui，
-  // 不影响显式配置的 web-ui（无头/测试场景可与 Web 控制面共存）
-  catalog.set("web-ui", () => createWebUiPlugin() as PluginDefinition<unknown>);
-  return catalog;
 }
 
 export async function startFromAppConfig(
@@ -240,7 +133,6 @@ export async function startFromAppConfig(
   const explicitIds = new Set<string>();
   const explicitPaths = new Set<string>();
   const explicitRegistrations: PluginRegistration[] = [];
-  const packageRegistrations: PluginRegistration[] = [];
 
   for (const entry of appConfig.plugins) {
     if ((entry.id === "cli" || entry.id === "cli-tui") && options.includeCli === false) {
@@ -325,7 +217,7 @@ export async function startFromAppConfig(
         requires: (loadedPkg.definition.requires ?? []).map((k) => k.id),
         protected: CORE_PROTECTED_PLUGIN_IDS.has(loadedPkg.definition.id)
       });
-      packageRegistrations.push({ plugin: loadedPkg.definition, config: entry.config });
+      explicitRegistrations.push({ plugin: loadedPkg.definition, config: entry.config });
       continue;
     }
 
@@ -423,23 +315,37 @@ export async function startFromAppConfig(
     }
   }
 
-  if (packageRegistrations.length === 0 && discoveredRegistrations.length === 0) {
-    await runtime.startAll(explicitRegistrations);
+  // 统一对显式装配插件（builtin / modulePath / packageName）执行拓扑排序激活，
+  // 通过生命周期激活前后快照为非内置插件记录其注册的工具名（供策略权限档位校验使用）
+  const beforeToolsByPlugin = new Map<string, ReadonlySet<string>>();
+  const trackHooks = {
+    onBeforePluginActivate: (pluginId: string): void => {
+      const seed = inventorySeeds.find((s) => s.id === pluginId);
+      if (seed && seed.source !== "builtin") {
+        beforeToolsByPlugin.set(pluginId, new Set(listToolNames()));
+      }
+    },
+    onAfterPluginActivate: (pluginId: string): void => {
+      const beforeTools = beforeToolsByPlugin.get(pluginId);
+      if (!beforeTools) {
+        return;
+      }
+      beforeToolsByPlugin.delete(pluginId);
+      const addedTools = listToolNames().filter((name) => !beforeTools.has(name));
+      const seed = inventorySeeds.find((s) => s.id === pluginId);
+      if (seed && addedTools.length > 0) {
+        seed.tools = addedTools;
+      }
+    }
+  };
+
+  if (discoveredRegistrations.length === 0) {
+    await runtime.startAll(explicitRegistrations, trackHooks);
     return runtime;
   }
 
-  // 先严格激活显式装配插件（暂缓 start），挂载 npm 包插件与自动发现插件后统一启动
-  await runtime.startAll(explicitRegistrations, { skipStart: true });
-  for (const reg of packageRegistrations) {
-    const beforeTools = new Set(listToolNames());
-    await runtime.mount(reg);
-    const afterTools = listToolNames();
-    const addedTools = afterTools.filter((name) => !beforeTools.has(name));
-    const seed = inventorySeeds.find((s) => s.id === reg.plugin.id);
-    if (seed && addedTools.length > 0) {
-      seed.tools = addedTools;
-    }
-  }
+  // 先严格激活显式装配插件（暂缓 start），挂载自动发现插件后统一启动
+  await runtime.startAll(explicitRegistrations, { skipStart: true, ...trackHooks });
   for (const reg of discoveredRegistrations) {
     const beforeTools = new Set(listToolNames());
     try {

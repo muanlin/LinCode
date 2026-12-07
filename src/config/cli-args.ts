@@ -39,7 +39,7 @@ function readFlagValue(argv: readonly string[], idx: number, flag: string, missi
   const arg = argv[idx]!;
   if (arg === flag) {
     const next = argv[idx + 1];
-    if (!next || next.trim() === "") {
+    if (!next || next.trim() === "" || next.startsWith("-")) {
       throw new Error(missingMsg);
     }
     return { value: next.trim(), nextIdx: idx + 1 };
@@ -143,6 +143,8 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
       port = parsed;
     } else if (!arg.startsWith("-")) {
       positional.push(arg);
+    } else {
+      throw new Error(`未知 CLI 选项 '${arg}'，请运行 --help 查看支持的选项`);
     }
   }
 
@@ -185,6 +187,7 @@ export function formatCliHelpText(version: string): string {
     "  --config <path>      指定应用配置文件（支持 .json / .yaml / .yml）",
     "  -p, --print [prompt] 无头单轮执行：运行一次推理并输出结果后退出（支持 stdin 管道）",
     "  --json               配合 --print 输出结构化 JSON 结果",
+    "  --output-format <f>  配合 --print 指定输出格式（text | json）",
     "  -c, --continue       自动恢复工作区最近一次持久化会话",
     "  --session <id>       恢复或绑定指定会话 ID（别名 --resume <id>）",
     "  --web                以 Web UI 浏览器工作台模式启动（停用 CLI/TUI 前台界面）",

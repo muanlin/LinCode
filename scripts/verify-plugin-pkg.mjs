@@ -1,8 +1,16 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { resolve, relative, isAbsolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const VALID_TIERS = new Set(["readonly", "workspace-write", "exec", "network", "full"]);
+
+function isApiVersionCompatible(declared, host = "1.0") {
+  if (typeof declared !== "string") return false;
+  const dm = /^(\d+)\.(\d+)$/.exec(declared.trim());
+  const hm = /^(\d+)\.(\d+)$/.exec(host.trim());
+  if (!dm || !hm) return false;
+  return Number(dm[1]) === Number(hm[1]) && Number(dm[2]) <= Number(hm[2]);
+}
 
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -85,7 +93,7 @@ export async function verifyPluginPackage(pkgDir) {
   if (!isRecord(manifest)) {
     throw new Error("package.json 缺少 lincode 插件清单字段");
   }
-  if (manifest.apiVersion !== "1.0") {
+  if (!isApiVersionCompatible(manifest.apiVersion)) {
     throw new Error(`不支持的 lincode.apiVersion: ${String(manifest.apiVersion)}（要求 '1.0'）`);
   }
   if (!VALID_TIERS.has(manifest.permissionTier)) {
@@ -111,6 +119,12 @@ export async function verifyPluginPackage(pkgDir) {
   }
   if (!existsSync(entryAbs)) {
     throw new Error(`插件入口文件不存在: ${entryAbs}`);
+  }
+  const realRoot = realpathSync(absDir);
+  const realEntry = realpathSync(entryAbs);
+  const realRel = relative(realRoot, realEntry);
+  if (realRel.startsWith("..") || isAbsolute(realRel)) {
+    throw new Error(`插件入口符号链接越界: ${entryRel}`);
   }
 
   for (const fileName of readdirSync(absDir)) {

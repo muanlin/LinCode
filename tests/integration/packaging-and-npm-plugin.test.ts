@@ -100,3 +100,77 @@ test("独立 npm 插件：examples/lincode-plugin-hello 安装到 node_modules �
     rmSync(workspace, { recursive: true, force: true });
   }
 });
+
+test("打包产物自洽性：真实 npm pack 解包（不含 src/bin）后 lincode/sdk 与 CLI bin 可独立运行", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "lincode-tarball-e2e-"));
+  const packDir = join(scratch, "pack");
+  const consumerDir = join(scratch, "consumer");
+  mkdirSync(packDir, { recursive: true });
+  mkdirSync(join(consumerDir, "node_modules", "lincode"), { recursive: true });
+
+  try {
+    const packRes =
+      process.platform === "win32"
+        ? spawnSync("cmd.exe", ["/c", "npm.cmd", "pack", "--pack-destination", packDir], {
+            cwd: ROOT_DIR,
+            encoding: "utf-8"
+          })
+        : spawnSync("npm", ["pack", "--pack-destination", packDir], {
+            cwd: ROOT_DIR,
+            encoding: "utf-8"
+          });
+    assert.equal(packRes.status, 0, `npm pack 失败: ${packRes.stderr}`);
+
+    const tgzName = packRes.stdout
+      .trim()
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.endsWith(".tgz"))
+      .at(-1);
+    assert.ok(tgzName, `未找到 npm pack 输出的 .tgz 文件名: ${packRes.stdout}`);
+
+    const extractRes = spawnSync(
+      "tar",
+      ["-xzf", join(packDir, tgzName), "--strip-components=1", "-C", join(consumerDir, "node_modules", "lincode")],
+      { encoding: "utf-8" }
+    );
+    assert.equal(extractRes.status, 0, `tar 解包失败: ${extractRes.stderr}`);
+
+    // 确认打包产物不含 src/ 与 bin/，且 bin 与 exports 全部指向 dist/
+    const unpackedPkgDir = join(consumerDir, "node_modules", "lincode");
+    assert.equal(existsSync(join(unpackedPkgDir, "src")), false);
+    assert.equal(existsSync(join(unpackedPkgDir, "bin")), false);
+    assert.equal(existsSync(join(unpackedPkgDir, "dist/src/sdk.js")), true);
+    assert.equal(existsSync(join(unpackedPkgDir, "dist/src/sdk.d.ts")), true);
+    assert.equal(existsSync(join(unpackedPkgDir, "dist/bin/lincode.js")), true);
+
+    // 验证解包后的 CLI 二进制可独立执行 --version
+    const pkg = JSON.parse(readFileSync(resolve(ROOT_DIR, "package.json"), "utf-8")) as {
+      version: string;
+    };
+    const binRes = spawnSync(
+      process.execPath,
+      [join(unpackedPkgDir, "dist/bin/lincode.js"), "--version"],
+      { cwd: consumerDir, encoding: "utf-8" }
+    );
+    assert.equal(binRes.status, 0, `dist/bin/lincode.js --version 失败: ${binRes.stderr}`);
+    assert.match(binRes.stdout.trim(), new RegExp(`LinCode v${pkg.version.replace(/\./g, "\\.")}`));
+
+    // 验证外部插件包在仅安装解包 tarball 的环境中能解析 import ... from "lincode/sdk"
+    const helloDest = join(consumerDir, "node_modules", "lincode-plugin-hello");
+    cpSync(resolve(ROOT_DIR, "examples", "lincode-plugin-hello"), helloDest, { recursive: true });
+    const importCheck = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const mod = await import(${JSON.stringify(pathToFileURL(join(helloDest, "index.mjs")).href)}); const def = mod.default(); console.log(def.id + ":" + def.apiVersion);`
+      ],
+      { cwd: consumerDir, encoding: "utf-8" }
+    );
+    assert.equal(importCheck.status, 0, `外部插件导入解包版 lincode/sdk 失败: ${importCheck.stderr}`);
+    assert.equal(importCheck.stdout.trim(), "hello-npm:1.0");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});

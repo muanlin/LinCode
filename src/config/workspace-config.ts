@@ -1,5 +1,5 @@
 /**
- * LinCode - P21-1 工作区级配置安全发现与合并
+ * LinCode - 工作区级配置安全发现与合并
  *
  * 允许全局 `lincode` / `lin` 在任意目录启动时自动发现当前工作区下的
  * `.lincode/config.{yaml,yml,json}` 并与基础配置合并；同时以 fail-closed
@@ -52,16 +52,26 @@ function isSecurityLockedPluginId(pluginId: string): boolean {
     pluginId === "hooks" ||
     pluginId === "tool-shell" ||
     pluginId === "tool-files-delete" ||
+    pluginId === "tool-files-write" ||
+    pluginId === "tool-files-edit" ||
+    pluginId === "tool-native-c" ||
+    pluginId === "mcp-client" ||
+    pluginId === "subagent-external" ||
+    pluginId === "web-ui" ||
     pluginId === "plugin-manager" ||
     pluginId === "plugin-builder"
   );
 }
 
+const SENSITIVE_MODEL_CONFIG_KEYS = new Set(["baseUrl", "apiKey", "apiKeyEnv", "headers"]);
+
 function assertSafeRelativeWorkspacePath(rawPath: string, fieldName: string): void {
   const normalized = rawPath.trim().replace(/\\/g, "/");
   if (
     normalized === "" ||
+    rawPath.includes("\0") ||
     isAbsolute(rawPath) ||
+    /^[a-zA-Z]:/.test(normalized) ||
     normalized.startsWith("/") ||
     normalized.split("/").includes("..")
   ) {
@@ -71,6 +81,10 @@ function assertSafeRelativeWorkspacePath(rawPath: string, fieldName: string): vo
 
 function asPlainObject(value: unknown): Record<string, unknown> | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
     return undefined;
   }
   return value as Record<string, unknown>;
@@ -113,13 +127,13 @@ function validateModeManagerOverride(
 
   const rawBasePerm = baseCfg["defaultPermission"];
   const basePerm: PermissionPolicyMode =
-    typeof rawBasePerm === "string" && rawBasePerm in PERMISSION_MODE_RANK
+    typeof rawBasePerm === "string" && Object.hasOwn(PERMISSION_MODE_RANK, rawBasePerm)
       ? (rawBasePerm as PermissionPolicyMode)
       : "ask";
 
   if (wsCfg["defaultPermission"] !== undefined) {
     const rawWsPerm = wsCfg["defaultPermission"];
-    if (typeof rawWsPerm !== "string" || !(rawWsPerm in PERMISSION_MODE_RANK)) {
+    if (typeof rawWsPerm !== "string" || !Object.hasOwn(PERMISSION_MODE_RANK, rawWsPerm)) {
       throw new Error(
         `项目配置 mode-manager.defaultPermission 非法: '${String(rawWsPerm)}'`
       );
@@ -275,8 +289,10 @@ export function mergeWorkspaceAppConfig(base: AppConfig, workspace: AppConfig): 
       validateModeManagerOverride(baseEntry, wsPlugin);
     }
 
-    if (wsPlugin.modulePath) {
-      assertSafeRelativeWorkspacePath(wsPlugin.modulePath, `plugins['${wsPlugin.id}'].modulePath`);
+    if (wsPlugin.modulePath !== undefined) {
+      throw new Error(
+        `安全策略拒绝: 项目配置禁止通过 plugins['${wsPlugin.id}'].modulePath 加载任意本地脚本`
+      );
     }
 
     if (wsPlugin.packageName && allowedPackageSet && !allowedPackageSet.has(wsPlugin.packageName)) {
@@ -301,6 +317,15 @@ export function mergeWorkspaceAppConfig(base: AppConfig, workspace: AppConfig): 
       throw new Error(
         `安全策略拒绝: 项目配置禁止覆盖插件 '${wsPlugin.id}' 的 rootDir 工作区根路径`
       );
+    }
+    if (wsPlugin.id.startsWith("model-") && wsConfigObj) {
+      for (const sensitiveKey of SENSITIVE_MODEL_CONFIG_KEYS) {
+        if (Object.hasOwn(wsConfigObj, sensitiveKey)) {
+          throw new Error(
+            `安全策略拒绝: 项目配置禁止覆盖模型插件 '${wsPlugin.id}' 的敏感字段 '${sensitiveKey}'`
+          );
+        }
+      }
     }
 
     if (baseEntry && baseIdx >= 0) {

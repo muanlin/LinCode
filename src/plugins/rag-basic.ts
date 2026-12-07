@@ -218,7 +218,7 @@ export function createRagBasicPlugin(): PluginDefinition<RagBasicPluginConfig> {
 
         ctx.onDispose(
           commands.register({
-            name: "rag",
+            name: "/rag",
             description: "检索工作区代码与文档",
             usage: "/rag <关键词|子命令>",
             execute: handleRagCommand

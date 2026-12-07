@@ -1,5 +1,5 @@
 /**
- * LinCode - P3-3 & P3-4 单元测试：只读文件工具边界防御与工具单次超时
+ * LinCode - 单元测试：只读文件工具边界防御与工具单次超时
  */
 
 import test from "node:test";
@@ -7,13 +7,24 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PLUGIN_API_VERSION, type PluginDefinition } from "../../src/contracts/plugin.ts";
 import type { ToolDefinition } from "../../src/contracts/tool.ts";
-import type { ChatMessage } from "../../src/contracts/model.ts";
+import {
+  AgentRunnerKey,
+  ModelProviderKey,
+  PolicyServiceKey,
+  SessionServiceKey,
+  ToolRegistryKey
+} from "../../src/contracts/services.ts";
 import { MockModelProvider } from "../../src/model/mock-provider.ts";
+import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
+import { createAgentLoopPlugin } from "../../src/plugins/agent-loop.ts";
+import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
+import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
+import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { createListFilesTool, createReadFileTool } from "../../src/tools/files-read.ts";
-import { runAgentTurn } from "../../src/loop/agent-loop.ts";
 
-test("P3-3 只读文件工具与路径越界防御测试", async (t) => {
+test("只读文件工具与路径越界防御测试", async (t) => {
   const workDir = await mkdtemp(join(tmpdir(), "lincode-p3-"));
   await mkdir(join(workDir, "docs"));
   await writeFile(join(workDir, "hello.txt"), "Hello LinCode!", "utf-8");
@@ -46,7 +57,7 @@ test("P3-3 只读文件工具与路径越界防御测试", async (t) => {
     await assert.rejects(() => readTool.execute({ path: ".env" }), /禁止访问敏感路径/);
   });
 
-  await t.test("P3-4 单次工具超时：在 Agent 循环中转为结构化错误并继续", async () => {
+  await t.test("单次工具超时：在插件化 Agent 循环中转为结构化错误并继续", async () => {
     const slowTool: ToolDefinition = {
       name: "slow_tool",
       description: "模拟卡死的工具",
@@ -66,15 +77,63 @@ test("P3-3 只读文件工具与路径越界防御测试", async (t) => {
       }
     ]);
 
-    const history: ChatMessage[] = [];
-    const res = await runAgentTurn(provider, [slowTool], history, "执行慢工具", {
-      toolTimeoutMs: 30
-    });
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    await runtime.startAll([
+      {
+        plugin: {
+          id: "test-model",
+          version: "1.0.0",
+          apiVersion: PLUGIN_API_VERSION,
+          provides: [ModelProviderKey],
+          activate(ctx) {
+            ctx.provide(ModelProviderKey, provider);
+          }
+        }
+      },
+      {
+        plugin: {
+          id: "test-policy",
+          version: "1.0.0",
+          apiVersion: PLUGIN_API_VERSION,
+          provides: [PolicyServiceKey],
+          activate(ctx) {
+            ctx.provide(PolicyServiceKey, {
+              async evaluate() {
+                return { decision: "allow" };
+              }
+            });
+          }
+        }
+      },
+      { plugin: createToolsPlugin() as PluginDefinition<unknown>, config: { timeoutMs: 30 } },
+      {
+        plugin: {
+          id: "test-slow-tool",
+          version: "1.0.0",
+          apiVersion: PLUGIN_API_VERSION,
+          requires: [ToolRegistryKey],
+          activate(ctx) {
+            ctx.onDispose(ctx.get(ToolRegistryKey).register(slowTool));
+          }
+        }
+      },
+      { plugin: createMemorySessionPlugin() as PluginDefinition<unknown>, config: { systemPrompt: "" } },
+      { plugin: createBasicContextPlugin() as PluginDefinition<unknown>, config: {} },
+      { plugin: createAgentLoopPlugin() as PluginDefinition<unknown>, config: { rootDir: workDir } }
+    ]);
 
-    assert.equal(res.status, "completed");
-    assert.equal(res.reply, "工具超时，已终止该操作。");
-    const toolMsg = history.find((m) => m.role === "tool");
-    assert.match(toolMsg?.content ?? "", /超时/);
+    try {
+      const runner = runtime.getService(AgentRunnerKey);
+      const session = runtime.getService(SessionServiceKey);
+      const res = await runner.runTurn("执行慢工具");
+
+      assert.equal(res.status, "completed");
+      assert.equal(res.reply, "工具超时，已终止该操作。");
+      const toolMsg = session.getHistory().find((m) => m.role === "tool");
+      assert.match(toolMsg?.content ?? "", /超时/);
+    } finally {
+      await runtime.shutdown();
+    }
   });
 
   await t.test("允许工作区内 ..meta.json 等双点开头文件名，且大小写不敏感拦截 .GIT/config", async () => {

@@ -4,8 +4,14 @@
 
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
-import type { PluginPermissionTier } from "../contracts/services.ts";
-import { parseYaml } from "./yaml-parser.ts";
+import {
+  PLUGIN_PERMISSION_TIER_RANK,
+  type PluginPermissionTier
+} from "../contracts/services.ts";
+import { assertValidNpmPackageName } from "../core/shared/npm-name.ts";
+import { parseYaml } from "../core/shared/yaml-parser.ts";
+
+export { assertValidNpmPackageName };
 
 export interface PluginEntryConfig {
   id: string;
@@ -41,32 +47,11 @@ export interface AppConfig {
   registry?: PluginRegistryConfig | undefined;
 }
 
-const NPM_PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
-const VALID_PERMISSION_TIERS = new Set<PluginPermissionTier>([
-  "readonly",
-  "workspace-write",
-  "exec",
-  "network",
-  "full"
-]);
-
-export function assertValidNpmPackageName(packageName: string): void {
-  if (
-    !NPM_PACKAGE_NAME_RE.test(packageName) ||
-    packageName.includes("..") ||
-    packageName.startsWith("file:") ||
-    packageName.startsWith("http:") ||
-    packageName.startsWith("https:")
-  ) {
-    throw new Error(`非法 npm 插件包名: '${packageName}'`);
-  }
-}
-
 function validatePermissionTier(raw: unknown, fieldName: string): PluginPermissionTier | undefined {
   if (raw === undefined) {
     return undefined;
   }
-  if (typeof raw !== "string" || !VALID_PERMISSION_TIERS.has(raw as PluginPermissionTier)) {
+  if (typeof raw !== "string" || !Object.hasOwn(PLUGIN_PERMISSION_TIER_RANK, raw)) {
     throw new Error(
       `配置格式非法: ${fieldName} 必须是 readonly | workspace-write | exec | network | full`
     );

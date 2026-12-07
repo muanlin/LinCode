@@ -10,26 +10,26 @@
 开发本板块时，**仅需按需读取以下文件**：
 
 - **Web 基础设施（纯模块，不依赖 PluginRuntime）**：
-  - [security.ts](file:///e:/LinCode/src/web/security.ts)（`generateAuthToken`、`verifyBearerToken` 恒定时间比对、`validateOriginAndHost`、`SseTicketStore`、`readJsonBody` 限流、`HttpError`）
-  - [sse-hub.ts](file:///e:/LinCode/src/web/sse-hub.ts)（`SseHub` 连接池、递增事件 ID、心跳 unref、`closeAll` 强制销毁）
-  - [approval-bridge.ts](file:///e:/LinCode/src/web/approval-bridge.ts)（`WebApprovalBridge` 挂起队列、会话级审批记忆、超时/AbortSignal/dispose 结案）
-  - [question-bridge.ts](file:///e:/LinCode/src/web/question-bridge.ts)（`WebQuestionBridge` `ui:question:request` 挂起桥接与超时/取消/dispose 结案）
-  - [api-router.ts](file:///e:/LinCode/src/web/api-router.ts)（`createWebApiHandler` 依赖注入路由、单实例 Turn 控制器、Key 脱敏配置、压缩/RAG/导出/命令端点、静态资源固定白名单）
+  - [security.ts](../../src/web/security.ts)（`generateAuthToken`、`verifyBearerToken` 恒定时间比对、`validateOriginAndHost`、`SseTicketStore`、`readJsonBody` 限流、`HttpError`）
+  - [sse-hub.ts](../../src/web/sse-hub.ts)（`SseHub` 连接池、递增事件 ID、心跳 unref、`closeAll` 强制销毁）
+  - [approval-bridge.ts](../../src/web/approval-bridge.ts)（`WebApprovalBridge` 挂起队列、会话级审批记忆、超时/AbortSignal/dispose 结案）
+  - [question-bridge.ts](../../src/web/question-bridge.ts)（`WebQuestionBridge` `ui:question:request` 挂起桥接与超时/取消/dispose 结案）
+  - [api-router.ts](../../src/web/api-router.ts)（`createWebApiHandler` 依赖注入路由、单实例 Turn 控制器、Key 脱敏配置、压缩/RAG/导出/命令端点、静态资源固定白名单）
 - **插件实现**：
-  - [web-ui.ts](file:///e:/LinCode/src/plugins/web-ui.ts)（`createWebUiPlugin`：配置校验、事件订阅广播、生命周期管理）
+  - [web-ui.ts](../../src/plugins/web-ui.ts)（`createWebUiPlugin`：配置校验、事件订阅广播、生命周期管理）
 - **前端 SPA（原生 ESM，零依赖）**：
-  - [index.html](file:///e:/LinCode/src/web/public/index.html)（TUI-Twin 双态视图、原地 `PromptDock`、居中模态弹窗与会话抽屉骨架）
-  - [styles.css](file:///e:/LinCode/src/web/public/styles.css)（对齐 `cli-tui` 配色与等宽终端布局，Plan 蓝 / Build 紫）
-  - [formatters.js](file:///e:/LinCode/src/web/public/formatters.js) / [markdown.js](file:///e:/LinCode/src/web/public/markdown.js) / [modal-engine.js](file:///e:/LinCode/src/web/public/modal-engine.js) / [modals.js](file:///e:/LinCode/src/web/public/modals.js) / [prompt-dock.js](file:///e:/LinCode/src/web/public/prompt-dock.js) / [transcript.js](file:///e:/LinCode/src/web/public/transcript.js) / [state.js](file:///e:/LinCode/src/web/public/state.js) / [app.js](file:///e:/LinCode/src/web/public/app.js)（纯函数格式化、零 `innerHTML` DOM/Markdown 渲染、通用弹窗引擎、业务弹窗集合含 `/init` 与 `/help`、交互组件 `PromptDock`、对话流与工具分组渲染、状态与 REST/SSE 订阅、`/` 与 `@file` 自动补全）
-- **配置预设**：[mock-web.yaml](file:///e:/LinCode/configs/mock-web.yaml)、[deepseek-web.yaml](file:///e:/LinCode/configs/deepseek-web.yaml)
+  - [index.html](../../src/web/public/index.html)（TUI-Twin 双态视图、原地 `PromptDock`、居中模态弹窗与会话抽屉骨架）
+  - [styles.css](../../src/web/public/styles.css)（对齐 `cli-tui` 配色与等宽终端布局，Plan 蓝 / Build 紫）
+  - [formatters.js](../../src/web/public/formatters.js) / [markdown.js](../../src/web/public/markdown.js) / [modal-engine.js](../../src/web/public/modal-engine.js) / [modals.js](../../src/web/public/modals.js) / [prompt-dock.js](../../src/web/public/prompt-dock.js) / [transcript.js](../../src/web/public/transcript.js) / [state.js](../../src/web/public/state.js) / [app.js](../../src/web/public/app.js)（纯函数格式化、零 `innerHTML` DOM/Markdown 渲染、通用弹窗引擎、业务弹窗集合含 `/init` 与 `/help`、交互组件 `PromptDock`、对话流与工具分组渲染、状态与 REST/SSE 订阅、`/` 与 `@file` 自动补全）
+- **配置预设**：[mock-web.yaml](../../configs/mock-web.yaml)、[deepseek-web.yaml](../../configs/deepseek-web.yaml)
 - **测试文件**：
-  - [web-security.test.ts](file:///e:/LinCode/tests/unit/web-security.test.ts)
-  - [web-approval-bridge.test.ts](file:///e:/LinCode/tests/unit/web-approval-bridge.test.ts)
-  - [web-question-bridge.test.ts](file:///e:/LinCode/tests/unit/web-question-bridge.test.ts)
-  - [web-frontend-helpers.test.ts](file:///e:/LinCode/tests/unit/web-frontend-helpers.test.ts)
-  - [web-ui-e2e.test.ts](file:///e:/LinCode/tests/integration/web-ui-e2e.test.ts)
+  - [web-security.test.ts](../../tests/unit/web-security.test.ts)
+  - [web-approval-bridge.test.ts](../../tests/unit/web-approval-bridge.test.ts)
+  - [web-question-bridge.test.ts](../../tests/unit/web-question-bridge.test.ts)
+  - [web-frontend-helpers.test.ts](../../tests/unit/web-frontend-helpers.test.ts)
+  - [web-ui-e2e.test.ts](../../tests/integration/web-ui-e2e.test.ts)
 
-## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
+## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：`WebServerServiceKey`（`"ui.web.server"`），接口 `WebServerService`（`getInfo(): WebServerInfo`、`getAuthToken()` 仅供进程内集成方读取，严禁写入日志）。
 - **必需消费**：`AgentRunnerKey`、`SessionServiceKey`。

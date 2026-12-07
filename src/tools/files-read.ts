@@ -28,6 +28,7 @@ export function createListFilesTool(options: FilesReadOptions): ToolDefinition {
   return {
     name: "list_files",
     description: "列出工作目录内指定相对路径下的文件和子目录（只读，最多返回受限条目）。",
+    metadata: { readOnly: true, category: "tool", shortDescription: "列出工作目录文件" },
     parameters: {
       type: "object",
       properties: {

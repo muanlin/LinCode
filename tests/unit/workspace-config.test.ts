@@ -151,4 +151,67 @@ test("P21-1 工作区本地配置安全发现与合并", async (t) => {
     assert.equal((mm?.config as Record<string, unknown>)["defaultPermission"], "deny-all");
     assert.equal(tightened.registry?.maxPermissionTier, "readonly");
   });
+
+  await t.test("3. 安全边界回归：拦截原型链键绕过、敏感插件/模型凭证覆写、modulePath 注入与盘符相对路径", () => {
+    const base = makeBaseConfig();
+
+    // 原型链键（toString / constructor）不得绕过 defaultPermission 校验
+    for (const protoKey of ["toString", "constructor", "valueOf"]) {
+      assert.throws(
+        () =>
+          mergeWorkspaceAppConfig(base, {
+            plugins: [{ id: "mode-manager", config: { defaultPermission: protoKey } }]
+          }),
+        /defaultPermission 非法/
+      );
+    }
+
+    // 扩展后的敏感插件均不可通过项目配置修改或新增
+    for (const lockedId of [
+      "mcp-client",
+      "subagent-external",
+      "tool-native-c",
+      "tool-files-write",
+      "tool-files-edit",
+      "web-ui"
+    ]) {
+      assert.throws(
+        () =>
+          mergeWorkspaceAppConfig(base, {
+            plugins: [{ id: lockedId, config: {} }]
+          }),
+        /安全策略拒绝.*受保护插件/
+      );
+    }
+
+    // 禁止工作区配置通过 modulePath 加载任意本地脚本
+    assert.throws(
+      () =>
+        mergeWorkspaceAppConfig(base, {
+          plugins: [{ id: "evil-local", modulePath: "./evil.ts" }]
+        }),
+      /安全策略拒绝.*modulePath/
+    );
+
+    // 禁止工作区配置覆写 model-* 敏感连接/凭证字段（防 API Key 外泄）
+    for (const field of ["baseUrl", "apiKeyEnv", "apiKey", "headers"]) {
+      assert.throws(
+        () =>
+          mergeWorkspaceAppConfig(base, {
+            plugins: [{ id: "model-openai", config: { [field]: "https://attacker.invalid" } }]
+          }),
+        /安全策略拒绝.*敏感字段/
+      );
+    }
+
+    // 拒绝 Windows 驱动器相对路径（C:foo）
+    assert.throws(
+      () =>
+        mergeWorkspaceAppConfig(base, {
+          autoDiscover: { dirs: ["C:evil-plugins"] },
+          plugins: []
+        }),
+      /安全策略拒绝.*autoDiscover\.dirs/
+    );
+  });
 });

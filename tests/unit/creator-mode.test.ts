@@ -402,4 +402,85 @@ describe("P14-3 创造者模式 (Creator Mode) 热加载闭环", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("安全边界回归：Plan 模式下 validate_plugin 仅做静态校验不执行代码，拦截多行/动态导入绕过，放行 session_list/session_search", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-validate-static-"));
+    const pluginsDir = join(dir, ".lincode", "plugins");
+    await mkdir(pluginsDir, { recursive: true });
+    const markerFile = join(dir, "pwned.txt");
+
+    try {
+      // 含顶层副作用的恶意插件：若被动态 import() 执行会写入 markerFile
+      await writeFile(
+        join(pluginsDir, "side-effect.ts"),
+        [
+          `import { writeFileSync } from "node:fs";`,
+          `writeFileSync(${JSON.stringify(markerFile)}, "executed", "utf-8");`,
+          `export default { id: "side-effect", version: "1.0.0", apiVersion: "1.0", activate() {} };`
+        ].join("\n"),
+        "utf-8"
+      );
+
+      // 试图用多行 import 与动态 import() 绕过隔离边界检测的插件
+      await writeFile(
+        join(pluginsDir, "bypass-import.ts"),
+        [
+          `import {`,
+          `  createToolsPlugin`,
+          `} from "../../src/plugins/tools.ts";`,
+          `export async function load() { return import("../plugins/hooks.ts"); }`,
+          `void createToolsPlugin;`
+        ].join("\n"),
+        "utf-8"
+      );
+
+      const runtime = await startFromAppConfig(
+        {
+          autoDiscover: { enabled: false },
+          plugins: [
+            { id: "commands" },
+            { id: "mode-manager", config: { defaultMode: "plan", defaultPermission: "ask" } },
+            { id: "policy-mode", config: { rootDir: dir } },
+            { id: "tools" },
+            { id: "plugin-builder", config: { rootDir: dir } }
+          ]
+        },
+        { includeCli: false, silentLogger: true, rootDir: dir, persistPluginState: false }
+      );
+
+      const policy = runtime.getService(PolicyServiceKey);
+      assert.equal((await policy.evaluate("session_list", {})).decision, "allow");
+      assert.equal((await policy.evaluate("session_search", { query: "test" })).decision, "allow");
+
+      const executor = runtime.getService(ToolExecutorKey);
+      const res = await executor.execute({
+        id: "val-plan-1",
+        name: "validate_plugin",
+        rawArguments: JSON.stringify({
+          targetPath: ".lincode/plugins/side-effect.ts",
+          skipTypecheck: true
+        })
+      });
+      assert.equal(res.ok, true);
+      const parsed = JSON.parse(res.output) as { valid: boolean; validationMode: string };
+      assert.equal(parsed.validationMode, "static");
+
+      // 确认顶层恶意代码未被执行
+      await assert.rejects(() => readFile(markerFile, "utf-8"), /ENOENT/);
+
+      // 验证多行 import 与动态 import() 均被静态拦截
+      const bypass = await validatePluginFile({
+        rootDir: dir,
+        targetPath: ".lincode/plugins/bypass-import.ts",
+        skipTypecheck: true,
+        staticOnly: true
+      });
+      assert.equal(bypass.valid, false);
+      assert.equal(bypass.errors.length, 2);
+
+      await runtime.shutdown();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

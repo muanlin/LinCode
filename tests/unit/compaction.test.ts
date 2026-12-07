@@ -295,4 +295,71 @@ describe("P17 上下文自动压缩与预算治理 (compaction)", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("session:active-deleted 事件按 oldSessionId 清理被删会话，不误清新建会话状态", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lincode-compact-del-"));
+    try {
+      let emitEvent: ((ev: string, payload: unknown) => Promise<void>) | undefined;
+      const emitterPlugin: PluginDefinition<unknown> = {
+        id: "test-emitter",
+        version: "1.0.0",
+        apiVersion: "1.0",
+        activate(ctx) {
+          emitEvent = (ev, payload) => ctx.emit(ev, payload);
+        }
+      };
+
+      const runtime = new PluginRuntime(silentLoggerFactory);
+      await runtime.startAll([
+        {
+          plugin: createTestModelPlugin(async () => ({
+            content: "旧会话摘要",
+            finishReason: "stop"
+          })) as PluginDefinition<unknown>,
+          config: {}
+        },
+        {
+          plugin: createJsonlSessionPlugin() as PluginDefinition<unknown>,
+          config: { dir, sessionId: "old-s", systemPrompt: "sys" }
+        },
+        {
+          plugin: createCompactionBasicPlugin() as PluginDefinition<unknown>,
+          config: { preserveRecentGroups: 2 }
+        },
+        { plugin: emitterPlugin, config: {} }
+      ]);
+
+      const session = runtime.getService(SessionServiceKey);
+      const compaction = runtime.getService(CompactionServiceKey);
+      for (let i = 1; i <= 3; i += 1) {
+        session.append({ role: "user", content: `old-u${i}` });
+        session.append({ role: "assistant", content: `old-a${i}` });
+      }
+      await compaction.compact({ sessionId: "old-s", force: true });
+      assert.ok(existsSync(join(dir, "old-s.compact.json")));
+
+      // 模拟 session-manager 删除旧会话后切换到新会话并派发 { oldSessionId, newSessionId }
+      await session.switchSession?.("new-s");
+      for (let i = 1; i <= 3; i += 1) {
+        session.append({ role: "user", content: `new-u${i}` });
+        session.append({ role: "assistant", content: `new-a${i}` });
+      }
+      await compaction.compact({ sessionId: "new-s", force: true });
+      assert.ok(existsSync(join(dir, "new-s.compact.json")));
+
+      await emitEvent!("session:active-deleted", {
+        oldSessionId: "old-s",
+        newSessionId: "new-s"
+      });
+
+      assert.equal(compaction.getState("old-s"), undefined);
+      assert.equal(existsSync(join(dir, "old-s.compact.json")), false);
+      assert.ok(compaction.getState("new-s"), "新建会话的压缩状态不应被误清");
+      assert.equal(existsSync(join(dir, "new-s.compact.json")), true);
+
+      await runtime.shutdown();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -1,12 +1,17 @@
 /**
- * LinCode - 最小插件开发 SDK (v1.0)
+ * LinCode - 插件开发公共 SDK (v1.0)
  *
- * 外部插件只需导入本入口中的公共契约与 ServiceKey，无需引用 Agent 内部实现。
+ * 外部插件只需从 `lincode/sdk`（或源码态 `src/sdk.ts`）导入本入口中的契约、
+ * `definePlugin`、`defineServiceKey`、错误类型与事件类型，无需引用任何内部实现。
  */
 
 export {
+  LINCODE_PLUGIN_BRAND,
   PLUGIN_API_VERSION,
+  definePlugin,
   defineServiceKey,
+  isApiVersionCompatible,
+  isTaggedPluginDefinition,
   type Disposer,
   type PluginContext,
   type PluginDefinition,
@@ -15,10 +20,37 @@ export {
   type ServiceKey
 } from "./contracts/plugin.ts";
 
+export {
+  LinCodeError,
+  isLinCodeError,
+  type LinCodeErrorCode
+} from "./contracts/errors.ts";
+
+export type {
+  LinCodeEventMap,
+  LinCodeEventName
+} from "./contracts/events.ts";
+
+export type {
+  ChatMessage,
+  ChatRole,
+  ModelCatalogEntry,
+  ModelCatalogPreset,
+  ModelProvider,
+  ModelProviderKind,
+  ModelRequest,
+  ModelResponse,
+  ModelStreamEvent,
+  ModelToolSpec,
+  ModelUsage,
+  ThinkingLevel
+} from "./contracts/model.ts";
+
 export type {
   JsonSchemaObject,
   ToolCall,
   ToolDefinition,
+  ToolMetadata,
   ToolResult
 } from "./contracts/tool.ts";
 
@@ -49,6 +81,7 @@ export {
   TrajectoryServiceKey,
   WebServerServiceKey,
   type AgentRunner,
+  type AgentTurnResult,
   type ApprovalKind,
   type ApprovalPort,
   type ApprovalRequest,
@@ -72,12 +105,12 @@ export {
   type HookPhase,
   type HookRuleInfo,
   type HookService,
+  type ManagedPluginRecord,
   type ModalSpec,
   type ModeService,
   type ModelSwitcherService,
   type PermissionPolicyMode,
   type PermissionService,
-  type ManagedPluginRecord,
   type PluginManagerService,
   type PluginMarketCatalogEntry,
   type PluginPackageManifestMeta,
@@ -86,8 +119,13 @@ export {
   type PluginSourceKind,
   type PolicyDecision,
   type PolicyService,
+  type QuestionOptionItem,
+  type QuestionPromptItem,
+  type QuestionRequest,
+  type QuestionUiEvent,
   type RagIndexStats,
   type RagSearchHit,
+  type RagSearchMode,
   type RagSearchOptions,
   type RagService,
   type RuntimeMode,
@@ -100,15 +138,6 @@ export {
   type SessionExportResult,
   type SessionForkOptions,
   type SessionForkResult,
-  type SubagentBackend,
-  type SubagentBackendInfo,
-  type SubagentBudgetSnapshot,
-  type SubagentBudgetSpec,
-  type SubagentContextMode,
-  type SubagentRunRecord,
-  type SubagentService,
-  type SubagentSpawnRequest,
-  type SubagentStatus,
   type SessionManager,
   type SessionSearchMatch,
   type SessionService,
@@ -118,6 +147,16 @@ export {
   type SlashCommandDefinition,
   type SlashCommandIo,
   type SlashCommandOutcomeAction,
+  type SlashCommandPromptOutcome,
+  type SubagentBackend,
+  type SubagentBackendInfo,
+  type SubagentBudgetSnapshot,
+  type SubagentBudgetSpec,
+  type SubagentContextMode,
+  type SubagentRunRecord,
+  type SubagentService,
+  type SubagentSpawnRequest,
+  type SubagentStatus,
   type TaskPlanService,
   type TaskPlanSnapshot,
   type TaskStepItem,

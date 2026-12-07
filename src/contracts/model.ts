@@ -56,7 +56,16 @@ export interface ModelProvider {
   completeStream?(request: ModelRequest): AsyncIterable<ModelStreamEvent>;
 }
 
-export type ModelProviderKind = "xfyun" | "deepseek" | "glm" | "anthropic" | "initial";
+/**
+ * 已知内置预设厂商标识；同时允许第三方模型插件扩展任意自定义 providerKind 字符串。
+ */
+export type ModelProviderKind =
+  | "xfyun"
+  | "deepseek"
+  | "glm"
+  | "anthropic"
+  | "initial"
+  | (string & {});
 
 export interface ModelCatalogPreset {
   id: string;

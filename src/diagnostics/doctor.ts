@@ -1,5 +1,5 @@
 /**
- * LinCode - P24 离线与运行期自检诊断器 (doctor)
+ * LinCode - 离线与运行期自检诊断器 (doctor)
  *
  * 检查 Node 运行时版本、模型 API Key 环境变量就绪状态（绝不输出明文密钥）、
  * 工作区 `.lincode/config.{yaml,yml,json}` 安全合并结果与关键配置摘要。
@@ -35,6 +35,7 @@ const API_KEY_ENV_NAMES = [
   "DEEPSEEK_API_KEY",
   "ANTHROPIC_API_KEY",
   "OPENAI_API_KEY",
+  "ZHIPU_API_KEY",
   "GLM_API_KEY",
   "XFYUN_API_KEY"
 ] as const;

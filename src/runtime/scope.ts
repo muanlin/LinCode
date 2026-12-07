@@ -5,7 +5,8 @@
  * 1. 按登记顺序记录资源清理函数，释放时严格逆序 (LIFO) 调用；
  * 2. 幂等：重复调用 dispose() 返回同一个结果，不会重复释放资源；
  * 3. 容错：单个清理函数抛异常时继续释放其余资源，最终汇总错误；
- * 4. 防泄漏：Scope 已停止/释放后迟到登记的资源会立即执行清理。
+ * 4. 防泄漏：手动提前释放的句柄会立即从内部集合移除，防止长驻插件内存增长；
+ *    Scope 关闭后迟到登记的资源会立即执行清理并上报错误。
  */
 
 import type { Disposer } from "../contracts/plugin.ts";
@@ -15,19 +16,25 @@ export interface ScopeDisposeResult {
 }
 
 interface ResourceEntry {
-  disposer: Disposer;
+  disposer: Disposer | undefined;
   disposed: boolean;
 }
 
 export class PluginScope {
   readonly ownerId: string;
-  private readonly entries: ResourceEntry[] = [];
+  // 使用 Set 保持插入序（支持 LIFO 逆序释放），并在手动释放时 O(1) 摘除避免长驻插件泄漏闭包
+  private readonly entries = new Set<ResourceEntry>();
   private closed = false;
   private disposePromise: Promise<ScopeDisposeResult> | undefined;
   private onManualDispose: (() => void) | undefined;
+  private readonly onLateDisposeError: ((error: Error, ownerId: string) => void) | undefined;
 
-  constructor(ownerId: string) {
+  constructor(
+    ownerId: string,
+    onLateDisposeError?: (error: Error, ownerId: string) => void
+  ) {
     this.ownerId = ownerId;
+    this.onLateDisposeError = onLateDisposeError;
   }
 
   get isClosed(): boolean {
@@ -35,13 +42,7 @@ export class PluginScope {
   }
 
   get activeCount(): number {
-    let count = 0;
-    for (const entry of this.entries) {
-      if (!entry.disposed) {
-        count += 1;
-      }
-    }
-    return count;
+    return this.entries.size;
   }
 
   /**
@@ -52,8 +53,9 @@ export class PluginScope {
     if (this.closed) {
       Promise.resolve()
         .then(() => disposer())
-        .catch(() => {
-          // 迟到资源清理异常不产生未处理拒绝
+        .catch((err: unknown) => {
+          const error = err instanceof Error ? err : new Error(String(err));
+          this.onLateDisposeError?.(error, this.ownerId);
         });
       return () => {};
     }
@@ -62,14 +64,17 @@ export class PluginScope {
       disposer,
       disposed: false
     };
-    this.entries.push(entry);
+    this.entries.add(entry);
 
     return () => {
       if (entry.disposed) {
         return;
       }
       entry.disposed = true;
-      return entry.disposer();
+      const fn = entry.disposer;
+      entry.disposer = undefined;
+      this.entries.delete(entry);
+      return fn?.();
     };
   }
 
@@ -78,7 +83,7 @@ export class PluginScope {
    * 手动提前释放子作用域也会同步从父作用域中注销。
    */
   fork(ownerId = `${this.ownerId}:child`): PluginScope {
-    const child = new PluginScope(ownerId);
+    const child = new PluginScope(ownerId, this.onLateDisposeError);
     if (this.closed) {
       void child.dispose();
       return child;
@@ -96,10 +101,12 @@ export class PluginScope {
       },
       disposed: false
     };
-    this.entries.push(entry);
+    this.entries.add(entry);
 
     child.onManualDispose = () => {
       entry.disposed = true;
+      entry.disposer = undefined;
+      this.entries.delete(entry);
     };
 
     return child;
@@ -121,15 +128,18 @@ export class PluginScope {
 
   private async runDispose(): Promise<ScopeDisposeResult> {
     const errors: Error[] = [];
+    const snapshot = Array.from(this.entries).reverse();
+    this.entries.clear();
 
-    for (let i = this.entries.length - 1; i >= 0; i -= 1) {
-      const entry = this.entries[i];
-      if (!entry || entry.disposed) {
+    for (const entry of snapshot) {
+      if (entry.disposed || !entry.disposer) {
         continue;
       }
       entry.disposed = true;
+      const fn = entry.disposer;
+      entry.disposer = undefined;
       try {
-        await entry.disposer();
+        await fn();
       } catch (err: unknown) {
         if (err instanceof AggregateError) {
           for (const inner of err.errors) {

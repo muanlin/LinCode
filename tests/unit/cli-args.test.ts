@@ -53,9 +53,12 @@ test("P25/P26 CLI 启动参数解析与运行模式覆盖", () => {
   assert.throws(() => parseBootstrapCliArgs(["-c", "--session", "s1"]), /不能同时使用/);
   assert.throws(() => parseBootstrapCliArgs(["--session", "../escape"]), /非法会话 ID/);
   assert.throws(() => parseBootstrapCliArgs(["--output-format", "xml"]), /不支持的输出格式/);
+  assert.throws(() => parseBootstrapCliArgs(["--config", "--web"]), /缺少配置文件路径/);
+  assert.throws(() => parseBootstrapCliArgs(["--unknown-flag"]), /未知 CLI 选项/);
 
   const helpText = formatCliHelpText("1.2.16");
   assert.match(helpText, /LinCode v1\.2\.16/);
+  assert.match(helpText, /--output-format/);
   assert.match(helpText, /--continue/);
   assert.match(helpText, /--print/);
   assert.match(helpText, /--json/);

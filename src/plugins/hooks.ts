@@ -400,14 +400,20 @@ export function createHooksPlugin(): PluginDefinition<HooksPluginConfig> {
             entry.blockedCount += 1;
           }
 
-          void ctx.emit("hook:executed", {
-            hookId: entry.info.id,
-            phase,
-            toolName: input.toolName,
-            allow: blockedReason === undefined,
-            durationMs,
-            ...(blockedReason ? { reason: blockedReason } : {})
-          });
+          void ctx
+            .emit("hook:executed", {
+              hookId: entry.info.id,
+              phase,
+              toolName: input.toolName,
+              allow: blockedReason === undefined,
+              durationMs,
+              ...(blockedReason ? { reason: blockedReason } : {})
+            })
+            .catch((emitErr: unknown) => {
+              ctx.logger.warn(
+                `[hooks:${entry.info.id}] 派发 hook:executed 事件失败: ${emitErr instanceof Error ? emitErr.message : String(emitErr)}`
+              );
+            });
 
           if (blockedReason) {
             return {
@@ -459,13 +465,19 @@ export function createHooksPlugin(): PluginDefinition<HooksPluginConfig> {
                 `[hooks:${entry.info.id}] TurnEnd 执行异常: ${res.stderr.trim() || res.spawnError || (res.timedOut ? "timeout" : `exit=${String(res.exitCode)}`)}`
               );
             }
-            void ctx.emit("hook:executed", {
-              hookId: entry.info.id,
-              phase: "TurnEnd",
-              allow: true,
-              ok,
-              durationMs
-            });
+            void ctx
+              .emit("hook:executed", {
+                hookId: entry.info.id,
+                phase: "TurnEnd",
+                allow: true,
+                ok,
+                durationMs
+              })
+              .catch((emitErr: unknown) => {
+                ctx.logger.warn(
+                  `[hooks:${entry.info.id}] 派发 TurnEnd 事件失败: ${emitErr instanceof Error ? emitErr.message : String(emitErr)}`
+                );
+              });
           }
         })
       );

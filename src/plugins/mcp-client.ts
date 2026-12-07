@@ -203,6 +203,7 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
         serverName: string;
         transport: "stdio" | "http";
         target: string;
+        timeoutMs: number;
         toolCount: number;
         resourceCount: number;
         promptCount: number;
@@ -398,6 +399,7 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
           serverName: server.serverName,
           transport: server.transport,
           target: server.transport === "http" ? server.url! : `${server.command!} ${(server.args ?? []).join(" ")}`.trim(),
+          timeoutMs: server.timeoutMs,
           toolCount,
           resourceCount,
           promptCount,
@@ -548,7 +550,7 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
                   const st = s.conn.getStatus();
                   const startedAt = Date.now();
                   try {
-                    await s.conn.request("ping", {}, AbortSignal.timeout(5000));
+                    await s.conn.request("ping", {}, AbortSignal.timeout(s.timeoutMs));
                     const latencyMs = Math.max(0, Date.now() - startedAt);
                     io.raw(
                       `  [✓] ${s.serverName} (${st.transport}) · ${latencyMs}ms · tools=${s.toolCount}`
@@ -558,7 +560,7 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
                     // 部分极简 MCP 服务未实现 ping（Method not found），降级尝试 tools/list 探活
                     if (/method not found|-32601/i.test(msg)) {
                       try {
-                        await s.conn.request("tools/list", {}, AbortSignal.timeout(5000));
+                        await s.conn.request("tools/list", {}, AbortSignal.timeout(s.timeoutMs));
                         const latencyMs = Math.max(0, Date.now() - startedAt);
                         io.raw(
                           `  [✓] ${s.serverName} (${st.transport}) · ${latencyMs}ms (tools/list) · tools=${s.toolCount}`

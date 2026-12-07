@@ -1,112 +1,110 @@
-# 入门与第一周任务
+# 快速上手指南 (Getting Started)
 
-本文件面向 P0。当前仓库只有文档，尚无应用程序。本页命令是给学习者亲手执行的步骤；初始化文档不等于这些练习已经完成。
+本指南帮助你在 **5 分钟内** 运行 LinCode（支持 macOS、Linux 与 Windows），完成首次交互体验，并快速过渡到编写自己的业务插件。
 
-## 1. 当前起点
+---
 
-2026-10-25 初始化时读取到：
+## 1. 环境准备
 
-| 项目 | 状态 |
-| --- | --- |
-| 本地目录 | `E:\LinCode` |
-| Git 仓库 | 已初始化，分支 `master`，无提交 |
-| origin | `https://github.com/muanlin/LinCode.git` |
-| 远程引用查询 | 成功；未返回分支或标签，远程为空 |
-| Node.js | `v24.15.0` |
-| npm | `11.12.1` |
-| 应用实现、依赖安装、构建 | 尚未开展 |
+- **Node.js**：`>= 24.0.0`（检查命令：`node -v`）
+- **包管理器**：随 Node.js 自带的 `npm`（Windows PowerShell 如受执行策略限制可使用 `npm.cmd`）
 
-这是初始化快照，未来以你的实际检查结果为准。选择一个熟悉的编辑器即可，无需同时配置多个 IDE。
+安装开发依赖（LinCode 零第三方运行时依赖，仅安装 `typescript` 与 `@types/node`）：
 
-## 2. 第一次环境检查
-
-在 PowerShell 中逐条执行并理解输出：
-
-```powershell
-Set-Location E:\LinCode
-Get-Location
-git status --short
-git remote -v
-node --version
-npm.cmd --version
+```bash
+npm install
 ```
 
-`npm.cmd` 可避免 PowerShell 对 `npm.ps1` 执行策略的影响，不需要修改系统执行策略。当前没有 `package.json`，暂不运行安装、构建或启动命令。
+验证工程健康状态：
 
-Node 24 是本路线的基线，不表示必须锁在上面那个补丁版本；开始工程实现时选择该受支持版本线的合适补丁并记录。不要为了练习升级整台机器的所有工具。
-
-## 3. 第一周的四次学习
-
-| 学习单元 | 时间 | 动手任务 | 自我检查 |
-| --- | --- | --- | --- |
-| 第一次 | 2 小时 | 看 README、路线和环境检查 | 说清 Agent、模型、工具的区别 |
-| 第二次 | 2–3 小时 | 写第一个 `.mjs` 程序 | 找到入口、参数与输出 |
-| 第三次 | 2–3 小时 | 添加缺参处理，观察异常 | 解释正常与失败分支 |
-| 第四次 | 2 小时 | 对照 C 重写一次，记录问题 | 不复制代码也能完成小改动 |
-
-## 4. 第一个练习：命令行问候
-
-由你在仓库中创建 `examples/01-hello/hello.mjs`，要求如下：
-
-1. 从命令行读取名字。
-2. 有名字时输出 `你好，名字！`。
-3. 没有名字时输出用法说明。
-4. 支持中文；试着传入包含空格的名字。
-
-你需要查阅的三个符号是 `process.argv`、`console.log` 和 `if`。先自己尝试，再请助手解释，避免一开始就复制完整答案。
-
-创建文件后才执行：
-
-```powershell
-node examples/01-hello/hello.mjs 小林
-node examples/01-hello/hello.mjs
-node examples/01-hello/hello.mjs "Lin Muan"
+```bash
+npm run typecheck
+npm test
 ```
 
-观察 `process.argv` 的前两个元素，解释为什么名字通常不是数组第一个元素。再把问候逻辑提取成一个函数，并对照 C 的 `main(argc, argv)` 写下相同点与不同点。
+---
 
-**验收证据**：文件路径、三条命令的实际结果、一段自己的解释。完成后勾选 P0 对应任务。
+## 2. 零密钥离线体验（Mock 模式）
 
-## 5. Git：设置远程之后还缺什么
+无需申请任何大模型 API Key，直接体验 LinCode 的三种运行形态：
 
-`origin` 是远程地址的本地名称。设置它不会创建提交，也不会把 README 上传到 GitHub。本次未执行暂存、提交或推送。
+### 2.1 全屏终端交互（TUI）
 
-你之后自行完成首次提交和上传时，应先检查文件列表，确认没有密钥、运行数据或不想公开的内容；首次推送再建立本地分支与远程分支的上游关系。当前 `master` 可以继续使用，不必为了教程改名。
-
-可用于只读检查的命令：
-
-```powershell
-git status --short
-git diff --name-only
-git diff
-git remote -v
-git ls-remote origin
+```bash
+npm run dev:tui
 ```
 
-新文件未被 Git 跟踪时，普通 `git diff` 不显示它们的内容，需结合 `git status` 和编辑器阅读。这不等于没有变更。
+常用快捷键与命令：
+- `Tab`：在 **Plan（只读规划）** 与 **Build（受控读写）** 模式间切换；
+- `Shift+Tab`：切换权限档位（`ask` / `auto-safe` / `allow-all` / `deny-all`）；
+- `/help`、`/tools`、`/plugins`、`/models`、`/sessions`、`/trajectory`、`/exit`。
 
-## 6. 何时创建工程配置
+### 2.2 本地浏览器工作台（Web UI）
 
-到 P1 学过 JS 模块后再创建 `package.json`、`tsconfig.json` 和测试配置。届时约定：
+```bash
+npm run dev:web
+```
 
-- 单包、ESM、TypeScript 严格模式。
-- 一个开发运行入口、一个类型检查入口、一个测试入口，具体命令与实际工具保持一致。
-- 可评估 `tsx` 作为 TS 开发执行器；它不能替代 TypeScript 类型检查。
-- 使用 Node 内置测试工具；只加入当前任务必要的依赖。
-- 依赖精确版本由当时核实后的配置与锁文件记录，当前不预填过时版本。
+启动后控制台会输出本地访问地址与一次性认证令牌（默认绑定 `127.0.0.1:3847`）。
 
-到 P2 接入真实模型时，再加入不含真实密钥的 `.env.example` 和明确的加载方式。仅创建 `.env` 不会让所有 Node 程序自动读取它。
+### 2.3 无头单轮执行（Headless / CI 管道）
 
-## 7. 遇到问题时
+```bash
+# 纯文本输出
+node src/bootstrap.ts --config configs/mock-readonly.json -p "计算 12 * 34"
 
-| 现象 | 先检查 |
-| --- | --- |
-| 找不到文件 | 当前目录是否为仓库根目录，文件是否真正保存 |
-| Node 命令不存在 | 安装与 PATH，重新打开终端后再核对 |
-| npm 脚本被策略拦截 | 使用 `npm.cmd`；先不要更改系统策略 |
-| `npm` 找不到 `package.json` | 当前阶段是否尚未创建工程配置 |
-| GitHub 页面没有 README | 本地文件尚未由你提交和推送 |
-| 网络连接失败 | 区分本地网络/代理/工具权限与 Git 仓库状态 |
-| 中文乱码 | 编辑器 UTF-8 编码与终端显示设置 |
+# 结构化 JSON 输出（适合脚本集成）
+node src/bootstrap.ts --config configs/mock-readonly.json -p "计算 12 * 34" --json
+```
 
-求助时提供命令、错误文本和预期结果，避免只说「运行不了」。不提供密钥或完整真实会话。
+---
+
+## 3. 接入真实大模型
+
+1. 参考仓库根目录的 [.env.example](../.env.example) 选择任意模型厂商并导出 API Key：
+
+```bash
+# DeepSeek（macOS / Linux）
+export DEEPSEEK_API_KEY="your_api_key"
+node src/bootstrap.ts --config configs/deepseek-tui.json
+
+# DeepSeek（Windows PowerShell）
+$env:DEEPSEEK_API_KEY="your_api_key"
+node src/bootstrap.ts --config configs/deepseek-tui.json
+```
+
+2. 其他开箱即用配置位于 [configs/](../configs/)：
+   - `configs/xfyun-tui.json`（需 `XFYUN_API_KEY`）
+   - `configs/deepseek-tui.json` / `configs/deepseek-web.yaml`（需 `DEEPSEEK_API_KEY`）
+   - `configs/anthropic-tui.json`（需 `ANTHROPIC_API_KEY`）
+   - `configs/glm-tui.json`（需 `ZHIPU_API_KEY` 或 `GLM_API_KEY`）
+
+3. 运行离线自检确认环境与工作区安全配置无误（绝不输出明文密钥）：
+
+```bash
+node src/bootstrap.ts --doctor
+```
+
+> **提示**：运行期间也可以在 TUI 内输入 `/models` 直接切换模型或配置当前会话的 API Key。
+
+---
+
+## 4. 编译与全局安装（可选）
+
+若希望在任意项目目录直接执行 `lincode` / `lin`：
+
+```bash
+npm run build
+npm link
+lincode --version
+```
+
+> **注意默认配置差异**：
+> - `npm start`（`node src/bootstrap.ts`）默认使用 `configs/mock-readonly.json`；
+> - 全局入口 `lincode` / `lin` 默认使用 `configs/xfyun-tui.json`，可通过 `--config <path>` 覆盖，或在目标项目根目录放置 `.lincode/config.yaml` 做安全局部覆盖（详见 [配置手册](CONFIGURATION.md)）。
+
+---
+
+## 5. 下一步：编写你的第一个插件
+
+现在你可以直接阅读 [插件开发指南](PLUGIN_BUILDING_GUIDE.md)，用不到 30 行 TypeScript 编写并挂载自己的第一个原生插件！

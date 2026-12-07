@@ -75,6 +75,28 @@ plugins:
     assert.throws(() => parseYaml("arr: [1, 2\n"), /第 1 行/);
   });
 
+  it("安全与边界回归：拦截原型污染键、流式重复键/不平衡括号，正确处理块标量 Tab 与 |+", () => {
+    // 块映射与流式对象均拦截 __proto__ / constructor / prototype
+    assert.throws(() => parseYaml("__proto__:\n  polluted: true\n"), /保留原型键/);
+    assert.throws(() => parseYaml("obj: { constructor: 1 }\n"), /保留原型键/);
+    assert.throws(() => parseYaml("obj: { prototype: 1 }\n"), /保留原型键/);
+
+    // 流式对象重复键拒绝
+    assert.throws(() => parseYaml("obj: { a: 1, a: 2 }\n"), /重复键/);
+
+    // 括号深度下溢与闭合后多余内容拒绝
+    assert.throws(() => parseYaml("arr: [1], [2]\n"), /多余内容/);
+    assert.throws(() => parseYaml("arr: [1 ] [ 2]\n"), /未匹配|多余内容/);
+
+    // 块标量 |+ 保留末尾换行，且允许正文内含 Tab 缩进
+    const blockParsed = parseYaml("code: |+\n  line1\n  \tindented\n\nnext: 1\n") as Record<
+      string,
+      unknown
+    >;
+    assert.equal(blockParsed["code"], "line1\n\tindented\n\n");
+    assert.equal(blockParsed["next"], 1);
+  });
+
   it("reject 校验非法 autoDiscover 字段类型", () => {
     assert.throws(
       () => parseAppConfigText("autoDiscover:\n  enabled: yes_invalid\nplugins: []\n", "app.yaml"),

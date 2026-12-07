@@ -10,24 +10,24 @@
 开发本板块时，**仅需按需读取以下文件**：
 
 - **契约与基础工具库**：
-  - [tool.ts](file:///e:/LinCode/src/contracts/tool.ts)（`ToolDefinition`、`ToolCall`、`ToolResult`、`ToolContext`）
-  - [schema-validator.ts](file:///e:/LinCode/src/tools/schema-validator.ts)（执行前轻量 JSON Schema 校验）
-  - [path-guard.ts](file:///e:/LinCode/src/tools/path-guard.ts)（工作区边界与路径穿越防护）
-  - [command-guard.ts](file:///e:/LinCode/src/tools/command-guard.ts)（命令审计与 `cmd`/`powershell`/`bash`/`env` 等包装器递归解析）
-  - [approval-hash.ts](file:///e:/LinCode/src/tools/approval-hash.ts)、[diff.ts](file:///e:/LinCode/src/tools/diff.ts)
-  - [sandbox-local.ts](file:///e:/LinCode/src/tools/sandbox-local.ts)（L1 环境变量白名单、进程树回收）
+  - [tool.ts](../../src/contracts/tool.ts)（`ToolDefinition`、`ToolCall`、`ToolResult`、`ToolContext`）
+  - [schema-validator.ts](../../src/tools/schema-validator.ts)（执行前轻量 JSON Schema 校验）
+  - [path-guard.ts](../../src/tools/path-guard.ts)（工作区边界与路径穿越防护）
+  - [command-guard.ts](../../src/tools/command-guard.ts)（命令审计与 `cmd`/`powershell`/`bash`/`env` 等包装器递归解析）
+  - [approval-hash.ts](../../src/tools/approval-hash.ts)、[diff.ts](../../src/tools/diff.ts)
+  - [sandbox-local.ts](../../src/tools/sandbox-local.ts)（L1 环境变量白名单、进程树回收）
 - **工具实现与插件**：
-  - [calculator.ts](file:///e:/LinCode/src/tools/calculator.ts)、[code-search.ts](file:///e:/LinCode/src/tools/code-search.ts)、[shell-exec.ts](file:///e:/LinCode/src/tools/shell-exec.ts)
-  - [files-read.ts](file:///e:/LinCode/src/tools/files-read.ts)、[files-edit.ts](file:///e:/LinCode/src/tools/files-edit.ts)、[files-write.ts](file:///e:/LinCode/src/tools/files-write.ts)、[files-delete.ts](file:///e:/LinCode/src/tools/files-delete.ts)
-  - [native-bridge.ts](file:///e:/LinCode/src/tools/native-bridge.ts)、[mcp-transport.ts](file:///e:/LinCode/src/tools/mcp-transport.ts)（Stdio + Streamable HTTP/SSE 传输与指数退避重连）、`src/rag/{bm25-index,vector-embedder,hybrid-index,eval}.ts`
-  - 插件入口：[tools.ts](file:///e:/LinCode/src/plugins/tools.ts)、[hooks.ts](file:///e:/LinCode/src/plugins/hooks.ts)、`src/plugins/tool-*.ts`（含 [tool-question.ts](file:///e:/LinCode/src/plugins/tool-question.ts)、[tool-native-c.ts](file:///e:/LinCode/src/plugins/tool-native-c.ts)）、[rag-basic.ts](file:///e:/LinCode/src/plugins/rag-basic.ts)、`src/plugins/sandbox-*.ts`、[mcp-client.ts](file:///e:/LinCode/src/plugins/mcp-client.ts)
+  - [calculator.ts](../../src/tools/calculator.ts)、[code-search.ts](../../src/tools/code-search.ts)、[shell-exec.ts](../../src/tools/shell-exec.ts)
+  - [files-read.ts](../../src/tools/files-read.ts)、[files-edit.ts](../../src/tools/files-edit.ts)、[files-write.ts](../../src/tools/files-write.ts)、[files-delete.ts](../../src/tools/files-delete.ts)
+  - [native-bridge.ts](../../src/tools/native-bridge.ts)、[mcp-transport.ts](../../src/tools/mcp-transport.ts)（Stdio + Streamable HTTP/SSE 传输与指数退避重连）、`src/rag/{bm25-index,vector-embedder,hybrid-index,eval}.ts`
+  - 插件入口：[tools.ts](../../src/plugins/tools.ts)、[hooks.ts](../../src/plugins/hooks.ts)、`src/plugins/tool-*.ts`（含 [tool-question.ts](../../src/plugins/tool-question.ts)、[tool-native-c.ts](../../src/plugins/tool-native-c.ts)）、[rag-basic.ts](../../src/plugins/rag-basic.ts)、`src/plugins/sandbox-*.ts`、[mcp-client.ts](../../src/plugins/mcp-client.ts)
 - **测试文件**：
-  - [tools-executor.test.ts](file:///e:/LinCode/tests/unit/tools-executor.test.ts)、[hooks.test.ts](file:///e:/LinCode/tests/unit/hooks.test.ts)、[tool-schema.test.ts](file:///e:/LinCode/tests/unit/tool-schema.test.ts)、[command-guard.test.ts](file:///e:/LinCode/tests/unit/command-guard.test.ts)、[sandbox.test.ts](file:///e:/LinCode/tests/unit/sandbox.test.ts)、[sandbox-remote.test.ts](file:///e:/LinCode/tests/unit/sandbox-remote.test.ts)
-  - [files-read.test.ts](file:///e:/LinCode/tests/unit/files-read.test.ts)、[files-write-approval.test.ts](file:///e:/LinCode/tests/unit/files-write-approval.test.ts)、[dev-tools.test.ts](file:///e:/LinCode/tests/unit/dev-tools.test.ts)
-  - [rag-basic.test.ts](file:///e:/LinCode/tests/unit/rag-basic.test.ts)、[rag-hybrid-eval.test.ts](file:///e:/LinCode/tests/unit/rag-hybrid-eval.test.ts)、[native-c-bridge.test.ts](file:///e:/LinCode/tests/unit/native-c-bridge.test.ts)
-  - [external-and-mcp.test.ts](file:///e:/LinCode/tests/integration/external-and-mcp.test.ts)
+  - [tools-executor.test.ts](../../tests/unit/tools-executor.test.ts)、[hooks.test.ts](../../tests/unit/hooks.test.ts)、[tool-schema.test.ts](../../tests/unit/tool-schema.test.ts)、[command-guard.test.ts](../../tests/unit/command-guard.test.ts)、[sandbox.test.ts](../../tests/unit/sandbox.test.ts)、[sandbox-remote.test.ts](../../tests/unit/sandbox-remote.test.ts)
+  - [files-read.test.ts](../../tests/unit/files-read.test.ts)、[files-write-approval.test.ts](../../tests/unit/files-write-approval.test.ts)、[dev-tools.test.ts](../../tests/unit/dev-tools.test.ts)
+  - [rag-basic.test.ts](../../tests/unit/rag-basic.test.ts)、[rag-hybrid-eval.test.ts](../../tests/unit/rag-hybrid-eval.test.ts)、[native-c-bridge.test.ts](../../tests/unit/native-c-bridge.test.ts)
+  - [external-and-mcp.test.ts](../../tests/integration/external-and-mcp.test.ts)
 
-## 3. 契约接口速查（[services.ts](file:///e:/LinCode/src/contracts/services.ts)）
+## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
   - `ToolRegistryKey`（L486），接口 `ToolRegistry`（L49–L54）

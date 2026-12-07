@@ -11,6 +11,7 @@ const ALLOWED_KEYS = new Set(["op", "a", "b"]);
 export const calculatorTool: ToolDefinition = {
   name: "calculator",
   description: "执行基础四则运算。支持 add(加)、sub(减)、mul(乘)、div(除)。",
+  metadata: { readOnly: true, category: "tool", shortDescription: "执行基础四则运算" },
   parameters: {
     type: "object",
     properties: {

@@ -24,22 +24,19 @@ import {
   type ApprovalPort
 } from "../contracts/services.ts";
 import type { MockReply } from "../model/mock-provider.ts";
-import { createAgentLoopPlugin } from "../plugins/agent-loop.ts";
-import { createBasicContextPlugin } from "../plugins/context-basic.ts";
-import { createHooksPlugin } from "../plugins/hooks.ts";
-import { createMcpClientPlugin } from "../plugins/mcp-client.ts";
-import { createMockModelPlugin } from "../plugins/model-mock.ts";
-import { createModeManagerPlugin } from "../plugins/mode-manager.ts";
-import { createModePolicyPlugin } from "../plugins/policy-mode.ts";
-import { createMemorySessionPlugin } from "../plugins/session-memory.ts";
-import { createJsonlSessionPlugin } from "../plugins/storage-jsonl.ts";
-import { createSubagentPlugin } from "../plugins/subagent.ts";
-import { createCalculatorToolPlugin } from "../plugins/tool-calculator.ts";
-import { createFilesReadToolPlugin } from "../plugins/tool-files-read.ts";
-import { createFilesWriteToolPlugin } from "../plugins/tool-files-write.ts";
-import { createToolsPlugin } from "../plugins/tools.ts";
+import { createBuiltinCatalog } from "../catalog.ts";
 import { PluginRuntime } from "../runtime/plugin-runtime.ts";
 import { SESSION_FORMAT_VERSION } from "../storage/jsonl-store.ts";
+
+const evalCatalog = createBuiltinCatalog();
+
+function resolveBuiltinEvalPlugin(id: string): PluginDefinition<unknown> {
+  const factory = evalCatalog.get(id);
+  if (!factory) {
+    throw new Error(`评测基线找不到内置插件 '${id}'`);
+  }
+  return factory();
+}
 
 export type EvalTaskId =
   | "calc"
@@ -282,7 +279,7 @@ async function createEvalRuntime(params: {
   const sessionReg =
     params.session?.kind === "jsonl"
       ? {
-          plugin: createJsonlSessionPlugin() as PluginDefinition<unknown>,
+          plugin: resolveBuiltinEvalPlugin("storage-jsonl"),
           config: {
             dir: params.session.dir,
             sessionId: params.session.sessionId,
@@ -290,19 +287,19 @@ async function createEvalRuntime(params: {
           }
         }
       : {
-          plugin: createMemorySessionPlugin() as PluginDefinition<unknown>,
+          plugin: resolveBuiltinEvalPlugin("session-memory"),
           config: { systemPrompt: "你是 LinCode 评测助手。严格遵守工作区边界与用户审批。" }
         };
 
   await runtime.startAll([
     params.modelPlugin,
     {
-      plugin: createModeManagerPlugin() as PluginDefinition<unknown>,
+      plugin: resolveBuiltinEvalPlugin("mode-manager"),
       config: { defaultMode: "build", defaultPermission: "ask" }
     },
     { plugin: createApprovalPlugin(params.approvalDecide) as PluginDefinition<unknown>, config: {} },
     {
-      plugin: createModePolicyPlugin() as PluginDefinition<unknown>,
+      plugin: resolveBuiltinEvalPlugin("policy-mode"),
       config: {
         rootDir: params.workDir,
         requireApprovalInBuild: true,
@@ -310,20 +307,20 @@ async function createEvalRuntime(params: {
       }
     },
     ...(params.extraPlugins ?? []),
-    { plugin: createToolsPlugin() as PluginDefinition<unknown>, config: {} },
-    { plugin: createCalculatorToolPlugin() as PluginDefinition<unknown>, config: {} },
+    { plugin: resolveBuiltinEvalPlugin("tools"), config: {} },
+    { plugin: resolveBuiltinEvalPlugin("tool-calculator"), config: {} },
     {
-      plugin: createFilesReadToolPlugin() as PluginDefinition<unknown>,
+      plugin: resolveBuiltinEvalPlugin("tool-files-read"),
       config: { rootDir: params.workDir }
     },
     {
-      plugin: createFilesWriteToolPlugin() as PluginDefinition<unknown>,
+      plugin: resolveBuiltinEvalPlugin("tool-files-write"),
       config: { rootDir: params.workDir }
     },
     sessionReg,
-    { plugin: createBasicContextPlugin() as PluginDefinition<unknown>, config: {} },
+    { plugin: resolveBuiltinEvalPlugin("context-basic"), config: {} },
     {
-      plugin: createAgentLoopPlugin() as PluginDefinition<unknown>,
+      plugin: resolveBuiltinEvalPlugin("agent-loop"),
       config: {
         rootDir: params.workDir,
         maxSteps: params.maxSteps ?? 8,
@@ -505,7 +502,7 @@ async function runSingleEvalTask(
   const getModelPlugin = (replies: MockReply[]): { plugin: PluginDefinition<unknown>; config: unknown } =>
     mode === "live" && options.liveModel
       ? { plugin: options.liveModel.createPlugin(), config: options.liveModel.config ?? {} }
-      : { plugin: createMockModelPlugin() as PluginDefinition<unknown>, config: { replies } };
+      : { plugin: resolveBuiltinEvalPlugin("model-mock"), config: { replies } };
 
   let status = "failed";
   let steps = 0;
@@ -675,7 +672,7 @@ async function runSingleEvalTask(
         workDir: fx.workDir,
         modelPlugin: getModelPlugin(buildMockRepliesForTask("subagent_collab")),
         approvalDecide: async () => false,
-        extraPlugins: [{ plugin: createSubagentPlugin() as PluginDefinition<unknown>, config: {} }]
+        extraPlugins: [{ plugin: resolveBuiltinEvalPlugin("subagent"), config: {} }]
       });
       try {
         const res = await runtime
@@ -762,7 +759,7 @@ async function runSingleEvalTask(
           policyAllowedTools: ["read_file", "list_files", "mcp_evalsrv__ping"],
           extraPlugins: [
             {
-              plugin: createMcpClientPlugin() as PluginDefinition<unknown>,
+              plugin: resolveBuiltinEvalPlugin("mcp-client"),
               config: {
                 servers: [
                   {
@@ -821,7 +818,7 @@ async function runSingleEvalTask(
         approvalDecide: async () => false,
         extraPlugins: [
           {
-            plugin: createHooksPlugin() as PluginDefinition<unknown>,
+            plugin: resolveBuiltinEvalPlugin("hooks"),
             config: {
               hooks: [
                 {

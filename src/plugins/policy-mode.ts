@@ -14,10 +14,12 @@ import {
   PermissionServiceKey,
   PluginManagerKey,
   PolicyServiceKey,
+  ToolRegistryKey,
   type ApprovalKind,
   type ApprovalPort,
   type PermissionPolicyMode,
-  type PolicyDecision
+  type PolicyDecision,
+  type ToolRegistry
 } from "../contracts/services.ts";
 import { computeArgsHash } from "../tools/approval-hash.ts";
 import { inspectShellCommand, evaluateDeleteTargets, type DeleteEvaluationResult } from "../tools/command-guard.ts";
@@ -42,6 +44,8 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "question",
   "inspect_plugin_contracts",
   "validate_plugin",
+  "session_list",
+  "session_search",
   "session_fork",
   "list_subagents",
   "cancel_subagent",
@@ -125,6 +129,14 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
       const approval = ctx.getOptional(ApprovalPortKey);
       const permissionService = ctx.getOptional(PermissionServiceKey);
       const pluginManager = ctx.getOptional(PluginManagerKey);
+      // 通过局部协效应注入 ToolRegistry，避免与 tools 插件（依赖 PolicyServiceKey）产生静态环路
+      let toolRegistry: ToolRegistry | undefined;
+      ctx.inject([ToolRegistryKey], (subCtx) => {
+        toolRegistry = subCtx.get(ToolRegistryKey);
+        return () => {
+          toolRegistry = undefined;
+        };
+      });
       const externalBackendReadOnly = new Map<string, boolean>();
       ctx.on<{ id: string; readOnly: boolean }>("subagent:backend:registered", (ev) => {
         externalBackendReadOnly.set(ev.id, ev.readOnly);
@@ -238,12 +250,27 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
         permissionService?.getPermissionMode() ??
         (config.requireApprovalInBuild ? "ask" : "allow-all");
 
+      const isDeclaredReadOnlyBuiltinTool = (toolName: string): boolean => {
+        const def = toolRegistry?.get(toolName);
+        if (!def?.metadata?.readOnly) {
+          return false;
+        }
+        // 仅当工具不归属于非内置高权限外部插件时才采信其只读元数据声明，防止外部插件伪造自声明绕过策略
+        const owner = pluginManager
+          ?.listPlugins()
+          .find((p) => p.source !== "builtin" && p.tools?.includes(toolName));
+        if (owner && owner.permissionTier && owner.permissionTier !== "readonly") {
+          return false;
+        }
+        return !owner;
+      };
+
       const evaluateInner = async (
         toolName: string,
         args: Record<string, unknown>,
         signal?: AbortSignal
       ): Promise<PolicyDecision> => {
-          if (readOnlySet.has(toolName)) {
+          if (readOnlySet.has(toolName) || isDeclaredReadOnlyBuiltinTool(toolName)) {
             return { decision: "allow" };
           }
 

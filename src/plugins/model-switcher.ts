@@ -424,7 +424,11 @@ export function createModelSwitcherPlugin(): PluginDefinition {
                   arg !== "默认" &&
                   (!mapped || !activeEntry.thinkingLevels?.includes(mapped))
                 ) {
-                  io.warn(`无效档位 '${rawArgs.trim()}'，可选: 默认 / 开启 / 关闭`);
+                  const allowedLabels = [
+                    "默认",
+                    ...(activeEntry.thinkingLevels ?? []).map((lvl) => formatThinkingOptionLabel(lvl))
+                  ].join(" / ");
+                  io.warn(`无效档位 '${rawArgs.trim()}'，可选: ${allowedLabels}`);
                   return;
                 }
                 const switched = service.setThinkingLevel!(mapped);

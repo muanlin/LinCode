@@ -23,15 +23,19 @@ export const CONTRACT_SUMMARY = {
     { key: "SessionManagerKey", id: "session.manager", dshNames: ["sessions", "sessionManager"] },
     { key: "CommandRegistryKey", id: "command.registry", dshNames: ["commands", "commandRegistry"] },
     { key: "DialogServiceKey", id: "ui.dialog", dshNames: ["dialog", "modal"] },
-    { key: "ContextBuilderKey", id: "context.builder", dshNames: ["context"] },
-    { key: "AgentRunnerKey", id: "agent.runner", dshNames: ["agent", "agentRunner"] },
+    { key: "ContextBuilderKey", id: "context.builder", dshNames: ["context", "context.builder"] },
+    { key: "CompactionServiceKey", id: "context.compaction", dshNames: ["compaction", "context.compaction"] },
+    { key: "AgentRunnerKey", id: "agent.runner", dshNames: ["agent", "agentRunner", "agent.runner"] },
+    { key: "SubagentServiceKey", id: "agent.subagent", dshNames: ["subagent", "subagents", "agent.subagent"] },
+    { key: "RagServiceKey", id: "rag.service", dshNames: ["rag", "rag.service"] },
     { key: "ModeServiceKey", id: "runtime.mode", dshNames: ["mode", "runtime.mode"] },
     { key: "PermissionServiceKey", id: "permission.service", dshNames: ["permission", "permission.service"] },
     { key: "TaskPlanServiceKey", id: "task.plan", dshNames: ["plan", "task.plan"] },
     { key: "SandboxServiceKey", id: "sandbox.service", dshNames: ["sandbox", "sandbox.service"] },
     { key: "HookServiceKey", id: "runtime.hooks", dshNames: ["hooks", "runtime.hooks"] },
     { key: "TrajectoryServiceKey", id: "agent.trajectory", dshNames: ["trajectory", "agent.trajectory"] },
-    { key: "PluginManagerKey", id: "plugin.manager", dshNames: ["plugins", "pluginManager", "plugin.manager"] }
+    { key: "PluginManagerKey", id: "plugin.manager", dshNames: ["plugins", "pluginManager", "plugin.manager"] },
+    { key: "WebServerServiceKey", id: "ui.web.server", dshNames: ["web", "webServer", "ui.web.server"] }
   ],
   pluginStyles: {
     native: "export default function createPlugin(): PluginDefinition { id, version, apiVersion: PLUGIN_API_VERSION, requires, optionalRequires, provides, validateConfig, activate(ctx, config) }",
@@ -172,7 +176,7 @@ export function renderDshTemplate(
   description: string
 ): string {
   if (kind === "command") {
-    return `import { defineTool, type DshContext } from "${sdkImportPath}";
+    return `import type { DshContext } from "${sdkImportPath}";
 
 export const name = ${JSON.stringify(pluginId)};
 export const inject = ["commands"] as const;
@@ -189,8 +193,6 @@ export function apply(ctx: DshContext): void {
     })
   );
 }
-
-void defineTool;
 `;
   }
 

@@ -1,13 +1,13 @@
 # LinCode 项目上下文
 
-从零学习并实现「一切皆插件」的本地 TypeScript Agent（Node.js >= 24）。教学路线项目，不得把规划中的功能描述成已实现；当前实现以实际代码、工作树与 [docs/PROGRESS.md](docs/PROGRESS.md) 为准。
+「牢固的基础框架 + 可插拔的业务插件」本地 TypeScript AI Agent 框架（Node.js >= 24）。所有功能判断均以实际代码、工作树与自动化契约测试为准。
 
 ## 非标准命令与项目约束
 
 - **命令与入口差异**：Windows PowerShell 下使用 `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run dev:tui`。全局入口 `bin/lincode.ts`（`lincode` / `lin`）默认加载 `configs/xfyun-tui.json`，而 `npm.cmd start`（`src/bootstrap.ts`）默认加载 `configs/mock-readonly.json`。
 - **版本号单一来源**：[src/version.ts](src/version.ts) 运行时直接读取 [package.json](package.json) 的 `version`，更新版本时只同步受本次改动影响的文档。
-- **插件隔离边界**：业务协作仅通过 [src/contracts/services.ts](src/contracts/services.ts) 的 `ServiceKey` 与 [src/sdk.ts](src/sdk.ts) 完成，禁止插件之间互相导入实现；不为了抽象引入无消费者的接口或大量占位文件。
-- **学习与改动风格**：遵循周围 TypeScript 代码的既有命名、严格类型习惯与注释密度（边界输入用 `unknown` 运行时校验，注释说明原因与资源所有权）；每次聚焦一个可验收小任务，按需使用 `.agents/skills/` 中的对应 Skill。
+- **插件隔离边界**：业务协作仅通过 [src/contracts/services.ts](src/contracts/services.ts) 的 `ServiceKey` 与 [src/sdk.ts](src/sdk.ts) 完成，禁止插件之间互相导入实现，并由 [tests/contracts/architecture-boundaries.test.ts](tests/contracts/architecture-boundaries.test.ts) 自动化强制守卫。
+- **改动与代码风格**：遵循周围 TypeScript 代码的既有命名、严格类型习惯与注释密度（边界输入用 `unknown` 运行时校验，注释说明原因与资源所有权）；每次聚焦一个可验收小任务，按需使用 `.agents/skills/` 中的对应 Skill。
 
 ## 按需阅读路由（板块隔离，避免通读全仓）
 
@@ -15,11 +15,11 @@
 
 | 开发板块 | 适用任务范围 | 必读板块文档 | 核心源码范围（白名单入口） |
 | :--- | :--- | :--- | :--- |
-| **微内核与运行时** | 生命周期、依赖图、热重载、`sdk`、`bootstrap` | [01-runtime.md](docs/modules/01-runtime.md) | `src/runtime/{plugin-runtime,dependency-graph,scope,dsh-compat,plugin-manifest}.ts`, `src/contracts/plugin.ts`, `src/sdk.ts`, `src/bootstrap.ts` |
-| **配置解析与装配** | JSON / YAML 解析、配置校验、`configs/` | [02-config.md](docs/modules/02-config.md) | `src/config/*`, `configs/*` |
+| **微内核与运行时** | 生命周期、依赖图、热重载、`sdk`、`catalog`、`bootstrap` | [01-runtime.md](docs/modules/01-runtime.md) | `src/core/shared/*`, `src/runtime/*`, `src/contracts/*`, `src/sdk.ts`, `src/catalog.ts`, `src/bootstrap.ts` |
+| **配置解析与装配** | JSON / YAML 解析、配置校验、`configs/` | [02-config.md](docs/modules/02-config.md) | `src/config/*`, `src/core/shared/yaml-parser.ts`, `configs/*` |
 | **插件管理与热挂载** | 插件发现、npm 加载、`/plugins`、Creator Mode | [03-plugin-management.md](docs/modules/03-plugin-management.md) | `src/runtime/{plugin-discovery,package-loader,plugin-validator}.ts`, `src/plugins/{plugin-manager,plugin-builder}.ts` |
 | **模型接入与切换** | 模型提供商、SSE 流式、`/models` 热切换 | [04-models.md](docs/modules/04-models.md) | `src/model/*`, `src/contracts/model.ts`, `src/plugins/model-*.ts` |
-| **循环、上下文与轨迹** | Agent 循环、历史裁剪、`update_plan`、`/trajectory` | [05-agent-loop-and-context.md](docs/modules/05-agent-loop-and-context.md) | `src/loop/*`, `src/storage/trajectory-recorder.ts`, `src/plugins/{agent-loop,context-basic,task-plan,trajectory}.ts` |
+| **循环、上下文与轨迹** | Agent 循环、历史裁剪、`update_plan`、`/trajectory` | [05-agent-loop-and-context.md](docs/modules/05-agent-loop-and-context.md) | `src/context/*`, `src/storage/trajectory-recorder.ts`, `src/plugins/{agent-loop,context-basic,compaction-basic,task-plan,trajectory}.ts` |
 | **工具、沙箱与 MCP** | 工具执行流水线、文件/Shell/搜索工具、沙箱、MCP | [06-tools-and-sandbox.md](docs/modules/06-tools-and-sandbox.md) | `src/tools/*`, `src/contracts/tool.ts`, `src/plugins/{tools,tool-*,sandbox-*,mcp-client}.ts` |
 | **权限策略与审批** | `Plan`/`Build` 模式、4 档权限、交互审批端口 | [07-policy-and-approval.md](docs/modules/07-policy-and-approval.md) | `src/plugins/{mode-manager,policy-*,approval-*}.ts`, `src/tools/approval-hash.ts` |
 | **会话管理与存储** | 内存/JSONL 存储、多会话管理、会话分叉 | [08-session-and-storage.md](docs/modules/08-session-and-storage.md) | `src/storage/{jsonl-store,fork-helper}.ts`, `src/plugins/{session-memory,storage-jsonl,session-manager*}.ts` |
@@ -32,6 +32,5 @@
 | 场景 | 文档 | 说明 |
 | :--- | :--- | :--- |
 | 了解全局架构与 Turn 流程 | [架构索引](docs/ARCHITECTURE.md) | 顶层设计边界与模块关系总览 |
-| 新建或移植外部插件 | [插件构建指引](docs/PLUGIN_BUILDING_GUIDE.md) | 配合 [插件契约](docs/PLUGIN_CONTRACT.md) 使用 |
-| 阶段复盘、验收或规划 | [进度](docs/PROGRESS.md) / [路线](docs/ROADMAP.md) | 日常编码无需加载 |
+| 新建或移植外部插件 | [插件开发指南](docs/PLUGIN_BUILDING_GUIDE.md) | 配合 [插件契约](docs/PLUGIN_CONTRACT.md) 与 [配置手册](docs/CONFIGURATION.md) 使用 |
 | 测试规范 / 参考资料 / 贡献 | [验证](docs/TESTING.md) / [资料](docs/REFERENCES.md) / [贡献](CONTRIBUTING.md) | 按需查阅 |

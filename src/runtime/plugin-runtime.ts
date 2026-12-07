@@ -1,16 +1,17 @@
 /**
  * LinCode - 插件微内核运行时 (PluginRuntime)
  *
- * 对齐 Cordis 与论文 arXiv:2608.25512《A Programming Paradigm for Spatiotemporal Composability》：
+ * 核心能力：
  * 1. 时间可组合性 (Temporal Composability)：基于 PluginScope、ctx.effect、ctx.onDispose 与逆操作链精确回滚副作用
  * 2. 空间可组合性 (Spatial Composability)：基于 requires 级联休眠/波次激活与 ctx.inject 局部响应式协效应作用域
  * 3. 子树组合与事务性热重载：支持 ctx.plugin 作用域绑定子插件，以及 reload() 失败自动回滚旧版本
- * 4. 静态全有或全无启动 (startAll) 与动态挂载/卸载 (mount / mountAll / unmount) 双模式兼容
+ * 4. 故障隔离与防御边界：生命周期超时保护、opQueue 重入死锁拦截、runtime:* 事件命名空间隔离、作用域关闭守卫
+ * 5. 静态全有或全无启动 (startAll) 与动态挂载/卸载 (mount / mountAll / unmount) 双模式兼容
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { LinCodeError } from "../contracts/errors.ts";
 import {
-  PLUGIN_API_VERSION,
   type Disposer,
   type PluginContext,
   type PluginDefinition,
@@ -27,6 +28,54 @@ import {
 import { PluginScope } from "./scope.ts";
 import { RuntimeEventBus } from "./event-bus.ts";
 import { RuntimeServiceRegistry } from "./service-registry.ts";
+
+export interface PluginRuntimeOptions {
+  loggerFactory?: ((pluginId: string) => PluginLogger) | undefined;
+  /** 单个插件 activate() 超时上限（ms，默认 30000；传 0 表示不限制） */
+  activateTimeoutMs?: number | undefined;
+  /** 单个插件 start() 超时上限（ms，默认 30000；传 0 表示不限制） */
+  startTimeoutMs?: number | undefined;
+  /** 单个插件 stop() / saveState() 超时上限（ms，默认 10000；传 0 表示不限制） */
+  stopTimeoutMs?: number | undefined;
+  /** 单个插件 scope.dispose() 超时上限（ms，默认 10000；传 0 表示不限制） */
+  disposeTimeoutMs?: number | undefined;
+  /** 单个事件监听器超时上限（ms，默认 30000；传 0 表示不限制） */
+  listenerTimeoutMs?: number | undefined;
+}
+
+const DEFAULT_ACTIVATE_TIMEOUT_MS = 30_000;
+const DEFAULT_START_TIMEOUT_MS = 30_000;
+const DEFAULT_STOP_TIMEOUT_MS = 10_000;
+const DEFAULT_DISPOSE_TIMEOUT_MS = 10_000;
+const DEFAULT_LISTENER_TIMEOUT_MS = 30_000;
+
+async function withLifecycleTimeout<T>(
+  task: Promise<T>,
+  timeoutMs: number,
+  label: string,
+  onTimeout?: () => void
+): Promise<T> {
+  if (timeoutMs <= 0) {
+    return task;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          onTimeout?.();
+          reject(new LinCodeError("TIMEOUT", `${label} 超时 (${timeoutMs}ms)`));
+        }, timeoutMs);
+        timer.unref?.();
+      })
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
 
 interface ManagedPlugin {
   plugin: PluginDefinition;
@@ -45,6 +94,10 @@ interface ManagedPlugin {
 export interface StartAllOptions {
   /** 仅完成静态校验与 activate()，暂不执行 start()（留待追加动态插件后再调用 startDeferred()） */
   skipStart?: boolean | undefined;
+  /** 可选钩子：单个插件激活前回调（供组合根采集工具增量等元数据） */
+  onBeforePluginActivate?: ((pluginId: string) => void) | undefined;
+  /** 可选钩子：单个插件激活成功后回调 */
+  onAfterPluginActivate?: ((pluginId: string) => void) | undefined;
 }
 
 export interface ShutdownResult {
@@ -118,7 +171,7 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
 
 export class PluginRuntime {
   private readonly services = new RuntimeServiceRegistry();
-  private readonly eventBus = new RuntimeEventBus();
+  private readonly eventBus: RuntimeEventBus;
   private readonly managed = new Map<string, ManagedPlugin>();
   private startedAll = false;
   private shuttingDown = false;
@@ -127,15 +180,41 @@ export class PluginRuntime {
   private opQueue: Promise<void> = Promise.resolve();
   private readonly opLockStorage = new AsyncLocalStorage<boolean>();
   private readonly loggerFactory: (pluginId: string) => PluginLogger;
+  private readonly activateTimeoutMs: number;
+  private readonly startTimeoutMs: number;
+  private readonly stopTimeoutMs: number;
+  private readonly disposeTimeoutMs: number;
 
-  constructor(loggerFactory?: (pluginId: string) => PluginLogger) {
+  constructor(
+    loggerFactoryOrOptions?: ((pluginId: string) => PluginLogger) | PluginRuntimeOptions
+  ) {
+    const opts: PluginRuntimeOptions =
+      typeof loggerFactoryOrOptions === "function"
+        ? { loggerFactory: loggerFactoryOrOptions }
+        : (loggerFactoryOrOptions ?? {});
+
     this.loggerFactory =
-      loggerFactory ??
+      opts.loggerFactory ??
       ((pluginId: string): PluginLogger => ({
         info: (msg) => console.log(`[${pluginId}] ${msg}`),
         warn: (msg) => console.warn(`[${pluginId}] ${msg}`),
         error: (msg) => console.error(`[${pluginId}] ${msg}`)
       }));
+
+    this.activateTimeoutMs = opts.activateTimeoutMs ?? DEFAULT_ACTIVATE_TIMEOUT_MS;
+    this.startTimeoutMs = opts.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
+    this.stopTimeoutMs = opts.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
+    this.disposeTimeoutMs = opts.disposeTimeoutMs ?? DEFAULT_DISPOSE_TIMEOUT_MS;
+
+    const listenerTimeoutMs = opts.listenerTimeoutMs ?? DEFAULT_LISTENER_TIMEOUT_MS;
+    this.eventBus = new RuntimeEventBus({
+      listenerTimeoutMs,
+      onListenerError: (event, err, ownerId) => {
+        this.loggerFactory(ownerId ?? "runtime").error(
+          `事件 '${event}' 监听器执行失败: ${err.message}`
+        );
+      }
+    });
   }
 
   getState(pluginId: string): PluginLifecycleState | undefined {
@@ -180,7 +259,16 @@ export class PluginRuntime {
     return this.eventBus.listenerCount(event);
   }
 
-  private enqueueOperation<T>(task: () => Promise<T>): Promise<T> {
+  private enqueueOperation<T>(task: () => Promise<T>, opName = "operation"): Promise<T> {
+    // 禁止在持有 opQueue 串行锁的生命周期回调内同步重入外部变更 API，避免永久死锁
+    if (this.opLockStorage.getStore() === true) {
+      return Promise.reject(
+        new LinCodeError(
+          "RUNTIME_REENTRANCY",
+          `禁止在插件生命周期回调内同步重入调用 PluginRuntime.${opName}()；请改用异步调度（如 queueMicrotask/setImmediate）或 ctx.plugin()`
+        )
+      );
+    }
     const exec = (): Promise<T> => this.opLockStorage.run(true, task);
     const run = this.opQueue.then(exec, exec);
     this.opQueue = run.then(
@@ -211,10 +299,19 @@ export class PluginRuntime {
       // 2. 启动前校验所有插件配置（尚未执行任何插件代码）
       const validatedConfigs = new Map<string, unknown>();
       for (const reg of ordered) {
-        const cfg = reg.plugin.validateConfig
-          ? reg.plugin.validateConfig(reg.config)
-          : reg.config;
-        validatedConfigs.set(reg.plugin.id, cfg);
+        try {
+          const cfg = reg.plugin.validateConfig
+            ? reg.plugin.validateConfig(reg.config)
+            : reg.config;
+          validatedConfigs.set(reg.plugin.id, cfg);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new LinCodeError(
+            "VALIDATION_ERROR",
+            `插件 '${reg.plugin.id}' 配置校验失败: ${msg}`,
+            { cause: err }
+          );
+        }
       }
 
       // 3. 按拓扑序依次激活
@@ -235,7 +332,16 @@ export class PluginRuntime {
         activated.push(entry);
 
         try {
+          options.onBeforePluginActivate?.(plugin.id);
           await this.activateEntry(entry);
+          options.onAfterPluginActivate?.(plugin.id);
+          await this.emitLifecycle("runtime:plugin:activated", { pluginId: plugin.id });
+          for (const key of plugin.provides ?? []) {
+            await this.emitLifecycle("runtime:service:ready", {
+              serviceId: key.id,
+              ownerId: plugin.id
+            });
+          }
         } catch (err: unknown) {
           entry.state = "failed";
           const originalMsg = err instanceof Error ? err.message : String(err);
@@ -244,10 +350,11 @@ export class PluginRuntime {
           if (rollback.errors.length > 0) {
             const rbMsg = rollback.errors.map((e) => e.message).join("; ");
             throw new Error(
-              `插件 '${plugin.id}' 激活失败: ${originalMsg}（回滚时另有错误: ${rbMsg}）`
+              `插件 '${plugin.id}' 激活失败: ${originalMsg}（回滚时另有错误: ${rbMsg}）`,
+              { cause: err }
             );
           }
-          throw new Error(`插件 '${plugin.id}' 激活失败: ${originalMsg}`);
+          throw new Error(`插件 '${plugin.id}' 激活失败: ${originalMsg}`, { cause: err });
         }
       }
 
@@ -264,7 +371,12 @@ export class PluginRuntime {
         }
         try {
           entry.started = true;
-          await entry.plugin.start();
+          await withLifecycleTimeout(
+            Promise.resolve(entry.plugin.start()),
+            this.startTimeoutMs,
+            `插件 '${entry.plugin.id}' start()`,
+            () => entry.controller?.abort()
+          );
         } catch (err: unknown) {
           entry.started = false;
           const originalMsg = err instanceof Error ? err.message : String(err);
@@ -275,13 +387,14 @@ export class PluginRuntime {
           if (rollback.errors.length > 0) {
             const rbMsg = rollback.errors.map((e) => e.message).join("; ");
             throw new Error(
-              `插件 '${entry.plugin.id}' 启动失败: ${originalMsg}（回滚时另有错误: ${rbMsg}）`
+              `插件 '${entry.plugin.id}' 启动失败: ${originalMsg}（回滚时另有错误: ${rbMsg}）`,
+              { cause: err }
             );
           }
-          throw new Error(`插件 '${entry.plugin.id}' 启动失败: ${originalMsg}`);
+          throw new Error(`插件 '${entry.plugin.id}' 启动失败: ${originalMsg}`, { cause: err });
         }
       }
-    });
+    }, "startAll");
   }
 
   /**
@@ -302,15 +415,20 @@ export class PluginRuntime {
         }
         try {
           entry.started = true;
-          await entry.plugin.start();
+          await withLifecycleTimeout(
+            Promise.resolve(entry.plugin.start()),
+            this.startTimeoutMs,
+            `插件 '${entry.plugin.id}' start()`,
+            () => entry.controller?.abort()
+          );
         } catch (err: unknown) {
           entry.started = false;
           const originalMsg = err instanceof Error ? err.message : String(err);
           await this.suspendDependentsAndDispose(entry.plugin.id, "failed", originalMsg);
-          throw new Error(`插件 '${entry.plugin.id}' 启动失败: ${originalMsg}`);
+          throw new Error(`插件 '${entry.plugin.id}' 启动失败: ${originalMsg}`, { cause: err });
         }
       }
-    });
+    }, "startDeferred");
   }
 
   /**
@@ -339,7 +457,7 @@ export class PluginRuntime {
       ? (maybeOptions ?? {})
       : ((configOrOptions as MountOptions | undefined) ?? {});
 
-    return this.enqueueOperation(() => this.runMount(reg, options));
+    return this.enqueueOperation(() => this.runMount(reg, options), "mount");
   }
 
   /**
@@ -412,7 +530,7 @@ export class PluginRuntime {
    * 再停止并释放目标插件自身全部资源与提供服务。
    */
   unmount(pluginId: string): Promise<UnmountResult> {
-    return this.enqueueOperation(() => this.runUnmount(pluginId));
+    return this.enqueueOperation(() => this.runUnmount(pluginId), "unmount");
   }
 
   /**
@@ -447,12 +565,12 @@ export class PluginRuntime {
         throw new Error("PluginRuntime 已停机，无法重载插件");
       }
 
-      // 先静态校验新定义与新配置，避免旧实例已被卸载后才发现新插件无效
+      // 先静态校验新定义与新配置（仅执行一次，避免 reload 中重复调用 validateConfig）
       const existingExcludingTarget = this.collectLiveRegistrations(reg.plugin.id);
       resolveActivationOrder([...existingExcludingTarget, reg], { allowMissingRequires: true });
-      if (reg.plugin.validateConfig) {
-        reg.plugin.validateConfig(reg.config);
-      }
+      const prevalidatedConfig = reg.plugin.validateConfig
+        ? reg.plugin.validateConfig(reg.config)
+        : reg.config;
 
       const prev = this.managed.get(reg.plugin.id);
       const prevSnapshot =
@@ -471,7 +589,11 @@ export class PluginRuntime {
       }
 
       try {
-        return await this.runMount(reg, { ...options, restoredState: savedState });
+        return await this.runMount(
+          reg,
+          { ...options, restoredState: savedState },
+          { hasPrevalidated: true, value: prevalidatedConfig }
+        );
       } catch (mountErr: unknown) {
         const origMsg = mountErr instanceof Error ? mountErr.message : String(mountErr);
         if (prevSnapshot) {
@@ -481,19 +603,23 @@ export class PluginRuntime {
           try {
             await this.runMount(
               { plugin: prevSnapshot.plugin, config: prevSnapshot.config },
-              { restoredState: savedState }
+              { restoredState: savedState },
+              { hasPrevalidated: true, value: prevSnapshot.config }
             );
           } catch (rollbackErr: unknown) {
             const rbMsg = rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr);
             throw new Error(
-              `热重载 '${reg.plugin.id}' 失败: ${origMsg}（事务回滚旧实例也失败: ${rbMsg}）`
+              `热重载 '${reg.plugin.id}' 失败: ${origMsg}（事务回滚旧实例也失败: ${rbMsg}）`,
+              { cause: mountErr }
             );
           }
-          throw new Error(`热重载 '${reg.plugin.id}' 失败（已回滚至旧版本）: ${origMsg}`);
+          throw new Error(`热重载 '${reg.plugin.id}' 失败（已回滚至旧版本）: ${origMsg}`, {
+            cause: mountErr
+          });
         }
         throw mountErr;
       }
-    });
+    }, "reload");
   }
 
   /**
@@ -506,7 +632,7 @@ export class PluginRuntime {
     this.shutdownPromise = this.enqueueOperation(async () => {
       this.shuttingDown = true;
       return this.runShutdown();
-    });
+    }, "shutdown");
     return this.shutdownPromise;
   }
 
@@ -540,7 +666,11 @@ export class PluginRuntime {
       return undefined;
     }
     try {
-      return await saver();
+      return await withLifecycleTimeout(
+        Promise.resolve(saver()),
+        this.stopTimeoutMs,
+        `插件 '${pluginId}' saveState()`
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.loggerFactory(pluginId).warn(`热重载保存状态快照失败，将跳过状态迁移: ${msg}`);
@@ -548,7 +678,11 @@ export class PluginRuntime {
     }
   }
 
-  private async runMount(reg: PluginRegistration, options: MountOptions): Promise<MountResult> {
+  private async runMount(
+    reg: PluginRegistration,
+    options: MountOptions,
+    prevalidated?: { hasPrevalidated: true; value: unknown }
+  ): Promise<MountResult> {
     if (this.shuttingDown) {
       throw new Error("PluginRuntime 已停机，无法挂载插件");
     }
@@ -564,7 +698,11 @@ export class PluginRuntime {
     const liveRegs = this.collectLiveRegistrations();
     resolveActivationOrder([...liveRegs, reg], { allowMissingRequires: true });
 
-    const validatedConfig = plugin.validateConfig ? plugin.validateConfig(reg.config) : reg.config;
+    const validatedConfig = prevalidated?.hasPrevalidated
+      ? prevalidated.value
+      : plugin.validateConfig
+        ? plugin.validateConfig(reg.config)
+        : reg.config;
     const missing = this.getMissingRequires(plugin);
 
     const entry: ManagedPlugin = {
@@ -668,7 +806,7 @@ export class PluginRuntime {
           if (strictTargetIds.has(plugin.id)) {
             const targetMsg = `插件 '${plugin.id}' 激活失败: ${msg}`;
             entry.error = targetMsg;
-            throw new Error(targetMsg);
+            throw new Error(targetMsg, { cause: err });
           }
 
           failed.push({ id: plugin.id, error: msg });
@@ -688,7 +826,12 @@ export class PluginRuntime {
       }
       try {
         entry.started = true;
-        await entry.plugin.start();
+        await withLifecycleTimeout(
+          Promise.resolve(entry.plugin.start()),
+          this.startTimeoutMs,
+          `插件 '${entry.plugin.id}' start()`,
+          () => entry.controller?.abort()
+        );
       } catch (err: unknown) {
         entry.started = false;
         const msg = err instanceof Error ? err.message : String(err);
@@ -697,7 +840,7 @@ export class PluginRuntime {
         if (strictTargetIds.has(entry.plugin.id)) {
           const targetMsg = `插件 '${entry.plugin.id}' 启动失败: ${msg}`;
           entry.error = targetMsg;
-          throw new Error(targetMsg);
+          throw new Error(targetMsg, { cause: err });
         }
 
         failed.push({ id: entry.plugin.id, error: msg });
@@ -852,6 +995,18 @@ export class PluginRuntime {
     );
     const orderedEntries = orderedForward.map((p) => this.managed.get(p.id)!);
 
+    // 停机前同样通知 ctx.inject 局部协效应作用域收尾，保证提供者 stop() 前消费者已完成清理
+    for (const e of [...orderedEntries].reverse()) {
+      for (const svcKey of e.plugin.provides ?? []) {
+        if (this.services.getOwner(svcKey.id) === e.plugin.id) {
+          await this.emitLifecycle("runtime:service:disposing", {
+            serviceId: svcKey.id,
+            ownerId: e.plugin.id
+          });
+        }
+      }
+    }
+
     const result = await this.disposeEntriesReverse(orderedEntries);
 
     for (const entry of this.managed.values()) {
@@ -875,7 +1030,9 @@ export class PluginRuntime {
 
   private async activateEntry(entry: ManagedPlugin): Promise<void> {
     const { plugin } = entry;
-    const scope = new PluginScope(plugin.id);
+    const scope = new PluginScope(plugin.id, (err, ownerId) => {
+      this.loggerFactory(ownerId).error(`Scope 关闭后迟到资源清理失败: ${err.message}`);
+    });
     const controller = new AbortController();
     entry.scope = scope;
     entry.controller = controller;
@@ -893,7 +1050,12 @@ export class PluginRuntime {
       entry
     );
     try {
-      await plugin.activate(ctx, entry.validatedConfig);
+      await withLifecycleTimeout(
+        Promise.resolve(plugin.activate(ctx, entry.validatedConfig)),
+        this.activateTimeoutMs,
+        `插件 '${plugin.id}' activate()`,
+        () => controller.abort()
+      );
     } finally {
       entry.restoredState = undefined;
     }
@@ -939,7 +1101,11 @@ export class PluginRuntime {
     for (const entry of reversed) {
       if (entry.plugin.stop) {
         try {
-          await entry.plugin.stop();
+          await withLifecycleTimeout(
+            Promise.resolve(entry.plugin.stop()),
+            this.stopTimeoutMs,
+            `插件 '${entry.plugin.id}' stop()`
+          );
         } catch (err: unknown) {
           errors.push(err instanceof Error ? err : new Error(String(err)));
         }
@@ -952,7 +1118,18 @@ export class PluginRuntime {
         .listIdsByOwner(entry.plugin.id)
         .map((serviceId) => ({ serviceId, ownerId: entry.plugin.id }));
 
-      const result = entry.scope ? await entry.scope.dispose() : { errors: [] };
+      let result: { errors: Error[] } = { errors: [] };
+      if (entry.scope) {
+        try {
+          result = await withLifecycleTimeout(
+            entry.scope.dispose(),
+            this.disposeTimeoutMs,
+            `插件 '${entry.plugin.id}' scope.dispose()`
+          );
+        } catch (err: unknown) {
+          result = { errors: [err instanceof Error ? err : new Error(String(err))] };
+        }
+      }
       entry.scope = undefined;
       entry.controller = undefined;
       entry.started = false;
@@ -1005,6 +1182,12 @@ export class PluginRuntime {
       logger,
 
       get: <T>(key: ServiceKey<T>): T => {
+        if (scope.isClosed) {
+          throw new LinCodeError(
+            "SCOPE_CLOSED",
+            `插件 '${plugin.id}' 的作用域已关闭，禁止访问服务 '${key.id}'`
+          );
+        }
         if (!allowedRequires.has(key.id) && !allowedOptional.has(key.id)) {
           throw new Error(
             `插件 '${plugin.id}' 试图获取未在 requires 中声明的服务 '${key.id}'`
@@ -1014,6 +1197,9 @@ export class PluginRuntime {
       },
 
       has: <T>(key: ServiceKey<T>): boolean => {
+        if (scope.isClosed) {
+          return false;
+        }
         if (!allowedRequires.has(key.id) && !allowedOptional.has(key.id)) {
           return false;
         }
@@ -1021,6 +1207,12 @@ export class PluginRuntime {
       },
 
       getOptional: <T>(key: ServiceKey<T>): T | undefined => {
+        if (scope.isClosed) {
+          throw new LinCodeError(
+            "SCOPE_CLOSED",
+            `插件 '${plugin.id}' 的作用域已关闭，禁止访问服务 '${key.id}'`
+          );
+        }
         if (!allowedRequires.has(key.id) && !allowedOptional.has(key.id)) {
           throw new Error(
             `插件 '${plugin.id}' 试图获取未在 requires/optionalRequires 中声明的服务 '${key.id}'`
@@ -1084,7 +1276,16 @@ export class PluginRuntime {
           });
         };
 
-        const result = callback(effectController.signal);
+        let result: Disposer | void | Promise<Disposer | void>;
+        try {
+          result = callback(effectController.signal);
+        } catch (syncErr: unknown) {
+          // 同步抛错时立即回滚 effectScope，避免父级 AbortSignal 监听器泄漏
+          cancelled = true;
+          effectController.abort();
+          void effectScope.dispose();
+          throw syncErr;
+        }
         if (typeof result === "function") {
           effectScope.add(result);
         } else if (isPromiseLike(result)) {
@@ -1213,7 +1414,7 @@ export class PluginRuntime {
           eventName: string,
           handler: (payload: TPayload) => void | Promise<void>
         ): void => {
-          injectScope.add(this.eventBus.subscribe(eventName, handler));
+          injectScope.add(this.eventBus.subscribe(eventName, handler, `${plugin.id}:inject`));
         };
 
         addInjectListener<{ serviceId: string }>("runtime:service:ready", (ev) => {
@@ -1266,12 +1467,15 @@ export class PluginRuntime {
           config
         };
 
+        // 仅当本次调用实际创建了子插件实例时才记录所有权，防止冲突失败后误卸载既有插件
+        let mountedEntry: ManagedPlugin | undefined;
         const mountTask = (async (): Promise<void> => {
           if (this.opLockStorage.getStore() === true) {
             await this.runMount(reg, {});
           } else {
             await this.mount(reg, {});
           }
+          mountedEntry = this.managed.get(definition.id);
         })();
 
         if (pendingTasks && this.managed.get(plugin.id)?.state === "activating") {
@@ -1286,6 +1490,9 @@ export class PluginRuntime {
         return scope.add(async () => {
           // 等待子插件挂起挂载流程结束后再执行级联卸载，避免竞态残留
           await mountTask.catch(() => undefined);
+          if (!mountedEntry || this.managed.get(definition.id) !== mountedEntry) {
+            return;
+          }
           if (this.opLockStorage.getStore() === true) {
             await this.runUnmount(definition.id);
           } else {
@@ -1294,19 +1501,29 @@ export class PluginRuntime {
         });
       },
 
-      on: <TPayload>(
+      on: ((
         event: string,
-        listener: (payload: TPayload) => void | Promise<void>
+        listener: (payload: unknown) => void | Promise<void>
       ): Disposer => {
         if (scope.isClosed) {
           return () => {};
         }
-        return scope.add(this.eventBus.subscribe(event, listener));
-      },
+        return scope.add(this.eventBus.subscribe(event, listener, plugin.id));
+      }) as PluginContext["on"],
 
-      emit: async <TPayload>(event: string, payload: TPayload): Promise<void> => {
+      emit: (async (event: string, payload: unknown): Promise<void> => {
+        if (event.startsWith("runtime:")) {
+          throw new LinCodeError(
+            "EVENT_NAMESPACE_RESERVED",
+            `插件 '${plugin.id}' 禁止派发内核保留命名空间事件 '${event}'`
+          );
+        }
+        if (scope.isClosed) {
+          logger.warn(`作用域已关闭，已忽略插件 '${plugin.id}' 迟到派发的事件 '${event}'`);
+          return;
+        }
         await this.emitLifecycle(event, payload);
-      },
+      }) as PluginContext["emit"],
 
       getRestoredState: <T = unknown>(): T | undefined => {
         return entryRef?.restoredState as T | undefined;

@@ -6,9 +6,10 @@
  */
 
 import { access, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PluginDefinition } from "../contracts/plugin.ts";
+import { isInsideRoot } from "../core/shared/path-guard.ts";
 import { adaptPluginModule } from "./dsh-compat.ts";
 
 export interface DiscoveredPluginCandidate {
@@ -47,22 +48,8 @@ function isSupportedPluginFile(name: string): string | undefined {
   return (SUPPORTED_EXTS as readonly string[]).includes(ext) ? ext : undefined;
 }
 
-function isPathInsideRoot(realRoot: string, realTarget: string): boolean {
-  const rel = relative(realRoot, realTarget);
-  if (rel === "") {
-    return true;
-  }
-  return (
-    rel !== ".." &&
-    !rel.startsWith(`..${sep}`) &&
-    !rel.startsWith("../") &&
-    !rel.startsWith("..\\") &&
-    !isAbsolute(rel)
-  );
-}
-
 function assertInsideRoot(realRoot: string, realTarget: string, rawDir: string): void {
-  if (!isPathInsideRoot(realRoot, realTarget)) {
+  if (!isInsideRoot(realRoot, realTarget)) {
     throw new Error(`自动发现目录 '${rawDir}' 超出工作区根目录边界`);
   }
 }
@@ -115,7 +102,7 @@ export async function scanLocalPluginFiles(options: {
         } catch {
           continue;
         }
-        if (!isPathInsideRoot(realRoot, realEntry)) {
+        if (!isInsideRoot(realRoot, realEntry)) {
           continue;
         }
         if (seenAbsPaths.has(realEntry)) {
@@ -138,7 +125,7 @@ export async function scanLocalPluginFiles(options: {
           try {
             await access(indexPath);
             const realEntry = await realpath(indexPath);
-            if (!isPathInsideRoot(realRoot, realEntry)) {
+            if (!isInsideRoot(realRoot, realEntry)) {
               break;
             }
             if (!seenAbsPaths.has(realEntry)) {
@@ -175,7 +162,10 @@ export async function loadExternalPluginModule(
   return adaptPluginModule(mod, fallbackId);
 }
 
-export async function loadDisabledPluginIds(stateFilePath: string): Promise<Set<string>> {
+export async function loadDisabledPluginIds(
+  stateFilePath: string,
+  onWarning?: (message: string) => void
+): Promise<Set<string>> {
   try {
     const raw = await readFile(stateFilePath, "utf-8");
     const parsed = JSON.parse(raw) as unknown;
@@ -194,6 +184,8 @@ export async function loadDisabledPluginIds(stateFilePath: string): Promise<Set<
     if (err instanceof Error && "code" in err && err.code === "ENOENT") {
       return new Set();
     }
+    const msg = err instanceof Error ? err.message : String(err);
+    onWarning?.(`读取插件状态文件 '${stateFilePath}' 失败，已回退为空状态: ${msg}`);
     return new Set();
   }
 }

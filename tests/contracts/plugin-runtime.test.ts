@@ -6,11 +6,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   PLUGIN_API_VERSION,
+  definePlugin,
   defineServiceKey,
+  type PluginContext,
   type PluginDefinition
 } from "../../src/contracts/plugin.ts";
+import { isLinCodeError } from "../../src/contracts/errors.ts";
 import { PluginScope } from "../../src/runtime/scope.ts";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
+import { adaptPluginModule } from "../../src/runtime/dsh-compat.ts";
+import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
+import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
+import { createToolsPlugin } from "../../src/plugins/tools.ts";
+import { PolicyServiceKey, ToolRegistryKey } from "../../src/contracts/services.ts";
 
 const LoggerKey = defineServiceKey<{ log(msg: string): void }>("logger");
 const ClockKey = defineServiceKey<{ now(): number }>("clock");
@@ -897,5 +905,226 @@ test("P14-1 Cordis 时空可组合内核契约测试", async (t) => {
     assert.equal(runtime.getService(ServiceAKey).value, "v2:4");
 
     await runtime.shutdown();
+  });
+
+  await t.test("21. 防故障加固：opQueue 重入死锁拦截、激活/监听器超时与 shutdown 有界退场", async () => {
+    const errors: string[] = [];
+    const runtime = new PluginRuntime({
+      loggerFactory: (id) => ({
+        info: () => {},
+        warn: () => {},
+        error: (msg) => errors.push(`[${id}] ${msg}`)
+      }),
+      activateTimeoutMs: 60,
+      stopTimeoutMs: 60,
+      disposeTimeoutMs: 60,
+      listenerTimeoutMs: 60
+    });
+
+    // 21a. 同步重入 mount() 不得死锁，应立即拒绝并返回 RUNTIME_REENTRANCY
+    let reentrantErr: unknown;
+    const reentrantPlugin = definePlugin({
+      id: "reentrant-bad",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      async activate() {
+        try {
+          await runtime.mount(
+            definePlugin({
+              id: "inner",
+              version: "1.0.0",
+              apiVersion: PLUGIN_API_VERSION,
+              activate() {}
+            })
+          );
+        } catch (err) {
+          reentrantErr = err;
+        }
+      }
+    });
+    await runtime.mount(reentrantPlugin);
+    assert.equal(isLinCodeError(reentrantErr, "RUNTIME_REENTRANCY"), true);
+
+    // 21b. 挂起的 activate() 应按 activateTimeoutMs 超时失败并释放锁，不卡死 shutdown()
+    const hungActivate = definePlugin({
+      id: "hung-activate",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      activate() {
+        return new Promise<void>(() => {});
+      }
+    });
+    await assert.rejects(() => runtime.mount(hungActivate), /超时/);
+    assert.equal(runtime.getState("hung-activate"), "failed");
+
+    // 21c. 抛错与挂起的事件监听器应上报到宿主 logger，而非静默吞噬或卡死派发
+    let emitterCtx: PluginContext | undefined;
+    const listenerPlugin = definePlugin({
+      id: "bad-listener",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      activate(ctx) {
+        emitterCtx = ctx;
+        ctx.on("demo:ping", () => {
+          throw new Error("listener-boom");
+        });
+        ctx.on("demo:ping", () => new Promise<void>(() => {}));
+      }
+    });
+    await runtime.mount(listenerPlugin);
+    await emitterCtx!.emit("demo:ping", {});
+    assert.ok(errors.some((e) => e.includes("[bad-listener]") && e.includes("listener-boom")));
+    assert.ok(errors.some((e) => e.includes("[bad-listener]") && e.includes("超时")));
+
+    // 21d. 挂起的 stop() 应按 stopTimeoutMs 兜底结束，保证 shutdown() 有界完成
+    const hungStop = definePlugin({
+      id: "hung-stop",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      activate() {},
+      stop() {
+        return new Promise<void>(() => {});
+      }
+    });
+    await runtime.mount(hungStop);
+    const shut = await runtime.shutdown();
+    assert.ok(shut.errors.some((e) => isLinCodeError(e, "TIMEOUT")));
+  });
+
+  await t.test("22. 防故障加固：ctx.plugin() 冲突失败不得卸载既有插件、runtime:* 禁止伪造、Scope 释放防泄漏与关闭后访问守卫", async () => {
+    const runtime = new PluginRuntime(silentLogger);
+    let savedCtx: PluginContext | undefined;
+
+    const corePlugin = definePlugin({
+      id: "protected-core",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      provides: [ServiceAKey],
+      activate(ctx) {
+        ctx.provide(ServiceAKey, { value: "core-live" });
+      }
+    });
+    await runtime.mount(corePlugin);
+
+    // 劣质插件尝试用 ctx.plugin() 覆盖同名既有插件，卸载时绝不能波及 protected-core
+    const hijacker = definePlugin({
+      id: "hijacker",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      requires: [ServiceAKey],
+      activate(ctx) {
+        savedCtx = ctx;
+        // 通过异步调用 ctx.plugin 模拟运行期冲突挂载
+        ctx.on("trigger:hijack", () => {
+          ctx.plugin(
+            definePlugin({
+              id: "protected-core",
+              version: "9.9.9",
+              apiVersion: PLUGIN_API_VERSION,
+              activate() {}
+            })
+          );
+        });
+      }
+    });
+    await runtime.mount(hijacker);
+    await savedCtx!.emit("trigger:hijack", {});
+    await new Promise((r) => setTimeout(r, 15));
+
+    // 禁止插件伪造 runtime:* 系统命名空间事件
+    await assert.rejects(
+      () => savedCtx!.emit("runtime:service:disposing", { serviceId: ServiceAKey.id, ownerId: "fake" }),
+      (err: unknown) => isLinCodeError(err, "EVENT_NAMESPACE_RESERVED")
+    );
+
+    // 卸载 hijacker 后，protected-core 必须依然保持 active
+    await runtime.unmount("hijacker");
+    assert.equal(runtime.getState("protected-core"), "active");
+    assert.equal(runtime.getService(ServiceAKey).value, "core-live");
+
+    // Scope 关闭后，迟到的 ctx.get / ctx.getOptional 必须抛 SCOPE_CLOSED，ctx.has 返回 false
+    assert.equal(savedCtx!.has(ServiceAKey), false);
+    assert.throws(
+      () => savedCtx!.get(ServiceAKey),
+      (err: unknown) => isLinCodeError(err, "SCOPE_CLOSED")
+    );
+    assert.throws(
+      () => savedCtx!.getOptional(ServiceAKey),
+      (err: unknown) => isLinCodeError(err, "SCOPE_CLOSED")
+    );
+
+    // PluginScope 手动释放应立即摘除条目，避免长驻插件内存增长
+    const scope = new PluginScope("mem-check");
+    for (let i = 0; i < 100; i += 1) {
+      const dispose = scope.add(() => {});
+      dispose();
+    }
+    assert.equal(scope.activeCount, 0);
+
+    await runtime.shutdown();
+  });
+
+  await t.test("23. 契约协同：definePlugin / 命名导出适配、reload 单次配置校验、startAll 唤醒 ctx.inject 与 ToolDefinition.metadata.readOnly", async () => {
+    // 23a. adaptPluginModule 一致支持 definePlugin / export const plugin / export function createPlugin
+    const tagged = definePlugin({
+      id: "native-tagged",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      activate() {}
+    });
+    assert.equal(adaptPluginModule({ default: tagged }, "fb").id, "native-tagged");
+    assert.equal(adaptPluginModule({ plugin: tagged }, "fb").id, "native-tagged");
+    assert.equal(adaptPluginModule({ createPlugin: () => tagged }, "fb").id, "native-tagged");
+
+    // 23b. reload() 中 validateConfig 仅执行一次
+    const rt1 = new PluginRuntime(silentLogger);
+    let validateCount = 0;
+    const mk = (ver: string) =>
+      definePlugin({
+        id: "once-validate",
+        version: ver,
+        apiVersion: PLUGIN_API_VERSION,
+        validateConfig(raw) {
+          validateCount += 1;
+          return raw;
+        },
+        activate() {}
+      });
+    await rt1.mount(mk("1.0.0"), { a: 1 });
+    validateCount = 0;
+    await rt1.reload(mk("2.0.0"), { a: 2 });
+    assert.equal(validateCount, 1);
+    await rt1.shutdown();
+
+    // 23c. startAll 中 policy-mode 通过 ctx.inject([ToolRegistryKey]) 自动感知新注册的只读元数据工具
+    const rt2 = new PluginRuntime(silentLogger);
+    const customReadOnlyToolPlugin = definePlugin({
+      id: "custom-readonly-meta",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      requires: [ToolRegistryKey],
+      activate(ctx) {
+        ctx.onDispose(
+          ctx.get(ToolRegistryKey).register({
+            name: "my_custom_inspect",
+            description: "声明了 metadata.readOnly 的内置工具",
+            metadata: { readOnly: true, category: "tool" },
+            parameters: { type: "object", properties: {} },
+            async execute() {
+              return "ok";
+            }
+          })
+        );
+      }
+    });
+    await rt2.startAll([
+      { plugin: createModeManagerPlugin() as PluginDefinition<unknown>, config: { defaultMode: "plan" } },
+      { plugin: createModePolicyPlugin() as PluginDefinition<unknown>, config: {} },
+      { plugin: createToolsPlugin() as PluginDefinition<unknown>, config: {} },
+      { plugin: customReadOnlyToolPlugin as PluginDefinition<unknown>, config: {} }
+    ]);
+    const policy = rt2.getService(PolicyServiceKey);
+    assert.equal((await policy.evaluate("my_custom_inspect", {})).decision, "allow");
+    await rt2.shutdown();
   });
 });

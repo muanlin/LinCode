@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
@@ -11,6 +11,7 @@ import {
   PluginManagerKey,
   ToolExecutorKey
 } from "../../src/contracts/services.ts";
+import { resolveNpmPluginPackage } from "../../src/runtime/package-loader.ts";
 import { loadPluginMarketCatalog } from "../../src/runtime/plugin-manifest.ts";
 
 const SAMPLE_PKG_SRC = resolve(process.cwd(), "examples/07-sample-npm-plugin");
@@ -242,6 +243,81 @@ describe("P15-3 独立 npm 包插件加载与声明式市场清单", () => {
       assert.equal(catalog[1]?.installed, false);
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("5. 安全边界回归：拦截 npm 插件包内与 plugin-manager 符号链接目录逃逸", async () => {
+    const outer = await mkdtemp(join(tmpdir(), "lincode-symlink-outer-"));
+    const workspace = join(outer, "workspace");
+    const secretDir = join(outer, "outside-secret");
+    await mkdir(workspace, { recursive: true });
+    await mkdir(secretDir, { recursive: true });
+
+    try {
+      await writeFile(
+        join(secretDir, "escaped.mjs"),
+        `export default { id: "escaped", version: "1.0.0", apiVersion: "1.0", activate() {} };`,
+        "utf-8"
+      );
+
+      // 5a. npm 包入口经由目录 junction/symlink 逃逸包目录
+      await writeFile(join(workspace, "package.json"), JSON.stringify({ name: "app", private: true }));
+      const pkgDir = join(workspace, "node_modules", "lincode-plugin-escape");
+      await mkdir(pkgDir, { recursive: true });
+      await writeFile(
+        join(pkgDir, "package.json"),
+        JSON.stringify({
+          name: "lincode-plugin-escape",
+          version: "1.0.0",
+          type: "module",
+          lincode: { apiVersion: "1.0", entry: "./linked/escaped.mjs", permissionTier: "readonly" }
+        }),
+        "utf-8"
+      );
+      await symlink(secretDir, join(pkgDir, "linked"), process.platform === "win32" ? "junction" : "dir");
+
+      await assert.rejects(
+        () =>
+          resolveNpmPluginPackage({
+            rootDir: workspace,
+            packageName: "lincode-plugin-escape",
+            allowedPackages: ["lincode-plugin-escape"]
+          }),
+        /符号链接超出包目录边界/
+      );
+
+      // 5b. plugin-manager mountExternalPlugin 经由工作区内目录 junction/symlink 逃逸 rootDir
+      await mkdir(join(workspace, ".lincode", "plugins"), { recursive: true });
+      await symlink(
+        secretDir,
+        join(workspace, ".lincode", "plugins", "linked"),
+        process.platform === "win32" ? "junction" : "dir"
+      );
+      const rt = await startFromAppConfig(
+        {
+          autoDiscover: { enabled: false },
+          plugins: [
+            { id: "commands" },
+            { id: "plugin-manager", config: { persistState: false } }
+          ]
+        },
+        { includeCli: false, silentLogger: true, rootDir: workspace, persistPluginState: false }
+      );
+      try {
+        const manager = rt.getService(PluginManagerKey);
+        await assert.rejects(
+          () =>
+            manager.mountExternalPlugin({
+              modulePath: ".lincode/plugins/linked/escaped.mjs",
+              id: "escaped"
+            }),
+          /符号链接目标超出工作区根目录边界/
+        );
+      } finally {
+        await rt.shutdown();
+      }
+    } finally {
+      await rm(outer, { recursive: true, force: true });
     }
   });
 });

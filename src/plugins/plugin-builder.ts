@@ -8,16 +8,18 @@
 
 import { access, mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { assertValidNpmPackageName } from "../config/app-config.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
+  ModeServiceKey,
   PLUGIN_PERMISSION_TIER_RANK,
   PluginManagerKey,
   TaskPlanServiceKey,
   ToolRegistryKey,
   type PluginPermissionTier
 } from "../contracts/services.ts";
+import { resolveLinCodeSdkPath } from "../core/shared/package-root.ts";
 import { validatePluginFile } from "../runtime/plugin-validator.ts";
 import { buildFileDiffPreview } from "../tools/diff.ts";
 import { resolveSafeWritePath } from "../tools/path-guard.ts";
@@ -30,11 +32,7 @@ import {
   toPosixImport
 } from "./plugin-builder-templates.ts";
 
-const LINCODE_SDK_ABS = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "sdk.ts"
-);
+const LINCODE_SDK_ABS = resolveLinCodeSdkPath(import.meta.url);
 
 export interface PluginBuilderConfig {
   rootDir: string;
@@ -69,7 +67,7 @@ export function createPluginBuilderPlugin(): PluginDefinition<PluginBuilderConfi
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
     requires: [ToolRegistryKey],
-    optionalRequires: [PluginManagerKey, TaskPlanServiceKey],
+    optionalRequires: [ModeServiceKey, PluginManagerKey, TaskPlanServiceKey],
 
     validateConfig(raw: unknown): PluginBuilderConfig {
       if (typeof raw === "object" && raw !== null && "rootDir" in raw) {
@@ -83,6 +81,7 @@ export function createPluginBuilderPlugin(): PluginDefinition<PluginBuilderConfi
 
     activate(ctx, config) {
       const registry = ctx.get(ToolRegistryKey);
+      const modeService = ctx.getOptional(ModeServiceKey);
       const pluginManager = ctx.getOptional(PluginManagerKey);
       const taskPlan = ctx.getOptional(TaskPlanServiceKey);
 
@@ -106,7 +105,7 @@ export function createPluginBuilderPlugin(): PluginDefinition<PluginBuilderConfi
         registry.register({
           name: "validate_plugin",
           description:
-            "对工作区内的插件文件执行路径安全、隔离边界、TypeScript 类型检查与模块契约校验（只读）。",
+            "对工作区内的插件文件执行路径安全、隔离边界与 TypeScript 类型校验；Plan 模式下仅执行纯静态检查（不加载运行模块代码），Build 模式下追加运行时契约校验。",
           parameters: {
             type: "object",
             properties: {
@@ -125,6 +124,10 @@ export function createPluginBuilderPlugin(): PluginDefinition<PluginBuilderConfi
               skipTypecheck: {
                 type: "boolean",
                 description: "是否跳过 tsc 类型检查（默认 false）"
+              },
+              staticOnly: {
+                type: "boolean",
+                description: "是否仅执行纯静态检查（Plan 模式下强制为 true）"
               }
             },
             required: ["targetPath"],
@@ -140,12 +143,17 @@ export function createPluginBuilderPlugin(): PluginDefinition<PluginBuilderConfi
                 ? args["pluginId"].trim()
                 : undefined;
 
+            // Plan 模式下强制纯静态检查，防止“只读”校验工具通过动态 import() 执行未受信任代码
+            const staticOnly =
+              args["staticOnly"] === true || modeService?.getMode() === "plan";
+
             const result = await validatePluginFile({
               rootDir: config.rootDir,
               targetPath: rawPath.trim(),
               pluginId,
               config: args["config"],
               skipTypecheck: args["skipTypecheck"] === true,
+              staticOnly,
               existingPlugins: pluginManager?.listPlugins()
             });
             return JSON.stringify(result, null, 2);
@@ -338,7 +346,7 @@ export function createPluginBuilderPlugin(): PluginDefinition<PluginBuilderConfi
               const rawTier = args["permissionTier"];
               let permissionTier: PluginPermissionTier = "readonly";
               if (rawTier !== undefined) {
-                if (typeof rawTier !== "string" || !(rawTier in PLUGIN_PERMISSION_TIER_RANK)) {
+                if (typeof rawTier !== "string" || !Object.hasOwn(PLUGIN_PERMISSION_TIER_RANK, rawTier)) {
                   throw new Error(
                     `参数校验失败: permissionTier 非法 ('${String(rawTier)}')`
                   );

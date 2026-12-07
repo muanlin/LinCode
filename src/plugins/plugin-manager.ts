@@ -9,7 +9,7 @@
  */
 
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
@@ -38,6 +38,7 @@ import type {
   UnmountResult
 } from "../runtime/plugin-runtime.ts";
 import { loadPluginMarketCatalog } from "../runtime/plugin-manifest.ts";
+import { isInsideRoot } from "../tools/path-guard.ts";
 
 export const CORE_PROTECTED_PLUGIN_IDS: ReadonlySet<string> = new Set([
   "plugin-manager",
@@ -341,12 +342,17 @@ export function createPluginManagerPlugin(
       const resolveSafeModulePath = async (rawModulePath: string): Promise<{ absPath: string; relPath: string }> => {
         const realRoot = await realpath(controller.rootDir);
         const abs = resolve(realRoot, rawModulePath);
-        const rel = relative(realRoot, abs);
-        if (rel.startsWith("..") || isAbsolute(rel)) {
+        if (!isInsideRoot(realRoot, abs)) {
           throw new Error(`插件模块路径 '${rawModulePath}' 超出工作区根目录边界`);
         }
+        // 校验目标文件真实路径，拦截工作区内符号链接指向根目录外的越界加载
+        const realAbs = await realpath(abs);
+        if (!isInsideRoot(realRoot, realAbs)) {
+          throw new Error(`插件模块路径 '${rawModulePath}' 符号链接目标超出工作区根目录边界`);
+        }
+        const rel = relative(realRoot, realAbs);
         return {
-          absPath: abs,
+          absPath: realAbs,
           relPath: rel.replace(/\\/g, "/")
         };
       };
@@ -413,6 +419,8 @@ export function createPluginManagerPlugin(
           enabled: seed.enabled,
           state: "disposed",
           modulePath: seed.modulePath,
+          packageName: seed.packageName,
+          permissionTier: seed.permissionTier,
           provides: seed.provides ?? [],
           requires: seed.requires ?? [],
           missingRequires: [],

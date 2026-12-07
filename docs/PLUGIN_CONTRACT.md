@@ -1,151 +1,96 @@
-# 插件契约与生命周期
+# LinCode 插件核心契约（v1.0）
 
-状态：已实现（对应 `src/contracts/plugin.ts`、`src/contracts/services.ts`、`src/runtime/plugin-runtime.ts`、`src/runtime/dsh-compat.ts` 与 `src/sdk.ts`）。外部插件开发与移植请同步参考 [插件构建与移植指引](PLUGIN_BUILDING_GUIDE.md)。
+本文档定义 LinCode 微内核（[src/runtime/plugin-runtime.ts](../src/runtime/plugin-runtime.ts)）与所有内置/第三方插件之间的公共协议。源码真相源位于 [src/contracts/plugin.ts](../src/contracts/plugin.ts)、[src/contracts/services.ts](../src/contracts/services.ts)、[src/contracts/events.ts](../src/contracts/events.ts) 与 [src/contracts/errors.ts](../src/contracts/errors.ts)，对外统一由 [src/sdk.ts](../src/sdk.ts)（`lincode/sdk`）导出。
 
-## 1. 一个插件必须说明什么
+---
 
-| 字段/操作 | 含义 | 规则 |
-| --- | --- | --- |
-| `id` | 插件实例标识 | 同一组合中唯一，日志可追踪 |
-| `version` | 插件实现版本 | 用于诊断，不自动等同于兼容性 |
-| `apiVersion` | 对运行时插件 API 的要求 | 当前精确匹配 `PLUGIN_API_VERSION` (`"1.0"`) |
-| `provides` | 提供的服务键 | 单值服务不得重复；集合注册由所属服务处理 |
-| `requires` | 必需服务键 | 启动前检查，缺失则拒绝启动 |
-| `optionalRequires` | 可选服务键 | 拓扑排序时若提供者存在则排在前面，允许缺失；需通过 `ctx.has` / `ctx.getOptional` 访问 |
-| `validateConfig` | 配置运行时校验 | 外部输入不能只做 TS 断言 |
-| `activate(ctx, config)` | 注册能力、取得资源 | 异步可失败；取得资源立即纳入 Scope |
-| `start()`（可选） | 所有服务激活后的工作启动 | 用于 CLI/TUI 输入循环等；不得长时间阻塞返回 |
-| Scope 清理 | 撤销注册、释放资源 | 运行时统一调用，逆序且幂等 |
+## 1. 插件定义契约（`PluginDefinition<TConfig>`）
 
-服务契约变更通过版本化服务键与 `PLUGIN_API_VERSION` 显式表达。同时，运行时通过 `dsh-compat.ts` 兼容 DeepSeek Harness / Cordis 风格的 `name` / `inject` / `provide` / `apply(ctx, config)` 模块导出格式。
+推荐使用 `definePlugin()` 声明原生插件（自动附带 `LINCODE_PLUGIN_BRAND` 显式标记与完整类型推导）：
 
-## 2. Context 暴露的最小能力
+| 字段 / 方法 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `id` | `string` | 是 | 全局唯一插件标识（例如 `"acme-metrics"`） |
+| `version` | `string` | 是 | 插件语义化版本号（例如 `"1.0.0"`） |
+| `apiVersion` | `string` | 是 | 目标宿主协议版本（当前为 `PLUGIN_API_VERSION = "1.0"`，校验采用主版本一致且次版本 `<=` 宿主） |
+| `provides` | `readonly ServiceKey<unknown>[]` | 否 | 声明本插件提供的单值服务键；未声明而调用 `ctx.provide()` 或 `activate()` 结束未提供均会报错回滚 |
+| `requires` | `readonly ServiceKey<unknown>[]` | 否 | 强依赖服务键；`startAll` 中缺失直接拒启，`mount` 中缺失则进入 `dormant` 休眠态并在就绪后自动激活 |
+| `optionalRequires` | `readonly ServiceKey<unknown>[]` | 否 | 可选依赖服务键；通过 `ctx.getOptional(key)` 安全读取 |
+| `validateConfig(raw)` | `(raw: unknown) => TConfig` | 否 | 启动/重载前纯函数配置校验，在执行任何插件副作用前拦截非法配置 |
+| `activate(ctx, config)` | `Promise<void> \| void` | 是 | 注册服务、工具、命令、事件监听与子作用域；受 `activateTimeoutMs` 保护 |
+| `start()` | `Promise<void> \| void` | 否 | 全部插件激活后按拓扑序执行（如启动监听、启动 HTTP/TUI）；受 `startTimeoutMs` 保护 |
+| `stop()` | `Promise<void> \| void` | 否 | 卸载或停机时按**消费者先、提供者后**逆拓扑序执行（此时依赖服务仍在线）；受 `stopTimeoutMs` 保护 |
+| `saveState()` | `Promise<unknown> \| unknown` | 否 | 热重载前导出运行态快照（亦可在 `activate` 内使用 `ctx.onSaveState()` 动态登记） |
 
-| 能力 | 作用 | 约束 |
-| --- | --- | --- |
-| 获取服务 | 通过类型化键取得契约 | 只允许已声明依赖；不提供任意全局对象 |
-| 提供服务 | 注册当前插件提供的实现 | 校验声明、唯一性、所有者；自动登记清理 |
-| 注册清理函数 | 将资源释放加入 Scope | 取得资源后立即登记，不能等激活结束 |
-| 订阅通知 | 添加带所有者的监听 | 返回撤销句柄，同时由 Scope 兜底清理 |
-| 日志 | 输出结构化诊断 | 自动附插件 ID；敏感配置脱敏 |
-| 取消信号 | 通知插件开始停止 | 需显式向网络、工具和后台任务传递 |
+---
 
-实现时可先用类型化服务映射表达「键 → 接口」关系，不把全部服务存成 `any`；但 TS 类型不能替代运行时重复注册检查。
+## 2. 受控插件上下文（`PluginContext`）
 
-工具注册等能力通过对应服务完成。例如计算工具插件依赖工具注册服务，向其注册定义；返回的注销句柄进入计算工具插件自己的 Scope。
+| 成员 | 语义与防御边界 |
+| :--- | :--- |
+| `pluginId` | 当前插件唯一 ID |
+| `signal` | `AbortSignal`；卸载、休眠、超时或停机时立即 abort |
+| `logger` | 宿主注入的隔离日志器（`info` / `warn` / `error`），严禁插件裸调 `console.*` |
+| `get(key)` | 读取已声明依赖服务；未声明抛错，作用域关闭后抛 `LinCodeError("SCOPE_CLOSED")` |
+| `has(key)` | 检查已声明服务是否在线；未声明或作用域关闭后返回 `false` |
+| `getOptional(key)` | 安全读取可选依赖服务；作用域关闭后抛 `LinCodeError("SCOPE_CLOSED")` |
+| `provide(key, impl)` | 注册单值服务实现（仅限 `provides` 中已声明的键），随 `PluginScope` 自动注销 |
+| `onDispose(fn)` | 登记幂等清理函数，卸载/回滚时按 **LIFO 逆序**执行 |
+| `effect(cb)` | 创建绑定到当前作用域的独立子效应，自动关联子 `AbortSignal` 与同步/异步异常回滚 |
+| `inject(keys, cb)` | 局部响应式协效应作用域：当 `keys` 全部就绪时激活，任一服务 `disposing` 时立即回滚，恢复后重新激活（适合避免静态依赖环路） |
+| `plugin(def, cfg)` | 在当前作用域内挂载子插件；仅卸载本次调用实际创建的实例，防止冲突误删既有插件 |
+| `on(event, fn)` | 订阅强类型 `LinCodeEventMap` 或自定义事件；随 `PluginScope` 自动注销，监听器报错由宿主 logger 捕获归因 |
+| `emit(event, payload)` | 派发业务事件；**禁止派发 `"runtime:*"` 内核保留命名空间**（抛 `EVENT_NAMESPACE_RESERVED`）；作用域关闭后忽略迟到派发 |
+| `getRestoredState<T>()` | 热重载（`reload()`）重建周期内读取上一实例保存的状态快照 |
+| `onSaveState(saver)` | 注册热重载状态快照导出回调，随 `PluginScope` 自动清理 |
 
-## 3. 启动顺序
+---
 
-1. 读取显式插件清单，验证配置和 API 版本；此时尚未执行插件代码。
-2. 建立服务提供者索引，拒绝重复单值提供者。
-3. 按 `requires` 找到提供者，建立依赖图；缺失或存在环时输出完整依赖链。
-4. 拓扑排序，依次创建 Scope 并激活插件；相同依赖层用稳定规则排序。
-5. 激活成功后检查声明的服务确实已提供；消费者不能看到激活未完成的服务。
-6. 全部激活后进入启动工作阶段，CLI 此时才接受任务。
-7. 任一激活或启动步骤失败，回滚当前及已激活插件，汇总原始错误和清理错误。
-
-首轮采用「全有或全无」启动，避免部分插件失败但应用仍假装正常。拓扑排序是机制，`requires` 声明才是依赖来源；不能靠配置中行的先后来碰运气。
-
-## 4. 生命周期状态
+## 3. 生命周期状态机
 
 ```mermaid
 stateDiagram-v2
   [*] --> registered
-  registered --> dormant: 动态挂载且缺失必需服务
-  registered --> activating: 依赖与配置有效
-  dormant --> activating: 所需服务全部就绪
-  dormant --> disposed: 显式卸载或停机
-  activating --> active: 激活完成
-  activating --> failed: 激活失败并回滚
-  active --> stopping: 卸载 / 依赖缺失级联停机
-  stopping --> dormant: 依赖缺失级联休眠（等待服务恢复）
-  stopping --> disposed: 在途任务结束且清理完成
-  stopping --> failed: 清理失败或超时
-  disposed --> [*]
+  registered --> activating: startAll() / 依赖满足
+  registered --> dormant: mount() 缺失强依赖
+  dormant --> activating: 所需服务就绪 (波次激活)
+  activating --> active: activate() 成功且 provides 齐全
+  activating --> failed: 校验/激活抛错或超时 (Scope 回滚)
+  active --> stopping: unmount() / reload() / shutdown() / 强依赖卸载
+  stopping --> dormant: 强依赖卸载导致级联休眠
+  stopping --> disposed: unmount() / shutdown() 完成释放
+  stopping --> failed: stop() 或 Scope.dispose() 异常/超时
+  dormant --> disposed: unmount() / shutdown()
+  failed --> disposed: unmount() / shutdown()
 ```
 
-`active` 表示服务可用；是否开始接收 CLI 输入由全部激活后的启动阶段控制。`dormant` 表示插件已注册并完成配置校验，但因 `requires` 中的服务尚未就绪或已被卸载而处于休眠态，待提供者挂载后自动恢复激活。`failed` 需要记录原因和剩余资源情况，不作为「成功卸载」的别名。
+---
 
-P14-1 起，微内核参考 DeepSeek Harness 与论文 [arXiv:2608.25512](https://arxiv.org/abs/2608.25512) 在保留 `startAll` 全有或全无静态装配契约的同时，提供完整时空可组合能力：
-- **时间可组合性（可逆副作用）**：`PluginScope.fork`、`ctx.effect`（支持同步/异步清理与独立 `AbortSignal`）与 `ctx.onDispose` 将每次变更的逆操作登记在作用域中，卸载、休眠或局部退场时按 LIFO 逆序精确回滚。
-- **空间可组合性（响应式协效应）**：支持插件级 `mount` / `mountAll` / `unmount`（强依赖缺失时逆拓扑序级联休眠，提供者恢复后波次自动激活），并支持在插件内部通过 `ctx.inject(keys, callback)` 声明局部响应式协效应子作用域及 `ctx.plugin(def, config)` 挂载作用域绑定的子插件。
-- **事务性热重载 (`reload`)**：先静态校验新插件定义、配置与依赖图，若新版本激活或启动失败则自动事务回滚至旧实例与原消费者。
+## 4. 防故障与安全隔离保证
 
-## 5. Scope 的规则
+1. **防重入死锁**：`PluginRuntime` 所有变更操作（`startAll`/`mount`/`unmount`/`reload`/`shutdown`）串行于 `opQueue`；在生命周期回调或事件监听器内同步重入外部变更 API 会立即抛出 `LinCodeError("RUNTIME_REENTRANCY")`，杜绝死锁。
+2. **生命周期有界超时**：通过 `PluginRuntimeOptions` 可配置 `activateTimeoutMs`（默认 30s）、`startTimeoutMs`（默认 30s）、`stopTimeoutMs`（默认 10s）、`disposeTimeoutMs`（默认 10s）与 `listenerTimeoutMs`（默认 30s），单个异常挂起插件不会拖垮宿主停机。
+3. **无内存泄漏的资源回收**：[PluginScope](../src/runtime/scope.ts) 内部采用 `Set` 维护活跃句柄，长驻插件反复注册与手动释放 `effect`/`on`/`inject` 会立即 O(1) 回收内存；关闭后迟到登记的资源会立刻执行清理并上报错误。
+4. **结构化错误码**：[src/contracts/errors.ts](../src/contracts/errors.ts) 定义 `LinCodeError`（含 `TIMEOUT`、`ABORTED`、`POLICY_DENIED`、`VALIDATION_ERROR`、`SERVICE_UNAVAILABLE`、`SCOPE_CLOSED`、`RUNTIME_REENTRANCY`、`EVENT_NAMESPACE_RESERVED`、`SECURITY_VIOLATION`、`PLUGIN_LOAD_ERROR`）并保留标准 `Error.cause` 链。
+5. **权限档位声明（`permissionTier`）**：
+   - 分级顺序：`readonly (0) < workspace-write (1) < exec (2) < network (3) < full (4)`；
+   - 用于 npm 插件包准入校验（`registry.maxPermissionTier`）及 `policy-mode` 对外部工具的 Plan/Build 审批策略；
+   - **信任边界声明**：`permissionTier` 属于进程内声明式策略与准入边界，**不构成操作系统级代码沙箱**；仅从可信来源安装并加入 `registry.allowedPackages` 白名单的外部插件包。
 
-Scope 是一组资源的所有者，不是垃圾回收器。每个资源包含：归属插件、清理函数、创建时机、是否在使用。
+---
 
-- 以取得顺序登记清理，释放时逆序调用。
-- 重复释放同一 Scope 返回同一个完成结果或等价结果，不重复释放资源。
-- 单个清理函数失败后继续释放其他资源，最终汇总错误。
-- 父 Scope 停止后不允许产生未受管的新资源；异步操作迟到的资源必须立即释放。
-- 手动提前注销也要与 Scope 清理幂等配合。
-- 清理超时不等于底层工作已停止：报告残留状态，不能宣称隔离成功。
+## 5. 工具元数据契约（`ToolDefinition.metadata`）
 
-初期只实现运行时、插件两级 Scope；进入 Agent 会话/turn 资源管理时再增加会话与 turn 子作用域。
+[src/contracts/tool.ts](../src/contracts/tool.ts) 支持可选的 `metadata` 字段，用于声明工具能力：
 
-## 6. 卸载的时间顺序
-
-1. 将目标插件标记为停止中，拒绝新的入口请求。
-2. 取消其在途工作，等待合作式结束；依赖服务在这期间仍然可用。
-3. 按消费者先、提供者后的顺序释放插件。
-4. 在每个插件内部逆序释放资源、监听和注册项。
-5. 所有清理完成后标为已释放；否则记录失败与可能残留的任务。
-
-不能先移除存储服务再等待 Agent 保存结束事件。也不能只调用 `Promise.race(timeout)` 就认为同步死循环或系统进程被强制停止；强制隔离需要进程/操作系统能力。
-
-## 7. 服务调用与事件规则
-
-首轮采用简单、明确的约定：
-
-- 业务读写、模型调用、审批使用异步服务方法；调用方必须等待并处理异常。
-- 观察通知按稳定顺序调用，异步观察者错误被收集记录；它们不能授予权限或修改已确定结果。
-- 不暴露未定义语义的 `beforeEverything` 钩子。
-- 需要引入中间件时，先规定顺序、短路、异常、重复调用 `next` 和卸载行为，再添加接口。
-
-与上游设计的区别：LinCode 初期不实现 Cordis 的完整事件模式、动态注入和配置热更新，避免在业务闭环形成前学习过多机制。
-
-## 8. 插件之间如何协作
-
-计算工具插件的最小流程：
-
-```text
-声明 requires: toolRegistry
-  → 激活时获取 ToolRegistry 契约
-  → 注册 calculator 及参数 schema、执行函数
-  → 立即把注销函数交给自己的 Scope
-  → 被模型请求时由 ToolExecutor 调用
-  → 停机时等待在途调用结束，再撤销注册
+```ts
+export interface ToolMetadata {
+  readonly readOnly?: boolean;
+  readonly category?: "core" | "tool" | "mcp" | "plugin";
+  readonly hidden?: boolean;
+  readonly shortDescription?: string;
+}
 ```
 
-`ToolExecutor` 会在策略评估前做轻量参数 schema 校验（`type` / `required` / `additionalProperties` / `enum` / `items`），非法参数不会进入审批或执行函数。
-
-模型插件的最小流程：
-
-```text
-读取并校验非敏感配置和密钥引用
-  → 提供 ModelProvider 服务
-  → 处理请求时接收取消信号和预算
-  → 将厂商结果映射为内部消息/调用
-  → 停机时取消请求并释放连接资源
-```
-
-第三方插件不应导入其他插件的内部文件。可以导入公共契约，也可以通过声明依赖获取公共服务。
-
-## 9. 必须覆盖的契约场景
-
-| 场景 | 期望结果 |
-| --- | --- |
-| 调整配置中插件顺序 | 仍按依赖正确启动 |
-| 两插件提供同一单值服务 | 启动前拒绝，指出冲突 ID |
-| 缺少服务/形成依赖环 | 启动前拒绝，展示可定位的链 |
-| 已注册监听后激活失败 | 监听、服务和其他已取得资源全部撤销 |
-| `provides` 声明未落实 | 当前插件激活失败并回滚 |
-| API 版本不支持 | 执行插件前拒绝 |
-| 同一 Scope 释放两次 | 清理函数只运行一次 |
-| 一个清理函数抛异常 | 后续清理继续；错误可追踪 |
-| 卸载时仍有请求 | 停止接收、取消/等待；不先销毁依赖 |
-| 初始化操作在取消后才返回资源 | 迟到资源被清理，不能泄漏 |
-| 同进程插件读取系统文件 | 承认它具备进程权限；不能谎称清单已隔离 |
-
-测试使用小型假服务、可控 Promise 和资源计数，不需要在线模型。用户执行契约测试后再推进 Agent 全面插件化。
+- 内置工具声明 `metadata: { readOnly: true }` 后，`policy-mode` 会通过 `ctx.inject([ToolRegistryKey])` 自动识别并放行于 Plan 模式；
+- 为防止未受信任外部插件通过伪造 `metadata.readOnly` 绕过审批，`policy-mode` 仅对内置工具或 `permissionTier === "readonly"` 的受控插件采信只读元数据。

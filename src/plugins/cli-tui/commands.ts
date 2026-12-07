@@ -848,6 +848,40 @@ export function registerBuiltinSlashCommands(
   return disposers;
 }
 
+async function dispatchRegisteredSlashCommand(
+  rawLine: string,
+  ctx: SlashCommandContext,
+  hooks?: {
+    onClear?: (() => void) | undefined;
+    onPrompt?: ((prompt: string) => void) | undefined;
+  }
+): Promise<SlashCommandOutcome | undefined> {
+  if (!ctx.commands) {
+    return undefined;
+  }
+  const io: SlashCommandIo = {
+    info: (msg) => ctx.renderer.renderInfo(msg),
+    warn: (msg) => ctx.renderer.renderWarning(msg),
+    error: (msg) => ctx.renderer.renderError(msg),
+    raw: (line) => ctx.renderer.renderInfoRaw(line)
+  };
+  const res = await ctx.commands.executeWithResult(rawLine, ctx.cwd, io);
+  if (!res.handled) {
+    return undefined;
+  }
+  if (res.action === "clear") {
+    hooks?.onClear?.();
+    ctx.renderer.clearScreen();
+    ctx.renderer.renderInfo("会话历史已清空。");
+  } else if (res.action === "prompt" && res.prompt) {
+    hooks?.onPrompt?.(res.prompt);
+  }
+  return res.action === "exit" ? "exit" : "handled";
+}
+
+/**
+ * 异步执行一条用户输入斜杠命令：优先查 CommandRegistry，回退内置 TUI 命令与自定义命令。
+ */
 export async function handleSlashCommandAsync(
   rawLine: string,
   ctx: SlashCommandContext,
@@ -859,23 +893,10 @@ export async function handleSlashCommandAsync(
   const parts = rawLine.trim().split(/\s+/);
   const cmd = (parts[0] ?? "").toLowerCase();
 
-  if (ctx.commands && ctx.commands.get(cmd)) {
-    const io: SlashCommandIo = {
-      info: (msg) => ctx.renderer.renderInfo(msg),
-      warn: (msg) => ctx.renderer.renderWarning(msg),
-      error: (msg) => ctx.renderer.renderError(msg),
-      raw: (line) => ctx.renderer.renderInfoRaw(line)
-    };
-    const res = await ctx.commands.executeWithResult(rawLine, ctx.cwd, io);
-    if (res.handled) {
-      if (res.action === "clear") {
-        hooks?.onClear?.();
-        ctx.renderer.clearScreen();
-        ctx.renderer.renderInfo("会话历史已清空。");
-      } else if (res.action === "prompt" && res.prompt) {
-        hooks?.onPrompt?.(res.prompt);
-      }
-      return res.action === "exit" ? "exit" : "handled";
+  if (ctx.commands?.get(cmd)) {
+    const registered = await dispatchRegisteredSlashCommand(rawLine, ctx, hooks);
+    if (registered) {
+      return registered;
     }
   }
 
@@ -891,24 +912,9 @@ export async function handleSlashCommandAsync(
     return handleSlashCommand(rawLine, ctx);
   }
 
-  if (ctx.commands) {
-    const io: SlashCommandIo = {
-      info: (msg) => ctx.renderer.renderInfo(msg),
-      warn: (msg) => ctx.renderer.renderWarning(msg),
-      error: (msg) => ctx.renderer.renderError(msg),
-      raw: (line) => ctx.renderer.renderInfoRaw(line)
-    };
-    const res = await ctx.commands.executeWithResult(rawLine, ctx.cwd, io);
-    if (res.handled) {
-      if (res.action === "clear") {
-        hooks?.onClear?.();
-        ctx.renderer.clearScreen();
-        ctx.renderer.renderInfo("会话历史已清空。");
-      } else if (res.action === "prompt" && res.prompt) {
-        hooks?.onPrompt?.(res.prompt);
-      }
-      return res.action === "exit" ? "exit" : "handled";
-    }
+  const fallback = await dispatchRegisteredSlashCommand(rawLine, ctx, hooks);
+  if (fallback) {
+    return fallback;
   }
 
   ctx.renderer.renderWarning(`未知命令 '${cmd}'，输入 /help 查看可用命令。`);
