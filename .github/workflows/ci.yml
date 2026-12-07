@@ -5,10 +5,19 @@ on:
     branches: [master, main]
   pull_request:
     branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -34,11 +43,19 @@ jobs:
       - name: Build dist bundle
         run: npm run build
 
+      - name: Smoke test built CLI
+        run: |
+          node dist/bin/lincode.js --version
+          node dist/bin/lincode.js --help
+
       - name: Run test suite
         run: npm test
+
+      - name: Run offline agent evaluation
+        run: npm run eval:agent
 
       - name: Verify npm package tarball
         run: npm run pack:check
 
       - name: Verify external npm plugin examples
-        run: node scripts/verify-plugin-pkg.mjs examples/lincode-plugin-hello examples/07-sample-npm-plugin
+        run: npm run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plugin

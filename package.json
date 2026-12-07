@@ -1,7 +1,16 @@
 {
   "name": "lincode",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "license": "MIT",
+  "author": "muanlin",
+  "homepage": "https://github.com/muanlin/LinCode#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/muanlin/LinCode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/muanlin/LinCode/issues"
+  },
   "description": "牢固基础框架 + 可插拔业务插件的本地 TypeScript AI Agent 框架",
   "keywords": [
     "ai-agent",

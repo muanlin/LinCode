@@ -424,6 +424,7 @@ export async function renderHtmlToPdf(
 
   const tempDir = await mkdtemp(join(tmpdir(), "lincode-pdf-"));
   const htmlPath = join(tempDir, "document.html");
+  const profileDir = join(tempDir, "profile");
   const absOut = resolve(outputPdfAbsPath);
   try {
     await writeFile(htmlPath, html, "utf8");
@@ -431,10 +432,16 @@ export async function renderHtmlToPdf(
     const args = [
       "--headless=new",
       "--disable-gpu",
+      "--disable-software-rasterizer",
+      "--disable-dev-shm-usage",
       "--disable-extensions",
+      "--disable-background-networking",
+      "--disable-sync",
       "--no-first-run",
       "--no-default-browser-check",
       "--no-pdf-header-footer",
+      `--user-data-dir=${profileDir}`,
+      ...(process.platform === "linux" ? ["--no-sandbox"] : []),
       `--print-to-pdf=${absOut}`,
       fileUrl
     ];

@@ -8,6 +8,7 @@
  * - 严格截断输出字节数，且任何错误消息绝不回显认证令牌。
  */
 
+import { realpath } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
@@ -125,7 +126,8 @@ export function createRemoteSandboxPlugin(): PluginDefinition<RemoteSandboxPlugi
           }
 
           const safeCwd = await resolveSafeExistingPath(config.rootDir, request.cwd);
-          const relCwd = relative(config.rootDir, safeCwd).replace(/\\/g, "/") || ".";
+          const realRoot = await realpath(config.rootDir);
+          const relCwd = relative(realRoot, safeCwd).replace(/\\/g, "/") || ".";
           const effectiveTimeout = Math.min(request.timeoutMs, config.timeoutMs);
           const maxBytes = Math.min(request.maxOutputBytes, config.maxOutputBytes);
           const sanitizedEnv = sanitizeSandboxEnv(

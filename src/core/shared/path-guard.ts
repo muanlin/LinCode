@@ -57,10 +57,12 @@ export async function resolveSafeExistingPath(
   userPath: string
 ): Promise<string> {
   assertBasicPathValid(userPath);
-  const realRoot = await realpath(rootDir);
+  const resolvedRoot = resolve(rootDir);
+  const realRoot = await realpath(resolvedRoot);
   const candidate = resolve(realRoot, userPath);
 
-  if (!isInsideRoot(realRoot, candidate)) {
+  // 允许与未展开别名（如 Windows 8.3 短路径 RUNNER~1）一致的前缀进入 realpath 终审
+  if (!isInsideRoot(realRoot, candidate) && !isInsideRoot(resolvedRoot, candidate)) {
     throw new Error(`权限拒绝: 路径 '${userPath}' 超出允许的工作目录`);
   }
 
@@ -84,10 +86,12 @@ export async function resolveSafeWritePath(
   userPath: string
 ): Promise<string> {
   assertBasicPathValid(userPath);
-  const realRoot = await realpath(rootDir);
+  const resolvedRoot = resolve(rootDir);
+  const realRoot = await realpath(resolvedRoot);
   const candidate = resolve(realRoot, userPath);
 
-  if (!isInsideRoot(realRoot, candidate)) {
+  // 允许与未展开别名（如 Windows 8.3 短路径 RUNNER~1）一致的前缀进入 realpath 终审
+  if (!isInsideRoot(realRoot, candidate) && !isInsideRoot(resolvedRoot, candidate)) {
     throw new Error(`权限拒绝: 路径 '${userPath}' 超出允许的工作目录`);
   }
 

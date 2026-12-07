@@ -53,9 +53,18 @@ import {
 import {
   configurePromptDock,
   handlePromptDockKey,
+  initQuestionDraft,
   renderPromptDock
 } from "./prompt-dock.js";
-import { api, hasActiveDock, post, state } from "./state.js";
+import {
+  api,
+  clearToken,
+  getToken,
+  hasActiveDock,
+  post,
+  setToken,
+  state
+} from "./state.js";
 import {
   configureTranscript,
   loadHistoryIntoEntries,
@@ -134,9 +143,11 @@ function renderHeaderAndMeta() {
   }
 
   const welcomeVer = $("welcome-version");
-  if (welcomeVer) welcomeVer.textContent = `for commands · v${state.version}`;
+  if (welcomeVer) {
+    welcomeVer.textContent = state.version ? `for commands · v${state.version}` : "for commands";
+  }
   const footerVer = $("welcome-footer-version");
-  if (footerVer) footerVer.textContent = state.version;
+  if (footerVer) footerVer.textContent = state.version ? `v${state.version}` : "";
   const toolsCount = $("welcome-tools-count");
   if (toolsCount) toolsCount.textContent = `${state.toolNames.length} tools loaded`;
   if ($("welcome-cwd")) $("welcome-cwd").textContent = state.cwd || "";
@@ -749,8 +760,22 @@ function handleSseEvent(name, data) {
         const line = String(data.userInput).replace(/\s+/g, " ").trim();
         state.sessionTitle = line.length > 36 ? `${line.slice(0, 33)}...` : line;
       }
-      state.entries.push({ kind: "user", text: data.userInput ?? "" });
-      state.entries.push({ kind: "thinking", text: "⟳ 正在请求模型..." });
+      if (state.optimisticTurnPending) {
+        state.optimisticTurnPending = false;
+        const lastUser = [...state.entries].reverse().find((e) => e.kind === "user" && e.optimistic);
+        if (lastUser) {
+          lastUser.text = data.userInput ?? lastUser.text;
+          delete lastUser.optimistic;
+        } else {
+          state.entries.push({ kind: "user", text: data.userInput ?? "" });
+        }
+        if (!state.entries.some((e) => e.kind === "thinking")) {
+          state.entries.push({ kind: "thinking", text: "⟳ 正在请求模型..." });
+        }
+      } else {
+        state.entries.push({ kind: "user", text: data.userInput ?? "" });
+        state.entries.push({ kind: "thinking", text: "⟳ 正在请求模型..." });
+      }
       state.userScrolledUp = false;
       renderTranscript();
       renderSidebar();
@@ -817,6 +842,7 @@ function handleSseEvent(name, data) {
       break;
 
     case "agent:turn:end": {
+      state.optimisticTurnPending = false;
       state.entries = state.entries.filter((e) => e.kind !== "thinking");
       setRunning(false);
       if (data.usage?.totalTokens) {
@@ -846,6 +872,7 @@ function handleSseEvent(name, data) {
     }
 
     case "web:turn:error":
+      state.optimisticTurnPending = false;
       state.entries = state.entries.filter((e) => e.kind !== "thinking");
       setRunning(false);
       if (data.error) {
@@ -929,6 +956,7 @@ function handleSseEvent(name, data) {
 
     case "plugins:changed":
       void refreshPlugins();
+      void refreshState();
       break;
 
     case "subagent:spawned": {
@@ -986,8 +1014,16 @@ async function connectSse() {
     state.eventSource?.close();
     const source = new EventSource(`/api/events?ticket=${encodeURIComponent(ticket)}`);
     state.eventSource = source;
-    source.onopen = () => setConnection(true);
+    source.onopen = () => {
+      const wasDisconnected = !state.sseConnected;
+      state.sseConnected = true;
+      setConnection(true);
+      if (wasDisconnected) {
+        void refreshState().catch(() => {});
+      }
+    };
     source.onerror = () => {
+      state.sseConnected = false;
       setConnection(false);
       source.close();
       state.reconnectTimer = setTimeout(connectSse, 2000);
@@ -1002,10 +1038,10 @@ async function connectSse() {
       });
     }
   } catch (err) {
+    state.sseConnected = false;
     setConnection(false);
     if (err.status === 401) {
-      sessionStorage.removeItem(TOKEN_KEY);
-      token = "";
+      clearToken();
       $("token-gate").classList.remove("hidden");
       $("token-error").textContent = "令牌无效，请重新输入。";
       return;
@@ -1114,8 +1150,30 @@ async function handleSelectedFiles(fileList) {
 async function sendCurrentInput() {
   if (state.isRunning) {
     try {
-      await post("/api/chat/cancel");
-      setStatusMsg("已请求取消当前回合");
+      const res = await post("/api/chat/cancel");
+      if (!res || res.cancelled === false) {
+        state.optimisticTurnPending = false;
+        state.entries = state.entries.filter((e) => e.kind !== "thinking");
+        setRunning(false);
+        setStatusMsg("当前无进行中回合，已同步最新状态");
+        renderTranscript();
+        await refreshState();
+        await reloadCurrentMessages();
+      } else {
+        setStatusMsg("正在取消当前回合...");
+        // 若 SSE 意外断连导致未收到 turn:end，兜底同步运行态
+        setTimeout(() => {
+          if (state.isRunning) {
+            void refreshState().then(() => {
+              if (!state.isRunning) {
+                state.entries = state.entries.filter((e) => e.kind !== "thinking");
+                renderTranscript();
+                void reloadCurrentMessages();
+              }
+            }).catch(() => {});
+          }
+        }, 2500);
+      }
     } catch (err) {
       showToast(`取消失败: ${err.message}`, "error");
     }
@@ -1139,13 +1197,39 @@ async function sendCurrentInput() {
     return;
   }
 
+  const displayText =
+    input ||
+    `[附件: ${attachments.map((a) => (a.type === "image" ? a.alt || "image" : a.filename)).join(", ")}]`;
+
   try {
+    // 立即切入对话视图并展示用户消息，避免等待 SSE 首帧或短时断连造成页面停留在欢迎页
+    state.optimisticTurnPending = true;
+    state.turnStartMs = Date.now();
+    if (!state.sessionTitle && displayText) {
+      const line = displayText.replace(/\s+/g, " ").trim();
+      state.sessionTitle = line.length > 36 ? `${line.slice(0, 33)}...` : line;
+    }
+    state.entries.push({ kind: "user", text: displayText, optimistic: true });
+    state.entries.push({ kind: "thinking", text: "⟳ 正在请求模型..." });
+    state.userScrolledUp = false;
+    setRunning(true);
+    setWelcomeNotice("");
+    renderTranscript();
+    renderSidebar();
+
+    if (!state.sseConnected) {
+      void connectSse();
+    }
+
     await post("/api/chat/turn", {
       input,
       ...(attachments.length > 0 ? { attachments } : {})
     });
-    setRunning(true);
   } catch (err) {
+    state.optimisticTurnPending = false;
+    state.entries = state.entries.filter((e) => !(e.kind === "user" && e.optimistic) && e.kind !== "thinking");
+    setRunning(false);
+    renderTranscript();
     showToast(`发送失败: ${err.message}`, "error");
     $("chat-input").value = input;
     pendingAttachments.push(...attachments);
@@ -1442,17 +1526,25 @@ function bindEvents() {
     void openSessionsModal();
   });
 
-  $("token-submit")?.addEventListener("click", async () => {
+  const submitToken = async () => {
     const value = $("token-input").value.trim();
     if (!value) return;
-    token = value;
-    sessionStorage.setItem(TOKEN_KEY, value);
+    setToken(value);
     try {
       await api("/api/state");
+      $("token-error").textContent = "";
       $("token-gate").classList.add("hidden");
       await bootstrap();
     } catch {
+      clearToken();
       $("token-error").textContent = "令牌无效，请核对启动横幅后重试。";
+    }
+  };
+  $("token-submit")?.addEventListener("click", () => void submitToken());
+  $("token-input")?.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      void submitToken();
     }
   });
 }
@@ -1473,13 +1565,23 @@ bindEvents();
 syncViewMode();
 renderHeaderAndMeta();
 
-if (!token) {
+// 启动时优先从免鉴权 /api/health 拉取运行时真实版本号，避免未鉴权阶段显示过期版本
+fetch("/api/health")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((data) => {
+    if (data && typeof data.version === "string" && data.version && !state.version) {
+      state.version = data.version;
+      renderHeaderAndMeta();
+    }
+  })
+  .catch(() => {});
+
+if (!getToken()) {
   $("token-gate").classList.remove("hidden");
 } else {
   bootstrap().catch((err) => {
     if (err.status === 401) {
-      sessionStorage.removeItem(TOKEN_KEY);
-      token = "";
+      clearToken();
       $("token-gate").classList.remove("hidden");
       $("token-error").textContent = "令牌无效，请重新输入。";
     } else {

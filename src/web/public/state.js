@@ -2,24 +2,46 @@
  * LinCode Web UI 运行态容器、Token 管理与 REST 请求封装
  */
 
-const TOKEN_KEY = "lincode-web-token";
+export const TOKEN_KEY = "lincode-web-token";
 
 export function readHashToken() {
-  const match = /[#&]token=([A-Za-z0-9]+)/.exec(location.hash);
+  const match = /[#&]token=([^&#]+)/.exec(location.hash);
   if (match) {
-    sessionStorage.setItem(TOKEN_KEY, match[1]);
+    const decoded = decodeURIComponent(match[1]);
+    sessionStorage.setItem(TOKEN_KEY, decoded);
     history.replaceState(null, "", "/");
   }
   return sessionStorage.getItem(TOKEN_KEY) ?? "";
 }
 
-const token = readHashToken();
+let activeToken = readHashToken();
+
+export function getToken() {
+  if (!activeToken) {
+    activeToken = sessionStorage.getItem(TOKEN_KEY) ?? "";
+  }
+  return activeToken;
+}
+
+export function setToken(value) {
+  activeToken = typeof value === "string" ? value.trim() : "";
+  if (activeToken) {
+    sessionStorage.setItem(TOKEN_KEY, activeToken);
+  } else {
+    sessionStorage.removeItem(TOKEN_KEY);
+  }
+}
+
+export function clearToken() {
+  setToken("");
+}
 
 export async function api(path, options = {}) {
+  const currentToken = getToken();
   const res = await fetch(path, {
     ...options,
     headers: {
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${currentToken}`,
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...(options.headers ?? {})
     }
@@ -44,10 +66,10 @@ export function post(path, body) {
 }
 
 export async function downloadWorkspaceFile(relPath, suggestedName) {
-  const activeToken = sessionStorage.getItem(TOKEN_KEY) ?? token;
+  const currentToken = getToken();
   const res = await fetch(`/api/files/download?path=${encodeURIComponent(relPath)}`, {
     method: "GET",
-    headers: { Authorization: `Bearer ${activeToken}` }
+    headers: { Authorization: `Bearer ${currentToken}` }
   });
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
@@ -71,7 +93,7 @@ export async function downloadWorkspaceFile(relPath, suggestedName) {
 }
 
 export const state = {
-  version: "1.2.20",
+  version: "",
   cwd: "",
   sessionId: "",
   sessionTitle: "",
@@ -115,6 +137,8 @@ export const state = {
   modalSelectedIdx: 0,
   modalSearch: "",
   eventSource: null,
+  sseConnected: false,
+  optimisticTurnPending: false,
   reconnectTimer: null,
   pulseTimer: null,
   pulseFrame: 0,

@@ -13,7 +13,7 @@ export function configurePromptDock(options = {}) {
   }
 }
 
-function initQuestionDraft(qItem) {
+export function initQuestionDraft(qItem) {
   state.questionDraft = {
     questionId: qItem.questionId,
     questions: qItem.questions,

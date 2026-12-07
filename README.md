@@ -1,8 +1,12 @@
 # LinCode
 
+[![CI](https://github.com/muanlin/LinCode/actions/workflows/ci.yml/badge.svg)](https://github.com/muanlin/LinCode/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node.js >= 24](https://img.shields.io/badge/Node.js-%3E%3D24.0.0-339933.svg)](package.json)
+
 **「牢固的基础框架 + 可插拔的业务插件」** —— 基于 Node.js >= 24 与严格 TypeScript 的零运行时依赖本地 AI Agent 框架。
 
-> 当前版本：`v1.4.0`（由 [package.json](package.json) 单一维护，[src/version.ts](src/version.ts) 运行时读取）。  
+> 当前版本：`v1.4.1`（由 [package.json](package.json) 单一维护，[src/version.ts](src/version.ts) 运行时读取）。  
 > LinCode 核心仅维护高内聚、低耦合、强容错的微内核与契约层；模型、工具、权限策略、审批交互、会话存储、沙箱、MCP、子代理、RAG、TUI 与 Web 控制面全部以**可替换插件**形态按配置装配。
 
 ---
@@ -30,38 +34,55 @@
 
 > 环境要求：**Node.js >= 24.0.0**（无需全局打包工具，零第三方运行时依赖）。Windows PowerShell 下如遇到策略限制可将 `npm` 替换为 `npm.cmd`。
 
+### 方式一：本地开发 / 离线快速体验（无需 API Key）
+
 ```bash
-# 1. 安装开发依赖（仅 TypeScript 与 @types/node）
+# 1. 克隆并安装开发依赖（仅 TypeScript 与 @types/node）
+git clone https://github.com/muanlin/LinCode.git
+cd LinCode
 npm install
 
-# 2. 离线体验全屏 TUI（使用内置 Mock 模型，无需任何 API Key）
+# 2. 启动全屏交互终端 TUI（Mock 模型）
 npm run dev:tui
 
-# 3. 离线体验本地 Web 工作台（默认监听 127.0.0.1:3847）
+# 3. 启动本地 Web UI 工作台（Mock 模型，默认监听 127.0.0.1:3847）
 npm run dev:web
+# 启动后复制终端输出的带 #token=... 链接到浏览器打开即可
 
-# 4. 离线无头单轮执行（适合脚本与 CI 管道）
+# 4. 启动基础行式 CLI（默认只读 Mock 配置）
+npm start
+
+# 5. 无头单轮执行（支持 -i 附带图片、-f 附带文档/代码、--json 输出）
 node src/bootstrap.ts --config configs/mock-readonly.json -p "计算 12 * 34" --json
 
-# 5. 运行环境与 API Key 自检（绝不输出明文密钥）
+# 6. 运行环境与 API Key 自检（绝不输出明文密钥）
 node src/bootstrap.ts --doctor
 ```
 
-> **入口默认配置差异提示**：
-> - `npm start`（`node src/bootstrap.ts`）默认加载 `configs/mock-readonly.json`（免 Key 离线只读）；
-> - 全局 CLI 命令 `lincode` / `lin`（`bin/lincode.ts` → 编译后 `dist/bin/lincode.js`）默认加载 `configs/xfyun-tui.json`（需配置 `XFYUN_API_KEY`，或通过 `--config configs/deepseek-tui.json` 等切换）。
-
-配置真实模型密钥（详见 [.env.example](.env.example)）：
+### 方式二：安装全局命令 `lincode` / `lin` 并接入真实模型
 
 ```bash
-# macOS / Linux
-export DEEPSEEK_API_KEY="sk-..."
-node src/bootstrap.ts --config configs/deepseek-tui.json
+# 编译并注册全局命令 lincode / lin
+npm run build
+npm link
 
-# Windows PowerShell
+# 配置模型密钥（以 DeepSeek 为例，更多模型见 .env.example）
+# macOS / Linux:   export DEEPSEEK_API_KEY="sk-..."
+# Windows PowerShell:
 $env:DEEPSEEK_API_KEY="sk-..."
-node src/bootstrap.ts --config configs/deepseek-tui.json
+
+# 在任意工作区目录启动全屏 CLI / TUI
+lincode --config configs/deepseek-tui.json
+
+# 在任意工作区目录启动 Web UI 浏览器工作台（自动停用 TUI，支持 --port 指定端口）
+lincode --config configs/deepseek-tui.json --web --port 3847
+# 或直接加载 Web 预设：
+lincode --config configs/deepseek-web.yaml
 ```
+
+> **入口默认配置差异提示**：
+> - `npm start`（`node src/bootstrap.ts`）默认加载 `configs/mock-readonly.json`（免 Key 离线只读基础 CLI）；
+> - 全局 CLI 命令 `lincode` / `lin`（`bin/lincode.ts` → `dist/bin/lincode.js`）默认加载 `configs/xfyun-tui.json`（需配置 `XFYUN_API_KEY`，或通过 `--config configs/deepseek-tui.json` / `configs/anthropic-tui.json` / `configs/glm-tui.json` 切换，附加 `--web` 即可一键切换为 Web UI 模式）。
 
 ---
 
@@ -110,7 +131,7 @@ npm run eval:agent         # 运行确定性 Agent 端到端评测基线
 | [架构总览](docs/ARCHITECTURE.md) | 四层依赖边界、ServiceKey 分层图、工具流水线、Turn 数据流与热重载机制 |
 | [插件开发指南](docs/PLUGIN_BUILDING_GUIDE.md) | **推荐**：5 分钟手写第一个原生插件、自定义 ServiceKey、事件目录、单测配方与 npm 发布 |
 | [插件核心契约](docs/PLUGIN_CONTRACT.md) | `PluginDefinition` / `PluginContext` / `PluginScope` / 错误码 / 权限档位与防故障保证 |
-| [配置与环境变量手册](docs/CONFIGURATION.md) | `AppConfig` 全量 Schema、46 个内置插件速查、`.lincode/` 安全合并规则与 CLI 参数 |
+| [配置与环境变量手册](docs/CONFIGURATION.md) | `AppConfig` 全量 Schema、47 个内置插件速查、`.lincode/` 安全合并规则与 CLI 参数 |
 | [测试与验收规范](docs/TESTING.md) | 契约测试、架构守卫、端到端评测基线与 CI 流程 |
 | [贡献指南](CONTRIBUTING.md) | 开发工作流、分支提交规范与代码边界要求 |
 | [示例索引](examples/README.md) | 单文件外部插件、独立 npm 插件包、Mock MCP 与外部子代理示例 |

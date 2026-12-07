@@ -287,10 +287,18 @@ test("v1.4.0 文档读写引擎与全端附件闭环", async (t) => {
         const downloadedBuf = Buffer.from(await okRes.arrayBuffer());
         assert.equal(downloadedBuf.subarray(0, 2).toString("ascii"), "PK");
 
-        // 若本机存在 Edge/Chrome 无头浏览器，顺带实测生成真实 PDF
-        if (detectHeadlessBrowser()) {
+        // 验证 Markdown -> 打印级 HTML 渲染（零脚本转义与表格结构，全平台离线确定性校验）
+        const html = renderMarkdownToPrintHtml(
+          "# PDF 实测\n\n| A | B |\n|---|---|\n| 1 | 中文 <script>x</script> |",
+          "PDF 实测"
+        );
+        assert.match(html, /<h1>PDF 实测<\/h1>/);
+        assert.match(html, /<table><thead>/);
+        assert.doesNotMatch(html, /<script>/);
+
+        // 本地桌面环境（非 CI 无头 Session 0）若检测到 Edge/Chrome，顺带实测生成真实 PDF
+        if (!process.env["CI"] && detectHeadlessBrowser()) {
           const pdfPath = join(dir, "out", "real.pdf");
-          const html = renderMarkdownToPrintHtml("# PDF 实测\n\n| A | B |\n|---|---|\n| 1 | 中文 |", "PDF 实测");
           const pdfRes = await renderHtmlToPdf(html, pdfPath, { timeoutMs: 25_000 });
           assert.ok(pdfRes.engine === "edge-headless" || pdfRes.engine === "chrome-headless");
           const pdfBytes = readFileSync(pdfPath);
