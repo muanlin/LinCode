@@ -26,11 +26,13 @@
     { "id": "storage-jsonl" },
     { "id": "session-manager" },
     { "id": "context-basic" },
+    { "id": "compaction-basic" },
     { "id": "agent-loop" },
     { "id": "dialog-selector" },
     { "id": "model-switcher" },
     { "id": "trajectory" },
     { "id": "plugin-manager" },
+    { "id": "updater" },
     { "id": "cli-tui" }
   ]
 }

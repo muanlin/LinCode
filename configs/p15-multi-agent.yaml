@@ -6,7 +6,7 @@ plugins:
         - "已启用 P15 多 Agent 协同与声明式插件市场。"
   - id: mode-manager
     config:
-      defaultMode: plan
+      defaultMode: build
   - id: policy-mode
   - id: tools
   - id: tool-files-read

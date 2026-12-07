@@ -28,6 +28,15 @@ import {
 import { resolveHeadlessPrompt, runHeadlessPrintTurn } from "./cli/headless.ts";
 import { createPathAttachments } from "./context/attachments.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "./diagnostics/doctor.ts";
+import {
+  checkForUpdates,
+  formatUpdateCheckLines,
+  formatUpdateResultLines,
+  initFrameworkLock,
+  rollbackUpdate,
+  runStartupAutoUpdate,
+  runUpdate
+} from "./updater/index.ts";
 import { findLatestSessionId } from "./storage/jsonl-store.ts";
 import { APP_VERSION } from "./version.ts";
 import type { PluginDefinition } from "./contracts/plugin.ts";
@@ -422,11 +431,78 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
     return;
   }
 
+  if (cli.initFrameworkLock) {
+    const res = await initFrameworkLock({ projectRoot: workspaceDir });
+    console.log(`[update] 已生成框架锁文件: ${res.lockPath ?? ".lincode/framework-lock.json"}`);
+    console.log(
+      `[update] 识别形态: ${res.lock.installMode} · 版本: v${res.lock.version} · 模块 (${res.lock.modules.length}): ${res.lock.modules.join(", ") || "(无)"}`
+    );
+    console.log(
+      `[update] 命中受管文件 ${res.discovery.matchedFileCount} 个，跳过未包含的 LinCode 文件 ${res.discovery.skippedFrameworkFiles} 个`
+    );
+    return;
+  }
+
+  if (cli.rollbackUpdate) {
+    const rb = await rollbackUpdate();
+    console.log(rb.message);
+    if (!rb.rolledBack) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cli.checkUpdate) {
+    const res = await checkForUpdates({ forceCheck: true });
+    for (const line of formatUpdateCheckLines(res)) {
+      console.log(line);
+    }
+    if (!res.ok) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cli.update) {
+    const res = await runUpdate({
+      dryRun: cli.dryRun,
+      allowMajor: cli.allowMajor,
+      conflictStrategy: cli.conflictStrategy,
+      verifyTypecheck: true
+    });
+    for (const line of formatUpdateResultLines(res)) {
+      console.log(line);
+    }
+    if (!res.ok) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
   const resolved = await resolveBootstrapAppConfig({
     configPath,
     workspaceDir,
     disableLocalConfig: cli.disableLocalConfig
   });
+
+  // 默认启动期自动从 GitHub 探测新版本并更新（无头 --print、CI 与 --no-update-check 自动跳过）
+  const startupUpdate = await runStartupAutoUpdate({
+    enabled: resolved.appConfig.update?.enabled,
+    mode: resolved.appConfig.update?.mode ?? "auto",
+    repo: resolved.appConfig.update?.repo,
+    channel: resolved.appConfig.update?.channel,
+    mirrorBaseUrl: resolved.appConfig.update?.mirrorBaseUrl,
+    allowMajor: resolved.appConfig.update?.allowMajor,
+    conflictStrategy: resolved.appConfig.update?.conflictStrategy,
+    checkIntervalMinutes: resolved.appConfig.update?.checkIntervalMinutes,
+    timeoutMs: resolved.appConfig.update?.timeoutMs,
+    headless: cli.print,
+    disableUpdateCheck: cli.noUpdateCheck
+  });
+  if (startupUpdate.relaunched) {
+    process.exitCode = startupUpdate.relaunchExitCode ?? 0;
+    return;
+  }
 
   let effectiveSessionId = cli.sessionId;
   if (cli.continueSession && !effectiveSessionId) {

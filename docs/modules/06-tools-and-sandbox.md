@@ -14,7 +14,7 @@
   - [schema-validator.ts](../../src/tools/schema-validator.ts)（执行前轻量 JSON Schema 校验）
   - [path-guard.ts](../../src/tools/path-guard.ts)（工作区边界与路径穿越防护）
   - [command-guard.ts](../../src/tools/command-guard.ts)（命令审计与 `cmd`/`powershell`/`bash`/`env` 等包装器递归解析）
-  - [approval-hash.ts](../../src/tools/approval-hash.ts)、[diff.ts](../../src/tools/diff.ts)
+  - [approval-hash.ts](../../src/tools/approval-hash.ts)、[diff.ts](../../src/tools/diff.ts)、[atomic-write.ts](../../src/tools/atomic-write.ts)（原子写盘、覆写前 `.lincode/file-backups/` 滚动备份、残缺/截断内容守卫与 `.lincode/interrupted-writes/` 草稿抢救）
   - [sandbox-local.ts](../../src/tools/sandbox-local.ts)（L1 环境变量白名单、进程树回收）
 - **工具实现与插件**：
   - [calculator.ts](../../src/tools/calculator.ts)、[code-search.ts](../../src/tools/code-search.ts)、[shell-exec.ts](../../src/tools/shell-exec.ts)
@@ -38,7 +38,7 @@
 
 ## 4. 核心机制与不变量
 
-1. **统一执行流水线**：所有模型工具（含内置、MCP、动态插件）必须经过 `ToolExecutor`：`Schema 校验` → `PolicyService.evaluate` → `ApprovalPort`（如需） → `HookService.runPreToolUse` → `tool.execute` → `HookService.runPostToolUse` → `输出截断`。声明式 `hooks` 可追加阻断但绝不可绕过或覆盖 `PolicyService` 拒绝。
+1. **统一执行流水线**：所有模型工具（含内置、MCP、动态插件）必须经过 `ToolExecutor`：`Schema 校验` → `PolicyService.evaluate` → `ApprovalPort`（如需） → `HookService.runPreToolUse` → `tool.execute`（默认 60s 超时） → `HookService.runPostToolUse` → `头尾保留输出截断`。声明式 `hooks` 可追加阻断但绝不可绕过或覆盖 `PolicyService` 拒绝。
 2. **执行前 Schema 校验**：非法参数在进入策略/审批前直接被 `schema-validator.ts` 拦截并返回结构化错误。
 3. **安全删除与包装器审计**：`delete_path` 对高危/未命中目录硬阻止；`run_command` 递归拆解 `cmd /c`、`powershell -Command`、`bash -c`、`env` 等包装器，防止绕过删除审计。
 

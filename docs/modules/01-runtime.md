@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：插件生命周期状态机（`registered` → `activating` → `active` → `dormant` → `disposed` / `failed`）、拓扑依赖图排序与逆序卸载、资源 `PluginScope` 与 `ctx.effect` / `ctx.inject` / `ctx.plugin`、事务性热重载（`reload` 失败自动回滚及 `onSaveState` / `getRestoredState` 状态保活）、`dsh-compat` 兼容层、公共 `sdk.ts` 导出及组合根 `bootstrap.ts`（含 `--doctor` / `--no-local-config`）。
+- **负责**：插件生命周期状态机（`registered` → `activating` → `active` → `dormant` → `disposed` / `failed`）、拓扑依赖图排序与逆序卸载、资源 `PluginScope` 与 `ctx.effect` / `ctx.inject` / `ctx.plugin`、事务性热重载（`reload` 失败自动回滚及 `onSaveState` / `getRestoredState` 状态保活）、`dsh-compat` 兼容层、公共 `sdk.ts` 导出、组合根 `bootstrap.ts`（含 `--doctor` / `--check-update` / `--update` / `--init-framework-lock` / `--rollback-update` / `--no-update-check` / `--no-local-config`）以及独立 `updater` 插件（`UpdaterServiceKey`、`src/updater/*`、`src/plugins/updater.ts`）。
 - **不负责**：具体业务逻辑（模型、工具、会话、TUI 均在插件层）、配置文件解析（见 `02-config.md`）、本地/npm 插件发现与安全校验实现（见 `03-plugin-management.md`）。
 
 ## 2. 代码与测试白名单

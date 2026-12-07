@@ -178,7 +178,7 @@ export class PluginRuntime {
   private shutdownPromise: Promise<ShutdownResult> | undefined;
   private seqCounter = 0;
   private opQueue: Promise<void> = Promise.resolve();
-  private readonly opLockStorage = new AsyncLocalStorage<boolean>();
+  private readonly opLockStorage = new AsyncLocalStorage<{ active: boolean }>();
   private readonly loggerFactory: (pluginId: string) => PluginLogger;
   private readonly activateTimeoutMs: number;
   private readonly startTimeoutMs: number;
@@ -260,8 +260,9 @@ export class PluginRuntime {
   }
 
   private enqueueOperation<T>(task: () => Promise<T>, opName = "operation"): Promise<T> {
-    // 禁止在持有 opQueue 串行锁的生命周期回调内同步重入外部变更 API，避免永久死锁
-    if (this.opLockStorage.getStore() === true) {
+    // 禁止在持有 opQueue 串行锁的生命周期回调内同步重入外部变更 API，避免永久死锁；
+    // 使用可变活跃标记而非永久 boolean，防止 start() 派生的后台事件循环/输入循环在 start 返回后误触重入保护
+    if (this.opLockStorage.getStore()?.active === true) {
       return Promise.reject(
         new LinCodeError(
           "RUNTIME_REENTRANCY",
@@ -269,7 +270,16 @@ export class PluginRuntime {
         )
       );
     }
-    const exec = (): Promise<T> => this.opLockStorage.run(true, task);
+    const exec = (): Promise<T> => {
+      const token = { active: true };
+      return this.opLockStorage.run(token, async () => {
+        try {
+          return await task();
+        } finally {
+          token.active = false;
+        }
+      });
+    };
     const run = this.opQueue.then(exec, exec);
     this.opQueue = run.then(
       () => undefined,
@@ -1470,7 +1480,7 @@ export class PluginRuntime {
         // 仅当本次调用实际创建了子插件实例时才记录所有权，防止冲突失败后误卸载既有插件
         let mountedEntry: ManagedPlugin | undefined;
         const mountTask = (async (): Promise<void> => {
-          if (this.opLockStorage.getStore() === true) {
+          if (this.opLockStorage.getStore()?.active === true) {
             await this.runMount(reg, {});
           } else {
             await this.mount(reg, {});
@@ -1493,7 +1503,7 @@ export class PluginRuntime {
           if (!mountedEntry || this.managed.get(definition.id) !== mountedEntry) {
             return;
           }
-          if (this.opLockStorage.getStore() === true) {
+          if (this.opLockStorage.getStore()?.active === true) {
             await this.runUnmount(definition.id);
           } else {
             await this.unmount(definition.id);

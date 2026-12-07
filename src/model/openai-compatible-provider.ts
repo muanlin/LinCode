@@ -18,6 +18,7 @@ import type {
 import type { ToolCall } from "../contracts/tool.ts";
 import { isTextLikeMimeType } from "../context/attachments.ts";
 import { isRecord, readSseLines, sendJsonPost } from "./http-transport.ts";
+import { resolveModelContextSpecs } from "./model-specs.ts";
 
 export interface OpenAICompatibleOptions {
   providerLabel: string;
@@ -27,6 +28,8 @@ export interface OpenAICompatibleOptions {
   apiKeyEnvName?: string | undefined;
   timeoutMs?: number | undefined;
   defaultMaxTokens?: number | undefined;
+  contextWindow?: number | undefined;
+  maxOutputTokens?: number | undefined;
   maxCalls?: number | undefined;
   extraHeaders?: Record<string, string> | undefined;
   extraBody?: Record<string, unknown> | undefined;
@@ -34,9 +37,8 @@ export interface OpenAICompatibleOptions {
   fetchImpl?: typeof fetch | undefined;
 }
 
-const DEFAULT_TIMEOUT_MS = 30_000;
-const DEFAULT_MAX_TOKENS = 4096;
-const DEFAULT_MAX_CALLS = 20;
+const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_MAX_CALLS = 500;
 
 function parseUsage(raw: unknown): ModelUsage | undefined {
   if (!isRecord(raw)) {
@@ -210,6 +212,8 @@ function parseToolCalls(raw: unknown): ToolCall[] | undefined {
 export class OpenAICompatibleProvider implements ModelProvider {
   readonly name: string;
   readonly thinkingLevel?: ThinkingLevel | undefined;
+  readonly contextWindow: number;
+  readonly maxOutputTokens: number;
   private readonly providerLabel: string;
   private readonly apiKey: string;
   private readonly apiKeyEnvName: string;
@@ -230,13 +234,21 @@ export class OpenAICompatibleProvider implements ModelProvider {
       throw new Error(`缺少 ${this.apiKeyEnvName}，无法初始化 ${options.providerLabel}`);
     }
 
+    const specs = resolveModelContextSpecs(options.model, {
+      contextWindow: options.contextWindow,
+      maxOutputTokens: options.maxOutputTokens,
+      defaultMaxTokens: options.defaultMaxTokens
+    });
+
     this.providerLabel = options.providerLabel;
     this.apiKey = trimmedKey;
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.model = options.model;
     this.name = `${options.providerLabel}:${this.model}`;
+    this.contextWindow = specs.contextWindow;
+    this.maxOutputTokens = specs.maxOutputTokens;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.defaultMaxTokens = options.defaultMaxTokens ?? DEFAULT_MAX_TOKENS;
+    this.defaultMaxTokens = options.defaultMaxTokens ?? specs.defaultMaxTokens;
     this.maxCalls = options.maxCalls ?? DEFAULT_MAX_CALLS;
     this.extraHeaders = options.extraHeaders;
     this.extraBody = options.extraBody;
@@ -255,7 +267,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     if (request.signal?.aborted) {
       throw new Error("请求在发送前已取消");
     }
-    if (this.callCount >= this.maxCalls) {
+    if (this.maxCalls > 0 && this.callCount >= this.maxCalls) {
       throw new Error(`已达到单次会话最大调用次数限制 (${this.maxCalls} 次)`);
     }
 
@@ -444,23 +456,38 @@ export class OpenAICompatibleProvider implements ModelProvider {
       }
     };
 
-    for await (const line of readSseLines(response.body, {
-      timeoutSignal,
-      signal: request.signal,
-      providerLabel: this.providerLabel,
-      timeoutMs: this.timeoutMs
-    })) {
-      let reachedDone = false;
-      for (const ev of processLine(line)) {
-        if (ev === "DONE") {
-          reachedDone = true;
+    try {
+      for await (const line of readSseLines(response.body, {
+        timeoutSignal,
+        signal: request.signal,
+        providerLabel: this.providerLabel,
+        timeoutMs: this.timeoutMs
+      })) {
+        let reachedDone = false;
+        for (const ev of processLine(line)) {
+          if (ev === "DONE") {
+            reachedDone = true;
+            break;
+          }
+          yield ev;
+        }
+        if (reachedDone) {
           break;
         }
-        yield ev;
       }
-      if (reachedDone) {
-        break;
+    } catch (streamErr: unknown) {
+      if (toolCallMap.size > 0 && streamErr instanceof Error) {
+        const partialCalls: ToolCall[] = [...toolCallMap.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([, tc]) => ({
+            id: tc.id,
+            name: tc.name,
+            rawArguments: tc.rawArguments
+          }));
+        (streamErr as Error & { partialToolCalls?: readonly ToolCall[] }).partialToolCalls =
+          partialCalls;
       }
+      throw streamErr;
     }
 
     const toolCalls =

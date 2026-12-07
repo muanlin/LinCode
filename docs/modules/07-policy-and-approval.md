@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：`Plan` / `Build` 运行模式管理（`ModeServiceKey`）、四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`，`PermissionServiceKey`）、工具调用决策评估（`PolicyServiceKey`）以及审批端口实现（`ApprovalPortKey`：默认拒绝或 TUI 交互审批弹窗 + 会话级审批记忆）。
+- **负责**：`Plan` / `Build` 运行模式管理（默认 `build` 模式，`ModeServiceKey`）、四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`，`PermissionServiceKey`）、工具调用决策评估（`PolicyServiceKey`）以及审批端口实现（`ApprovalPortKey`：默认拒绝或 TUI 交互审批弹窗 + 会话级审批记忆）。
 - **不负责**：工具本身的参数校验与具体执行（见 `06-tools-and-sandbox.md`）、TUI 浮层渲染细节（见 `09-tui-cli-and-commands.md`）。
 
 ## 2. 代码与测试白名单

@@ -29,8 +29,8 @@ export interface ToolsPluginConfig {
   maxOutputChars: number;
 }
 
-const DEFAULT_TOOL_TIMEOUT_MS = 10_000;
-const DEFAULT_MAX_OUTPUT_CHARS = 32_000;
+const DEFAULT_TOOL_TIMEOUT_MS = 60_000;
+const DEFAULT_MAX_OUTPUT_CHARS = 48_000;
 const MAX_INLINE_ARTIFACT_CHARS = 2 * 1024 * 1024; // 2 MiB per inline artifact
 
 function isToolRichOutput(value: unknown): value is ToolRichOutput {
@@ -62,9 +62,15 @@ function truncateToolOutput(output: string, maxChars: number): string {
   if (output.length <= maxChars) {
     return output;
   }
-  const notice = `\n...[输出已截断，原长 ${output.length} 字符，上限 ${maxChars} 字符]`;
-  const keep = Math.max(0, maxChars - notice.length);
-  return `${output.slice(0, keep)}${notice}`;
+  // 保留头部结构与尾部关键报错/测试总结（55% 头 + 45% 尾），避免传统尾部截断丢失根因
+  const notice = `\n...[输出已截断（保留头尾），原长 ${output.length} 字符，上限 ${maxChars} 字符]...\n`;
+  const usable = Math.max(0, maxChars - notice.length);
+  if (usable < 200) {
+    return `${output.slice(0, usable)}${notice}`;
+  }
+  const headChars = Math.floor(usable * 0.55);
+  const tailChars = usable - headChars;
+  return `${output.slice(0, headChars)}${notice}${output.slice(output.length - tailChars)}`;
 }
 
 async function executeWithAbortRace(
@@ -130,7 +136,15 @@ function parseArgs(raw: string): Record<string, unknown> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch {
+  } catch (err: unknown) {
+    const trimmed = raw.trim();
+    const looksTruncated =
+      trimmed.length > 0 && (!trimmed.endsWith("}") || /Unexpected end of JSON|Unterminated string/i.test(String(err)));
+    if (looksTruncated) {
+      throw new Error(
+        `工具参数不是合法的 JSON（疑似输出截断，已接收 ${raw.length} 字符）。请缩小单次参数体积、拆分写入或改用 edit_file 增量修改。`
+      );
+    }
     throw new Error("工具参数不是合法的 JSON");
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {

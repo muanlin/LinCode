@@ -75,6 +75,8 @@ export function renderModal() {
     setTimeout(() => valueInput.focus(), 0);
   } else if (m.searchable) {
     setTimeout(() => searchInput.focus(), 0);
+  } else if (document.activeElement === $("chat-input")) {
+    $("chat-input")?.blur();
   }
 
   const body = $("dialog-body");

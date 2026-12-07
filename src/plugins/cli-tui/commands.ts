@@ -82,6 +82,7 @@ const COMMAND_DISPLAY_ORDER: readonly string[] = [
   "/trajectory",
   "/cost",
   "/doctor",
+  "/update",
   "/init",
   "/hooks",
   "/commands",
@@ -519,13 +520,18 @@ function buildHelpCategories(ctx: SlashCommandContext): Array<{
       id: "commands",
       label: `命令列表 (${cmdList.length})`,
       openDetail: () => {
-        const colW = Math.max(
-          22,
-          ...cmdList.map((c) => displayWidth(c.usage ?? c.name) + 2)
+        const colW = Math.min(
+          42,
+          Math.max(22, ...cmdList.map((c) => displayWidth(c.usage ?? c.name) + 2))
         );
         pushDetail(
           `命令列表 (${cmdList.length})`,
-          cmdList.map((c) => `${padDisplayEnd(c.usage ?? c.name, colW)}${c.description}`)
+          cmdList.map((c) => {
+            const label = c.usage ?? c.name;
+            const padded =
+              displayWidth(label) + 2 > colW ? `${label}  ` : padDisplayEnd(label, colW);
+            return `${padded}${c.description}`;
+          })
         );
       }
     },
@@ -554,19 +560,18 @@ function buildHelpCategories(ctx: SlashCommandContext): Array<{
   ];
 }
 
-function renderHelp(ctx: SlashCommandContext): void {
-  const s = ctx.renderer.style;
+function buildHelpPlainLines(ctx: SlashCommandContext): string[] {
   const sessionId = ctx.session.getSessionId?.() ?? "default";
   const sessionDir =
     ctx.session.getStorageDir?.() ?? resolve(ctx.cwd, ".lincode", "sessions");
   const toolsList = ctx.tools.list();
   const cmdList = listAllSlashCommands(ctx.commands);
-
-  const cmdColW = Math.max(
-    22,
-    ...cmdList.map((c) => displayWidth(c.usage ?? c.name) + 2)
+  const toolColW = Math.max(19, ...toolsList.map((t) => displayWidth(t.name) + 2));
+  const cmdColW = Math.min(
+    42,
+    Math.max(22, ...cmdList.map((c) => displayWidth(c.usage ?? c.name) + 2))
   );
-  const lines: string[] = [
+  return [
     `软件版本 : LinCode v${APP_VERSION} (Plugin API v${PLUGIN_API_VERSION})`,
     `本机信息 : ${os.platform()} ${os.release()} (${os.arch()}) · ${os.hostname()} · Node ${process.version}`,
     `工作目录 : ${ctx.cwd}`,
@@ -576,15 +581,23 @@ function renderHelp(ctx: SlashCommandContext): void {
     `工具目录 (${toolsList.length}):`,
     ...(toolsList.length === 0
       ? ["  (未装配工具)"]
-      : toolsList.map((t) => `  ${padDisplayEnd(t.name, 19)}${t.description}`)),
+      : toolsList.map((t) => `  ${padDisplayEnd(t.name, toolColW)}${t.description}`)),
     "",
     `命令列表 (${cmdList.length}):`,
-    ...cmdList.map((c) => `  ${padDisplayEnd(c.usage ?? c.name, cmdColW)}${c.description}`)
+    ...cmdList.map((c) => {
+      const label = c.usage ?? c.name;
+      const padded =
+        displayWidth(label) + 2 > cmdColW ? `${label}  ` : padDisplayEnd(label, cmdColW);
+      return `  ${padded}${c.description}`;
+    })
   ];
+}
 
+function renderHelp(ctx: SlashCommandContext): void {
+  const s = ctx.renderer.style;
   ctx.renderer.renderInfoRaw("");
   ctx.renderer.renderInfoRaw(s.bold("LinCode 诊断与帮助:"));
-  for (const line of lines) {
+  for (const line of buildHelpPlainLines(ctx)) {
     ctx.renderer.renderInfoRaw(`  ${line}`);
   }
   ctx.renderer.renderInfoRaw("");
@@ -732,32 +745,10 @@ export function registerBuiltinSlashCommands(
         });
         return;
       }
-      const sessionId = ctx.session.getSessionId?.() ?? "default";
-      const sessionDir =
-        ctx.session.getStorageDir?.() ?? resolve(ctx.cwd, ".lincode", "sessions");
-      const toolsList = ctx.tools.list();
-      const cmdList = listAllSlashCommands(ctx.commands);
-      const cmdColW = Math.max(22, ...cmdList.map((c) => displayWidth(c.usage ?? c.name) + 2));
       io.raw("");
       io.raw("LinCode 诊断与帮助:");
-      io.raw(`  软件版本 : LinCode v${APP_VERSION} (Plugin API v${PLUGIN_API_VERSION})`);
-      io.raw(`  本机信息 : ${os.platform()} ${os.release()} (${os.arch()}) · ${os.hostname()} · Node ${process.version}`);
-      io.raw(`  工作目录 : ${ctx.cwd}`);
-      io.raw(`  当前模型 : ${ctx.model.name}`);
-      io.raw(`  会话目录 : ${sessionDir} (当前会话: ${sessionId}, ${ctx.session.getHistory().length} 条消息)`);
-      io.raw("");
-      io.raw(`  工具目录 (${toolsList.length}):`);
-      if (toolsList.length === 0) {
-        io.raw("    (未装配工具)");
-      } else {
-        for (const t of toolsList) {
-          io.raw(`    ${padDisplayEnd(t.name, 19)}${t.description}`);
-        }
-      }
-      io.raw("");
-      io.raw(`  命令列表 (${cmdList.length}):`);
-      for (const c of cmdList) {
-        io.raw(`    ${padDisplayEnd(c.usage ?? c.name, cmdColW)}${c.description}`);
+      for (const line of buildHelpPlainLines(ctx)) {
+        io.raw(`  ${line}`);
       }
       io.raw("");
     }

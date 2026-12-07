@@ -1,0 +1,1582 @@
+{
+  "schemaVersion": 1,
+  "version": "1.4.2",
+  "generatedAt": "2026-12-07T16:36:53.539Z",
+  "minNodeVersion": "24.0.0",
+  "pluginApiVersion": "1.0",
+  "repo": "muanlin/LinCode",
+  "modules": {
+    "app": {
+      "description": "全量应用组合根（catalog / bootstrap / bin 入口）",
+      "requires": [
+        "config",
+        "context",
+        "diagnostics",
+        "kernel",
+        "plugin:agent-loop",
+        "plugin:approval-deny",
+        "plugin:approval-tui",
+        "plugin:cli",
+        "plugin:cli-tui",
+        "plugin:commands",
+        "plugin:compaction-basic",
+        "plugin:context-basic",
+        "plugin:dialog-selector",
+        "plugin:hooks",
+        "plugin:mcp-client",
+        "plugin:mode-manager",
+        "plugin:model-anthropic",
+        "plugin:model-mock",
+        "plugin:model-openai",
+        "plugin:model-presets",
+        "plugin:model-switcher",
+        "plugin:plugin-builder",
+        "plugin:plugin-manager",
+        "plugin:policy-local",
+        "plugin:policy-mode",
+        "plugin:policy-readonly",
+        "plugin:rag-basic",
+        "plugin:sandbox-docker",
+        "plugin:sandbox-local",
+        "plugin:sandbox-remote",
+        "plugin:session-manager",
+        "plugin:session-memory",
+        "plugin:storage-jsonl",
+        "plugin:subagent",
+        "plugin:subagent-external",
+        "plugin:task-plan",
+        "plugin:tool-calculator",
+        "plugin:tool-code-search",
+        "plugin:tool-document",
+        "plugin:tool-files-delete",
+        "plugin:tool-files-edit",
+        "plugin:tool-files-read",
+        "plugin:tool-files-write",
+        "plugin:tool-native-c",
+        "plugin:tool-question",
+        "plugin:tool-shell",
+        "plugin:tools",
+        "plugin:trajectory",
+        "plugin:updater",
+        "plugin:web-ui",
+        "storage",
+        "ui",
+        "updater"
+      ],
+      "files": [
+        "bin/lincode.ts",
+        "src/bootstrap.ts",
+        "src/catalog.ts"
+      ]
+    },
+    "config": {
+      "description": "JSON/YAML 配置解析、工作区安全合并与 CLI 参数解析",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/config/app-config.ts",
+        "src/config/cli-args.ts",
+        "src/config/workspace-config.ts",
+        "src/config/yaml-parser.ts"
+      ]
+    },
+    "context": {
+      "description": "上下文窗口组装、压缩策略、项目记忆与附件处理",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/context/attachments.ts",
+        "src/context/compaction.ts",
+        "src/context/custom-commands.ts",
+        "src/context/project-init.ts",
+        "src/context/project-memory.ts"
+      ]
+    },
+    "diagnostics": {
+      "description": "环境与配置离线自检诊断模块 (--doctor)",
+      "requires": [
+        "config",
+        "kernel"
+      ],
+      "files": [
+        "src/diagnostics/doctor.ts"
+      ]
+    },
+    "eval": {
+      "description": "离线 Agent 评测 Harness",
+      "requires": [
+        "app",
+        "kernel",
+        "model",
+        "storage"
+      ],
+      "files": [
+        "src/eval/agent-eval.ts"
+      ]
+    },
+    "kernel": {
+      "description": "微内核、契约层、SDK 与零依赖公共基础设施",
+      "requires": [],
+      "files": [
+        "src/contracts/errors.ts",
+        "src/contracts/events.ts",
+        "src/contracts/model.ts",
+        "src/contracts/plugin.ts",
+        "src/contracts/services.ts",
+        "src/contracts/services/agent-ext.ts",
+        "src/contracts/services/core.ts",
+        "src/contracts/services/runtime-ext.ts",
+        "src/contracts/services/ui.ts",
+        "src/contracts/tool.ts",
+        "src/core/shared/npm-name.ts",
+        "src/core/shared/ooxml.ts",
+        "src/core/shared/package-root.ts",
+        "src/core/shared/path-guard.ts",
+        "src/core/shared/semver.ts",
+        "src/core/shared/yaml-parser.ts",
+        "src/core/shared/zip-archive.ts",
+        "src/runtime/dependency-graph.ts",
+        "src/runtime/dsh-compat.ts",
+        "src/runtime/event-bus.ts",
+        "src/runtime/package-loader.ts",
+        "src/runtime/plugin-discovery.ts",
+        "src/runtime/plugin-manifest.ts",
+        "src/runtime/plugin-runtime.ts",
+        "src/runtime/plugin-validator.ts",
+        "src/runtime/scope.ts",
+        "src/runtime/service-registry.ts",
+        "src/sdk.ts",
+        "src/version.ts"
+      ]
+    },
+    "model": {
+      "description": "模型提供商底层客户端与流式解析",
+      "requires": [
+        "context",
+        "kernel"
+      ],
+      "files": [
+        "src/model/anthropic-provider.ts",
+        "src/model/deepseek-provider.ts",
+        "src/model/glm-provider.ts",
+        "src/model/http-transport.ts",
+        "src/model/mock-provider.ts",
+        "src/model/model-catalog.ts",
+        "src/model/model-specs.ts",
+        "src/model/openai-compatible-provider.ts",
+        "src/model/xfyun-provider.ts"
+      ]
+    },
+    "plugin:agent-loop": {
+      "description": "内置插件 agent-loop",
+      "requires": [
+        "context",
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/agent-loop.ts"
+      ]
+    },
+    "plugin:approval-deny": {
+      "description": "内置插件 approval-deny",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/plugins/approval-deny.ts"
+      ]
+    },
+    "plugin:approval-tui": {
+      "description": "内置插件 approval-tui",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/plugins/approval-tui.ts"
+      ]
+    },
+    "plugin:cli": {
+      "description": "内置插件 cli",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/plugins/cli.ts"
+      ]
+    },
+    "plugin:cli-tui": {
+      "description": "内置插件 cli-tui",
+      "requires": [
+        "context",
+        "kernel",
+        "ui"
+      ],
+      "files": [
+        "src/plugins/cli-tui/ansi.ts",
+        "src/plugins/cli-tui/autocomplete.ts",
+        "src/plugins/cli-tui/commands.ts",
+        "src/plugins/cli-tui/index.ts",
+        "src/plugins/cli-tui/input.ts",
+        "src/plugins/cli-tui/render-markdown.ts",
+        "src/plugins/cli-tui/render-modal.ts",
+        "src/plugins/cli-tui/render-sidebar.ts",
+        "src/plugins/cli-tui/render-transcript.ts",
+        "src/plugins/cli-tui/renderer-types.ts",
+        "src/plugins/cli-tui/renderer.ts"
+      ]
+    },
+    "plugin:commands": {
+      "description": "内置插件 commands",
+      "requires": [
+        "context",
+        "diagnostics",
+        "kernel"
+      ],
+      "files": [
+        "src/plugins/commands.ts"
+      ]
+    },
+    "plugin:compaction-basic": {
+      "description": "内置插件 compaction-basic",
+      "requires": [
+        "context",
+        "kernel",
+        "model",
+        "storage"
+      ],
+      "files": [
+        "src/plugins/compaction-basic.ts"
+      ]
+    },
+    "plugin:context-basic": {
+      "description": "内置插件 context-basic",
+      "requires": [
+        "context",
+        "kernel",
+        "model"
+      ],
+      "files": [
+        "src/plugins/context-basic.ts"
+      ]
+    },
+    "plugin:dialog-selector": {
+      "description": "内置插件 dialog-selector",
+      "requires": [
+        "kernel",
+        "ui"
+      ],
+      "files": [
+        "src/plugins/dialog-selector.ts"
+      ]
+    },
+    "plugin:hooks": {
+      "description": "内置插件 hooks",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/plugins/hooks.ts"
+      ]
+    },
+    "plugin:mcp-client": {
+      "description": "内置插件 mcp-client",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/mcp-client.ts"
+      ]
+    },
+    "plugin:mode-manager": {
+      "description": "内置插件 mode-manager",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/plugins/mode-manager.ts"
+      ]
+    },
+    "plugin:model-anthropic": {
+      "description": "内置插件 model-anthropic",
+      "requires": [
+        "kernel",
+        "model"
+      ],
+      "files": [
+        "src/plugins/model-anthropic.ts"
+      ]
+    },
+    "plugin:model-mock": {
+      "description": "内置插件 model-mock",
+      "requires": [
+        "kernel",
+        "model"
+      ],
+      "files": [
+        "src/plugins/model-mock.ts"
+      ]
+    },
+    "plugin:model-openai": {
+      "description": "内置插件 model-openai",
+      "requires": [
+        "kernel",
+        "model"
+      ],
+      "files": [
+        "src/plugins/model-openai.ts"
+      ]
+    },
+    "plugin:model-presets": {
+      "description": "内置插件 model-presets",
+      "requires": [
+        "kernel",
+        "model"
+      ],
+      "files": [
+        "src/plugins/model-presets.ts"
+      ]
+    },
+    "plugin:model-switcher": {
+      "description": "内置插件 model-switcher",
+      "requires": [
+        "kernel",
+        "model"
+      ],
+      "files": [
+        "src/plugins/model-switcher.ts"
+      ]
+    },
+    "plugin:plugin-builder": {
+      "description": "内置插件 plugin-builder",
+      "requires": [
+        "config",
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/plugin-builder-templates.ts",
+        "src/plugins/plugin-builder.ts"
+      ]
+    },
+    "plugin:plugin-manager": {
+      "description": "内置插件 plugin-manager",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/plugin-manager.ts"
+      ]
+    },
+    "plugin:policy-local": {
+      "description": "内置插件 policy-local",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/policy-local.ts"
+      ]
+    },
+    "plugin:policy-mode": {
+      "description": "内置插件 policy-mode",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/policy-mode.ts"
+      ]
+    },
+    "plugin:policy-readonly": {
+      "description": "内置插件 policy-readonly",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/plugins/policy-readonly.ts"
+      ]
+    },
+    "plugin:rag-basic": {
+      "description": "内置插件 rag-basic",
+      "requires": [
+        "kernel",
+        "rag"
+      ],
+      "files": [
+        "src/plugins/rag-basic.ts"
+      ]
+    },
+    "plugin:sandbox-docker": {
+      "description": "内置插件 sandbox-docker",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/sandbox-docker.ts"
+      ]
+    },
+    "plugin:sandbox-local": {
+      "description": "内置插件 sandbox-local",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/sandbox-local.ts"
+      ]
+    },
+    "plugin:sandbox-remote": {
+      "description": "内置插件 sandbox-remote",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/sandbox-remote.ts"
+      ]
+    },
+    "plugin:session-manager": {
+      "description": "内置插件 session-manager",
+      "requires": [
+        "kernel",
+        "storage"
+      ],
+      "files": [
+        "src/plugins/session-manager.ts",
+        "src/plugins/session-manager/helpers.ts",
+        "src/plugins/session-manager/index.ts",
+        "src/plugins/session-manager/modals.ts"
+      ]
+    },
+    "plugin:session-memory": {
+      "description": "内置插件 session-memory",
+      "requires": [
+        "kernel",
+        "storage"
+      ],
+      "files": [
+        "src/plugins/session-memory.ts"
+      ]
+    },
+    "plugin:storage-jsonl": {
+      "description": "内置插件 storage-jsonl",
+      "requires": [
+        "kernel",
+        "storage"
+      ],
+      "files": [
+        "src/plugins/storage-jsonl.ts"
+      ]
+    },
+    "plugin:subagent": {
+      "description": "内置插件 subagent",
+      "requires": [
+        "kernel",
+        "storage",
+        "subagent"
+      ],
+      "files": [
+        "src/plugins/subagent.ts"
+      ]
+    },
+    "plugin:subagent-external": {
+      "description": "内置插件 subagent-external",
+      "requires": [
+        "kernel",
+        "subagent"
+      ],
+      "files": [
+        "src/plugins/subagent-external.ts"
+      ]
+    },
+    "plugin:task-plan": {
+      "description": "内置插件 task-plan",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/plugins/task-plan.ts"
+      ]
+    },
+    "plugin:tool-calculator": {
+      "description": "内置插件 tool-calculator",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/tool-calculator.ts"
+      ]
+    },
+    "plugin:tool-code-search": {
+      "description": "内置插件 tool-code-search",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/tool-code-search.ts"
+      ]
+    },
+    "plugin:tool-document": {
+      "description": "内置插件 tool-document",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/tool-document.ts"
+      ]
+    },
+    "plugin:tool-files-delete": {
+      "description": "内置插件 tool-files-delete",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/tool-files-delete.ts"
+      ]
+    },
+    "plugin:tool-files-edit": {
+      "description": "内置插件 tool-files-edit",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/tool-files-edit.ts"
+      ]
+    },
+    "plugin:tool-files-read": {
+      "description": "内置插件 tool-files-read",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/tool-files-read.ts"
+      ]
+    },
+    "plugin:tool-files-write": {
+      "description": "内置插件 tool-files-write",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/tool-files-write.ts"
+      ]
+    },
+    "plugin:tool-native-c": {
+      "description": "内置插件 tool-native-c",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/tool-native-c.ts"
+      ]
+    },
+    "plugin:tool-question": {
+      "description": "内置插件 tool-question",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/plugins/tool-question.ts"
+      ]
+    },
+    "plugin:tool-shell": {
+      "description": "内置插件 tool-shell",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/tool-shell.ts"
+      ]
+    },
+    "plugin:tools": {
+      "description": "内置插件 tools",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/tools.ts"
+      ]
+    },
+    "plugin:trajectory": {
+      "description": "内置插件 trajectory",
+      "requires": [
+        "kernel",
+        "storage"
+      ],
+      "files": [
+        "src/plugins/trajectory.ts"
+      ]
+    },
+    "plugin:updater": {
+      "description": "内置插件 updater",
+      "requires": [
+        "kernel",
+        "updater"
+      ],
+      "files": [
+        "src/plugins/updater.ts"
+      ]
+    },
+    "plugin:web-ui": {
+      "description": "内置插件 web-ui",
+      "requires": [
+        "kernel",
+        "web"
+      ],
+      "files": [
+        "src/plugins/web-ui.ts"
+      ]
+    },
+    "rag": {
+      "description": "本地混合检索与索引引擎",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/rag/bm25-index.ts",
+        "src/rag/eval.ts",
+        "src/rag/hybrid-index.ts",
+        "src/rag/vector-embedder.ts"
+      ]
+    },
+    "storage": {
+      "description": "JSONL 持久化存储、轨迹记录与会话分叉",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/storage/fork-helper.ts",
+        "src/storage/jsonl-store.ts",
+        "src/storage/trajectory-recorder.ts"
+      ]
+    },
+    "subagent": {
+      "description": "子代理编排、预算隔离与外部 CLI 适配",
+      "requires": [
+        "kernel",
+        "storage",
+        "tools"
+      ],
+      "files": [
+        "src/subagent/budget.ts",
+        "src/subagent/external-adapters.ts",
+        "src/subagent/runner.ts"
+      ]
+    },
+    "tools": {
+      "description": "工具执行流水线、命令守卫、审批哈希与文档引擎",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/tools/approval-hash.ts",
+        "src/tools/atomic-write.ts",
+        "src/tools/calculator.ts",
+        "src/tools/code-search.ts",
+        "src/tools/command-guard.ts",
+        "src/tools/diff.ts",
+        "src/tools/document-office-com.ts",
+        "src/tools/document-pdf.ts",
+        "src/tools/document.ts",
+        "src/tools/files-delete.ts",
+        "src/tools/files-edit.ts",
+        "src/tools/files-read.ts",
+        "src/tools/files-write.ts",
+        "src/tools/mcp-transport.ts",
+        "src/tools/native-bridge.ts",
+        "src/tools/path-guard.ts",
+        "src/tools/sandbox-local.ts",
+        "src/tools/schema-validator.ts",
+        "src/tools/shell-exec.ts"
+      ]
+    },
+    "ui": {
+      "description": "交互弹窗状态机与无头 CLI 运行器",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/cli/headless.ts",
+        "src/ui/dialog-controller.ts"
+      ]
+    },
+    "updater": {
+      "description": "GitHub 版本探测、全量/子集差量更新与快照回滚引擎",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/updater/applier.ts",
+        "src/updater/detector.ts",
+        "src/updater/github-client.ts",
+        "src/updater/index.ts",
+        "src/updater/manifest.ts",
+        "src/updater/planner.ts"
+      ]
+    },
+    "web": {
+      "description": "Web UI HTTP/SSE 服务、安全鉴权与前端静态资源",
+      "requires": [
+        "context",
+        "kernel"
+      ],
+      "files": [
+        "src/web/api-router.ts",
+        "src/web/approval-bridge.ts",
+        "src/web/public/app.js",
+        "src/web/public/formatters.js",
+        "src/web/public/index.html",
+        "src/web/public/markdown.js",
+        "src/web/public/modal-engine.js",
+        "src/web/public/modals.js",
+        "src/web/public/prompt-dock.js",
+        "src/web/public/state.js",
+        "src/web/public/styles.css",
+        "src/web/public/transcript.js",
+        "src/web/question-bridge.ts",
+        "src/web/security.ts",
+        "src/web/sse-hub.ts"
+      ]
+    }
+  },
+  "files": {
+    "bin/lincode.ts": {
+      "module": "app",
+      "sha256": "7cd0cb7508e204c69667b35ed9868f721f85d8cda18cc15d8e2c2927446215d4",
+      "size": 678
+    },
+    "src/bootstrap.ts": {
+      "module": "app",
+      "sha256": "c90a1b228da219683bdbcbfe8f3514f1173cfbbec9c767f31bdc2e59b0003447",
+      "size": 18866
+    },
+    "src/catalog.ts": {
+      "module": "app",
+      "sha256": "d6e60894526a67228be732b3f3479776ac61cf4702e4dfb2907efb9089686b6f",
+      "size": 8406
+    },
+    "src/cli/headless.ts": {
+      "module": "ui",
+      "sha256": "a463471c584984da59640e4cac93dddf6cda967d544e422e753d47967e63bd62",
+      "size": 4867
+    },
+    "src/config/app-config.ts": {
+      "module": "config",
+      "sha256": "65eb68c4ff3c389ed038d71e97e6a8749c2f25556af7bd3f353e95a570bc19cd",
+      "size": 13600
+    },
+    "src/config/cli-args.ts": {
+      "module": "config",
+      "sha256": "17c456aa523e1aa9b7b2e8e711d21572913ac9c09aebc575c1f46df0ef80bc47",
+      "size": 12157
+    },
+    "src/config/workspace-config.ts": {
+      "module": "config",
+      "sha256": "890a0fd7a7293fa923aee67d3b4dd5d8292cb9fc30fd8b2a6c8d7d84b34af205",
+      "size": 14982
+    },
+    "src/config/yaml-parser.ts": {
+      "module": "config",
+      "sha256": "1808633a02e37b008e39d0a7e031b4c7e1961bb22f78c6c5ba72a7be576c1651",
+      "size": 173
+    },
+    "src/context/attachments.ts": {
+      "module": "context",
+      "sha256": "ff67601f7a64eb126624c62f5e73778b9f9882386a21d4467516dc8bbec14bc7",
+      "size": 13616
+    },
+    "src/context/compaction.ts": {
+      "module": "context",
+      "sha256": "a4da6f27ca5b03da08950eb5729ef3a913223cb9c23c773cadac26a17511fa4e",
+      "size": 10488
+    },
+    "src/context/custom-commands.ts": {
+      "module": "context",
+      "sha256": "2e70bc17d0e9a24324ed9767270c062c06c1a99e8aa1a7f43deaaef06f2a9b04",
+      "size": 3986
+    },
+    "src/context/project-init.ts": {
+      "module": "context",
+      "sha256": "b66f6e19c60e1787be5be9dc12e60534dfda3734da9313b51211fd5676559b59",
+      "size": 5187
+    },
+    "src/context/project-memory.ts": {
+      "module": "context",
+      "sha256": "cfd8cd9fc044d9f1f03fa12625faceedc41cfae550b5f8a432ad498be827476f",
+      "size": 12073
+    },
+    "src/contracts/errors.ts": {
+      "module": "kernel",
+      "sha256": "0c93e243853e4cf8a7e68d98048e24f67c17fd46630b29bb2fa1f8047f4bcf0b",
+      "size": 973
+    },
+    "src/contracts/events.ts": {
+      "module": "kernel",
+      "sha256": "d0ab4e5da194aa5f43db61e327bf3f62832fdc94ccf2df55d26e79a11bac5e92",
+      "size": 3167
+    },
+    "src/contracts/model.ts": {
+      "module": "kernel",
+      "sha256": "454b7e3ae900ef58f6207110a1623bd18764c19fcb0c34c27c33d6e6e7e5406b",
+      "size": 4256
+    },
+    "src/contracts/plugin.ts": {
+      "module": "kernel",
+      "sha256": "94abcf123f6955b8daab8c7b9dad77f17d5510f98bf5e44773f1b59b61ca370e",
+      "size": 6471
+    },
+    "src/contracts/services.ts": {
+      "module": "kernel",
+      "sha256": "b711892f555b63c5b6886a0db4fa363901319eb893d0f2228a3824d510346456",
+      "size": 395
+    },
+    "src/contracts/services/agent-ext.ts": {
+      "module": "kernel",
+      "sha256": "492f4fe8b9996c729484b7ea40fb3ba64076aadcd6f4109c9cebeb226caa2546",
+      "size": 10016
+    },
+    "src/contracts/services/core.ts": {
+      "module": "kernel",
+      "sha256": "c02b1b6ebad6049db2b3f05dec8fb4f4cfc93afe2a23511ee46bf35295eae981",
+      "size": 5860
+    },
+    "src/contracts/services/runtime-ext.ts": {
+      "module": "kernel",
+      "sha256": "c7d1389fe3b57780f38b34ce991434ab81d4ee9602c6f2bc1919ba8e4068a8a9",
+      "size": 7560
+    },
+    "src/contracts/services/ui.ts": {
+      "module": "kernel",
+      "sha256": "ed50446a0d75a2b251392d9520b94551483813092f3a489f7901a94174123ad4",
+      "size": 6156
+    },
+    "src/contracts/tool.ts": {
+      "module": "kernel",
+      "sha256": "66fcdf7b319164bf8cf70a31a761bd0c69fdf0387b0f2e5edf32839e6c52a855",
+      "size": 3547
+    },
+    "src/core/shared/npm-name.ts": {
+      "module": "kernel",
+      "sha256": "267de6aba0afb9e718bf366e47e0ee0d0cc1fb657429c9c84a8348a75496d12a",
+      "size": 498
+    },
+    "src/core/shared/ooxml.ts": {
+      "module": "kernel",
+      "sha256": "c06530e20216cf741d501cf1203f9bce9d1dbe946d91ab2c16d3cf627c2acfe5",
+      "size": 36578
+    },
+    "src/core/shared/package-root.ts": {
+      "module": "kernel",
+      "sha256": "8073262524fb83c2d4298cf6abe1a981d7e032351ed4babf642ee141b62ef43d",
+      "size": 1814
+    },
+    "src/core/shared/path-guard.ts": {
+      "module": "kernel",
+      "sha256": "28118c7b7d3d660d5e669e993d2f019674b5dacd14cf92bee7e1e64bccdf4f87",
+      "size": 4673
+    },
+    "src/core/shared/semver.ts": {
+      "module": "kernel",
+      "sha256": "7f1a9ffb6f0306c7259ffa4b8855646a5311c29578194a98729ff882194530a3",
+      "size": 4730
+    },
+    "src/core/shared/yaml-parser.ts": {
+      "module": "kernel",
+      "sha256": "06e595fee592747620c3cb6c1daad554f05eeed4f5ae2e3c6930db77e362d100",
+      "size": 19651
+    },
+    "src/core/shared/zip-archive.ts": {
+      "module": "kernel",
+      "sha256": "71288f2ec0a5340ecf753b7eed41fb6ef2c1d9b92faf2e78e52d957cfed8f414",
+      "size": 9290
+    },
+    "src/diagnostics/doctor.ts": {
+      "module": "diagnostics",
+      "sha256": "799903b1b8dbf37ff0e0c9e8084307dcf70cbdbfb169f9dd0b3c025c54528a76",
+      "size": 4605
+    },
+    "src/eval/agent-eval.ts": {
+      "module": "eval",
+      "sha256": "365fcc9574a361b89a316380c1d3b4be603c2c54e4de4d50cec203d0aaa09134",
+      "size": 35280
+    },
+    "src/model/anthropic-provider.ts": {
+      "module": "model",
+      "sha256": "dbef8303df7a088d32ff870c18522dd006adcb53daa3fbd250c8648494867145",
+      "size": 17776
+    },
+    "src/model/deepseek-provider.ts": {
+      "module": "model",
+      "sha256": "7cc4db20977ed04efcc1aa3c67483327adcba19a407564c420d7cd03af6ac34a",
+      "size": 1956
+    },
+    "src/model/glm-provider.ts": {
+      "module": "model",
+      "sha256": "1296d4ab1affa6812d06aef1c1bf21b8740ed3ca4283253ac49d4ece886b64db",
+      "size": 2016
+    },
+    "src/model/http-transport.ts": {
+      "module": "model",
+      "sha256": "f0a62a7e72b7e3d6f9d09fe8bef43d25733f786dbbaf932bcf069f9f9978bb59",
+      "size": 8499
+    },
+    "src/model/mock-provider.ts": {
+      "module": "model",
+      "sha256": "763946fe1dcbfd192d6c812632054535525b14bc11d30f9729983f9223f69220",
+      "size": 2122
+    },
+    "src/model/model-catalog.ts": {
+      "module": "model",
+      "sha256": "f50bedab95e3783cc64abcb71501f1782176ddb7002b5fc4e52cf67fc57101a1",
+      "size": 16071
+    },
+    "src/model/model-specs.ts": {
+      "module": "model",
+      "sha256": "4ebc6626881cf7ac70c9f15e5ea713f19c70c595dd37eea6e979827214eef9eb",
+      "size": 8451
+    },
+    "src/model/openai-compatible-provider.ts": {
+      "module": "model",
+      "sha256": "eb118d389f2a3ae08c08e9b20981b60bf06c8c7ee11669562aa2471137f56633",
+      "size": 16077
+    },
+    "src/model/xfyun-provider.ts": {
+      "module": "model",
+      "sha256": "6c7d13b512cc5d5e3550f1b05303e10bd6074c4bb076c32118f5bd1132ca84e0",
+      "size": 1931
+    },
+    "src/plugins/agent-loop.ts": {
+      "module": "plugin:agent-loop",
+      "sha256": "14a2aef0c10b989a6d3be926ff0377b3f1c70775d95c6fde04e9b1d38e077359",
+      "size": 36044
+    },
+    "src/plugins/approval-deny.ts": {
+      "module": "plugin:approval-deny",
+      "sha256": "af50c17fdc96d3d1a053147d4cbdec48adb53585de5e5af506a59557cd88956e",
+      "size": 683
+    },
+    "src/plugins/approval-tui.ts": {
+      "module": "plugin:approval-tui",
+      "sha256": "d3354f59f4b453059fbeb8a648c720060e1282bf1f5c84fdc23e7e89505caac6",
+      "size": 2114
+    },
+    "src/plugins/cli-tui/ansi.ts": {
+      "module": "plugin:cli-tui",
+      "sha256": "68063a487836c9ad9b44fdc5e92ee3623c55c58d5d98cac6656bf4075c499819",
+      "size": 7158
+    },
+    "src/plugins/cli-tui/autocomplete.ts": {
+      "module": "plugin:cli-tui",
+      "sha256": "b1d7017b8efcd40fc9f90f645d8b3c5ccee7bf8d2904130c8f3ae948eefb68fd",
+      "size": 6000
+    },
+    "src/plugins/cli-tui/commands.ts": {
+      "module": "plugin:cli-tui",
+      "sha256": "054c00ba0101e8ec1426e668eac8a280bd75597f1b43467343b8c9e8510bb42b",
+      "size": 33509
+    },
+    "src/plugins/cli-tui/index.ts": {
+      "module": "plugin:cli-tui",
+      "sha256": "0c22e1ae3e378fc56fc44cd2280d23c02fee56d08f174f184acd7ff148f4020b",
+      "size": 51806
+    },
+    "src/plugins/cli-tui/input.ts": {
+      "module": "plugin:cli-tui",
+      "sha256": "bc6092879e04e523f759714ef9463100b08037381c6aca6fbe5dc1dbf8bc5da5",
+      "size": 12750
+    },
+    "src/plugins/cli-tui/render-markdown.ts": {
+      "module": "plugin:cli-tui",
+      "sha256": "193371270482d7b6e9a89fa86ccfd66b01733fad674faf3a97034e95979c80af",
+      "size": 12375
+    },
+    "src/plugins/cli-tui/render-modal.ts": {
+      "module": "plugin:cli-tui",
+      "sha256": "78a8f75830815ae5cbf70be2dec67abf095e2cdee2554ef62888d7bbae177644",
+      "size": 18239
+    },
+    "src/plugins/cli-tui/render-sidebar.ts": {
+      "module": "plugin:cli-tui",
+      "sha256": "3a8b8b3460b12cf42f6903616faf60ef56af03e53f8a99fb3273aee2f515f413",
+      "size": 10924
+    },
+    "src/plugins/cli-tui/render-transcript.ts": {
+      "module": "plugin:cli-tui",
+      "sha256": "a29f9dab32f00e801a8bcd1f350ef6da9d965c604b3ac0c1378f2b7e7c8d0317",
+      "size": 25551
+    },
+    "src/plugins/cli-tui/renderer-types.ts": {
+      "module": "plugin:cli-tui",
+      "sha256": "549fe46c3f90372cff7227f4d993ea43083b8ac8327d3afeacd3bcae8ca5ead8",
+      "size": 10495
+    },
+    "src/plugins/cli-tui/renderer.ts": {
+      "module": "plugin:cli-tui",
+      "sha256": "4f254ae569aa7384223a83ad543f2cda24b24982fcd813626fdf4e321a94ca94",
+      "size": 56585
+    },
+    "src/plugins/cli.ts": {
+      "module": "plugin:cli",
+      "sha256": "79bb2b93a4ccd07692406b4814a809818e418738734abbb29868ab76b71ec8d4",
+      "size": 7019
+    },
+    "src/plugins/commands.ts": {
+      "module": "plugin:commands",
+      "sha256": "0dcb41a6a9185742ce0d891b19f3b343e623cd0e77c073b4e21333ae732dd3bd",
+      "size": 14486
+    },
+    "src/plugins/compaction-basic.ts": {
+      "module": "plugin:compaction-basic",
+      "sha256": "8b845973be21ec7caba8bd25f4090707aaa0cebf8a0228cf2110b09bd0b662c9",
+      "size": 17744
+    },
+    "src/plugins/context-basic.ts": {
+      "module": "plugin:context-basic",
+      "sha256": "8736d2ee756e8cb1a3af4d55e714a811f93a36c1ea38c6faebe2ba12529a09b7",
+      "size": 6956
+    },
+    "src/plugins/dialog-selector.ts": {
+      "module": "plugin:dialog-selector",
+      "sha256": "f2b65654f917b6611126ca49d325057d2972d57bc92cf408cee113e3ee8e6257",
+      "size": 1067
+    },
+    "src/plugins/hooks.ts": {
+      "module": "plugin:hooks",
+      "sha256": "fb321c6c71877d38aa49286c05e783e68c34fec672c0c0dd238d711fd3a17d73",
+      "size": 18234
+    },
+    "src/plugins/mcp-client.ts": {
+      "module": "plugin:mcp-client",
+      "sha256": "36b4074854fd75b49861edec417f40ec9c99ed6d229e87ff11b2c7e0b46793c5",
+      "size": 31757
+    },
+    "src/plugins/mode-manager.ts": {
+      "module": "plugin:mode-manager",
+      "sha256": "1bdd382e8b2710a6cda5b017810652a842243e82822fd8b13c4fcd5266733535",
+      "size": 9520
+    },
+    "src/plugins/model-anthropic.ts": {
+      "module": "plugin:model-anthropic",
+      "sha256": "247ca58ec86508b48827989c1998af3fdde5170d6c986805e21d1d0f8280d5d5",
+      "size": 3475
+    },
+    "src/plugins/model-mock.ts": {
+      "module": "plugin:model-mock",
+      "sha256": "d831986f2978709aea206e524805d936ee91190eea28f8e16481dbb781e57277",
+      "size": 1255
+    },
+    "src/plugins/model-openai.ts": {
+      "module": "plugin:model-openai",
+      "sha256": "355bc8412f3b6705e4aa4f3a7fac152ce645656e219c2772a7934f34606ade9c",
+      "size": 3037
+    },
+    "src/plugins/model-presets.ts": {
+      "module": "plugin:model-presets",
+      "sha256": "499a4afcec1c225bc4c3e6acf57fb39f78819c8ae4e166d1a3031d75ccff9ad1",
+      "size": 5635
+    },
+    "src/plugins/model-switcher.ts": {
+      "module": "plugin:model-switcher",
+      "sha256": "aaf674172bcaa697c3ee097e93490199a3835d15cceb62e90467b3ac117df2f0",
+      "size": 15615
+    },
+    "src/plugins/plugin-builder-templates.ts": {
+      "module": "plugin:plugin-builder",
+      "sha256": "2ba274a60cbc39ac4876457fa99c9f07bc67df3c06a3c933080bd1177a117f70",
+      "size": 13520
+    },
+    "src/plugins/plugin-builder.ts": {
+      "module": "plugin:plugin-builder",
+      "sha256": "6b341be7062a04ccfb482f990984ec0a897cc979f6dbc7ec2b1f4a4464dcc9ee",
+      "size": 21880
+    },
+    "src/plugins/plugin-manager.ts": {
+      "module": "plugin:plugin-manager",
+      "sha256": "b92e87c6b69a01276ea6203ee2e25b80b3bc88f9e9c7cff2b88257cb8772dc05",
+      "size": 31369
+    },
+    "src/plugins/policy-local.ts": {
+      "module": "plugin:policy-local",
+      "sha256": "c2e5a76e5d4b74e146450cb345109837e506f30e995d6d472ea24afb212704ce",
+      "size": 4045
+    },
+    "src/plugins/policy-mode.ts": {
+      "module": "plugin:policy-mode",
+      "sha256": "2d53f64c577b25caa444f865f7ab197a8558e77b91d82c21749c48452f965fc2",
+      "size": 24110
+    },
+    "src/plugins/policy-readonly.ts": {
+      "module": "plugin:policy-readonly",
+      "sha256": "c254a3aa20b9cf375fe2dcea54d9dfdc60cab7b52e5ebc533dfcce342ae6e5e2",
+      "size": 1572
+    },
+    "src/plugins/rag-basic.ts": {
+      "module": "plugin:rag-basic",
+      "sha256": "a0b061afbf9f1c7045c61e07328acefca836206a79d60a3ec96dcd93fd8042d5",
+      "size": 7927
+    },
+    "src/plugins/sandbox-docker.ts": {
+      "module": "plugin:sandbox-docker",
+      "sha256": "eb6b00cd7e2d00ec47717107ab04769fcd7b13d189728c38efc3e36861945fa8",
+      "size": 5818
+    },
+    "src/plugins/sandbox-local.ts": {
+      "module": "plugin:sandbox-local",
+      "sha256": "18dbe5e10b6acf689e660d07cf130f85803b4304d1196dea2c95d3198459d627",
+      "size": 1546
+    },
+    "src/plugins/sandbox-remote.ts": {
+      "module": "plugin:sandbox-remote",
+      "sha256": "103c349a20f60bfdae4719baaee2941a3cae0014bcfa0c063c74b809083c8191",
+      "size": 7596
+    },
+    "src/plugins/session-manager.ts": {
+      "module": "plugin:session-manager",
+      "sha256": "d1cce65f1bc3bcb274787cee96e6b8459c258eece00683ba9ec7b637961b0b6c",
+      "size": 182
+    },
+    "src/plugins/session-manager/helpers.ts": {
+      "module": "plugin:session-manager",
+      "sha256": "3c42a9a9bad5bfe892c3ccf42cea20b89065f59dbac0ee790e4a78f6a55800b3",
+      "size": 3438
+    },
+    "src/plugins/session-manager/index.ts": {
+      "module": "plugin:session-manager",
+      "sha256": "4e91a83bfa12e53f4f3792d2c85c4206bb5e7533d142878f16a3854c7d916c7b",
+      "size": 33481
+    },
+    "src/plugins/session-manager/modals.ts": {
+      "module": "plugin:session-manager",
+      "sha256": "9c2834ef9642b50a4288b084ffa34ff5e314621e6888b7b665f4827a1e6fb0ca",
+      "size": 5905
+    },
+    "src/plugins/session-memory.ts": {
+      "module": "plugin:session-memory",
+      "sha256": "05a3f99d7fccaac1a07e1aaa5ce604c4d8c68a461222ed5104e46f5860a221ca",
+      "size": 3723
+    },
+    "src/plugins/storage-jsonl.ts": {
+      "module": "plugin:storage-jsonl",
+      "sha256": "7e5545676a0f27b54ad35e876c5a48b0a193c79dda839a2a691f58cf36d9bb15",
+      "size": 8521
+    },
+    "src/plugins/subagent-external.ts": {
+      "module": "plugin:subagent-external",
+      "sha256": "ab461cc3e8307c5b9ea11540bd27f6c7ef97603cead6b0a51b2af737578832b9",
+      "size": 3801
+    },
+    "src/plugins/subagent.ts": {
+      "module": "plugin:subagent",
+      "sha256": "fb1dc0ac44d70e83204b89b41777a30b8300074b8becd14fbac04e32bf1a57c1",
+      "size": 27217
+    },
+    "src/plugins/task-plan.ts": {
+      "module": "plugin:task-plan",
+      "sha256": "55d8e5f488438b14a956ec9fbdd23f7b1aa4d342dd34c2ba2dd55e72d0725d01",
+      "size": 13757
+    },
+    "src/plugins/tool-calculator.ts": {
+      "module": "plugin:tool-calculator",
+      "sha256": "7c248407a4df21898136a9c54e378f453927d0b23d28d49d45688d351d8a2da1",
+      "size": 631
+    },
+    "src/plugins/tool-code-search.ts": {
+      "module": "plugin:tool-code-search",
+      "sha256": "63c0a568d2698765cf4451673882b344532d4fbc63551463adc2f3a30dd07db7",
+      "size": 1208
+    },
+    "src/plugins/tool-document.ts": {
+      "module": "plugin:tool-document",
+      "sha256": "459e4ecab861152f8c8e71e88b0012190e8a8b45821be68b59bab20e39fcfd53",
+      "size": 2765
+    },
+    "src/plugins/tool-files-delete.ts": {
+      "module": "plugin:tool-files-delete",
+      "sha256": "dc202c25219db083d2c6d590063b02afb6fd06971a83330716c6aa6facac2dfb",
+      "size": 1395
+    },
+    "src/plugins/tool-files-edit.ts": {
+      "module": "plugin:tool-files-edit",
+      "sha256": "0eb7aab8ff4cd3fed43bec64c91de6460fb168fb899e34fdc858e0fc581fdb9c",
+      "size": 1373
+    },
+    "src/plugins/tool-files-read.ts": {
+      "module": "plugin:tool-files-read",
+      "sha256": "a1a624409169ec752bdd0bfdbc8a7e076d61f162e471a37d9b4bd1e5bf8daf3d",
+      "size": 1200
+    },
+    "src/plugins/tool-files-write.ts": {
+      "module": "plugin:tool-files-write",
+      "sha256": "5dfeb5522a6ed345cf0237067408f447c2b89b9a9d5dab6b91a192bbc263984c",
+      "size": 1383
+    },
+    "src/plugins/tool-native-c.ts": {
+      "module": "plugin:tool-native-c",
+      "sha256": "f30bd1e036a3368cb27babf7b4bebe5a426bf0fd94e469669babba69585cbed3",
+      "size": 4302
+    },
+    "src/plugins/tool-question.ts": {
+      "module": "plugin:tool-question",
+      "sha256": "8deb36cbf100ca82d98f695238a7c366f91fc86e369ac2a81b92a42a4d6cbf83",
+      "size": 7786
+    },
+    "src/plugins/tool-shell.ts": {
+      "module": "plugin:tool-shell",
+      "sha256": "2afb28291801d85324abfd6eef38ad8844d7d9dfe06e0068f9f8ddbae2a9e76d",
+      "size": 2052
+    },
+    "src/plugins/tools.ts": {
+      "module": "plugin:tools",
+      "sha256": "8553e816eaba8c1dadd67e93923aa80b263a99609de458d735cdaa6f7974e32a",
+      "size": 11157
+    },
+    "src/plugins/trajectory.ts": {
+      "module": "plugin:trajectory",
+      "sha256": "814d0b6a978434fb18b7ab07554cdf780794cfcd5777bd6968a157c3dba16513",
+      "size": 11878
+    },
+    "src/plugins/updater.ts": {
+      "module": "plugin:updater",
+      "sha256": "fd983c894c5a2ca9f3266e90a649c304f17d8f209f2fa6ee43dcb5e17e7a8cf3",
+      "size": 11619
+    },
+    "src/plugins/web-ui.ts": {
+      "module": "plugin:web-ui",
+      "sha256": "dad5f0467eaa75b8a0bba1acf3308c80b049009c63d5a2ebbbd08e7706a6a68e",
+      "size": 14505
+    },
+    "src/rag/bm25-index.ts": {
+      "module": "rag",
+      "sha256": "b8650c5fb2c0c7bcf884815bb77341dcf174fe9994b152db7b173b784b713008",
+      "size": 9760
+    },
+    "src/rag/eval.ts": {
+      "module": "rag",
+      "sha256": "8a877dd6772bf71deb023d19637a41105d5a98c7bbc7aeabfa97269ceeb19289",
+      "size": 4150
+    },
+    "src/rag/hybrid-index.ts": {
+      "module": "rag",
+      "sha256": "d08d2c1accdf814188942f675abc96294d037ad508bef198e0d5070d4f7af1f9",
+      "size": 4958
+    },
+    "src/rag/vector-embedder.ts": {
+      "module": "rag",
+      "sha256": "15ab243ca5fd35d19d6f729ee74b3e28620f2be6c146fb70a2b70c230663ce3a",
+      "size": 2539
+    },
+    "src/runtime/dependency-graph.ts": {
+      "module": "kernel",
+      "sha256": "7361fa0e2fbbb62f2b2ec94a89ff76ff963990cba2b8ca5e3b25ac3077a75dfe",
+      "size": 6767
+    },
+    "src/runtime/dsh-compat.ts": {
+      "module": "kernel",
+      "sha256": "cb464894e718c88347de7b95e930fbebb60171182923db3edeb21b3fb788677c",
+      "size": 15515
+    },
+    "src/runtime/event-bus.ts": {
+      "module": "kernel",
+      "sha256": "36b275f417a42f52eb81ab950e137e2723d037b27fc744cd8763945e504d7dca",
+      "size": 3434
+    },
+    "src/runtime/package-loader.ts": {
+      "module": "kernel",
+      "sha256": "c772baa57e045e9424943d83ebcbff08e3be4b0288a186703d99d76fa9d814d0",
+      "size": 6555
+    },
+    "src/runtime/plugin-discovery.ts": {
+      "module": "kernel",
+      "sha256": "333f0fbeb338fa6817854b1384964eb6c73d341bd7ef5cdc55e3107e175461fc",
+      "size": 6390
+    },
+    "src/runtime/plugin-manifest.ts": {
+      "module": "kernel",
+      "sha256": "9547bd4b53ee04ecf71650e2f9f1b7b5340df66a7e2075455c6ec597bf0d2500",
+      "size": 3548
+    },
+    "src/runtime/plugin-runtime.ts": {
+      "module": "kernel",
+      "sha256": "eb6838e483abfa4f09025b03bc54a232c56345392b387c00df6e2a5e5f19b769",
+      "size": 53470
+    },
+    "src/runtime/plugin-validator.ts": {
+      "module": "kernel",
+      "sha256": "2f027ef936a54adf50854f9c4ec227155c1783da93a1ebf1d2625ecdc3cc86bd",
+      "size": 10107
+    },
+    "src/runtime/scope.ts": {
+      "module": "kernel",
+      "sha256": "7a61efcc3f66ec592ed8215a4be1c2418feb31d165be0e3b24a89b4941326c86",
+      "size": 4481
+    },
+    "src/runtime/service-registry.ts": {
+      "module": "kernel",
+      "sha256": "1b1e4a40edf1ea2b243f83e9a07d0f5d8e64b42386c1ae2e7c21ecb8ee358908",
+      "size": 1939
+    },
+    "src/sdk.ts": {
+      "module": "kernel",
+      "sha256": "388909d2795cca49987db9b2368dbf07f631be66d6ba160fa2da94479620f468",
+      "size": 4623
+    },
+    "src/storage/fork-helper.ts": {
+      "module": "storage",
+      "sha256": "d223083b5892139b171f0dad1b5e94d710bb3a3c740c317cc8094fed2ff1109f",
+      "size": 1693
+    },
+    "src/storage/jsonl-store.ts": {
+      "module": "storage",
+      "sha256": "7352802592b9cd6b1f4595d38fe4148024f1ece7dc9db4dde1528c8e04c7f506",
+      "size": 9778
+    },
+    "src/storage/trajectory-recorder.ts": {
+      "module": "storage",
+      "sha256": "89285743daf3a18d64f282bfe65e699d6fe17a97c2b7477784354cd3ec6722b4",
+      "size": 6941
+    },
+    "src/subagent/budget.ts": {
+      "module": "subagent",
+      "sha256": "0ff321864a2d688b18e25eb85f05dd9077d843f0cde659b8e7c91d6c0d6157ad",
+      "size": 3377
+    },
+    "src/subagent/external-adapters.ts": {
+      "module": "subagent",
+      "sha256": "47bcdbb74629ddfcbceaf6a641c2d36770cbcb28cc84f18152699cccd4591f53",
+      "size": 9768
+    },
+    "src/subagent/runner.ts": {
+      "module": "subagent",
+      "sha256": "a07525444edacaf931ec1cb8790007254036f176fb7725221eeaaf4d3cfa97c3",
+      "size": 8932
+    },
+    "src/tools/approval-hash.ts": {
+      "module": "tools",
+      "sha256": "2725660f975a702f9ad6466a3280c16f5d782b1601b2afeb7b66c9d99cd410df",
+      "size": 423
+    },
+    "src/tools/atomic-write.ts": {
+      "module": "tools",
+      "sha256": "3df67bbe5f650c1d3d821a7a3c76e8b3be5162dcc7487daf189ff3ce319c0b84",
+      "size": 12872
+    },
+    "src/tools/calculator.ts": {
+      "module": "tools",
+      "sha256": "87200e804d8c873948af72f312351ac1bd45baa0d23268fa020d96e833164b56",
+      "size": 1992
+    },
+    "src/tools/code-search.ts": {
+      "module": "tools",
+      "sha256": "12e601c9d41d154cdcd9fd13a5beefe2a5d90723b82117323dda2c62df5af02c",
+      "size": 11775
+    },
+    "src/tools/command-guard.ts": {
+      "module": "tools",
+      "sha256": "f206260b35213c2c4803aa8de3bd60bfe96c59897b87dfc75db529d05803e094",
+      "size": 22322
+    },
+    "src/tools/diff.ts": {
+      "module": "tools",
+      "sha256": "757439d4ed512476daa88d39b7c834286c7e741b524dcb6ac24f4d43eea31084",
+      "size": 5628
+    },
+    "src/tools/document-office-com.ts": {
+      "module": "tools",
+      "sha256": "cc9011cbc56f0d47805aadac99870101a7c7b07802abf5eb41f77bbff65979bd",
+      "size": 7261
+    },
+    "src/tools/document-pdf.ts": {
+      "module": "tools",
+      "sha256": "47c0c774bf0d3733c1e8b74f89a2bee9dbaad6cae15d27d46e59d1684d901a44",
+      "size": 18543
+    },
+    "src/tools/document.ts": {
+      "module": "tools",
+      "sha256": "ab5a049b70154931c09a3f6c7f3d66bb080f24609641abef01a3262d5dd602c7",
+      "size": 24547
+    },
+    "src/tools/files-delete.ts": {
+      "module": "tools",
+      "sha256": "92730c1922d8ebdb0783c0e8317862426f5033ddfd6235335f64c7872547e920",
+      "size": 5689
+    },
+    "src/tools/files-edit.ts": {
+      "module": "tools",
+      "sha256": "43a0286072fc4dbad21714da8cfa41dab7d91d74e429ad39c07ec193ae283b3f",
+      "size": 7483
+    },
+    "src/tools/files-read.ts": {
+      "module": "tools",
+      "sha256": "51a3c05b18d7230342c322342b570a0c5207266b45ecb8efd102e344a3eca036",
+      "size": 5094
+    },
+    "src/tools/files-write.ts": {
+      "module": "tools",
+      "sha256": "1951795df23d2b6aa24a00d2d1d989ee1483c9bedbc8545d215eabb00523a1f4",
+      "size": 4426
+    },
+    "src/tools/mcp-transport.ts": {
+      "module": "tools",
+      "sha256": "76c7d32e4aadda154a44f6392dd29cc07f25e1b78289d87334dd076d3c175811",
+      "size": 16226
+    },
+    "src/tools/native-bridge.ts": {
+      "module": "tools",
+      "sha256": "98e0ee8a98713c87db26792348be45db8abfd2b70101f7132862638ac07b7606",
+      "size": 5239
+    },
+    "src/tools/path-guard.ts": {
+      "module": "tools",
+      "sha256": "3550f57d82e4e59d44087623e7c7971f9e2a4904d81fd1293bf67cf82198d028",
+      "size": 240
+    },
+    "src/tools/sandbox-local.ts": {
+      "module": "tools",
+      "sha256": "c9ed9b1fa558535cdafc2f167c5ae252c15ea4f39821a257b5459ce6b4c8e547",
+      "size": 9129
+    },
+    "src/tools/schema-validator.ts": {
+      "module": "tools",
+      "sha256": "b72f941eef3dbe12bd8c9825b3ef2980362c5eb244b785a5f2ee8532b38acd57",
+      "size": 3901
+    },
+    "src/tools/shell-exec.ts": {
+      "module": "tools",
+      "sha256": "88cfe84cbab69335c05df449d29c2cfd9f5fea9f08deb5331a09215d85e00bb5",
+      "size": 3978
+    },
+    "src/ui/dialog-controller.ts": {
+      "module": "ui",
+      "sha256": "7c251d5572dc5f58e3c053ef631fd3d8688186d917c8ea7cd97f51172831973d",
+      "size": 11973
+    },
+    "src/updater/applier.ts": {
+      "module": "updater",
+      "sha256": "9fc546cac353489580c843afe318a879f8f95facf394c0d20857781a903e4efc",
+      "size": 24440
+    },
+    "src/updater/detector.ts": {
+      "module": "updater",
+      "sha256": "23d47c2ff3695ca8d2af6612e8e3d6af4bb3f99df67f9fb5144f8f89b9e2b255",
+      "size": 8922
+    },
+    "src/updater/github-client.ts": {
+      "module": "updater",
+      "sha256": "130b1fb667d499783ee6d9fac8728acd761d9f2bf91f51bbd8116a4e8a277c44",
+      "size": 13559
+    },
+    "src/updater/index.ts": {
+      "module": "updater",
+      "sha256": "44c3a78de0773f934c1bb54219f641bce38203a1ad2227c10e45ac55aa3b8d48",
+      "size": 29138
+    },
+    "src/updater/manifest.ts": {
+      "module": "updater",
+      "sha256": "9bfabae287771740580938701e3aabb99020243e8800adfd83c6805a9ab651b4",
+      "size": 22205
+    },
+    "src/updater/planner.ts": {
+      "module": "updater",
+      "sha256": "5ac0674b26f44ccecfb41bbc2d0632480e2f6cc3fd37cbaeccb81babe083adec",
+      "size": 7683
+    },
+    "src/version.ts": {
+      "module": "kernel",
+      "sha256": "8365cd06e6506b0fd5da7282141b39a9b83ca666028ce5e9a4b1265d3a91648b",
+      "size": 846
+    },
+    "src/web/api-router.ts": {
+      "module": "web",
+      "sha256": "31d7eebc6c9ea6cb6c8ed9fadc9514a8b36821d57a2532796228f79672f2fec4",
+      "size": 37159
+    },
+    "src/web/approval-bridge.ts": {
+      "module": "web",
+      "sha256": "6362b775d8d98a790c45d025756700844a3326823fb9b8854ace360cb70ef53b",
+      "size": 5807
+    },
+    "src/web/public/app.js": {
+      "module": "web",
+      "sha256": "864c74d3907ef4cbf70e99e16173b793d618394d4caf76815fd9067b53d0e45d",
+      "size": 56239
+    },
+    "src/web/public/formatters.js": {
+      "module": "web",
+      "sha256": "bff2ee407ed57390a89c9be6529c4891495a8e6f10071a9783e5b97a1842d32b",
+      "size": 9327
+    },
+    "src/web/public/index.html": {
+      "module": "web",
+      "sha256": "223ef14f74f3939365e56e26ac5dbf060812b5441a3db8a33643fabb6935ee63",
+      "size": 12048
+    },
+    "src/web/public/markdown.js": {
+      "module": "web",
+      "sha256": "3407a4b486e8aa52dd77e0c482ef1347db386a3f5d1ca651dfe32a76abb81e95",
+      "size": 8327
+    },
+    "src/web/public/modal-engine.js": {
+      "module": "web",
+      "sha256": "c5af11618f0ade6486f5c2c715bebff04e6f07dcdc52b29056e559c9f1e4a146",
+      "size": 4765
+    },
+    "src/web/public/modals.js": {
+      "module": "web",
+      "sha256": "2d6f31033d4756cb525ccd563696766be43e91b14ea20a1f0e3a55f1c0798fa3",
+      "size": 23892
+    },
+    "src/web/public/prompt-dock.js": {
+      "module": "web",
+      "sha256": "931d9ccc70ef9ef3eca286fe2e078b3ced431f04bcd81dc6c669c1d5a820eeac",
+      "size": 13820
+    },
+    "src/web/public/state.js": {
+      "module": "web",
+      "sha256": "c51d1dc0b2c31ed290c4ce121ef6d84e469a68a3bd2600bbd2020d885911367a",
+      "size": 3746
+    },
+    "src/web/public/styles.css": {
+      "module": "web",
+      "sha256": "ad4cca52429789d1197a5f4a3f292624e8f31e41a6676db51dd07a630412be8e",
+      "size": 31673
+    },
+    "src/web/public/transcript.js": {
+      "module": "web",
+      "sha256": "7f5267e1a8800248007d8fc8d6f8df5557bbbb8c10253e9f1f3d8acd660a4e71",
+      "size": 15572
+    },
+    "src/web/question-bridge.ts": {
+      "module": "web",
+      "sha256": "a8d26c52be05d20d0f8088b22aebb61f9e21ecdfff4149738f2b7d22ef9169fa",
+      "size": 4480
+    },
+    "src/web/security.ts": {
+      "module": "web",
+      "sha256": "4688c53e746d330b9a6b63b364de4a5ba98c1f70ca4384b7793d8f98a6b882db",
+      "size": 5585
+    },
+    "src/web/sse-hub.ts": {
+      "module": "web",
+      "sha256": "96cee57d96d06b94b1f365f744bb187cf3cae463954ed8e0dda4d31b18f47b25",
+      "size": 3379
+    }
+  }
+}

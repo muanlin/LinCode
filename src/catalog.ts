@@ -58,6 +58,7 @@ import { createTrajectoryPlugin } from "./plugins/trajectory.ts";
 import { createSubagentPlugin } from "./plugins/subagent.ts";
 import { createExternalSubagentPlugin } from "./plugins/subagent-external.ts";
 import { createRagBasicPlugin } from "./plugins/rag-basic.ts";
+import { createUpdaterPlugin } from "./plugins/updater.ts";
 
 /**
  * 构建内置插件 ID -> 工厂函数映射表。
@@ -116,6 +117,7 @@ export function createBuiltinCatalog(
   catalog.set("subagent", () => createSubagentPlugin() as PluginDefinition<unknown>);
   catalog.set("subagent-external", () => createExternalSubagentPlugin() as PluginDefinition<unknown>);
   catalog.set("rag-basic", () => createRagBasicPlugin() as PluginDefinition<unknown>);
+  catalog.set("updater", () => createUpdaterPlugin() as PluginDefinition<unknown>);
   catalog.set("cli-tui", () => createCliTuiPlugin({ onExit: onCliExit }));
   // Web UI 仅在配置显式装配时启动；includeCli === false 只过滤 cli/cli-tui，
   // 不影响显式配置的 web-ui（无头/测试场景可与 Web 控制面共存）

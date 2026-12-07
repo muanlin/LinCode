@@ -38,10 +38,10 @@ export async function copyText(text, btn) {
 export function renderDiffLinesInto(pre, lines) {
   pre.replaceChildren();
   for (const line of lines) {
-    let cls = "";
-    if (line.startsWith("+") && !line.startsWith("+++")) cls = "dl-add";
-    else if (line.startsWith("-") && !line.startsWith("---")) cls = "dl-del";
-    else if (line.startsWith("@@")) cls = "dl-hunk";
+    let cls = "dl-line";
+    if (line.startsWith("+") && !line.startsWith("+++")) cls = "dl-line dl-add";
+    else if (line.startsWith("-") && !line.startsWith("---")) cls = "dl-line dl-del";
+    else if (line.startsWith("@@")) cls = "dl-line dl-hunk";
     pre.append(el("span", cls, line));
   }
 }

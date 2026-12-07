@@ -32,6 +32,7 @@ plugins:
   - id: model-switcher
   - id: trajectory
   - id: plugin-manager
+  - id: updater
   - id: web-ui
     config:
       host: 127.0.0.1

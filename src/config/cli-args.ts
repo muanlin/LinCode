@@ -6,14 +6,32 @@
  * `-p` / `--print [prompt]`、`--json` 与 `--session` / `--resume <id>`。
  */
 
-import type { AppConfig, PluginEntryConfig } from "./app-config.ts";
+import type {
+  AppConfig,
+  PluginEntryConfig,
+  UpdateConflictStrategyConfig
+} from "./app-config.ts";
 
 const VALID_SESSION_ID = /^[a-zA-Z0-9_-]+$/;
+const VALID_CONFLICT_STRATEGIES = new Set<UpdateConflictStrategyConfig>([
+  "write-upstream-sidecar",
+  "skip",
+  "keep-local",
+  "use-upstream"
+]);
 
 export interface BootstrapCliArgs {
   help: boolean;
   version: boolean;
   doctor: boolean;
+  checkUpdate: boolean;
+  update: boolean;
+  dryRun: boolean;
+  allowMajor: boolean;
+  conflictStrategy?: UpdateConflictStrategyConfig | undefined;
+  initFrameworkLock: boolean;
+  rollbackUpdate: boolean;
+  noUpdateCheck: boolean;
   web: boolean;
   port?: number | undefined;
   print: boolean;
@@ -57,6 +75,14 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
   let help = false;
   let version = false;
   let doctor = false;
+  let checkUpdate = false;
+  let update = false;
+  let dryRun = false;
+  let allowMajor = false;
+  let conflictStrategy: UpdateConflictStrategyConfig | undefined;
+  let initFrameworkLock = false;
+  let rollbackUpdate = false;
+  let noUpdateCheck = false;
   let web = false;
   let port: number | undefined;
   let print = false;
@@ -78,6 +104,34 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
       version = true;
     } else if (arg === "--doctor") {
       doctor = true;
+    } else if (arg === "--check-update") {
+      checkUpdate = true;
+    } else if (arg === "--update") {
+      update = true;
+    } else if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "--allow-major") {
+      allowMajor = true;
+    } else if (arg === "--conflict" || arg.startsWith("--conflict=")) {
+      const { value, nextIdx } = readFlagValue(
+        argv,
+        i,
+        "--conflict",
+        "CLI 参数 --conflict 缺少冲突策略（write-upstream-sidecar | skip | keep-local | use-upstream）"
+      );
+      i = nextIdx;
+      if (!VALID_CONFLICT_STRATEGIES.has(value as UpdateConflictStrategyConfig)) {
+        throw new Error(
+          `不支持的冲突策略 '${value}'，仅支持 write-upstream-sidecar | skip | keep-local | use-upstream`
+        );
+      }
+      conflictStrategy = value as UpdateConflictStrategyConfig;
+    } else if (arg === "--init-framework-lock") {
+      initFrameworkLock = true;
+    } else if (arg === "--rollback-update") {
+      rollbackUpdate = true;
+    } else if (arg === "--no-update-check") {
+      noUpdateCheck = true;
     } else if (arg === "--web") {
       web = true;
     } else if (arg === "-c" || arg === "--continue") {
@@ -185,6 +239,14 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
     help,
     version,
     doctor,
+    checkUpdate,
+    update,
+    dryRun,
+    allowMajor,
+    conflictStrategy,
+    initFrameworkLock,
+    rollbackUpdate,
+    noUpdateCheck,
     web,
     port,
     print,
@@ -219,6 +281,14 @@ export function formatCliHelpText(version: string): string {
     "  --web                以 Web UI 浏览器工作台模式启动（停用 CLI/TUI 前台界面）",
     "  --port <port>        配合 --web 指定本地监听端口（1024–65535，默认 3847）",
     "  --doctor             执行离线环境、API Key 与工作区安全配置自检并退出",
+    "  --check-update       从 GitHub 检查 LinCode 最新版本并退出",
+    "  --update             立即更新 LinCode 或当前衍生项目的 LinCode 框架子集并退出",
+    "  --dry-run            配合 --update 仅预览变更计划，不写入本地文件",
+    "  --conflict <mode>    配合 --update 指定本地修改冲突策略（write-upstream-sidecar|skip|keep-local|use-upstream）",
+    "  --allow-major        配合 --update 允许跨主版本升级",
+    "  --init-framework-lock 扫描当前衍生项目包含的 LinCode 子集并生成 .lincode/framework-lock.json",
+    "  --rollback-update    回滚最近一次框架更新快照并退出",
+    "  --no-update-check    本次启动跳过自动检查与自动更新",
     "  --no-local-config    忽略当前目录 `.lincode/config.*` 局部配置覆盖",
     "  -v, --version        打印当前版本号并退出",
     "  -h, --help           显示此帮助信息并退出"

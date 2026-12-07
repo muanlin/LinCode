@@ -1,6 +1,6 @@
 # LinCode 配置与环境变量参考手册
 
-本文档提供 LinCode 配置文件（JSON / YAML）、46 个内置插件目录、工作区局部配置安全合并规则（`.lincode/`）、CLI 启动参数与环境变量的完整参考。
+本文档提供 LinCode 配置文件（JSON / YAML）、48 个内置插件目录、工作区局部配置安全合并规则（`.lincode/`）、CLI 启动参数与环境变量的完整参考。
 
 ---
 
@@ -25,6 +25,17 @@ registry:
     - lincode-plugin-hello
   maxPermissionTier: workspace-write   # 上限: readonly < workspace-write < exec < network < full
 
+# 可选：启动自动检查更新与框架子集同步
+update:
+  enabled: true                 # 默认 true；基础配置设为 false 时工作区不可重新开启
+  mode: auto                    # auto（默认，同主版本自动更新并重启）| notify | off
+  repo: muanlin/LinCode         # 上游 GitHub 仓库（禁止工作区配置覆写）
+  channel: stable               # stable（Releases/Tags）| main
+  allowMajor: false             # 默认 false，防止跨主版本破坏性自动更新
+  conflictStrategy: write-upstream-sidecar  # write-upstream-sidecar | skip | keep-local | use-upstream
+  checkIntervalMinutes: 0       # 0 表示每次启动探测（走免限流重定向）
+  timeoutMs: 2500
+
 # 必填：显式装配插件列表（按依赖拓扑自动排序，与数组书写顺序无关）
 plugins:
   - id: model-deepseek          # 内置插件 ID，或外部/npm 插件回退 ID
@@ -38,20 +49,20 @@ plugins:
 
 ---
 
-## 2. 46 个内置插件速查表
+## 2. 48 个内置插件速查表
 
 > 标有 **（互斥单值服务）** 的分组在同一配置中只能启用其一，否则启动前静态依赖图会立即报服务冲突。
 
 | 分类 | 内置插件 ID | 互斥说明与常用 `config` 选项 |
 | :--- | :--- | :--- |
-| **模型提供者**（互斥 `ModelProviderKey`） | `model-mock`, `model-openai`, `model-anthropic`, `model-deepseek`, `model-glm`, `model-xfyun` | `replies`（mock）；`baseUrl`、`model`、`apiKeyEnv`、`timeoutMs`、`defaultMaxTokens`、`thinking` |
+| **模型提供者**（互斥 `ModelProviderKey`） | `model-mock`, `model-openai`, `model-anthropic`, `model-deepseek`, `model-glm`, `model-xfyun` | `replies`（mock）；`baseUrl`、`model`、`apiKeyEnv`、`timeoutMs`（默认 `120000`）、`defaultMaxTokens`（按模型官方规格自适应）、`contextWindow`、`maxOutputTokens`、`maxCalls`（默认 `500`，`0` 不限）、`thinking` |
 | **权限策略**（互斥 `PolicyServiceKey`） | `policy-readonly`, `policy-local`, `policy-mode` | `rootDir`、`readOnlyTools`、`buildTools`、`requireApprovalInBuild`、`allowExternalToolsInBuild` |
 | **人工审批**（互斥 `ApprovalPortKey`） | `approval-deny`, `approval-tui` | `approval-tui` 通过 `ui:approval:request` 桥接 TUI 与 Web UI |
 | **会话存储**（互斥 `SessionServiceKey`） | `session-memory`, `storage-jsonl` | `systemPrompt`；`storage-jsonl` 另支持 `dir`（默认 `.lincode/sessions`）、`sessionId` |
 | **命令沙箱**（互斥 `SandboxServiceKey`） | `sandbox-local`, `sandbox-docker`, `sandbox-remote` | `rootDir`、`networkEnabled`、`image`（docker）、`endpoint` / `authTokenEnv`（remote） |
-| **工具内核与内置工具** | `tools`, `tool-calculator`, `tool-files-read`, `tool-files-edit`, `tool-files-write`, `tool-files-delete`, `tool-code-search`, `tool-shell`, `tool-question`, `tool-native-c` | `tools`: `timeoutMs` / `maxOutputChars`；文件与搜索工具支持 `rootDir`；`tool-shell` 支持 `timeoutMs` |
-| **核心循环与上下文** | `agent-loop`, `context-basic`, `compaction-basic`, `task-plan`, `trajectory` | `agent-loop`: `maxSteps` / `maxToolCalls` / `rootDir`；`compaction-basic`: `maxContextTokens` / `triggerRatio` / `preserveRecentGroups` |
-| **运行管理与治理** | `mode-manager`, `commands`, `session-manager`, `plugin-manager`, `plugin-builder`, `model-switcher`, `hooks` | `mode-manager`: `defaultMode` (`plan`/`build`)、`defaultPermission` (`ask`/`auto-safe`/`allow-all`/`deny-all`)；`hooks`: `rules[]` |
+| **工具内核与内置工具** | `tools`, `tool-calculator`, `tool-files-read`, `tool-files-edit`, `tool-files-write`, `tool-files-delete`, `tool-code-search`, `tool-shell`, `tool-question`, `tool-document`, `tool-native-c` | `tools`: `toolTimeoutMs`（默认 `60000`） / `maxOutputChars`（默认 `48000` 头尾保留）；文件写入/编辑内置原子写盘与残缺保护 |
+| **核心循环与上下文** | `agent-loop`, `context-basic`, `compaction-basic`, `task-plan`, `trajectory` | `agent-loop`: `maxSteps`（默认 `80`） / `maxToolCalls`（默认 `200`） / `rootDir`；`compaction-basic` 与 `context-basic` 省略上限时随当前模型 `contextWindow` 动态计算 |
+| **运行管理与治理** | `mode-manager`, `commands`, `session-manager`, `plugin-manager`, `plugin-builder`, `model-switcher`, `hooks`, `updater` | `mode-manager`: `defaultMode`（默认 `build`）、`defaultPermission`；`hooks`: `rules[]`；`updater`: 注册 `UpdaterServiceKey` 与 `/update` 命令 |
 | **协议、子代理与检索** | `mcp-client`, `subagent`, `subagent-external`, `rag-basic` | `mcp-client`: `servers[]`（stdio / http）；`subagent`: `maxDepth` / `maxTotalSteps` / `maxConcurrency`；`rag-basic`: `rootDir` / `defaultMode` |
 | **交互控制面** | `cli`, `cli-tui`, `dialog-selector`, `web-ui` | `web-ui`: `host`（默认 `127.0.0.1`）、`port`（默认 `3847`）、`allowRemote`（默认 `false`）、`authToken` |
 
@@ -68,13 +79,16 @@ plugins:
 | `.lincode/plugins-state.json` | `/plugins` 启停开关持久化状态 |
 | `.lincode/sessions/*.jsonl` | `storage-jsonl` 会话日志与 `<sessionId>.compact.json` 压缩侧车文件 |
 | `.lincode/commands/*.md` | 自定义 Markdown 斜杠命令模板（支持 `$ARGUMENTS`、`$1..$9`） |
+| `.lincode/framework-lock.json` | 下游衍生项目订阅的 LinCode 框架模块子集与基准哈希锁文件 |
+| `.lincode/file-backups/` | `write_file` / `edit_file` 覆写已有文件前的滚动备份快照 |
+| `.lincode/interrupted-writes/` | 写入被截断或强制中断时抢救保存的 `.partial` 草稿与元数据 |
 | `LINCODE.md` / `.lincode/LINCODE.md` / `AGENTS.md` / `.lincode/rules/*.md` | 自动注入对话上下文的项目记忆与规范文档 |
 
 ### `.lincode/config.*` 的 Fail-Closed 安全边界（[workspace-config.ts](../src/config/workspace-config.ts)）
 为防止恶意代码仓库通过工作区配置文件提权或窃取密钥，合并时强制执行以下只收紧不放宽规则：
-1. **禁止放宽模式与权限**：不可将 `mode-manager.defaultMode` 从 `plan` 放宽为 `build`，不可放宽 `defaultPermission`、`registry.maxPermissionTier`、`registry.allowedPackages` 或重新开启被基础配置关闭的 `autoDiscover`。
-2. **锁定高敏安全插件**：禁止工作区配置修改、禁用、新增或替换 `policy-*`、`approval-*`、`sandbox-*`、`hooks`、`tool-shell`、`tool-files-delete`、`tool-files-write`、`tool-files-edit`、`tool-native-c`、`mcp-client`、`subagent-external`、`web-ui`、`plugin-manager`、`plugin-builder`。
-3. **禁止脚本注入与凭证外泄**：禁止工作区配置通过 `modulePath` 加载任意本地脚本；禁止覆写任意插件的 `rootDir`；禁止覆写 `model-*` 插件的 `baseUrl`、`apiKey`、`apiKeyEnv`、`headers`。
+1. **禁止放宽模式与权限**：不可将 `mode-manager.defaultMode` 从 `plan` 放宽为 `build`，不可放宽 `defaultPermission`、`registry.maxPermissionTier`、`registry.allowedPackages`、`update.mode` / `update.allowMajor` 或重新开启被基础配置关闭的 `autoDiscover` / `update`。
+2. **锁定高敏安全插件**：禁止工作区配置修改、禁用、新增或替换 `policy-*`、`approval-*`、`sandbox-*`、`hooks`、`tool-shell`、`tool-files-delete`、`tool-files-write`、`tool-files-edit`、`tool-native-c`、`mcp-client`、`subagent-external`、`web-ui`、`plugin-manager`、`plugin-builder`、`updater`。
+3. **禁止脚本注入与凭证/更新源篡改**：禁止工作区配置通过 `modulePath` 加载任意本地脚本；禁止覆写任意插件的 `rootDir`；禁止覆写 `update.repo` / `update.mirrorBaseUrl` 与 `model-*` 插件的 `baseUrl`、`apiKey`、`apiKeyEnv`、`headers`。
 
 ---
 
@@ -95,6 +109,11 @@ lincode [选项]   # 或 node src/bootstrap.ts [选项]
 | `--web` | 启动 Web UI 工作台模式（停用 CLI/TUI） |
 | `--port <port>` | 配合 `--web` 指定本地监听端口（1024–65535，默认 3847） |
 | `--doctor` | 执行离线 Node 版本、API Key 与工作区安全配置自检 |
+| `--check-update` | 从 GitHub 检查 LinCode 最新版本并退出 |
+| `--update` | 立即更新 LinCode 或当前衍生项目的 LinCode 框架子集（配合 `--dry-run` / `--allow-major` / `--conflict=<mode>`） |
+| `--init-framework-lock` | 扫描当前衍生项目包含的 LinCode 框架子集并生成 `.lincode/framework-lock.json` |
+| `--rollback-update` | 回滚最近一次框架更新快照并退出 |
+| `--no-update-check` | 本次启动跳过自动检查与自动更新（亦可设置 `LINCODE_NO_UPDATE_CHECK=1`） |
 | `--no-local-config` | 忽略当前目录 `.lincode/config.*` 局部配置 |
 | `-v, --version` / `-h, --help` | 打印版本号或帮助信息 |
 

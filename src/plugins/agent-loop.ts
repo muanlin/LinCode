@@ -36,12 +36,74 @@ import type {
   ModelResponse,
   ModelUsage
 } from "../contracts/model.ts";
-import type { ToolResult } from "../contracts/tool.ts";
+import type { ToolCall, ToolResult } from "../contracts/tool.ts";
+import { extractPartialWriteCall, saveInterruptedWriteDraft } from "../tools/atomic-write.ts";
 
 export interface AgentLoopPluginConfig {
   maxSteps: number;
   maxToolCalls: number;
   rootDir: string;
+}
+
+const DEFAULT_MAX_STEPS = 80;
+const DEFAULT_MAX_TOOL_CALLS = 200;
+const MAX_PARALLEL_READONLY_TOOLS = 6;
+const DOOM_LOOP_REPEAT_THRESHOLD = 3;
+
+function isTransientModelError(msg: string): boolean {
+  return /超时|timeout|ETIMEDOUT|ECONNRESET|EPIPE|fetch failed|HTTP 429|HTTP 502|HTTP 503|HTTP 504|rate limit/i.test(
+    msg
+  );
+}
+
+function isContextOverflowError(msg: string): boolean {
+  return /context[_\s-]*length|maximum context|too many tokens|token limit|prompt is too long|上下文.*超|超出.*上下文/i.test(
+    msg
+  );
+}
+
+function normalizeToolCallSignature(call: ToolCall): string {
+  const raw = call.rawArguments.trim();
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return `${call.name}::${JSON.stringify(parsed)}`;
+  } catch {
+    return `${call.name}::${raw}`;
+  }
+}
+
+function isValidJsonObjectText(raw: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}
+
+function getAttachedPartialToolCalls(err: unknown): readonly ToolCall[] | undefined {
+  if (typeof err !== "object" || err === null) {
+    return undefined;
+  }
+  const maybe = (err as { partialToolCalls?: unknown }).partialToolCalls;
+  return Array.isArray(maybe) ? (maybe as readonly ToolCall[]) : undefined;
+}
+
+async function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) {
+    return;
+  }
+  await new Promise<void>((resolveWait) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolveWait();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolveWait();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig> {
@@ -62,9 +124,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
     validateConfig(raw: unknown): AgentLoopPluginConfig {
       const r = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
       const maxSteps =
-        typeof r["maxSteps"] === "number" && r["maxSteps"] > 0 ? r["maxSteps"] : 8;
+        typeof r["maxSteps"] === "number" && r["maxSteps"] > 0 ? r["maxSteps"] : DEFAULT_MAX_STEPS;
       const maxToolCalls =
-        typeof r["maxToolCalls"] === "number" && r["maxToolCalls"] > 0 ? r["maxToolCalls"] : 16;
+        typeof r["maxToolCalls"] === "number" && r["maxToolCalls"] > 0
+          ? r["maxToolCalls"]
+          : DEFAULT_MAX_TOOL_CALLS;
       const rootDir =
         typeof r["rootDir"] === "string" && r["rootDir"].trim() !== ""
           ? r["rootDir"]
@@ -225,9 +289,41 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let emptyReplyRetries = 0;
           let lengthContinueRetries = 0;
           let modelTimeoutRetries = 0;
+          let contextOverflowRetries = 0;
+          let budgetWarningInjected = false;
+          let lastToolSignature = "";
+          let consecutiveSameToolCount = 0;
           let accumulatedReply = "";
           let stepStreamedText = "";
           let emptyReplyHint: string | undefined;
+          let steeringHint: string | undefined;
+
+          const rescuePartialWriteCalls = async (
+            calls: readonly ToolCall[] | undefined,
+            reason: string
+          ): Promise<string[]> => {
+            const savedPaths: string[] = [];
+            if (!calls || calls.length === 0) {
+              return savedPaths;
+            }
+            for (const tc of calls) {
+              const extracted = extractPartialWriteCall(tc.name, tc.rawArguments);
+              if (extracted?.content && extracted.content.length > 0) {
+                try {
+                  const saved = await saveInterruptedWriteDraft(
+                    config.rootDir,
+                    extracted.path,
+                    extracted.content,
+                    reason
+                  );
+                  savedPaths.push(saved.draftRelPath);
+                } catch {
+                  // 草稿抢救失败不阻断取消收尾
+                }
+              }
+            }
+            return savedPaths;
+          };
 
           const buildUsage = (): ModelUsage | undefined =>
             hasUsage
@@ -266,11 +362,21 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             return usage ? { ...result, usage } : result;
           };
 
-          const savePartialAndCancel = async (): Promise<AgentTurnResult> => {
+          const savePartialAndCancel = async (
+            interruptedCalls?: readonly ToolCall[]
+          ): Promise<AgentTurnResult> => {
+            const rescuedDrafts = await rescuePartialWriteCalls(
+              interruptedCalls,
+              "用户取消或流式中断导致文件写入未完成"
+            );
             const partial = (accumulatedReply + stepStreamedText).trim();
             stepStreamedText = "";
             accumulatedReply = "";
-            if (partial.length > 0) {
+            const rescueNote =
+              rescuedDrafts.length > 0
+                ? `\n[残缺文件保护] 未完成的写盘片段已备份至 ${rescuedDrafts.join(", ")}，原目标文件未受影响。`
+                : "";
+            if (partial.length > 0 || rescueNote !== "") {
               const historyNow = session.getHistory();
               const tailMsg = historyNow[historyNow.length - 1];
               const hasOpenToolCalls =
@@ -278,13 +384,13 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               if (!hasOpenToolCalls) {
                 session.append({
                   role: "assistant",
-                  content: `${partial}\n\n[生成已取消]`
+                  content: `${partial}${rescueNote}\n\n[生成已取消]`.trim()
                 });
               }
             }
             return finishTurn(
-              { status: "cancelled", reply: partial, steps, toolCallsExecuted },
-              "用户已取消生成"
+              { status: "cancelled", reply: `${partial}${rescueNote}`.trim(), steps, toolCallsExecuted },
+              rescuedDrafts.length > 0 ? "用户已取消生成（残缺写入已保护备份）" : "用户已取消生成"
             );
           };
 
@@ -333,17 +439,35 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 : mode === "plan"
                   ? PLAN_MODE_SYSTEM_PROMPT
                   : undefined;
+            // 接近预算尾声时注入软提醒（参考主流 Agent 优雅收尾机制），引导模型完成关键验证并输出接力摘要
+            let budgetRunwayHint: string | undefined;
+            const remainingSteps = config.maxSteps - steps;
+            const remainingTools = config.maxToolCalls - toolCallsExecuted;
+            if (
+              !budgetWarningInjected &&
+              ((config.maxSteps >= 6 && remainingSteps <= 2) ||
+                (config.maxToolCalls >= 10 && remainingTools <= 5))
+            ) {
+              budgetWarningInjected = true;
+              budgetRunwayHint =
+                `[预算收尾提醒] 当前本轮剩余约 ${remainingSteps} 步推理 / ${remainingTools} 次工具调用。` +
+                "请优先收口当前关键文件修改与验证；若仍有后续步骤，请清晰列出已完成项与下一步计划，方便用户直接回复「继续」无缝接力。";
+            }
+
             const transientSystems = [
               modePrompt,
               workspaceInstructions,
               atFileContext,
               restoredHint,
               workspaceDeltaHint,
-              emptyReplyHint
+              emptyReplyHint,
+              steeringHint,
+              budgetRunwayHint
             ]
               .filter((text): text is string => typeof text === "string" && text.length > 0)
               .map((content) => ({ role: "system" as const, content }));
             emptyReplyHint = undefined;
+            steeringHint = undefined;
             const messages =
               transientSystems.length > 0 ? [...transientSystems, ...baseMessages] : baseMessages;
             await ctx.emit("agent:prompt:built", {
@@ -363,15 +487,37 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 steps
               );
             } catch (stepErr: unknown) {
+              if (signal?.aborted || ctx.signal.aborted) {
+                return savePartialAndCancel(getAttachedPartialToolCalls(stepErr));
+              }
               const stepMsg = stepErr instanceof Error ? stepErr.message : String(stepErr);
-              const isTimeout = /超时|timeout|ETIMEDOUT/i.test(stepMsg);
+
+              // 上下文窗口溢出自动恢复：强制压缩历史后重跑本步
               if (
-                isTimeout &&
-                toolCallsExecuted > 0 &&
-                modelTimeoutRetries < 1 &&
-                !(signal?.aborted || ctx.signal.aborted)
+                isContextOverflowError(stepMsg) &&
+                compactionService &&
+                contextOverflowRetries < 2
               ) {
+                contextOverflowRetries += 1;
+                const compacted = await compactionService.compact({
+                  sessionId: activeSessionId,
+                  force: true,
+                  signal,
+                  instructions: "上下文超出模型限制，请高度浓缩早期历史并保留关键文件路径、未完成任务与错误。"
+                });
+                if (compacted.compacted) {
+                  steps -= 1;
+                  continue;
+                }
+              }
+
+              // 瞬态超时 / 5xx / 网络波动自动退避重试（最多 2 次）
+              if (isTransientModelError(stepMsg) && modelTimeoutRetries < 2) {
                 modelTimeoutRetries += 1;
+                await sleepAbortable(1000 * modelTimeoutRetries, signal);
+                if (signal?.aborted || ctx.signal.aborted) {
+                  return savePartialAndCancel(getAttachedPartialToolCalls(stepErr));
+                }
                 response = await runModelStep(
                   {
                     messages,
@@ -381,6 +527,16 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                   steps
                 );
               } else {
+                const rescued = await rescuePartialWriteCalls(
+                  getAttachedPartialToolCalls(stepErr),
+                  `模型请求中断 (${stepMsg})`
+                );
+                if (rescued.length > 0 && stepErr instanceof Error) {
+                  throw new Error(
+                    `${stepErr.message}（残缺文件保护：未完成的写盘草稿已备份至 ${rescued.join(", ")}）`,
+                    { cause: stepErr }
+                  );
+                }
                 throw stepErr;
               }
             }
@@ -420,7 +576,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               if (
                 response.finishReason === "length" &&
                 response.content.trim() !== "" &&
-                lengthContinueRetries < 1 &&
+                lengthContinueRetries < 3 &&
                 steps < config.maxSteps
               ) {
                 lengthContinueRetries += 1;
@@ -469,32 +625,39 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
             let hitBudget = false;
             const pendingUserMessages: string[] = [];
-            for (let callIndex = 0; callIndex < toolCalls.length; callIndex += 1) {
-              const call = toolCalls[callIndex]!;
-              if (signal?.aborted || ctx.signal.aborted) {
-                appendCancelledResults(callIndex);
-                return finishTurn(
-                  { status: "cancelled", reply: "", steps, toolCallsExecuted },
-                  "用户已取消生成"
+
+            const executeSingleToolCall = async (
+              call: ToolCall
+            ): Promise<{ result: ToolResult; normalizedOutput: string; isQuestionAnswered: boolean }> => {
+              // 残缺文件保护：当模型因 max_tokens (length) 截断而产生写盘或半截 JSON 工具调用时，
+              // 拦截落盘并将已生成片段抢救至 .lincode/interrupted-writes/，避免覆盖产生损坏文件。
+              if (
+                response.finishReason === "length" &&
+                (call.name === "write_file" ||
+                  call.name === "edit_file" ||
+                  !isValidJsonObjectText(call.rawArguments))
+              ) {
+                const rescued = await rescuePartialWriteCalls(
+                  [call],
+                  "模型输出触及 max_tokens (length) 导致工具调用参数截断"
                 );
+                const draftHint =
+                  rescued.length > 0 ? `（已生成片段已备份至 ${rescued.join(", ")}）` : "";
+                const truncatedOut =
+                  `错误: 残缺文件保护已拦截 '${call.name}' — 上一次回复因单次输出 Token 上限 (length) 被强制截断${draftHint}。` +
+                  "原文件未被修改，请缩小单次写入体积、拆分文件或改用 edit_file 分步修改。";
+                return {
+                  result: {
+                    callId: call.id,
+                    toolName: call.name,
+                    ok: false,
+                    output: truncatedOut
+                  },
+                  normalizedOutput: truncatedOut,
+                  isQuestionAnswered: false
+                };
               }
 
-              if (toolCallsExecuted >= config.maxToolCalls) {
-                hitBudget = true;
-                session.append({
-                  role: "tool",
-                  toolCallId: call.id,
-                  content: `错误: 已超出单轮最大工具调用次数 (${config.maxToolCalls})`
-                });
-                continue;
-              }
-
-              toolCallsExecuted += 1;
-              await ctx.emit("agent:tool:start", {
-                callId: call.id,
-                name: call.name,
-                rawArguments: call.rawArguments
-              });
               let result: ToolResult;
               try {
                 result = await executor.execute(call, signal);
@@ -518,6 +681,14 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 result.toolName === "question" &&
                 result.ok &&
                 normalizedOutput.startsWith("# Questions\n");
+              return { result, normalizedOutput, isQuestionAnswered };
+            };
+
+            const finalizeToolResult = async (
+              call: ToolCall,
+              execRes: { result: ToolResult; normalizedOutput: string; isQuestionAnswered: boolean }
+            ): Promise<void> => {
+              const { result, normalizedOutput, isQuestionAnswered } = execRes;
               if (isQuestionAnswered) {
                 pendingUserMessages.push(normalizedOutput);
               }
@@ -541,6 +712,88 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                   ? { parts: result.contentParts }
                   : {})
               });
+
+              // Doom-Loop 重复调用检测：连续 3 次以完全相同参数调用同一工具时注入纠偏提示
+              const sig = normalizeToolCallSignature(call);
+              if (sig === lastToolSignature) {
+                consecutiveSameToolCount += 1;
+                if (consecutiveSameToolCount >= DOOM_LOOP_REPEAT_THRESHOLD) {
+                  steeringHint =
+                    `[防死循环提示] 你已连续 ${consecutiveSameToolCount} 次以完全相同的参数调用 '${call.name}'。` +
+                    "请不要继续重复相同调用，改为直接分析已有输出、调整参数或切换其他工具推进任务。";
+                }
+              } else {
+                lastToolSignature = sig;
+                consecutiveSameToolCount = 1;
+              }
+            };
+
+            let callIndex = 0;
+            while (callIndex < toolCalls.length) {
+              const call = toolCalls[callIndex]!;
+              if (signal?.aborted || ctx.signal.aborted) {
+                appendCancelledResults(callIndex);
+                return finishTurn(
+                  { status: "cancelled", reply: "", steps, toolCallsExecuted },
+                  "用户已取消生成"
+                );
+              }
+
+              if (toolCallsExecuted >= config.maxToolCalls) {
+                hitBudget = true;
+                session.append({
+                  role: "tool",
+                  toolCallId: call.id,
+                  content: `错误: 已超出单轮最大工具调用次数 (${config.maxToolCalls})`
+                });
+                callIndex += 1;
+                continue;
+              }
+
+              // 连续 2 个及以上只读工具自动并发执行（保留事件与消息顺序），写盘/命令/交互工具严格串行
+              const isReadOnlyCall = (c: ToolCall): boolean => {
+                const def = registry.get(c.name);
+                return def?.metadata?.readOnly === true && def.interactive !== true;
+              };
+
+              if (isReadOnlyCall(call)) {
+                const batch: ToolCall[] = [];
+                while (
+                  callIndex + batch.length < toolCalls.length &&
+                  batch.length < MAX_PARALLEL_READONLY_TOOLS &&
+                  toolCallsExecuted + batch.length < config.maxToolCalls &&
+                  isReadOnlyCall(toolCalls[callIndex + batch.length]!)
+                ) {
+                  batch.push(toolCalls[callIndex + batch.length]!);
+                }
+
+                if (batch.length >= 2) {
+                  for (const item of batch) {
+                    toolCallsExecuted += 1;
+                    await ctx.emit("agent:tool:start", {
+                      callId: item.id,
+                      name: item.name,
+                      rawArguments: item.rawArguments
+                    });
+                  }
+                  const results = await Promise.all(batch.map((item) => executeSingleToolCall(item)));
+                  for (let i = 0; i < batch.length; i += 1) {
+                    await finalizeToolResult(batch[i]!, results[i]!);
+                  }
+                  callIndex += batch.length;
+                  continue;
+                }
+              }
+
+              toolCallsExecuted += 1;
+              await ctx.emit("agent:tool:start", {
+                callId: call.id,
+                name: call.name,
+                rawArguments: call.rawArguments
+              });
+              const singleRes = await executeSingleToolCall(call);
+              await finalizeToolResult(call, singleRes);
+              callIndex += 1;
             }
 
             for (const userMsg of pendingUserMessages) {
@@ -572,7 +825,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           );
           } catch (err: unknown) {
             if (signal?.aborted || ctx.signal.aborted) {
-              return savePartialAndCancel();
+              return savePartialAndCancel(getAttachedPartialToolCalls(err));
             }
             const errMsg = err instanceof Error ? err.message : String(err);
             await emitTurnEnd({

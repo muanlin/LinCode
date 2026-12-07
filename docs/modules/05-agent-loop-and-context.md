@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：`AgentRunner` 多轮 turn 执行（`requesting` → `executing` → `completed` / `failed` / `cancelled` / `budget_exhausted`）、上下文窗口裁剪与系统提示构建（`ContextBuilderKey`）、结构化任务拆解与文件 Diff 追踪（`TaskPlanServiceKey`、`update_plan`）以及执行轨迹采集与回放（`TrajectoryServiceKey`、`/trajectory`）。
+- **负责**：`AgentRunner` 多轮 turn 执行（高上限默认预算 `maxSteps=80`/`maxToolCalls=200`、只读工具并发执行、Doom-Loop 防死循环纠偏、预算收尾软提醒、上下文溢出自动强制压缩重试、`length` 截断写入拦截与草稿抢救）、随当前模型 `contextWindow` 动态缩放的上下文窗口与自动压缩（`ContextBuilderKey` / `CompactionServiceKey`）、结构化任务拆解与文件 Diff 追踪（`TaskPlanServiceKey`、`update_plan`）以及执行轨迹采集与回放（`TrajectoryServiceKey`、`/trajectory`）。
 - **不负责**：具体模型 HTTP 协议（见 `04-models.md`）、工具校验与权限审批细节（见 `06-tools-and-sandbox.md` 与 `07-policy-and-approval.md`）。
 
 ## 2. 代码与测试白名单
@@ -24,6 +24,7 @@
   - [trajectory.ts](../../src/plugins/trajectory.ts)（`TrajectoryServiceKey` 实现、`/trajectory` / `/trace` 命令与弹窗）
 - **测试文件**：
   - [agent-loop.test.ts](../../tests/unit/agent-loop.test.ts)
+  - [agent-resilience.test.ts](../../tests/unit/agent-resilience.test.ts)
   - [context-basic.test.ts](../../tests/unit/context-basic.test.ts)
   - [compaction.test.ts](../../tests/unit/compaction.test.ts)
   - [project-memory.test.ts](../../tests/unit/project-memory.test.ts)

@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：`ModelProvider` 契约适配（Mock、OpenAI 兼容、Anthropic Messages API、DeepSeek、GLM、讯飞星辰）、共享 HTTP/SSE 流式传输、`reasoning_content` 解析、模型目录（`model-catalog.ts`）以及运行期 `/models` 模型热切换（`ModelSwitcherKey`）。
+- **负责**：`ModelProvider` 契约适配（Mock、OpenAI 兼容、Anthropic Messages API、DeepSeek、GLM、讯飞星辰）、模型官方上下文窗口与输出上限规格（`model-specs.ts`）、共享 HTTP/SSE 流式传输（含中断期部分工具调用抢救）、`reasoning_content` 解析、模型目录（`model-catalog.ts`）以及运行期 `/models` 模型热切换（`ModelSwitcherKey`）。
 - **不负责**：Agent 多轮循环控制（见 `05-agent-loop-and-context.md`）、会话消息持久化（见 `08-session-and-storage.md`）。
 
 ## 2. 代码与测试白名单
@@ -12,6 +12,7 @@
 - **契约与传输层**：
   - [model.ts](../../src/contracts/model.ts)（`ModelProvider`、`ChatMessage`、`ModelResponse`、`ModelStreamEvent`、`ModelCatalogEntry`、`ModelUsage`）
   - [http-transport.ts](../../src/model/http-transport.ts)（共享 HTTP 请求、超时/取消与 SSE 流解析）
+  - [model-specs.ts](../../src/model/model-specs.ts)（内置模型官方 `contextWindow` / `maxOutputTokens` 规格与动态上下文预算计算）
   - [model-catalog.ts](../../src/model/model-catalog.ts)（内置厂商与模型预设元数据）
 - **Provider 实现**：
   - [mock-provider.ts](../../src/model/mock-provider.ts)

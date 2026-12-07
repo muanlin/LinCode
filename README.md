@@ -6,7 +6,7 @@
 
 **「牢固的基础框架 + 可插拔的业务插件」** —— 基于 Node.js >= 24 与严格 TypeScript 的零运行时依赖本地 AI Agent 框架。
 
-> 当前版本：`v1.4.1`（由 [package.json](package.json) 单一维护，[src/version.ts](src/version.ts) 运行时读取）。  
+> 当前版本：`v1.4.2`（由 [package.json](package.json) 单一维护，[src/version.ts](src/version.ts) 运行时读取）。  
 > LinCode 核心仅维护高内聚、低耦合、强容错的微内核与契约层；模型、工具、权限策略、审批交互、会话存储、沙箱、MCP、子代理、RAG、TUI 与 Web 控制面全部以**可替换插件**形态按配置装配。
 
 ---
@@ -18,12 +18,13 @@
   - `PluginScope` LIFO 逆序资源回收、`ctx.effect` / `ctx.inject` 局部响应式作用域、`ctx.plugin` 作用域绑定子树；
   - 事务性热重载（`reload()` 状态快照保活与失败自动回滚）、生命周期超时保护、`opQueue` 重入死锁拦截、`runtime:*` 事件命名空间隔离；
   - 自动化架构边界守卫测试（`tests/contracts/architecture-boundaries.test.ts`）强制零 `any`、零跨插件直接耦合与严格单向分层。
-- **开箱即用的 47 个内置插件**：
-  - **模型与多模态层**：DeepSeek / 讯飞星辰 / 智谱 GLM / Anthropic Claude / 通用 OpenAI 兼容 / Mock，支持 SSE 流式输出、`/models` 热切换以及**图像与文件附件（PDF / Office `.docx`/`.xlsx`/`.pptx` 自动解包 / 文本 / 工程数据）多模态输入**；
-  - **工具、文档引擎与安全**：文件读写编辑删除、代码检索（`glob`/`grep`）、受控 Shell、本地/Docker/远程沙箱、MCP（stdio & Streamable HTTP/SSE）、原生外部进程桥接、**官方办公文档读写与导出插件（`tool-document`：零依赖纯 TS OOXML 读写 `.docx`/`.xlsx`/`.pptx`、Edge/Chrome Headless 导出 `.pdf` 与可选 Windows Office COM 高保真转换）**、结构化富产物（`ToolArtifact`）与工具视觉自检闭环、Plan/Build 双模式策略与 4 档权限审批；
-  - **上下文与持久化**：内存 / JSONL 会话存储、会话分叉（`/fork`）、非破坏性长上下文压缩（`/compact`）、项目记忆（`LINCODE.md` / `@file` 含图片与 Office 自动提取）、任务计划与 Diff 追踪、执行轨迹（`/trajectory`）；
+- **开箱即用的 48 个内置插件**：
+  - **模型与多模态层**：DeepSeek / 讯飞星辰 / 智谱 GLM / Anthropic Claude / 通用 OpenAI 兼容 / Mock，内置各厂商官方上下文窗口规格（1M / 256K / 200K / 128K / 小模型自适应），支持 SSE 流式输出、`/models` 热切换以及**图像与文件附件（PDF / Office `.docx`/`.xlsx`/`.pptx` 自动解包 / 文本 / 工程数据）多模态输入**；
+  - **工具、文档引擎与安全**：文件读写编辑删除（含原子写盘、覆写前滚动备份与残缺/截断文件拦截抢救）、代码检索（`glob`/`grep`）、受控 Shell、本地/Docker/远程沙箱、MCP（stdio & Streamable HTTP/SSE）、原生外部进程桥接、**官方办公文档读写与导出插件（`tool-document`）**、结构化富产物（`ToolArtifact`）与工具视觉自检闭环、默认 Build 模式的 Plan/Build 双模式策略与 4 档权限审批；
+  - **上下文、循环韧性与持久化**：内存 / JSONL 会话存储、会话分叉（`/fork`）、**随当前模型上下文窗口动态调整阈值的长上下文压缩（`/compact`）**、上下文溢出自动压缩重试、只读工具自动并发、Doom-Loop 重复调用纠偏、项目记忆（`LINCODE.md` / `@file`）、任务计划与 Diff 追踪、执行轨迹（`/trajectory`）；
+  - **自动检查更新与子集同步（`updater` 插件）**：启动自动从 GitHub Releases/Tags 探测并更新（同主版本自动更新与重启防护，跨主版本/脏工作树安全保护）；支持其他基于 LinCode 的衍生项目仅按订阅模块差量更新所含框架子集（`.lincode/framework-lock.json`），带冲突 `.lincode-upstream` 侧车保护与一键回滚；
   - **多代理与检索**：内置/外部 CLI 子代理编排与共享预算隔离、混合检索 RAG（BM25 + Vector）、声明式生命周期钩子（`PreToolUse`/`PostToolUse`/`TurnEnd`）；
-  - **多端控制面**：全屏交互式 TUI（`cli-tui`，支持 `@file` 与 `/attach <路径|paste>`）、基础 CLI（`cli`）、无头单轮执行（`--print` / `-i` / `-f` / `--json`）以及本地 Web 工作台（`web-ui`，支持按钮/拖拽/`Ctrl+V` 贴图附件、富产物卡片与一键安全下载及插件自定义扩展路由与面板）。
+  - **多端控制面**：全屏交互式 TUI（`cli-tui`，支持 `@file` 与 `/attach <路径|paste>`）、基础 CLI（`cli`）、无头单轮执行（`--print` / `-i` / `-f` / `--json`）以及本地 Web 工作台（`web-ui`）。
 - **低门槛插件扩展**：
   - 通过 `lincode/sdk` 的 `definePlugin()` 与类型化 `ServiceKey` 编写原生插件（同时保留 DeepSeek Harness / Cordis 风格次级兼容层）；
   - 支持工作区 `.lincode/plugins/` 自动发现、显式 `modulePath`、独立 npm 插件包（`packageName` + `npm run plugin:check` 发布校验）以及运行时热挂载。
@@ -101,11 +102,11 @@ LinCode/
 │   ├── contracts/         # 纯契约层（plugin / model / tool / errors / events / services/*）
 │   ├── runtime/           # 微内核运行时（PluginRuntime / Scope / EventBus / DependencyGraph / 发现与加载）
 │   ├── sdk.ts             # 面向第三方插件的唯一公共 SDK 出口 (lincode/sdk)
-│   ├── catalog.ts         # 47 个内置插件组合目录
-│   ├── bootstrap.ts       # 配置合并、CLI 解析与运行时装配根
+│   ├── catalog.ts         # 48 个内置插件组合目录
+│   ├── bootstrap.ts       # 配置合并、CLI 解析、启动更新与运行时装配根
 │   ├── config/            # AppConfig、工作区安全合并 (.lincode/config.*)、CLI 参数解析
-│   ├── plugins/           # 全部 47 个内置业务插件（严格零跨插件直接导入）
-│   └── model/tools/storage/context/subagent/rag/ui/web/cli/diagnostics/eval/
+│   ├── plugins/           # 全部 48 个内置业务插件（严格零跨插件直接导入）
+│   └── model/tools/storage/context/subagent/rag/ui/web/cli/diagnostics/updater/eval/
 └── tests/                 # 契约测试、架构边界守卫、单元测试与端到端集成测试
 ```
 
@@ -131,7 +132,7 @@ npm run eval:agent         # 运行确定性 Agent 端到端评测基线
 | [架构总览](docs/ARCHITECTURE.md) | 四层依赖边界、ServiceKey 分层图、工具流水线、Turn 数据流与热重载机制 |
 | [插件开发指南](docs/PLUGIN_BUILDING_GUIDE.md) | **推荐**：5 分钟手写第一个原生插件、自定义 ServiceKey、事件目录、单测配方与 npm 发布 |
 | [插件核心契约](docs/PLUGIN_CONTRACT.md) | `PluginDefinition` / `PluginContext` / `PluginScope` / 错误码 / 权限档位与防故障保证 |
-| [配置与环境变量手册](docs/CONFIGURATION.md) | `AppConfig` 全量 Schema、47 个内置插件速查、`.lincode/` 安全合并规则与 CLI 参数 |
+| [配置与环境变量手册](docs/CONFIGURATION.md) | `AppConfig` 全量 Schema、48 个内置插件速查、`.lincode/` 安全合并规则与 CLI 参数 |
 | [测试与验收规范](docs/TESTING.md) | 契约测试、架构守卫、端到端评测基线与 CI 流程 |
 | [贡献指南](CONTRIBUTING.md) | 开发工作流、分支提交规范与代码边界要求 |
 | [示例索引](examples/README.md) | 单文件外部插件、独立 npm 插件包、Mock MCP 与外部子代理示例 |

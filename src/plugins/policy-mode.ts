@@ -277,7 +277,7 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
             return { decision: "allow" };
           }
 
-          const currentMode = modeService?.getMode() ?? "plan";
+          const currentMode = modeService?.getMode() ?? "build";
 
           if (toolName === "spawn_subagent" || toolName === "run_subagents_parallel") {
             const backendIds: string[] = [];
@@ -635,7 +635,7 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
           const permMode = resolveEffectivePermMode();
           await ctx.emit("policy:decision", {
             toolName,
-            mode: modeService?.getMode() ?? "plan",
+            mode: modeService?.getMode() ?? "build",
             permissionMode: permMode,
             decision: result.decision,
             reason: result.reason

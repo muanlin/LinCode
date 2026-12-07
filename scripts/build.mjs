@@ -27,4 +27,15 @@ if (existsSync(publicSrc)) {
   cpSync(publicSrc, publicDest, { recursive: true });
 }
 
+const manifestScript = resolve(rootDir, "scripts", "generate-manifest.mjs");
+if (existsSync(manifestScript)) {
+  const manifestRes = spawnSync(process.execPath, [manifestScript], {
+    cwd: rootDir,
+    stdio: "inherit"
+  });
+  if (manifestRes.status !== 0) {
+    process.exit(manifestRes.status ?? 1);
+  }
+}
+
 console.log("[build] dist/ compiled and static assets copied.");

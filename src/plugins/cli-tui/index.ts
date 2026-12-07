@@ -120,8 +120,37 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       };
 
       if (dialogService.onRenderChange) {
+        let printingNonTtyModal = false;
         ctx.onDispose(
           dialogService.onRenderChange((state) => {
+            if (!tuiOut.isTTY) {
+              if (!state || printingNonTtyModal) {
+                return;
+              }
+              printingNonTtyModal = true;
+              try {
+                renderer.renderInfoRaw("");
+                renderer.renderInfoRaw(
+                  state.subtitle ? `${state.title} · ${state.subtitle}` : state.title
+                );
+                if (state.lines && state.lines.length > 0) {
+                  for (const line of state.lines) {
+                    renderer.renderInfoRaw(`  ${line}`);
+                  }
+                } else if (state.items && state.items.length > 0) {
+                  for (const item of state.items) {
+                    const desc = item.description ? ` — ${item.description}` : "";
+                    const badge = item.badge ? ` [${item.badge}]` : "";
+                    renderer.renderInfoRaw(`  ${item.label}${badge}${desc}`);
+                  }
+                }
+                renderer.renderInfoRaw("");
+                dialogService.closeModal();
+              } finally {
+                printingNonTtyModal = false;
+              }
+              return;
+            }
             renderer.setModalState(state);
             if (state?.lines && state.lines.length > 0) {
               dialogService.setViewportLimits?.({ maxScroll: renderer.getModalMaxScroll() });
@@ -1356,13 +1385,21 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
         void (async () => {
           try {
-            while (running && !ctx.signal.aborted) {
+            // 使用异步迭代完整消费管道/非 TTY 多行缓冲输入，避免 EOF 提前关闭导致后续命令丢失
+            const promptLine = (): void => {
               renderer.renderPromptHeader();
-              const line = await rl.question(renderer.getPromptPrefix());
-              const next = await executeUserInput(line);
-              if (next === "exit") {
+              tuiOut.write(renderer.getPromptPrefix());
+            };
+            promptLine();
+            for await (const line of rl) {
+              if (!running || ctx.signal.aborted) {
                 break;
               }
+              const next = await executeUserInput(line);
+              if (next === "exit" || !running || ctx.signal.aborted) {
+                break;
+              }
+              promptLine();
             }
           } catch {
             // readline 被关闭或信号中断时正常退出循环

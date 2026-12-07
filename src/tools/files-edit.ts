@@ -5,9 +5,10 @@
  * 并严格复用共享路径安全守卫 (path-guard)。
  */
 
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import type { FileChangeDiffRecord } from "../contracts/services.ts";
 import type { ToolDefinition } from "../contracts/tool.ts";
+import { atomicWriteTextFile } from "./atomic-write.ts";
 import { countDiffStats, formatUnifiedDiff } from "./diff.ts";
 import { resolveSafeExistingPath } from "./path-guard.ts";
 
@@ -17,7 +18,7 @@ export interface FilesEditOptions {
   onFileEdited?: ((change: Omit<FileChangeDiffRecord, "updatedAt">) => void) | undefined;
 }
 
-const DEFAULT_MAX_FILE_BYTES = 262_144;
+const DEFAULT_MAX_FILE_BYTES = 1_048_576;
 
 export interface AppliedEditPreview {
   nextContent: string;
@@ -142,7 +143,7 @@ export function createEditFileTool(options: FilesEditOptions): ToolDefinition {
       additionalProperties: false
     },
 
-    async execute(args: Record<string, unknown>): Promise<string> {
+    async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
       for (const key of Object.keys(args)) {
         if (
           key !== "path" &&
@@ -188,7 +189,11 @@ export function createEditFileTool(options: FilesEditOptions): ToolDefinition {
         throw new Error(`编辑拒绝: 修改后文件大小 (${nextBytes} 字节) 超过上限 (${maxBytes} 字节)`);
       }
 
-      await writeFile(safeFile, applied.nextContent, "utf-8");
+      await atomicWriteTextFile(safeFile, applied.nextContent, {
+        rootDir: options.rootDir,
+        signal,
+        createBackup: true
+      });
 
       if (options.onFileEdited) {
         const { addedLines, removedLines } = countDiffStats(applied.diffLines);

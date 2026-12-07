@@ -23,6 +23,7 @@ import {
   type ContextPressure
 } from "../contracts/services.ts";
 import type { ChatMessage, ModelProvider, ModelUsage } from "../contracts/model.ts";
+import { computeDynamicContextBudget, resolveModelContextSpecs } from "../model/model-specs.ts";
 import { assertValidSessionId } from "../storage/fork-helper.ts";
 import {
   buildCompactionSummaryPrompt,
@@ -34,17 +35,18 @@ import {
 } from "../context/compaction.ts";
 
 export interface CompactionBasicConfig {
-  maxContextTokens: number;
-  thresholdRatio: number;
+  /** 显式固定上下文上限（省略时随当前模型官方上下文窗口动态变化） */
+  maxContextTokens?: number | undefined;
+  /** 显式覆盖自动压缩触发比例（省略时按模型窗口档位动态选择 0.75–0.80） */
+  thresholdRatio?: number | undefined;
   preserveRecentGroups: number;
   prunedToolOutputChars: number;
   enableLlmSummary: boolean;
 }
 
-const DEFAULT_MAX_CONTEXT_TOKENS = 64_000;
 const DEFAULT_THRESHOLD_RATIO = 0.8;
-const DEFAULT_PRESERVE_RECENT_GROUPS = 4;
-const DEFAULT_PRUNED_TOOL_OUTPUT_CHARS = 1_500;
+const DEFAULT_PRESERVE_RECENT_GROUPS = 6;
+const DEFAULT_PRUNED_TOOL_OUTPUT_CHARS = 3_000;
 
 interface RecordedUsage {
   promptTokens: number;
@@ -83,11 +85,11 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
       const maxContextTokens =
         typeof r["maxContextTokens"] === "number" && r["maxContextTokens"] >= 256
           ? Math.floor(r["maxContextTokens"])
-          : DEFAULT_MAX_CONTEXT_TOKENS;
+          : undefined;
       const thresholdRatio =
         typeof r["thresholdRatio"] === "number" && r["thresholdRatio"] > 0 && r["thresholdRatio"] <= 1
           ? r["thresholdRatio"]
-          : DEFAULT_THRESHOLD_RATIO;
+          : undefined;
       const preserveRecentGroups =
         typeof r["preserveRecentGroups"] === "number" && r["preserveRecentGroups"] >= 1
           ? Math.floor(r["preserveRecentGroups"])
@@ -245,6 +247,24 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
         clearSessionState(ev.oldSessionId ?? ev.sessionId ?? getActiveSessionId());
       });
 
+      const resolveActiveBudget = (): { maxContextTokens: number; thresholdRatio: number } => {
+        if (config.maxContextTokens !== undefined) {
+          return {
+            maxContextTokens: config.maxContextTokens,
+            thresholdRatio: config.thresholdRatio ?? DEFAULT_THRESHOLD_RATIO
+          };
+        }
+        const spec = resolveModelContextSpecs(model.name, {
+          contextWindow: model.contextWindow,
+          maxOutputTokens: model.maxOutputTokens
+        });
+        const dynamic = computeDynamicContextBudget(spec, config.thresholdRatio);
+        return {
+          maxContextTokens: dynamic.usableContextTokens,
+          thresholdRatio: dynamic.thresholdRatio
+        };
+      };
+
       const service: CompactionService = {
         evaluatePressure(history: readonly ChatMessage[], sessionId?: string): ContextPressure {
           const id = getActiveSessionId(sessionId);
@@ -264,13 +284,14 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
             }
           }
 
-          const ratio = config.maxContextTokens > 0 ? estimatedTokens / config.maxContextTokens : 0;
+          const { maxContextTokens, thresholdRatio } = resolveActiveBudget();
+          const ratio = maxContextTokens > 0 ? estimatedTokens / maxContextTokens : 0;
           return {
             estimatedTokens,
-            maxContextTokens: config.maxContextTokens,
+            maxContextTokens,
             ratio,
             lastReportedPromptTokens,
-            needsCompaction: ratio >= config.thresholdRatio
+            needsCompaction: ratio >= thresholdRatio
           };
         },
 
@@ -353,7 +374,7 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
               );
               const response = await model.complete({
                 messages: promptMessages,
-                maxTokens: 1024,
+                maxTokens: 2048,
                 signal: options?.signal
               });
               summaryText = response.content.trim();

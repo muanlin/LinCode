@@ -18,6 +18,7 @@ import type {
 import { AnthropicMessagesProvider } from "./anthropic-provider.ts";
 import { DEEPSEEK_API_KEY_ENV, DeepSeekProvider } from "./deepseek-provider.ts";
 import { GLM_ALT_API_KEY_ENV, GLM_API_KEY_ENV, GlmProvider } from "./glm-provider.ts";
+import { resolveModelContextSpecs } from "./model-specs.ts";
 import { XFYUN_API_KEY_ENV, XfyunProvider } from "./xfyun-provider.ts";
 
 export type { ModelCatalogEntry, ModelCatalogPreset, ModelProviderKind };
@@ -30,50 +31,56 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     providerLabel: "XfyunSpark",
     model: "spark-x2.6-4b",
     description: "端侧轻量 · 1M 上下文",
-    envNames: [XFYUN_API_KEY_ENV]
+    envNames: [XFYUN_API_KEY_ENV],
+    ...resolveModelContextSpecs("spark-x2.6-4b")
   },
   {
     id: "xfyun/spark-x2.6",
     providerKind: "xfyun",
     providerLabel: "XfyunSpark",
     model: "spark-x2.6",
-    description: "旗舰 MoE · 代码与智能体",
+    description: "旗舰 MoE · 1M 上下文",
     envNames: [XFYUN_API_KEY_ENV],
-    thinkingLevels: ["enabled", "disabled"]
+    thinkingLevels: ["enabled", "disabled"],
+    ...resolveModelContextSpecs("spark-x2.6")
   },
   {
     id: "xfyun/spark-x2.6-1.7b",
     providerKind: "xfyun",
     providerLabel: "XfyunSpark",
     model: "spark-x2.6-1.7b",
-    description: "超轻量端侧模型",
-    envNames: [XFYUN_API_KEY_ENV]
+    description: "超轻量端侧模型 · 1M 上下文",
+    envNames: [XFYUN_API_KEY_ENV],
+    ...resolveModelContextSpecs("spark-x2.6-1.7b")
   },
   {
     id: "xfyun/xopdeepseekv4pro",
     providerKind: "xfyun",
     providerLabel: "XfyunSpark",
     model: "xopdeepseekv4pro",
-    description: "DeepSeek-V4-Pro 托管",
+    description: "DeepSeek-V4-Pro 托管 · 1M 上下文",
     envNames: [XFYUN_API_KEY_ENV],
-    thinkingLevels: ["enabled", "disabled"]
+    thinkingLevels: ["enabled", "disabled"],
+    ...resolveModelContextSpecs("xopdeepseekv4pro")
   },
   {
     id: "xfyun/xopqwen36v35b",
     providerKind: "xfyun",
     providerLabel: "XfyunSpark",
     model: "xopqwen36v35b",
-    description: "Qwen3.6-35B 托管",
-    envNames: [XFYUN_API_KEY_ENV]
+    description: "Qwen3.6-35B 托管 · 256K 上下文",
+    envNames: [XFYUN_API_KEY_ENV],
+    ...resolveModelContextSpecs("xopqwen36v35b")
   },
   {
     id: "xfyun/xopglm5",
     providerKind: "xfyun",
     providerLabel: "XfyunSpark",
     model: "xopglm5",
-    description: "GLM-5 托管",
+    description: "GLM-5 托管 · 200K 上下文",
     envNames: [XFYUN_API_KEY_ENV],
-    thinkingLevels: ["enabled", "disabled"]
+    thinkingLevels: ["enabled", "disabled"],
+    ...resolveModelContextSpecs("xopglm5")
   },
 
   // DeepSeek 官方
@@ -82,16 +89,18 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     providerKind: "deepseek",
     providerLabel: "DeepSeek",
     model: "deepseek-flash",
-    description: "高速对话与工具调用",
-    envNames: [DEEPSEEK_API_KEY_ENV]
+    description: "高速对话与工具调用 · 1M 上下文",
+    envNames: [DEEPSEEK_API_KEY_ENV],
+    ...resolveModelContextSpecs("deepseek-flash")
   },
   {
     id: "deepseek/deepseek-v4-pro",
     providerKind: "deepseek",
     providerLabel: "DeepSeek",
     model: "deepseek-v4-pro",
-    description: "旗舰深度推理思考模型",
-    envNames: [DEEPSEEK_API_KEY_ENV]
+    description: "旗舰深度推理思考模型 · 1M 上下文",
+    envNames: [DEEPSEEK_API_KEY_ENV],
+    ...resolveModelContextSpecs("deepseek-v4-pro")
   },
 
   // 智谱 GLM 官方
@@ -103,33 +112,37 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     description: "新一代旗舰 · 1M 上下文",
     envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV],
     thinking: "enabled",
-    thinkingLevels: ["enabled", "disabled"]
+    thinkingLevels: ["enabled", "disabled"],
+    ...resolveModelContextSpecs("glm-5.4")
   },
   {
     id: "glm/glm-5.3-flash",
     providerKind: "glm",
     providerLabel: "GLM",
     model: "glm-5.3-flash",
-    description: "原生多模态极速版",
-    envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV]
+    description: "原生多模态极速版 · 1M 上下文",
+    envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV],
+    ...resolveModelContextSpecs("glm-5.3-flash")
   },
   {
     id: "glm/glm-4.7",
     providerKind: "glm",
     providerLabel: "GLM",
     model: "glm-4.7",
-    description: "智能体编程主力模型",
+    description: "智能体编程主力模型 · 200K 上下文",
     envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV],
     thinking: "enabled",
-    thinkingLevels: ["enabled", "disabled"]
+    thinkingLevels: ["enabled", "disabled"],
+    ...resolveModelContextSpecs("glm-4.7")
   },
   {
     id: "glm/glm-4.7-flash",
     providerKind: "glm",
     providerLabel: "GLM",
     model: "glm-4.7-flash",
-    description: "轻量高性价比 Flash",
-    envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV]
+    description: "轻量高性价比 Flash · 128K 上下文",
+    envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV],
+    ...resolveModelContextSpecs("glm-4.7-flash")
   },
   {
     id: "glm/glm-4.6",
@@ -139,7 +152,8 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     description: "200K 上下文编程模型",
     envNames: [GLM_API_KEY_ENV, GLM_ALT_API_KEY_ENV],
     thinking: "enabled",
-    thinkingLevels: ["enabled", "disabled"]
+    thinkingLevels: ["enabled", "disabled"],
+    ...resolveModelContextSpecs("glm-4.6")
   },
 
   // Anthropic 官方
@@ -149,31 +163,35 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     providerLabel: "Anthropic",
     model: "claude-sonnet-5-5",
     description: "旗舰平衡 · 1M 上下文",
-    envNames: ["ANTHROPIC_API_KEY"]
+    envNames: ["ANTHROPIC_API_KEY"],
+    ...resolveModelContextSpecs("claude-sonnet-5-5")
   },
   {
     id: "anthropic/claude-opus-5-5",
     providerKind: "anthropic",
     providerLabel: "Anthropic",
     model: "claude-opus-5-5",
-    description: "深度推理与复杂 Agent",
-    envNames: ["ANTHROPIC_API_KEY"]
+    description: "深度推理与复杂 Agent · 1M 上下文",
+    envNames: ["ANTHROPIC_API_KEY"],
+    ...resolveModelContextSpecs("claude-opus-5-5")
   },
   {
     id: "anthropic/claude-haiku-5-5",
     providerKind: "anthropic",
     providerLabel: "Anthropic",
     model: "claude-haiku-5-5",
-    description: "极速轻量高性价比",
-    envNames: ["ANTHROPIC_API_KEY"]
+    description: "极速轻量高性价比 · 1M 上下文",
+    envNames: ["ANTHROPIC_API_KEY"],
+    ...resolveModelContextSpecs("claude-haiku-5-5")
   },
   {
     id: "anthropic/claude-sonnet-4-6",
     providerKind: "anthropic",
     providerLabel: "Anthropic",
     model: "claude-sonnet-4-6",
-    description: "Sonnet 4.6 稳定版",
-    envNames: ["ANTHROPIC_API_KEY"]
+    description: "Sonnet 4.6 稳定版 · 1M 上下文",
+    envNames: ["ANTHROPIC_API_KEY"],
+    ...resolveModelContextSpecs("claude-sonnet-4-6")
   }
 ];
 

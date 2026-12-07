@@ -48,6 +48,7 @@ import {
   openThinkingModal,
   openToolsModal,
   openTrajectoryModal,
+  openUpdateModal,
   refreshSubagentsQuiet
 } from "./modals.js";
 import {
@@ -556,6 +557,7 @@ async function runSlashCommand(rawLine) {
   if (cmd === "/trajectory" || cmd === "/trace") { await openTrajectoryModal(); return; }
   if (cmd === "/cost") { await openCostModal(); return; }
   if (cmd === "/doctor") { await openDoctorModal(); return; }
+  if (cmd === "/update" && !arg) { await openUpdateModal("check"); return; }
   if (cmd === "/init" && !arg) { await openInitModal(); return; }
   if (cmd === "/tools") { await openToolsModal(); return; }
   if (cmd === "/plugins") { await openPluginsModal(); return; }
@@ -583,9 +585,18 @@ async function runSlashCommand(rawLine) {
       setRunning(true);
       return;
     }
-    for (const l of res.lines ?? []) {
-      if (state.entries.length === 0) setWelcomeNotice(l.text, l.kind === "error" ? "error" : "info");
-      else state.entries.push({ kind: "note", level: l.kind === "error" ? "error" : l.kind === "warn" ? "warn" : "", text: l.text });
+    const outputLines = res.lines ?? [];
+    if (state.entries.length === 0) {
+      if (outputLines.length > 0) {
+        const hasError = outputLines.some((l) => l.kind === "error");
+        const hasWarn = outputLines.some((l) => l.kind === "warn");
+        const joined = outputLines.map((l) => l.text).join("\n");
+        setWelcomeNotice(joined, hasError ? "error" : hasWarn ? "warn" : "info");
+      }
+    } else {
+      for (const l of outputLines) {
+        state.entries.push({ kind: "note", level: l.kind === "error" ? "error" : l.kind === "warn" ? "warn" : "", text: l.text });
+      }
     }
     if (res.action === "clear") state.entries = [];
     renderTranscript();
@@ -728,9 +739,22 @@ async function reloadCurrentMessages() {
   }
 }
 
+async function setRuntimeMode(next) {
+  try {
+    const res = await post("/api/mode", { mode: next });
+    state.mode = res?.mode ?? next;
+    renderHeaderAndMeta();
+  } catch (err) {
+    showToast(`模式切换失败: ${err.message}`, "error");
+  }
+}
+
 async function setPermissionMode(mode) {
   try {
-    await post("/api/permission", { permissionMode: mode });
+    const res = await post("/api/permission", { permissionMode: mode });
+    state.permissionMode = res?.permissionMode ?? mode;
+    renderHeaderAndMeta();
+    renderPermPopup();
   } catch (err) {
     showToast(`权限切换失败: ${err.message}`, "error");
   }
@@ -1179,18 +1203,31 @@ async function sendCurrentInput() {
     }
     return;
   }
-  const input = $("chat-input").value.trim();
+  const chatInputEl = $("chat-input");
+  const input = chatInputEl.value.trim();
   const attachments = pendingAttachments.splice(0, pendingAttachments.length);
   renderAttachmentBar();
-  if (!input && attachments.length === 0) return;
+  if (!input && attachments.length === 0) {
+    if (chatInputEl.value !== "") {
+      chatInputEl.value = "";
+      autoResizeInput();
+    }
+    return;
+  }
 
   if (input) {
     state.inputHistory.push(input);
     state.inputHistoryIdx = -1;
   }
-  $("chat-input").value = "";
+  chatInputEl.value = "";
   autoResizeInput();
   closeSlashPopup();
+  queueMicrotask(() => {
+    if (chatInputEl.value.trim() === "" && chatInputEl.value !== "") {
+      chatInputEl.value = "";
+      autoResizeInput();
+    }
+  });
 
   if (input.startsWith("/") && attachments.length === 0) {
     await runSlashCommand(input);
@@ -1248,6 +1285,11 @@ function toggleDrawer(force) {
 }
 
 function bindEvents() {
+  let lastEnterSubmitAt = 0;
+  const markEnterSubmitted = () => {
+    lastEnterSubmitAt = Date.now();
+  };
+
   const attachBtn = $("attach-btn");
   const attachInput = $("attach-file-input");
   if (attachBtn && attachInput) {
@@ -1262,7 +1304,16 @@ function bindEvents() {
   const input = $("chat-input");
   input.addEventListener("compositionstart", () => { state.imeComposing = true; });
   input.addEventListener("compositionend", () => { state.imeComposing = false; });
+  input.addEventListener("beforeinput", (ev) => {
+    if (ev.inputType === "insertLineBreak" && Date.now() - lastEnterSubmitAt < 120) {
+      ev.preventDefault();
+    }
+  });
   input.addEventListener("input", () => {
+    // 拦截 Enter 提交后由浏览器/自动化注入的残留换行符，确保输入框彻底归空并恢复 placeholder
+    if (Date.now() - lastEnterSubmitAt < 120 && input.value.trim() === "" && input.value !== "") {
+      input.value = "";
+    }
     autoResizeInput();
     updateSlashPopupFromInput();
   });
@@ -1301,6 +1352,7 @@ function bindEvents() {
   }
 
   input.addEventListener("keydown", (ev) => {
+    if (state.modal) return;
     if (state.imeComposing || ev.isComposing) return;
 
     if (state.permOpen) {
@@ -1339,6 +1391,8 @@ function bindEvents() {
       }
       if (ev.key === "Enter" && !ev.shiftKey) {
         ev.preventDefault();
+        ev.stopPropagation();
+        markEnterSubmitted();
         const chosen = state.slashItems[state.slashSelectedIdx];
         applyAutocompleteSelection(chosen, state.popupKind === "slash");
         return;
@@ -1353,7 +1407,7 @@ function bindEvents() {
     if (ev.key === "Tab" && !ev.shiftKey && input.value === "") {
       ev.preventDefault();
       const next = state.mode === "plan" ? "build" : "plan";
-      void post("/api/mode", { mode: next });
+      void setRuntimeMode(next);
       return;
     }
 
@@ -1369,6 +1423,8 @@ function bindEvents() {
 
     if (ev.key === "Enter" && !ev.shiftKey) {
       ev.preventDefault();
+      ev.stopPropagation();
+      markEnterSubmitted();
       void sendCurrentInput();
     }
   });
@@ -1491,7 +1547,7 @@ function bindEvents() {
   $("send-btn")?.addEventListener("click", () => void sendCurrentInput());
   $("meta-mode-btn")?.addEventListener("click", () => {
     const next = state.mode === "plan" ? "build" : "plan";
-    void post("/api/mode", { mode: next });
+    void setRuntimeMode(next);
   });
   $("meta-model-btn")?.addEventListener("click", () => void openModelsModal());
   $("meta-thinking-btn")?.addEventListener("click", () => void openThinkingModal());

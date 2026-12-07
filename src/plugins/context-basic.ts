@@ -12,20 +12,24 @@ import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.t
 import {
   CompactionServiceKey,
   ContextBuilderKey,
+  ModelProviderKey,
   SessionServiceKey
 } from "../contracts/services.ts";
-import type { ChatMessage } from "../contracts/model.ts";
+import type { ChatMessage, ModelProvider } from "../contracts/model.ts";
+import { computeDynamicContextBudget, resolveModelContextSpecs } from "../model/model-specs.ts";
 import { formatCompactionSummaryMessage, groupAtomicMessages } from "../context/compaction.ts";
 
 export interface BasicContextConfig {
-  maxMessages: number;
+  /** 显式固定最大消息数（省略时随当前模型上下文窗口动态放大，避免长任务提前失忆） */
+  maxMessages?: number | undefined;
   maxToolOutputChars: number;
-  maxTotalChars: number;
+  /** 显式固定最大字符数（省略时随模型上下文窗口动态计算） */
+  maxTotalChars?: number | undefined;
 }
 
-const DEFAULT_MAX_MESSAGES = 24;
-const DEFAULT_MAX_TOOL_OUTPUT_CHARS = 4_000;
-const DEFAULT_MAX_TOTAL_CHARS = 64_000;
+const DEFAULT_MAX_MESSAGES = 120;
+const DEFAULT_MAX_TOOL_OUTPUT_CHARS = 12_000;
+const DEFAULT_MAX_TOTAL_CHARS = 240_000;
 
 function estimateMessageChars(msg: ChatMessage): number {
   let chars = msg.content.length;
@@ -62,29 +66,60 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
     id: "context-basic",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
-    optionalRequires: [CompactionServiceKey, SessionServiceKey],
+    optionalRequires: [CompactionServiceKey, SessionServiceKey, ModelProviderKey],
     provides: [ContextBuilderKey],
 
     validateConfig(raw: unknown): BasicContextConfig {
       const r = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
       const maxMessages =
         typeof r["maxMessages"] === "number" && r["maxMessages"] > 0
-          ? r["maxMessages"]
-          : DEFAULT_MAX_MESSAGES;
+          ? Math.floor(r["maxMessages"])
+          : undefined;
       const maxToolOutputChars =
         typeof r["maxToolOutputChars"] === "number" && r["maxToolOutputChars"] > 0
-          ? r["maxToolOutputChars"]
+          ? Math.floor(r["maxToolOutputChars"])
           : DEFAULT_MAX_TOOL_OUTPUT_CHARS;
       const maxTotalChars =
         typeof r["maxTotalChars"] === "number" && r["maxTotalChars"] > 0
-          ? r["maxTotalChars"]
-          : DEFAULT_MAX_TOTAL_CHARS;
+          ? Math.floor(r["maxTotalChars"])
+          : undefined;
       return { maxMessages, maxToolOutputChars, maxTotalChars };
     },
 
     activate(ctx, config) {
       const compaction = ctx.getOptional(CompactionServiceKey);
       const session = ctx.getOptional(SessionServiceKey);
+      let activeModel: ModelProvider | undefined = ctx.getOptional(ModelProviderKey);
+
+      ctx.on<{ provider?: ModelProvider }>("model:switched", (ev) => {
+        if (ev.provider) {
+          activeModel = ev.provider;
+        }
+      });
+
+      const resolveDynamicLimits = (): { maxMessages: number; maxTotalChars: number } => {
+        if (config.maxMessages !== undefined && config.maxTotalChars !== undefined) {
+          return {
+            maxMessages: config.maxMessages,
+            maxTotalChars: config.maxTotalChars
+          };
+        }
+        if (activeModel) {
+          const spec = resolveModelContextSpecs(activeModel.name, {
+            contextWindow: activeModel.contextWindow,
+            maxOutputTokens: activeModel.maxOutputTokens
+          });
+          const dynamic = computeDynamicContextBudget(spec);
+          return {
+            maxMessages: config.maxMessages ?? dynamic.recommendedMaxMessages,
+            maxTotalChars: config.maxTotalChars ?? dynamic.recommendedMaxTotalChars
+          };
+        }
+        return {
+          maxMessages: config.maxMessages ?? DEFAULT_MAX_MESSAGES,
+          maxTotalChars: config.maxTotalChars ?? DEFAULT_MAX_TOTAL_CHARS
+        };
+      };
 
       ctx.provide(ContextBuilderKey, {
         buildMessages(
@@ -125,7 +160,8 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
             projectMessage(m, config.maxToolOutputChars, pruneFn)
           );
 
-          const budget = Math.max(1, config.maxMessages - systemMsgs.length);
+          const { maxMessages, maxTotalChars } = resolveDynamicLimits();
+          const budget = Math.max(1, maxMessages - systemMsgs.length);
           const systemChars = systemMsgs.reduce((sum, m) => sum + estimateMessageChars(m), 0);
           const groups = groupAtomicMessages(dialogMsgs);
           const kept: ChatMessage[][] = [];
@@ -137,7 +173,7 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
             const groupChars = group.reduce((sum, m) => sum + estimateMessageChars(m), 0);
             if (
               kept.length > 0 &&
-              (used + group.length > budget || usedChars + groupChars > config.maxTotalChars)
+              (used + group.length > budget || usedChars + groupChars > maxTotalChars)
             ) {
               break;
             }

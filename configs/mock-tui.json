@@ -26,6 +26,7 @@
     { "id": "model-switcher" },
     { "id": "trajectory" },
     { "id": "plugin-manager" },
+    { "id": "updater" },
     { "id": "cli-tui" }
   ]
 }

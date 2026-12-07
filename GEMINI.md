@@ -17,7 +17,7 @@
 | :--- | :--- | :--- | :--- |
 | **微内核与运行时** | 生命周期、依赖图、热重载、`sdk`、`catalog`、`bootstrap` | [01-runtime.md](docs/modules/01-runtime.md) | `src/core/shared/*`, `src/runtime/*`, `src/contracts/*`, `src/sdk.ts`, `src/catalog.ts`, `src/bootstrap.ts` |
 | **配置解析与装配** | JSON / YAML 解析、配置校验、`configs/` | [02-config.md](docs/modules/02-config.md) | `src/config/*`, `src/core/shared/yaml-parser.ts`, `configs/*` |
-| **插件管理与热挂载** | 插件发现、npm 加载、`/plugins`、Creator Mode | [03-plugin-management.md](docs/modules/03-plugin-management.md) | `src/runtime/{plugin-discovery,package-loader,plugin-validator}.ts`, `src/plugins/{plugin-manager,plugin-builder}.ts` |
+| **插件管理与热挂载** | 插件发现、npm 加载、`/plugins`、Creator Mode、`/update` 更新插件 | [03-plugin-management.md](docs/modules/03-plugin-management.md) | `src/runtime/{plugin-discovery,package-loader,plugin-validator}.ts`, `src/updater/*`, `src/plugins/{plugin-manager,plugin-builder,updater}.ts` |
 | **模型接入与切换** | 模型提供商、SSE 流式、`/models` 热切换 | [04-models.md](docs/modules/04-models.md) | `src/model/*`, `src/contracts/model.ts`, `src/plugins/model-*.ts` |
 | **循环、上下文与轨迹** | Agent 循环、历史裁剪、`update_plan`、`/trajectory` | [05-agent-loop-and-context.md](docs/modules/05-agent-loop-and-context.md) | `src/context/*`, `src/storage/trajectory-recorder.ts`, `src/plugins/{agent-loop,context-basic,compaction-basic,task-plan,trajectory}.ts` |
 | **工具、沙箱与 MCP** | 工具执行流水线、文件/Shell/搜索工具、沙箱、MCP | [06-tools-and-sandbox.md](docs/modules/06-tools-and-sandbox.md) | `src/tools/*`, `src/contracts/tool.ts`, `src/plugins/{tools,tool-*,sandbox-*,mcp-client}.ts` |

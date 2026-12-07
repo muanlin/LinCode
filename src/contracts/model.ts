@@ -85,6 +85,10 @@ export type ThinkingLevel = "enabled" | "disabled" | "low" | "medium" | "high";
 export interface ModelProvider {
   readonly name: string;
   readonly thinkingLevel?: ThinkingLevel | undefined;
+  /** 模型官方最大上下文窗口（Token 数），供自动压缩与上下文预算动态适配 */
+  readonly contextWindow?: number | undefined;
+  /** 模型单次最大输出 Token 上限 */
+  readonly maxOutputTokens?: number | undefined;
   complete(request: ModelRequest): Promise<ModelResponse>;
   completeStream?(request: ModelRequest): AsyncIterable<ModelStreamEvent>;
 }
@@ -107,6 +111,12 @@ export interface ModelCatalogPreset {
   model: string;
   description: string;
   envNames: readonly string[];
+  /** 模型官方最大上下文窗口（Token 数） */
+  contextWindow?: number | undefined;
+  /** 模型官方最大输出 Token 上限 */
+  maxOutputTokens?: number | undefined;
+  /** 建议单次请求默认 max_tokens（避免 4096 过小截断长文件/工具参数） */
+  defaultMaxTokens?: number | undefined;
   thinking?: "enabled" | "disabled" | undefined;
   thinkingLevels?: readonly ThinkingLevel[] | undefined;
 }

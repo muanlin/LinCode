@@ -173,8 +173,80 @@ export interface HookService {
   listHooks(): readonly HookRuleInfo[];
 }
 
+export type UpdaterInstallMode = "git" | "npm" | "full" | "subset";
+
+export type UpdaterConflictStrategy =
+  | "write-upstream-sidecar"
+  | "skip"
+  | "keep-local"
+  | "use-upstream";
+
+export interface UpdaterCheckSummary {
+  readonly ok: boolean;
+  readonly projectRoot: string;
+  readonly installMode: UpdaterInstallMode;
+  readonly repo: string;
+  readonly currentVersion: string;
+  readonly latestVersion?: string | undefined;
+  readonly targetTag?: string | undefined;
+  readonly releaseUrl?: string | undefined;
+  readonly hasUpdate: boolean;
+  readonly upgradeKind: "none" | "patch" | "minor" | "major" | "prerelease";
+  readonly fromCache: boolean;
+  readonly hasLockFile: boolean;
+  readonly error?: string | undefined;
+}
+
+export interface UpdaterRunSummary {
+  readonly ok: boolean;
+  readonly updated: boolean;
+  readonly installMode: UpdaterInstallMode;
+  readonly message: string;
+  readonly warnings: readonly string[];
+}
+
+export interface UpdaterStatusView {
+  readonly projectRoot: string;
+  readonly installMode: UpdaterInstallMode;
+  readonly currentVersion: string;
+  readonly hasLockFile: boolean;
+  readonly repo: string;
+  readonly modules: readonly string[];
+  readonly managedFileCount: number;
+  readonly locallyModifiedFiles: readonly string[];
+  readonly missingManagedFiles: readonly string[];
+  readonly backupCount: number;
+}
+
+export interface UpdaterRollbackSummary {
+  readonly rolledBack: boolean;
+  readonly backupId?: string | undefined;
+  readonly message: string;
+}
+
+/** GitHub 版本探测与按需框架子集更新服务契约 */
+export interface UpdaterService {
+  check(options?: { forceCheck?: boolean | undefined }): Promise<UpdaterCheckSummary>;
+  apply(options?: {
+    dryRun?: boolean | undefined;
+    allowMajor?: boolean | undefined;
+    conflictStrategy?: UpdaterConflictStrategy | undefined;
+  }): Promise<UpdaterRunSummary>;
+  getStatus(): Promise<UpdaterStatusView>;
+  initFrameworkLock(projectRoot?: string): Promise<{
+    lockPath?: string | undefined;
+    installMode: "full" | "subset";
+    version: string;
+    modules: readonly string[];
+    matchedFileCount: number;
+    skippedFrameworkFiles: number;
+  }>;
+  rollback(backupId?: string): Promise<UpdaterRollbackSummary>;
+}
+
 export const ModeServiceKey = defineServiceKey<ModeService>("runtime.mode");
 export const PermissionServiceKey = defineServiceKey<PermissionService>("permission.service");
 export const SandboxServiceKey = defineServiceKey<SandboxService>("sandbox.service");
 export const PluginManagerKey = defineServiceKey<PluginManagerService>("plugin.manager");
 export const HookServiceKey = defineServiceKey<HookService>("runtime.hooks");
+export const UpdaterServiceKey = defineServiceKey<UpdaterService>("runtime.updater");

@@ -15,6 +15,8 @@ export interface AnthropicModelPluginConfig {
   anthropicVersion?: string | undefined;
   timeoutMs?: number | undefined;
   defaultMaxTokens?: number | undefined;
+  contextWindow?: number | undefined;
+  maxOutputTokens?: number | undefined;
   maxCalls?: number | undefined;
 }
 
@@ -60,6 +62,14 @@ export function createAnthropicModelPlugin(): PluginDefinition<AnthropicModelPlu
         timeoutMs: typeof r["timeoutMs"] === "number" ? r["timeoutMs"] : undefined,
         defaultMaxTokens:
           typeof r["defaultMaxTokens"] === "number" ? r["defaultMaxTokens"] : undefined,
+        contextWindow:
+          typeof r["contextWindow"] === "number" && r["contextWindow"] >= 1024
+            ? Math.floor(r["contextWindow"])
+            : undefined,
+        maxOutputTokens:
+          typeof r["maxOutputTokens"] === "number" && r["maxOutputTokens"] >= 256
+            ? Math.floor(r["maxOutputTokens"])
+            : undefined,
         maxCalls: typeof r["maxCalls"] === "number" ? r["maxCalls"] : undefined
       };
     },
@@ -75,6 +85,8 @@ export function createAnthropicModelPlugin(): PluginDefinition<AnthropicModelPlu
         anthropicVersion: config.anthropicVersion,
         timeoutMs: config.timeoutMs,
         defaultMaxTokens: config.defaultMaxTokens,
+        contextWindow: config.contextWindow,
+        maxOutputTokens: config.maxOutputTokens,
         maxCalls: config.maxCalls
       });
       ctx.provide(ModelProviderKey, provider);

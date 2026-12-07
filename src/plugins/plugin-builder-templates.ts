@@ -33,6 +33,7 @@ export const CONTRACT_SUMMARY = {
     { key: "TaskPlanServiceKey", id: "task.plan", dshNames: ["plan", "task.plan"] },
     { key: "SandboxServiceKey", id: "sandbox.service", dshNames: ["sandbox", "sandbox.service"] },
     { key: "HookServiceKey", id: "runtime.hooks", dshNames: ["hooks", "runtime.hooks"] },
+    { key: "UpdaterServiceKey", id: "runtime.updater", dshNames: ["updater", "runtime.updater"] },
     { key: "TrajectoryServiceKey", id: "agent.trajectory", dshNames: ["trajectory", "agent.trajectory"] },
     { key: "PluginManagerKey", id: "plugin.manager", dshNames: ["plugins", "pluginManager", "plugin.manager"] },
     { key: "WebServerServiceKey", id: "ui.web.server", dshNames: ["web", "webServer", "ui.web.server"] }

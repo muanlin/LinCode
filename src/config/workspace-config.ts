@@ -17,6 +17,7 @@ import {
 import {
   parseAppConfigText,
   type AppConfig,
+  type AppUpdateConfig,
   type AutoDiscoverConfig,
   type PluginEntryConfig,
   type PluginRegistryConfig
@@ -59,7 +60,8 @@ function isSecurityLockedPluginId(pluginId: string): boolean {
     pluginId === "subagent-external" ||
     pluginId === "web-ui" ||
     pluginId === "plugin-manager" ||
-    pluginId === "plugin-builder"
+    pluginId === "plugin-builder" ||
+    pluginId === "updater"
   );
 }
 
@@ -263,9 +265,57 @@ export async function loadWorkspaceConfigFile(filePath: string): Promise<AppConf
  * - 禁止修改、禁用或替换策略/审批/沙箱/Shell/删除/`hooks` 等敏感安全插件；
  * - 对允许扩展的普通插件执行配置合并并校准 `permissionTier` 上限。
  */
+const UPDATE_MODE_RANK: Readonly<Record<"off" | "notify" | "auto", number>> = {
+  off: 0,
+  notify: 1,
+  auto: 2
+};
+
+function mergeUpdateConfig(
+  baseUpdate?: AppUpdateConfig,
+  wsUpdate?: AppUpdateConfig
+): AppUpdateConfig | undefined {
+  if (!baseUpdate && !wsUpdate) {
+    return undefined;
+  }
+  if (!wsUpdate) {
+    return { ...baseUpdate };
+  }
+  // 禁止不可信项目配置篡改更新源仓库、镜像代理或放宽跨主版本/自动更新边界
+  if (wsUpdate.repo !== undefined && wsUpdate.repo !== baseUpdate?.repo) {
+    throw new Error(`安全策略拒绝: 项目配置禁止覆盖 update.repo ('${wsUpdate.repo}')`);
+  }
+  if (wsUpdate.mirrorBaseUrl !== undefined && wsUpdate.mirrorBaseUrl !== baseUpdate?.mirrorBaseUrl) {
+    throw new Error("安全策略拒绝: 项目配置禁止覆盖 update.mirrorBaseUrl");
+  }
+  if (wsUpdate.allowMajor === true && baseUpdate?.allowMajor !== true) {
+    throw new Error("安全策略拒绝: 项目配置禁止开启 update.allowMajor");
+  }
+  if (baseUpdate?.enabled === false && wsUpdate.enabled === true) {
+    throw new Error("安全策略拒绝: 基础配置已关闭 update，项目配置禁止重新开启");
+  }
+  const baseMode = baseUpdate?.mode ?? "auto";
+  if (wsUpdate.mode !== undefined && UPDATE_MODE_RANK[wsUpdate.mode] > UPDATE_MODE_RANK[baseMode]) {
+    throw new Error(
+      `安全策略拒绝: 项目配置禁止将 update.mode 从 '${baseMode}' 放宽为 '${wsUpdate.mode}'`
+    );
+  }
+  return {
+    ...baseUpdate,
+    ...(wsUpdate.enabled !== undefined ? { enabled: wsUpdate.enabled } : {}),
+    ...(wsUpdate.mode !== undefined ? { mode: wsUpdate.mode } : {}),
+    ...(wsUpdate.conflictStrategy !== undefined ? { conflictStrategy: wsUpdate.conflictStrategy } : {}),
+    ...(wsUpdate.checkIntervalMinutes !== undefined
+      ? { checkIntervalMinutes: wsUpdate.checkIntervalMinutes }
+      : {}),
+    ...(wsUpdate.timeoutMs !== undefined ? { timeoutMs: wsUpdate.timeoutMs } : {})
+  };
+}
+
 export function mergeWorkspaceAppConfig(base: AppConfig, workspace: AppConfig): AppConfig {
   const registry = mergeRegistryConfig(base.registry, workspace.registry);
   const autoDiscover = mergeAutoDiscoverConfig(base.autoDiscover, workspace.autoDiscover);
+  const update = mergeUpdateConfig(base.update, workspace.update);
 
   const mergedPlugins: PluginEntryConfig[] = base.plugins.map((p) => ({
     ...p,
@@ -362,6 +412,7 @@ export function mergeWorkspaceAppConfig(base: AppConfig, workspace: AppConfig): 
   return {
     plugins: mergedPlugins,
     ...(autoDiscover ? { autoDiscover } : {}),
-    ...(registry ? { registry } : {})
+    ...(registry ? { registry } : {}),
+    ...(update ? { update } : {})
   };
 }

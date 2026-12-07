@@ -15,6 +15,8 @@ export interface OpenAIModelPluginConfig {
   timeoutMs?: number | undefined;
   maxCalls?: number | undefined;
   defaultMaxTokens?: number | undefined;
+  contextWindow?: number | undefined;
+  maxOutputTokens?: number | undefined;
 }
 
 export function createOpenAIModelPlugin(): PluginDefinition<OpenAIModelPluginConfig> {
@@ -55,6 +57,14 @@ export function createOpenAIModelPlugin(): PluginDefinition<OpenAIModelPluginCon
         defaultMaxTokens:
           typeof r["defaultMaxTokens"] === "number" && r["defaultMaxTokens"] > 0
             ? r["defaultMaxTokens"]
+            : undefined,
+        contextWindow:
+          typeof r["contextWindow"] === "number" && r["contextWindow"] >= 1024
+            ? Math.floor(r["contextWindow"])
+            : undefined,
+        maxOutputTokens:
+          typeof r["maxOutputTokens"] === "number" && r["maxOutputTokens"] >= 256
+            ? Math.floor(r["maxOutputTokens"])
             : undefined
       };
     },
@@ -69,7 +79,9 @@ export function createOpenAIModelPlugin(): PluginDefinition<OpenAIModelPluginCon
         model: config.model,
         timeoutMs: config.timeoutMs,
         maxCalls: config.maxCalls,
-        defaultMaxTokens: config.defaultMaxTokens
+        defaultMaxTokens: config.defaultMaxTokens,
+        contextWindow: config.contextWindow,
+        maxOutputTokens: config.maxOutputTokens
       });
       ctx.provide(ModelProviderKey, provider);
     }
