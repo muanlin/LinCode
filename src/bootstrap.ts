@@ -26,6 +26,7 @@ import {
   parseBootstrapCliArgs
 } from "./config/cli-args.ts";
 import { resolveHeadlessPrompt, runHeadlessPrintTurn } from "./cli/headless.ts";
+import { createPathAttachments } from "./context/attachments.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "./diagnostics/doctor.ts";
 import { findLatestSessionId } from "./storage/jsonl-store.ts";
 import { APP_VERSION } from "./version.ts";
@@ -453,7 +454,11 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
   });
 
   if (cli.print) {
-    const prompt = await resolveHeadlessPrompt(cli.prompt);
+    const cliAttachments = createPathAttachments([...cli.images, ...cli.files]);
+    const prompt =
+      cliAttachments.length > 0 && (!cli.prompt || cli.prompt.trim() === "")
+        ? "请分析附带的文件内容。"
+        : await resolveHeadlessPrompt(cli.prompt);
     const runtime = await startFromAppConfig(appConfig, {
       includeCli: false,
       silentLogger: true,
@@ -462,6 +467,7 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
     const execution = await runHeadlessPrintTurn({
       runtime,
       prompt,
+      ...(cliAttachments.length > 0 ? { attachments: cliAttachments } : {}),
       sessionId: effectiveSessionId,
       json: cli.json
     });

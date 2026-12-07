@@ -8,9 +8,42 @@ import type { JsonSchemaObject, ToolCall } from "./tool.ts";
 
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
+export type ImageMediaType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+
+/** 多模态图像数据源：支持内联 base64 或远程 URL */
+export type ImageSource =
+  | { readonly type: "base64"; readonly mediaType: ImageMediaType; readonly data: string }
+  | { readonly type: "url"; readonly url: string };
+
+/** 用户/工具消息文件附件数据源：支持纯文本、base64 二进制或工作区相对路径 */
+export type FileAttachmentSource =
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "base64"; readonly data: string }
+  | { readonly type: "path"; readonly path: string };
+
+/** 多模态内容块：文本、图像或通用文件附件（如 PDF、代码、JSON、工程数据） */
+export type ContentPart =
+  | { readonly type: "text"; readonly text: string }
+  | {
+      readonly type: "image";
+      readonly source: ImageSource;
+      readonly alt?: string | undefined;
+      readonly detail?: "auto" | "low" | "high" | undefined;
+    }
+  | {
+      readonly type: "file";
+      readonly filename: string;
+      readonly mimeType: string;
+      readonly source: FileAttachmentSource;
+      readonly sizeBytes?: number | undefined;
+    };
+
 export interface ChatMessage {
   role: ChatRole;
+  /** 可读文本内容（始终保留用于纯文本降级、TUI 渲染、会话检索与摘要） */
   content: string;
+  /** 可选多模态内容块（图像与文件附件）；视觉/多模态 Provider 优先序列化该字段 */
+  parts?: readonly ContentPart[] | undefined;
   toolCalls?: ToolCall[] | undefined;
   toolCallId?: string | undefined;
   usage?: ModelUsage | undefined;

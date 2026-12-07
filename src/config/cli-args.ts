@@ -23,6 +23,8 @@ export interface BootstrapCliArgs {
   continueSession: boolean;
   disableLocalConfig: boolean;
   configPath?: string | undefined;
+  images: string[];
+  files: string[];
 }
 
 export interface CliConfigOverrides {
@@ -64,6 +66,8 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
   let continueSession = false;
   let disableLocalConfig = false;
   let configPath: string | undefined;
+  const images: string[] = [];
+  const files: string[] = [];
   const positional: string[] = [];
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -133,6 +137,24 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
       );
       i = nextIdx;
       configPath = value;
+    } else if (
+      arg === "-i" ||
+      arg === "--image" ||
+      arg.startsWith("--image=")
+    ) {
+      const flag = arg === "-i" ? "-i" : "--image";
+      const { value, nextIdx } = readFlagValue(argv, i, flag, `CLI 参数 ${flag} 缺少图片路径`);
+      i = nextIdx;
+      images.push(value);
+    } else if (
+      arg === "-f" ||
+      arg === "--file" ||
+      arg.startsWith("--file=")
+    ) {
+      const flag = arg === "-f" ? "-f" : "--file";
+      const { value, nextIdx } = readFlagValue(argv, i, flag, `CLI 参数 ${flag} 缺少文件路径`);
+      i = nextIdx;
+      files.push(value);
     } else if (arg === "--port" || arg.startsWith("--port=")) {
       const { value: rawPort, nextIdx } = readFlagValue(argv, i, "--port", "CLI 参数 --port 缺少端口号");
       i = nextIdx;
@@ -171,7 +193,9 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
     sessionId,
     continueSession,
     disableLocalConfig,
-    configPath
+    configPath,
+    images,
+    files
   };
 }
 
@@ -186,6 +210,8 @@ export function formatCliHelpText(version: string): string {
     "选项:",
     "  --config <path>      指定应用配置文件（支持 .json / .yaml / .yml）",
     "  -p, --print [prompt] 无头单轮执行：运行一次推理并输出结果后退出（支持 stdin 管道）",
+    "  -i, --image <path>   附带工作区图片文件（可重复指定，配合 --print 多模态推理）",
+    "  -f, --file <path>    附带工作区文档/代码文件（支持 .pdf/.docx/.xlsx/文本，可重复指定）",
     "  --json               配合 --print 输出结构化 JSON 结果",
     "  --output-format <f>  配合 --print 指定输出格式（text | json）",
     "  -c, --continue       自动恢复工作区最近一次持久化会话",

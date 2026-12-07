@@ -727,7 +727,7 @@ async function setPermissionMode(mode) {
 
 const SSE_EVENTS = [
   "agent:turn:start", "agent:step:start", "agent:text:delta", "agent:step:end",
-  "agent:tool:start", "agent:tool:end", "agent:question:answered", "agent:turn:end",
+  "agent:tool:start", "agent:tool:end", "agent:artifact:created", "agent:question:answered", "agent:turn:end",
   "web:turn:error", "context:compacted",
   "approval:pending", "approval:resolved",
   "question:pending", "question:resolved",
@@ -796,6 +796,18 @@ function handleSseEvent(name, data) {
       renderTranscript();
       break;
     }
+
+    case "agent:artifact:created":
+      if (Array.isArray(data.artifacts) && data.artifacts.length > 0) {
+        state.entries.push({
+          kind: "artifact",
+          callId: data.callId,
+          toolName: data.toolName,
+          artifacts: data.artifacts
+        });
+        renderTranscript();
+      }
+      break;
 
     case "agent:question:answered":
       if (data.content) {
@@ -1010,6 +1022,95 @@ function autoResizeInput() {
   input.style.height = `${Math.min(160, Math.max(24, input.scrollHeight))}px`;
 }
 
+const pendingAttachments = [];
+const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+function renderAttachmentBar() {
+  const bar = $("attachment-bar");
+  if (!bar) return;
+  bar.textContent = "";
+  if (pendingAttachments.length === 0) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  pendingAttachments.forEach((att, idx) => {
+    const chip = document.createElement("span");
+    chip.className = "attachment-chip";
+    const label = att.type === "image" ? `🖼 ${att.alt || att.source.mediaType}` : `📄 ${att.filename}`;
+    chip.append(document.createTextNode(label));
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "attachment-rm";
+    rm.textContent = "×";
+    rm.addEventListener("click", () => {
+      pendingAttachments.splice(idx, 1);
+      renderAttachmentBar();
+    });
+    chip.append(rm);
+    bar.append(chip);
+  });
+}
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || "");
+      const idx = res.indexOf(",");
+      resolve(idx >= 0 ? res.slice(idx + 1) : res);
+    };
+    reader.onerror = () => reject(reader.error || new Error("读取文件失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function handleSelectedFiles(fileList) {
+  for (const file of Array.from(fileList || [])) {
+    if (pendingAttachments.length >= 8) {
+      showToast("单条消息最多附加 8 个文件", "error");
+      break;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showToast(`文件 '${file.name}' 超过 5MB 上限`, "error");
+      continue;
+    }
+    const mime = file.type || "application/octet-stream";
+    if (IMAGE_MIMES.has(mime)) {
+      const data = await readFileAsBase64(file);
+      pendingAttachments.push({
+        type: "image",
+        source: { type: "base64", mediaType: mime, data },
+        alt: file.name
+      });
+    } else if (
+      mime.startsWith("text/") ||
+      mime === "application/json" ||
+      mime === "image/svg+xml" ||
+      /\.(md|txt|json|yaml|yml|ts|js|mjs|py|c|h|cpp|eprj3|kicad_sch|kicad_pcb|csv|xml|svg)$/i.test(file.name)
+    ) {
+      const text = await file.text();
+      pendingAttachments.push({
+        type: "file",
+        filename: file.name,
+        mimeType: mime,
+        source: { type: "text", text },
+        sizeBytes: file.size
+      });
+    } else {
+      const data = await readFileAsBase64(file);
+      pendingAttachments.push({
+        type: "file",
+        filename: file.name,
+        mimeType: mime,
+        source: { type: "base64", data },
+        sizeBytes: file.size
+      });
+    }
+  }
+  renderAttachmentBar();
+}
+
 async function sendCurrentInput() {
   if (state.isRunning) {
     try {
@@ -1021,25 +1122,34 @@ async function sendCurrentInput() {
     return;
   }
   const input = $("chat-input").value.trim();
-  if (!input) return;
+  const attachments = pendingAttachments.splice(0, pendingAttachments.length);
+  renderAttachmentBar();
+  if (!input && attachments.length === 0) return;
 
-  state.inputHistory.push(input);
-  state.inputHistoryIdx = -1;
+  if (input) {
+    state.inputHistory.push(input);
+    state.inputHistoryIdx = -1;
+  }
   $("chat-input").value = "";
   autoResizeInput();
   closeSlashPopup();
 
-  if (input.startsWith("/")) {
+  if (input.startsWith("/") && attachments.length === 0) {
     await runSlashCommand(input);
     return;
   }
 
   try {
-    await post("/api/chat/turn", { input });
+    await post("/api/chat/turn", {
+      input,
+      ...(attachments.length > 0 ? { attachments } : {})
+    });
     setRunning(true);
   } catch (err) {
     showToast(`发送失败: ${err.message}`, "error");
     $("chat-input").value = input;
+    pendingAttachments.push(...attachments);
+    renderAttachmentBar();
     autoResizeInput();
   }
 }
@@ -1054,6 +1164,17 @@ function toggleDrawer(force) {
 }
 
 function bindEvents() {
+  const attachBtn = $("attach-btn");
+  const attachInput = $("attach-file-input");
+  if (attachBtn && attachInput) {
+    attachBtn.addEventListener("click", () => attachInput.click());
+    attachInput.addEventListener("change", () => {
+      void handleSelectedFiles(attachInput.files).finally(() => {
+        attachInput.value = "";
+      });
+    });
+  }
+
   const input = $("chat-input");
   input.addEventListener("compositionstart", () => { state.imeComposing = true; });
   input.addEventListener("compositionend", () => { state.imeComposing = false; });
@@ -1061,6 +1182,39 @@ function bindEvents() {
     autoResizeInput();
     updateSlashPopupFromInput();
   });
+
+  // 支持 Ctrl+V 直接粘贴剪贴板截图/文件
+  input.addEventListener("paste", (ev) => {
+    const items = Array.from(ev.clipboardData?.items || []);
+    const files = items
+      .filter((item) => item.kind === "file")
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+    if (files.length > 0) {
+      ev.preventDefault();
+      void handleSelectedFiles(files);
+    }
+  });
+
+  // 支持拖拽图片/Office/PDF/代码文件到输入卡片
+  const inputCard = $("input-card");
+  if (inputCard) {
+    inputCard.addEventListener("dragover", (ev) => {
+      ev.preventDefault();
+      inputCard.classList.add("drag-over");
+    });
+    inputCard.addEventListener("dragleave", () => {
+      inputCard.classList.remove("drag-over");
+    });
+    inputCard.addEventListener("drop", (ev) => {
+      ev.preventDefault();
+      inputCard.classList.remove("drag-over");
+      const files = ev.dataTransfer?.files;
+      if (files && files.length > 0) {
+        void handleSelectedFiles(files);
+      }
+    });
+  }
 
   input.addEventListener("keydown", (ev) => {
     if (state.imeComposing || ev.isComposing) return;

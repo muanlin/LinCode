@@ -7,6 +7,7 @@
 
 import type {
   ChatMessage,
+  ContentPart,
   ModelProvider,
   ModelRequest,
   ModelResponse,
@@ -15,6 +16,7 @@ import type {
   ThinkingLevel
 } from "../contracts/model.ts";
 import type { ToolCall } from "../contracts/tool.ts";
+import { isTextLikeMimeType } from "../context/attachments.ts";
 import { isRecord, readSseLines, sendJsonPost } from "./http-transport.ts";
 
 export interface OpenAICompatibleOptions {
@@ -60,32 +62,129 @@ function mapFinishReason(reason: unknown): ModelResponse["finishReason"] {
   return "unknown";
 }
 
-function serializeMessage(msg: ChatMessage): Record<string, unknown> {
-  if (msg.role === "tool") {
+function formatFilePartAsOpenAIBlock(
+  part: Extract<ContentPart, { type: "file" }>
+): Record<string, unknown> {
+  if (part.source.type === "text") {
     return {
-      role: "tool",
-      tool_call_id: msg.toolCallId ?? "",
-      content: msg.content
+      type: "text",
+      text: `[附件文件: ${part.filename} (${part.mimeType})]\n${part.source.text}`
     };
   }
-  if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
-    return {
-      role: "assistant",
-      content: msg.content || null,
-      tool_calls: msg.toolCalls.map((tc) => ({
-        id: tc.id,
-        type: "function",
-        function: {
-          name: tc.name,
-          arguments: tc.rawArguments
+  if (part.source.type === "base64") {
+    if (isTextLikeMimeType(part.mimeType)) {
+      const decoded = Buffer.from(part.source.data, "base64").toString("utf-8");
+      return {
+        type: "text",
+        text: `[附件文件: ${part.filename} (${part.mimeType})]\n${decoded}`
+      };
+    }
+    if (part.mimeType === "application/pdf") {
+      return {
+        type: "file",
+        file: {
+          filename: part.filename,
+          file_data: `data:${part.mimeType};base64,${part.source.data}`
         }
-      }))
+      };
+    }
+    return {
+      type: "text",
+      text: `[二进制附件: ${part.filename} (${part.mimeType}, ${part.sizeBytes ?? 0} bytes)]`
     };
   }
   return {
-    role: msg.role,
-    content: msg.content
+    type: "text",
+    text: `[工作区文件附件: ${part.filename} (${part.source.path})]`
   };
+}
+
+function serializePartsForOpenAI(
+  fallbackText: string,
+  parts: readonly ContentPart[]
+): Array<Record<string, unknown>> {
+  const blocks: Array<Record<string, unknown>> = [];
+  const hasExplicitText = parts.some((p) => p.type === "text");
+  if (!hasExplicitText && fallbackText.trim() !== "") {
+    blocks.push({ type: "text", text: fallbackText });
+  }
+  for (const part of parts) {
+    if (part.type === "text") {
+      blocks.push({ type: "text", text: part.text });
+    } else if (part.type === "image") {
+      const url =
+        part.source.type === "url"
+          ? part.source.url
+          : `data:${part.source.mediaType};base64,${part.source.data}`;
+      blocks.push({
+        type: "image_url",
+        image_url: {
+          url,
+          ...(part.detail ? { detail: part.detail } : {})
+        }
+      });
+    } else if (part.type === "file") {
+      blocks.push(formatFilePartAsOpenAIBlock(part));
+    }
+  }
+  return blocks;
+}
+
+export function serializeOpenAIMessages(
+  messages: readonly ChatMessage[]
+): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  for (const msg of messages) {
+    if (msg.role === "tool") {
+      out.push({
+        role: "tool",
+        tool_call_id: msg.toolCallId ?? "",
+        content: msg.content
+      });
+      // OpenAI chat/completions 规范中 tool 消息仅允许字符串 content；
+      // 若工具返回了图像或文件多模态块，紧随其后注入一条瞬态 user 消息供视觉模型自检
+      if (msg.parts && msg.parts.length > 0) {
+        const mediaBlocks = serializePartsForOpenAI(
+          `[工具调用 ${msg.toolCallId ?? ""} 返回的附件]`,
+          msg.parts
+        );
+        if (mediaBlocks.length > 0) {
+          out.push({ role: "user", content: mediaBlocks });
+        }
+      }
+      continue;
+    }
+
+    if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
+      out.push({
+        role: "assistant",
+        content: msg.content || null,
+        tool_calls: msg.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: "function",
+          function: {
+            name: tc.name,
+            arguments: tc.rawArguments
+          }
+        }))
+      });
+      continue;
+    }
+
+    if (msg.role === "user" && msg.parts && msg.parts.length > 0) {
+      out.push({
+        role: "user",
+        content: serializePartsForOpenAI(msg.content, msg.parts)
+      });
+      continue;
+    }
+
+    out.push({
+      role: msg.role,
+      content: msg.content
+    });
+  }
+  return out;
 }
 
 function parseToolCalls(raw: unknown): ToolCall[] | undefined {
@@ -168,7 +267,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     const payload: Record<string, unknown> = {
       ...(this.extraBody ?? {}),
       model: this.model,
-      messages: request.messages.map(serializeMessage),
+      messages: serializeOpenAIMessages(request.messages),
       max_tokens: maxTokens,
       stream
     };

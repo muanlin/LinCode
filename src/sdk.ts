@@ -34,6 +34,10 @@ export type {
 export type {
   ChatMessage,
   ChatRole,
+  ContentPart,
+  FileAttachmentSource,
+  ImageMediaType,
+  ImageSource,
   ModelCatalogEntry,
   ModelCatalogPreset,
   ModelProvider,
@@ -46,12 +50,16 @@ export type {
   ThinkingLevel
 } from "./contracts/model.ts";
 
-export type {
-  JsonSchemaObject,
-  ToolCall,
-  ToolDefinition,
-  ToolMetadata,
-  ToolResult
+export {
+  defineRichTool,
+  type JsonSchemaObject,
+  type ToolArtifact,
+  type ToolArtifactKind,
+  type ToolCall,
+  type ToolDefinition,
+  type ToolMetadata,
+  type ToolResult,
+  type ToolRichOutput
 } from "./contracts/tool.ts";
 
 export {
@@ -81,6 +89,7 @@ export {
   TrajectoryServiceKey,
   WebServerServiceKey,
   type AgentRunner,
+  type AgentTurnOptions,
   type AgentTurnResult,
   type ApprovalKind,
   type ApprovalPort,
@@ -168,6 +177,10 @@ export {
   type TrajectoryStepView,
   type TrajectoryToolEntryView,
   type TrajectoryTurnView,
+  type WebPanelSpec,
+  type WebPluginRoute,
+  type WebPluginRouteRequest,
+  type WebPluginRouteResponse,
   type WebServerInfo,
   type WebServerService
 } from "./contracts/services.ts";

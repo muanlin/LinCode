@@ -8,6 +8,7 @@
 
 import type {
   ChatMessage,
+  ContentPart,
   ModelProvider,
   ModelRequest,
   ModelResponse,
@@ -16,6 +17,7 @@ import type {
   ModelUsage
 } from "../contracts/model.ts";
 import type { ToolCall } from "../contracts/tool.ts";
+import { isTextLikeMimeType } from "../context/attachments.ts";
 import { isRecord, readSseLines, sendJsonPost } from "./http-transport.ts";
 
 export interface AnthropicProviderOptions {
@@ -81,6 +83,77 @@ function appendUserBlock(
   out.push({ role: "user", content: [block] });
 }
 
+function serializePartsForAnthropic(
+  fallbackText: string,
+  parts: readonly ContentPart[]
+): AnthropicContentBlock[] {
+  const blocks: AnthropicContentBlock[] = [];
+  const hasExplicitText = parts.some((p) => p.type === "text");
+  if (!hasExplicitText && fallbackText.trim() !== "") {
+    blocks.push({ type: "text", text: fallbackText });
+  }
+  for (const part of parts) {
+    if (part.type === "text") {
+      blocks.push({ type: "text", text: part.text });
+    } else if (part.type === "image") {
+      if (part.source.type === "base64") {
+        blocks.push({
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: part.source.mediaType,
+            data: part.source.data
+          }
+        });
+      } else {
+        blocks.push({
+          type: "image",
+          source: {
+            type: "url",
+            url: part.source.url
+          }
+        });
+      }
+    } else if (part.type === "file") {
+      if (part.source.type === "text") {
+        blocks.push({
+          type: "text",
+          text: `[附件文件: ${part.filename} (${part.mimeType})]\n${part.source.text}`
+        });
+      } else if (part.source.type === "base64") {
+        if (part.mimeType === "application/pdf") {
+          blocks.push({
+            type: "document",
+            title: part.filename,
+            source: {
+              type: "base64",
+              media_type: "application/pdf",
+              data: part.source.data
+            }
+          });
+        } else if (isTextLikeMimeType(part.mimeType)) {
+          const decoded = Buffer.from(part.source.data, "base64").toString("utf-8");
+          blocks.push({
+            type: "text",
+            text: `[附件文件: ${part.filename} (${part.mimeType})]\n${decoded}`
+          });
+        } else {
+          blocks.push({
+            type: "text",
+            text: `[二进制附件: ${part.filename} (${part.mimeType}, ${part.sizeBytes ?? 0} bytes)]`
+          });
+        }
+      } else {
+        blocks.push({
+          type: "text",
+          text: `[工作区文件附件: ${part.filename} (${part.source.path})]`
+        });
+      }
+    }
+  }
+  return blocks;
+}
+
 export function serializeAnthropicRequestBody(messages: readonly ChatMessage[]): {
   system?: string;
   messages: AnthropicWireMessage[];
@@ -97,15 +170,26 @@ export function serializeAnthropicRequestBody(messages: readonly ChatMessage[]):
     }
 
     if (msg.role === "tool") {
+      const toolContent =
+        msg.parts && msg.parts.length > 0
+          ? serializePartsForAnthropic(msg.content, msg.parts)
+          : msg.content;
       appendUserBlock(wireMessages, {
         type: "tool_result",
         tool_use_id: msg.toolCallId ?? "",
-        content: msg.content
+        content: toolContent
       });
       continue;
     }
 
     if (msg.role === "user") {
+      if (msg.parts && msg.parts.length > 0) {
+        const blocks = serializePartsForAnthropic(msg.content, msg.parts);
+        for (const block of blocks) {
+          appendUserBlock(wireMessages, block);
+        }
+        continue;
+      }
       const prev = wireMessages[wireMessages.length - 1];
       if (prev && prev.role === "user") {
         appendUserBlock(wireMessages, { type: "text", text: msg.content });

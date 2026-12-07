@@ -166,6 +166,8 @@
   <div id="input-card" class="input-card">
     <div id="slash-popup" class="slash-popup hidden" role="listbox"></div>
     <div id="perm-popup" class="perm-popup hidden" role="listbox"></div>
+    <div id="attachment-bar" class="attachment-bar hidden"></div>
+    <input id="attach-file-input" type="file" multiple class="hidden" />
     <div class="input-card-body">
       <textarea id="chat-input" rows="1" placeholder='Ask anything... (/help 查看命令)'></textarea>
     </div>
@@ -176,6 +178,8 @@
         <button id="meta-model-btn" class="meta-link bright-link" type="button" title="切换模型 (/models)">LinCode</button>
         <span class="meta-sep">·</span>
         <button id="meta-thinking-btn" class="meta-link muted-link" type="button" title="调整思考强度 (/thinking)">默认</button>
+        <span class="meta-sep">·</span>
+        <button id="attach-btn" class="meta-link muted-link" type="button" title="附加图片或文件">📎 附件</button>
       </div>
       <div class="meta-right">
         <button id="meta-perm-btn" class="perm-badge" type="button" title="权限档位 (Ctrl+P / Shift+Tab)">⚑ 每次询问 ▾</button>

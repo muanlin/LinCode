@@ -11,7 +11,7 @@ export interface ReadOnlyPolicyConfig {
   allowedTools: string[];
 }
 
-const DEFAULT_ALLOWED = ["calculator", "list_files", "read_file", "question"];
+const DEFAULT_ALLOWED = ["calculator", "list_files", "read_file", "read_document", "question"];
 
 export function createReadOnlyPolicyPlugin(): PluginDefinition<ReadOnlyPolicyConfig> {
   return {

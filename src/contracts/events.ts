@@ -6,6 +6,7 @@
  */
 
 import type { ModelProvider, ModelUsage } from "./model.ts";
+import type { ToolArtifact } from "./tool.ts";
 import type {
   ApprovalUiEvent,
   PermissionPolicyMode,
@@ -44,6 +45,12 @@ export interface LinCodeEventMap {
     toolNames: readonly string[];
   };
   "agent:text:delta": { delta: string };
+  "agent:artifact:created": {
+    callId: string;
+    toolName: string;
+    sessionId?: string | undefined;
+    artifacts: readonly ToolArtifact[];
+  };
 
   // 会话与压缩事件
   "session:cleared": { sessionId?: string | undefined };

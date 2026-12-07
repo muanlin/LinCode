@@ -1070,3 +1070,102 @@ body.collapse-right .right-sidebar { display: none; }
   color: var(--text);
 }
 .toast.error { border-left-color: var(--red); color: var(--red); }
+
+/* === 多模态附件栏与富产物卡片 === */
+.attachment-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px 2px;
+}
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.attachment-rm {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+  opacity: 0.7;
+}
+.attachment-rm:hover { opacity: 1; }
+
+.artifact-card {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.03);
+}
+.artifact-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+.artifact-badge {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(99, 179, 237, 0.2);
+  color: #90cdf4;
+  font-weight: 600;
+}
+.artifact-item { margin-top: 6px; }
+.artifact-title-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.artifact-mime, .artifact-path {
+  font-size: 11px;
+  opacity: 0.7;
+}
+.artifact-path-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+.artifact-download-btn {
+  border: 1px solid rgba(99, 179, 237, 0.35);
+  background: rgba(99, 179, 237, 0.14);
+  color: #90cdf4;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.artifact-download-btn:hover {
+  background: rgba(99, 179, 237, 0.28);
+}
+.input-card.drag-over {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
+.artifact-img {
+  margin-top: 6px;
+  max-width: 100%;
+  max-height: 360px;
+  border-radius: 4px;
+  background: #fff;
+}
+.artifact-pre {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 260px;
+  overflow: auto;
+  font-size: 12px;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 4px;
+}

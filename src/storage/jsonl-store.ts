@@ -76,6 +76,18 @@ function validateEvent(raw: unknown, expectedSessionId: string, expectedSeq: num
   if (typeof msg["role"] !== "string" || typeof msg["content"] !== "string") {
     throw new Error("事件 message 缺少合法的 role 或 content");
   }
+  if (msg["parts"] !== undefined) {
+    if (
+      !Array.isArray(msg["parts"]) ||
+      !msg["parts"].every(
+        (p) =>
+          isRecord(p) &&
+          (p["type"] === "text" || p["type"] === "image" || p["type"] === "file")
+      )
+    ) {
+      throw new Error("事件 message.parts 格式非法");
+    }
+  }
 
   return raw as unknown as SessionEvent;
 }

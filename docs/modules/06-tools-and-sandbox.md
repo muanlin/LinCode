@@ -19,11 +19,12 @@
 - **工具实现与插件**：
   - [calculator.ts](../../src/tools/calculator.ts)、[code-search.ts](../../src/tools/code-search.ts)、[shell-exec.ts](../../src/tools/shell-exec.ts)
   - [files-read.ts](../../src/tools/files-read.ts)、[files-edit.ts](../../src/tools/files-edit.ts)、[files-write.ts](../../src/tools/files-write.ts)、[files-delete.ts](../../src/tools/files-delete.ts)
+  - [document.ts](../../src/tools/document.ts)、[document-pdf.ts](../../src/tools/document-pdf.ts)、[document-office-com.ts](../../src/tools/document-office-com.ts)（配合 `src/core/shared/{zip-archive,ooxml}.ts` 实现 `.docx`/`.xlsx`/`.pptx`/`.pdf` 分层文档引擎）
   - [native-bridge.ts](../../src/tools/native-bridge.ts)、[mcp-transport.ts](../../src/tools/mcp-transport.ts)（Stdio + Streamable HTTP/SSE 传输与指数退避重连）、`src/rag/{bm25-index,vector-embedder,hybrid-index,eval}.ts`
-  - 插件入口：[tools.ts](../../src/plugins/tools.ts)、[hooks.ts](../../src/plugins/hooks.ts)、`src/plugins/tool-*.ts`（含 [tool-question.ts](../../src/plugins/tool-question.ts)、[tool-native-c.ts](../../src/plugins/tool-native-c.ts)）、[rag-basic.ts](../../src/plugins/rag-basic.ts)、`src/plugins/sandbox-*.ts`、[mcp-client.ts](../../src/plugins/mcp-client.ts)
+  - 插件入口：[tools.ts](../../src/plugins/tools.ts)、[hooks.ts](../../src/plugins/hooks.ts)、`src/plugins/tool-*.ts`（含 [tool-question.ts](../../src/plugins/tool-question.ts)、[tool-document.ts](../../src/plugins/tool-document.ts)、[tool-native-c.ts](../../src/plugins/tool-native-c.ts)）、[rag-basic.ts](../../src/plugins/rag-basic.ts)、`src/plugins/sandbox-*.ts`、[mcp-client.ts](../../src/plugins/mcp-client.ts)
 - **测试文件**：
   - [tools-executor.test.ts](../../tests/unit/tools-executor.test.ts)、[hooks.test.ts](../../tests/unit/hooks.test.ts)、[tool-schema.test.ts](../../tests/unit/tool-schema.test.ts)、[command-guard.test.ts](../../tests/unit/command-guard.test.ts)、[sandbox.test.ts](../../tests/unit/sandbox.test.ts)、[sandbox-remote.test.ts](../../tests/unit/sandbox-remote.test.ts)
-  - [files-read.test.ts](../../tests/unit/files-read.test.ts)、[files-write-approval.test.ts](../../tests/unit/files-write-approval.test.ts)、[dev-tools.test.ts](../../tests/unit/dev-tools.test.ts)
+  - [files-read.test.ts](../../tests/unit/files-read.test.ts)、[files-write-approval.test.ts](../../tests/unit/files-write-approval.test.ts)、[dev-tools.test.ts](../../tests/unit/dev-tools.test.ts)、[document-engine.test.ts](../../tests/unit/document-engine.test.ts)
   - [rag-basic.test.ts](../../tests/unit/rag-basic.test.ts)、[rag-hybrid-eval.test.ts](../../tests/unit/rag-hybrid-eval.test.ts)、[native-c-bridge.test.ts](../../tests/unit/native-c-bridge.test.ts)
   - [external-and-mcp.test.ts](../../tests/integration/external-and-mcp.test.ts)
 

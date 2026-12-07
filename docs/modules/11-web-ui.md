@@ -14,13 +14,13 @@
   - [sse-hub.ts](../../src/web/sse-hub.ts)（`SseHub` 连接池、递增事件 ID、心跳 unref、`closeAll` 强制销毁）
   - [approval-bridge.ts](../../src/web/approval-bridge.ts)（`WebApprovalBridge` 挂起队列、会话级审批记忆、超时/AbortSignal/dispose 结案）
   - [question-bridge.ts](../../src/web/question-bridge.ts)（`WebQuestionBridge` `ui:question:request` 挂起桥接与超时/取消/dispose 结案）
-  - [api-router.ts](../../src/web/api-router.ts)（`createWebApiHandler` 依赖注入路由、单实例 Turn 控制器、Key 脱敏配置、压缩/RAG/导出/命令端点、静态资源固定白名单）
+  - [api-router.ts](../../src/web/api-router.ts)（`createWebApiHandler` 依赖注入路由、单实例 Turn 控制器、Key 脱敏配置、压缩/RAG/导出/命令端点、受守卫保护的 `/api/files/download` 文件下载、插件扩展路由与面板端点、静态资源固定白名单）
 - **插件实现**：
   - [web-ui.ts](../../src/plugins/web-ui.ts)（`createWebUiPlugin`：配置校验、事件订阅广播、生命周期管理）
 - **前端 SPA（原生 ESM，零依赖）**：
   - [index.html](../../src/web/public/index.html)（TUI-Twin 双态视图、原地 `PromptDock`、居中模态弹窗与会话抽屉骨架）
   - [styles.css](../../src/web/public/styles.css)（对齐 `cli-tui` 配色与等宽终端布局，Plan 蓝 / Build 紫）
-  - [formatters.js](../../src/web/public/formatters.js) / [markdown.js](../../src/web/public/markdown.js) / [modal-engine.js](../../src/web/public/modal-engine.js) / [modals.js](../../src/web/public/modals.js) / [prompt-dock.js](../../src/web/public/prompt-dock.js) / [transcript.js](../../src/web/public/transcript.js) / [state.js](../../src/web/public/state.js) / [app.js](../../src/web/public/app.js)（纯函数格式化、零 `innerHTML` DOM/Markdown 渲染、通用弹窗引擎、业务弹窗集合含 `/init` 与 `/help`、交互组件 `PromptDock`、对话流与工具分组渲染、状态与 REST/SSE 订阅、`/` 与 `@file` 自动补全）
+  - [formatters.js](../../src/web/public/formatters.js) / [markdown.js](../../src/web/public/markdown.js) / [modal-engine.js](../../src/web/public/modal-engine.js) / [modals.js](../../src/web/public/modals.js) / [prompt-dock.js](../../src/web/public/prompt-dock.js) / [transcript.js](../../src/web/public/transcript.js) / [state.js](../../src/web/public/state.js) / [app.js](../../src/web/public/app.js)（纯函数格式化、零 `innerHTML` DOM/Markdown 与富产物/一键下载卡片渲染、通用弹窗引擎、业务弹窗集合含 `/init` 与 `/help`、交互组件 `PromptDock`、对话流与工具分组渲染、状态与 REST/SSE 订阅、`/` 与 `@file` 自动补全、按钮/拖拽/`Ctrl+V` 贴图附件）
 - **配置预设**：[mock-web.yaml](../../configs/mock-web.yaml)、[deepseek-web.yaml](../../configs/deepseek-web.yaml)
 - **测试文件**：
   - [web-security.test.ts](../../tests/unit/web-security.test.ts)

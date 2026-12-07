@@ -9,7 +9,9 @@
 
 import { createInterface, type Interface } from "node:readline/promises";
 import { stdin as defaultInput, stdout as defaultOutput } from "node:process";
-import type { ModelProvider, ModelUsage } from "../../contracts/model.ts";
+import type { ContentPart, ModelProvider, ModelUsage } from "../../contracts/model.ts";
+import type { ToolArtifact } from "../../contracts/tool.ts";
+import { formatAttachmentSummary } from "../../context/attachments.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../../contracts/plugin.ts";
 import {
   AgentRunnerKey,
@@ -137,8 +139,28 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       let suppressTurnEndUi = false;
       const sessionAlwaysAllowed = new Set<string>();
       const sessionTokenTotals = new Map<string, number>();
+      const stagedAttachments: ContentPart[] = [];
+      const attachmentQueue = {
+        list: (): readonly ContentPart[] => stagedAttachments,
+        add: (part: ContentPart): void => {
+          stagedAttachments.push(part);
+        },
+        clear: (): void => {
+          stagedAttachments.length = 0;
+        }
+      };
 
       const activeSid = (): string => session.getSessionId?.() ?? "default";
+
+      ctx.on<{ callId: string; toolName: string; artifacts: readonly ToolArtifact[] }>(
+        "agent:artifact:created",
+        (ev) => {
+          for (const art of ev.artifacts) {
+            const loc = art.path ? ` (${art.path})` : "";
+            renderer.renderInfo(`✦ 产物已生成 [${ev.toolName}]: ${art.title}${loc}`);
+          }
+        }
+      );
 
       ctx.on<{ provider?: ModelProvider; name?: string }>("model:switched", (ev) => {
         if (ev.provider) {
@@ -164,6 +186,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           commands,
           dialog: tuiOut.isTTY ? dialogService : undefined,
           taskPlan: taskPlanService,
+          attachments: attachmentQueue,
           mode: modeService?.getMode(),
           cwd: process.cwd()
         }));
@@ -904,6 +927,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               commands,
               dialog: tuiOut.isTTY ? dialogService : undefined,
               taskPlan: taskPlanService,
+              attachments: attachmentQueue,
               mode: modeService?.getMode(),
               cwd: process.cwd()
             },
@@ -928,7 +952,12 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           turnPrompt = customPrompt;
         }
 
-        renderer.appendUserMessage(trimmed);
+        const outgoingAttachments = stagedAttachments.splice(0, stagedAttachments.length);
+        const displayUserLine =
+          outgoingAttachments.length > 0
+            ? `${trimmed} ${formatAttachmentSummary(outgoingAttachments)}`
+            : trimmed;
+        renderer.appendUserMessage(displayUserLine);
 
         const turnController = new AbortController();
         activeTurnController = turnController;
@@ -939,7 +968,11 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         renderer.beginTurn();
         const runPromise = (async () => {
           try {
-            await runner.runTurn(turnPrompt, turnController.signal);
+            await runner.runTurn(
+              turnPrompt,
+              turnController.signal,
+              outgoingAttachments.length > 0 ? { attachments: outgoingAttachments } : undefined
+            );
           } catch (err: unknown) {
             if (!suppressTurnEndUi) {
               const msg = err instanceof Error ? err.message : String(err);

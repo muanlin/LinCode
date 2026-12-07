@@ -3,7 +3,7 @@
  */
 
 import { defineServiceKey, type Disposer } from "../plugin.ts";
-import type { ChatMessage, ModelProvider, ModelToolSpec, ModelUsage } from "../model.ts";
+import type { ChatMessage, ContentPart, ModelProvider, ModelToolSpec, ModelUsage } from "../model.ts";
 import type { ToolCall, ToolDefinition, ToolResult } from "../tool.ts";
 
 export interface AgentTurnResult {
@@ -161,8 +161,13 @@ export interface ContextBuilder {
   buildMessages(history: readonly ChatMessage[], options?: { sessionId?: string | undefined }): ChatMessage[];
 }
 
+export interface AgentTurnOptions {
+  /** 随本轮用户消息附带的多模态图像或文件附件 */
+  attachments?: readonly ContentPart[] | undefined;
+}
+
 export interface AgentRunner {
-  runTurn(userInput: string, signal?: AbortSignal): Promise<AgentTurnResult>;
+  runTurn(userInput: string, signal?: AbortSignal, options?: AgentTurnOptions): Promise<AgentTurnResult>;
 }
 
 export const ModelProviderKey = defineServiceKey<ModelProvider>("model.provider");

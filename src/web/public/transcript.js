@@ -9,8 +9,8 @@ import {
   parseJsonObject,
   resolveToolDisplay
 } from "./formatters.js";
-import { $, el, renderSafeMarkdown } from "./markdown.js";
-import { state } from "./state.js";
+import { $, el, renderSafeMarkdown, showToast } from "./markdown.js";
+import { downloadWorkspaceFile, state } from "./state.js";
 
 const hooks = {
   onSyncViewMode: () => {},
@@ -237,6 +237,66 @@ export function renderTranscript() {
       if (s.endReason) parts.push(s.endReason);
       row.append(document.createTextNode(`· ${parts.join(" · ")}`));
       timeline.append(row);
+      continue;
+    }
+    if (entry.kind === "artifact") {
+      const card = el("div", "artifact-card");
+      const head = el("div", "artifact-head");
+      head.append(
+        el("span", "artifact-badge", "ARTIFACT"),
+        el("span", "artifact-tool", entry.toolName || "tool")
+      );
+      card.append(head);
+      for (const art of entry.artifacts || []) {
+        const item = el("div", "artifact-item");
+        const titleRow = el("div", "artifact-title-row");
+        titleRow.append(
+          el("span", "artifact-title", art.title || art.id),
+          el("span", "artifact-mime", `${art.kind} · ${art.mimeType || ""}`)
+        );
+        item.append(titleRow);
+        if (art.path) {
+          const pathRow = el("div", "artifact-path-row");
+          pathRow.append(el("span", "artifact-path", art.path));
+          const dlBtn = el("button", "artifact-download-btn", "⬇ 下载");
+          dlBtn.type = "button";
+          dlBtn.title = `下载 ${art.path}`;
+          dlBtn.addEventListener("click", () => {
+            void downloadWorkspaceFile(art.path, art.path.split(/[\\/]/).pop() || art.title).catch((err) => {
+              showToast(`下载失败: ${err.message}`, "error");
+            });
+          });
+          pathRow.append(dlBtn);
+          item.append(pathRow);
+        }
+        if (art.kind === "image" && typeof art.content === "string" && art.content) {
+          const img = document.createElement("img");
+          img.className = "artifact-img";
+          img.alt = art.title || "image";
+          img.src = art.content.startsWith("data:")
+            ? art.content
+            : `data:${art.mimeType || "image/png"};base64,${art.content}`;
+          item.append(img);
+        } else if (art.kind === "svg" && typeof art.content === "string" && art.content) {
+          // 通过 data:image/svg+xml 渲染在 <img> 内，彻底隔离 SVG 脚本防 XSS
+          const img = document.createElement("img");
+          img.className = "artifact-img";
+          img.alt = art.title || "svg";
+          const b64 = btoa(unescape(encodeURIComponent(art.content)));
+          img.src = `data:image/svg+xml;base64,${b64}`;
+          item.append(img);
+        } else if (typeof art.content === "string" && art.content) {
+          const details = document.createElement("details");
+          details.className = "artifact-details";
+          const summary = document.createElement("summary");
+          summary.textContent = "查看内容";
+          const pre = el("pre", "artifact-pre", art.content);
+          details.append(summary, pre);
+          item.append(details);
+        }
+        card.append(item);
+      }
+      timeline.append(card);
       continue;
     }
     if (entry.kind === "tool") {

@@ -3,6 +3,7 @@
  */
 
 import { defineServiceKey, type Disposer } from "../plugin.ts";
+import type { ToolArtifactKind } from "../tool.ts";
 
 export interface SlashCommandIo {
   info(message: string): void;
@@ -145,10 +146,47 @@ export interface WebServerInfo {
   connectedClients: number;
 }
 
+/** 插件向 Web 控制面注册的受控 HTTP 请求上下文（已通过 Bearer Token + Host/Origin 安全校验） */
+export interface WebPluginRouteRequest {
+  method: string;
+  pathname: string;
+  query: URLSearchParams;
+  body?: unknown;
+}
+
+export interface WebPluginRouteResponse {
+  status?: number | undefined;
+  contentType?: string | undefined;
+  body: unknown;
+}
+
+/** 业务插件向 Web UI 挂载的自定义路由（自动限定于 `/api/plugins/<pluginId>/<subpath>`） */
+export interface WebPluginRoute {
+  pluginId: string;
+  method: "GET" | "POST";
+  /** 相对于 `/api/plugins/<pluginId>/` 的子路径，例如 `"preview"` 或 `"bom"` */
+  subpath: string;
+  handler(req: WebPluginRouteRequest): Promise<WebPluginRouteResponse> | WebPluginRouteResponse;
+}
+
+/** 业务插件向 Web 工作台声明的自定义预览面板描述 */
+export interface WebPanelSpec {
+  id: string;
+  pluginId: string;
+  title: string;
+  description?: string | undefined;
+  artifactKinds?: readonly ToolArtifactKind[] | undefined;
+  /** 可选数据拉取接口路径（相对于宿主根路径，如 `/api/plugins/my-eda/summary`） */
+  apiPath?: string | undefined;
+}
+
 /** Web 控制面服务契约；getAuthToken 仅供进程内测试/集成方读取，严禁写入日志 */
 export interface WebServerService {
   getInfo(): WebServerInfo;
   getAuthToken(): string;
+  registerRoute?(route: WebPluginRoute): Disposer;
+  registerPanel?(panel: WebPanelSpec): Disposer;
+  listPanels?(): readonly WebPanelSpec[];
 }
 
 export const CommandRegistryKey = defineServiceKey<CommandRegistry>("command.registry");

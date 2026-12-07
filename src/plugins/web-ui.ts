@@ -30,7 +30,10 @@ import {
   TrajectoryServiceKey,
   WebServerServiceKey,
   type ApprovalUiEvent,
-  type QuestionUiEvent
+  type QuestionUiEvent,
+  type WebPanelSpec,
+  type WebPluginRoute,
+  type WebServerService
 } from "../contracts/services.ts";
 import { createWebApiHandler } from "../web/api-router.ts";
 import { WebApprovalBridge } from "../web/approval-bridge.ts";
@@ -59,6 +62,7 @@ const FORWARDED_EVENTS: readonly string[] = [
   "agent:step:end",
   "agent:tool:start",
   "agent:tool:end",
+  "agent:artifact:created",
   "agent:question:answered",
   "agent:turn:end",
   "context:compacted",
@@ -211,6 +215,11 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
       let running = false;
       let activeTurnController: AbortController | undefined;
       let cleanedUp = false;
+      const pluginRoutes = new Map<string, WebPluginRoute>();
+      const pluginPanels = new Map<string, WebPanelSpec>();
+
+      const normalizeSubpath = (raw: string): string =>
+        raw.trim().replace(/^\/+/, "").replace(/\/+$/, "");
 
       const handler = createWebApiHandler({
         agentRunner: ctx.get(AgentRunnerKey),
@@ -228,6 +237,8 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         hookService: ctx.getOptional(HookServiceKey),
         commandRegistry: ctx.getOptional(CommandRegistryKey),
         toolRegistry: ctx.getOptional(ToolRegistryKey),
+        pluginRoutes,
+        pluginPanels,
         sseHub,
         approvalBridge,
         questionBridge,
@@ -268,7 +279,7 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         });
       }
 
-      ctx.provide(WebServerServiceKey, {
+      const webService: WebServerService = {
         getInfo() {
           const displayHost = config.host === "::1" ? "[::1]" : config.host;
           return {
@@ -281,8 +292,48 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         },
         getAuthToken() {
           return authToken;
+        },
+        registerRoute(route: WebPluginRoute) {
+          const pluginId = route.pluginId.trim();
+          const sub = normalizeSubpath(route.subpath);
+          if (!/^[a-zA-Z0-9._-]+$/.test(pluginId)) {
+            throw new Error(`非法插件路由命名空间 pluginId: '${route.pluginId}'`);
+          }
+          if (!sub || sub.includes("..")) {
+            throw new Error(`非法插件路由 subpath: '${route.subpath}'`);
+          }
+          const key = `${route.method} /api/plugins/${pluginId}/${sub}`;
+          if (pluginRoutes.has(key)) {
+            throw new Error(`插件路由冲突: '${key}' 已被注册`);
+          }
+          pluginRoutes.set(key, route);
+          return () => {
+            if (pluginRoutes.get(key) === route) {
+              pluginRoutes.delete(key);
+            }
+          };
+        },
+        registerPanel(panel: WebPanelSpec) {
+          const panelId = panel.id.trim();
+          if (!panelId) {
+            throw new Error("WebPanelSpec.id 不能为空");
+          }
+          if (pluginPanels.has(panelId)) {
+            throw new Error(`Web 面板 ID 冲突: '${panelId}' 已被注册`);
+          }
+          pluginPanels.set(panelId, panel);
+          return () => {
+            if (pluginPanels.get(panelId) === panel) {
+              pluginPanels.delete(panelId);
+            }
+          };
+        },
+        listPanels() {
+          return Array.from(pluginPanels.values());
         }
-      });
+      };
+
+      ctx.provide(WebServerServiceKey, webService);
 
       /** 幂等清理：stop() 与 onDispose 共用，绝不留下悬空句柄或挂起审批 */
       const cleanup = async (): Promise<void> => {
@@ -295,6 +346,8 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         questionBridge.dispose();
         sseHub.closeAll();
         ticketStore.clear();
+        pluginRoutes.clear();
+        pluginPanels.clear();
         running = false;
         if (server) {
           const closing = server;

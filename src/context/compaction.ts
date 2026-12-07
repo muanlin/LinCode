@@ -71,6 +71,24 @@ export function estimateTextTokens(text: string): number {
 
 export function estimateMessageTokens(msg: ChatMessage): number {
   let tokens = 4 + estimateTextTokens(msg.content);
+  if (msg.parts && msg.parts.length > 0) {
+    for (const part of msg.parts) {
+      if (part.type === "text") {
+        tokens += estimateTextTokens(part.text);
+      } else if (part.type === "image") {
+        // 图像块按保守视觉 Token 权重计入，防止多图上下文超出模型窗口
+        tokens += 1000;
+      } else if (part.type === "file") {
+        if (part.source.type === "text") {
+          tokens += estimateTextTokens(part.source.text);
+        } else if (part.source.type === "base64") {
+          tokens += Math.min(4000, Math.max(500, Math.ceil(part.source.data.length / 1024) * 4));
+        } else {
+          tokens += 64;
+        }
+      }
+    }
+  }
   if (msg.toolCalls) {
     for (const tc of msg.toolCalls) {
       tokens += 4 + estimateTextTokens(tc.name) + estimateTextTokens(tc.rawArguments);

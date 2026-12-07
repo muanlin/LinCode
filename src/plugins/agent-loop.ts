@@ -7,7 +7,17 @@
 
 import { readdir } from "node:fs/promises";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
-import { buildAtFileContextHint, loadWorkspaceInstructions } from "../context/project-memory.ts";
+import {
+  formatAttachmentSummary,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  materializeAttachments,
+  validateContentParts
+} from "../context/attachments.ts";
+import {
+  buildAtFileContextHint,
+  extractAtFileAttachments,
+  loadWorkspaceInstructions
+} from "../context/project-memory.ts";
 import {
   AgentRunnerKey,
   CompactionServiceKey,
@@ -17,6 +27,7 @@ import {
   SessionServiceKey,
   ToolExecutorKey,
   ToolRegistryKey,
+  type AgentTurnOptions,
   type AgentTurnResult
 } from "../contracts/services.ts";
 import type {
@@ -83,12 +94,14 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       const PLAN_MODE_SYSTEM_PROMPT =
         "当前处于 LinCode Plan 模式（只读分析与规划）：仅可执行只读检索与契约查询工具，" +
         "禁止修改文件、插件或执行终端命令。如需实施修改，请提示用户按 Tab 切换到 Build 模式。" +
+        "读取 .docx/.xlsx/.pptx/.pdf 办公文档时优先调用 read_document；" +
         "当需要并行调研多个模块或隔离长上下文任务时，可调用 spawn_subagent / run_subagents_parallel。" +
         OUTPUT_FORMAT_SYSTEM_PROMPT;
 
       const BUILD_MODE_SYSTEM_PROMPT =
         "当前处于 LinCode Build 模式：允许修改工作区代码、新建/修改本地插件、更新 configs/*.json、" +
         "修改客户端代码以及通过 run_command 执行受控终端命令（如 npm run typecheck / npm test）。" +
+        "读取办公文档（.docx/.xlsx/.pptx/.pdf）请使用 read_document；生成或转换 .md/.html/.docx/.xlsx/.pdf 文档请优先使用 export_document / convert_document。" +
         "重要事实核验原则：严禁仅凭历史对话记忆直接断言文件是否存在或内容是什么；每次回答文件是否存在、目录内容或确认用户关于文件增删的反馈前，必须先调用 list_files / read_file / glob 实时核对磁盘后再作答。" +
         "需要删除工作区文件或中间产物时，应优先使用结构化工具 delete_path 指定明确路径，禁止拼接 cd/未展开变量/通配符执行递归删除，且严禁在未经用户明确授权下尝试提权。" +
         "构建或修改插件（Creator Mode）时必须严格遵守 LinCode 插件契约（参考 docs/PLUGIN_BUILDING_GUIDE.md 与 src/sdk.ts，" +
@@ -126,11 +139,42 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       });
 
       ctx.provide(AgentRunnerKey, {
-        async runTurn(userInput: string, signal?: AbortSignal): Promise<AgentTurnResult> {
+        async runTurn(
+          userInput: string,
+          signal?: AbortSignal,
+          turnOptions?: AgentTurnOptions
+        ): Promise<AgentTurnResult> {
           const trimmed = userInput.trim();
-          if (trimmed === "") {
+          const hasAttachments =
+            turnOptions?.attachments !== undefined && turnOptions.attachments.length > 0;
+          if (trimmed === "" && !hasAttachments) {
             throw new Error("用户输入不能为空");
           }
+
+          const atAttachments =
+            trimmed !== ""
+              ? await extractAtFileAttachments(config.rootDir, trimmed)
+              : [];
+          const explicitAttachments = hasAttachments
+            ? validateContentParts(turnOptions!.attachments)
+            : [];
+          const combinedRawAttachments = [...explicitAttachments, ...atAttachments].slice(
+            0,
+            MAX_ATTACHMENTS_PER_MESSAGE
+          );
+          const materializedParts =
+            combinedRawAttachments.length > 0
+              ? await materializeAttachments(config.rootDir, combinedRawAttachments)
+              : undefined;
+          const attachmentSummary = materializedParts
+            ? formatAttachmentSummary(materializedParts)
+            : "";
+          const effectiveUserContent =
+            trimmed !== ""
+              ? attachmentSummary
+                ? `${trimmed}\n${attachmentSummary}`
+                : trimmed
+              : attachmentSummary || "(附件消息)";
 
           // 判断本轮之前是否已有历史消息（恢复的会话），并对比工作区外部变动
           const preHistory = session.getHistory();
@@ -164,8 +208,14 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             buildAtFileContextHint(config.rootDir, trimmed)
           ]);
 
-          session.append({ role: "user", content: trimmed });
-          await ctx.emit("agent:turn:start", { userInput: trimmed });
+          session.append({
+            role: "user",
+            content: effectiveUserContent,
+            ...(materializedParts && materializedParts.length > 0
+              ? { parts: materializedParts }
+              : {})
+          });
+          await ctx.emit("agent:turn:start", { userInput: effectiveUserContent });
 
           let steps = 0;
           let toolCallsExecuted = 0;
@@ -476,14 +526,20 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 name: result.toolName,
                 ok: result.ok,
                 outputPreview: normalizedOutput.slice(0, 120),
-                fullOutput: normalizedOutput
+                fullOutput: normalizedOutput,
+                ...(result.artifacts && result.artifacts.length > 0
+                  ? { artifactCount: result.artifacts.length }
+                  : {})
               });
               session.append({
                 role: "tool",
                 toolCallId: result.callId,
                 content: isQuestionAnswered
                   ? "已收到用户在 Questions 中的作答（详见下一条用户消息）。"
-                  : normalizedOutput
+                  : normalizedOutput,
+                ...(result.contentParts && result.contentParts.length > 0
+                  ? { parts: result.contentParts }
+                  : {})
               });
             }
 

@@ -5,13 +5,19 @@
  * 复用 `src/tools/path-guard.ts` 路径守卫，严格拦截越界、符号链接逃逸、UNC 与敏感文件。
  */
 
-import { open, readdir, realpath, stat } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { basename, extname, join, relative } from "node:path";
+import type { ContentPart } from "../contracts/model.ts";
+import {
+  detectOfficeDocumentKind,
+  extractOfficeDocumentMarkdown
+} from "../core/shared/ooxml.ts";
 import {
   isInsideRoot,
   isSensitivePath,
   resolveSafeExistingPath
 } from "../tools/path-guard.ts";
+import { inferMimeTypeFromFilename, isImageMediaType } from "./attachments.ts";
 
 const DEFAULT_MAX_INSTRUCTIONS_CHARS = 6_000;
 const DEFAULT_MAX_MENTIONS = 8;
@@ -207,6 +213,30 @@ export async function buildAtFileContextHint(
 
     try {
       const cap = Math.min(maxFileChars, remainingTotal);
+      const ext = extname(safePath).toLowerCase();
+      const mime = inferMimeTypeFromFilename(safePath);
+
+      // 图片与 PDF 交由 extractAtFileAttachments 以原生多模态附件方式发送，避免此处误报跳过
+      if (isImageMediaType(mime) || ext === ".pdf") {
+        continue;
+      }
+
+      // .docx / .xlsx / .pptx 自动解包为可读 Markdown 上下文
+      if (detectOfficeDocumentKind(safePath)) {
+        const st = await stat(safePath);
+        if (st.isFile() && st.size <= 5 * 1024 * 1024) {
+          const buf = await readFile(safePath);
+          const extracted = extractOfficeDocumentMarkdown(safePath, buf);
+          if (extracted) {
+            const raw = extracted.markdown || `(${extracted.kind.toUpperCase()} 文档无文本内容)`;
+            const clipped = raw.length > cap ? `${raw.slice(0, cap)}\n... [文档内容已截断]` : raw;
+            parts.push(`--- @${relPath} (${extracted.kind.toUpperCase()}) ---\n${clipped}`);
+            remainingTotal -= Math.min(raw.length, cap);
+            continue;
+          }
+        }
+      }
+
       const loaded = await readBoundedTextFile(safePath, cap);
       if (!loaded) {
         continue;
@@ -228,6 +258,46 @@ export async function buildAtFileContextHint(
   }
 
   return `[用户 @文件引用上下文]\n${parts.join("\n\n")}`;
+}
+
+/**
+ * 从用户输入中的 `@path` 引用自动提取工作区内的图片（PNG/JPEG/WebP/GIF）与 PDF 为待物化多模态附件，
+ * 使 TUI / CLI / Headless / Web UI 均支持 `@diagram.png`、`@spec.pdf` 等 Codex 风格引用。
+ */
+export async function extractAtFileAttachments(
+  rootDir: string,
+  userInput: string,
+  maxMentions = DEFAULT_MAX_MENTIONS
+): Promise<ContentPart[]> {
+  const mentions = extractAtFileMentions(userInput, maxMentions);
+  if (mentions.length === 0) {
+    return [];
+  }
+  const attachments: ContentPart[] = [];
+  for (const relPath of mentions) {
+    const mime = inferMimeTypeFromFilename(relPath);
+    const ext = extname(relPath).toLowerCase();
+    if (!isImageMediaType(mime) && ext !== ".pdf") {
+      continue;
+    }
+    try {
+      const safePath = await resolveSafeExistingPath(rootDir, relPath);
+      const st = await stat(safePath);
+      if (!st.isFile()) {
+        continue;
+      }
+      attachments.push({
+        type: "file",
+        filename: basename(safePath),
+        mimeType: mime,
+        source: { type: "path", path: relPath },
+        sizeBytes: st.size
+      });
+    } catch {
+      continue;
+    }
+  }
+  return attachments;
 }
 
 const SKIP_INDEX_DIRS = new Set([".git", ".ssh", "node_modules", "dist"]);

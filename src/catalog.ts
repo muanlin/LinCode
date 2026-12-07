@@ -28,6 +28,7 @@ import { createFilesDeleteToolPlugin } from "./plugins/tool-files-delete.ts";
 import { createCodeSearchToolPlugin } from "./plugins/tool-code-search.ts";
 import { createShellToolPlugin } from "./plugins/tool-shell.ts";
 import { createQuestionToolPlugin } from "./plugins/tool-question.ts";
+import { createDocumentToolPlugin } from "./plugins/tool-document.ts";
 import { createLocalSandboxPlugin } from "./plugins/sandbox-local.ts";
 import { createDockerSandboxPlugin } from "./plugins/sandbox-docker.ts";
 import { createRemoteSandboxPlugin } from "./plugins/sandbox-remote.ts";
@@ -86,6 +87,7 @@ export function createBuiltinCatalog(
   catalog.set("tool-code-search", () => createCodeSearchToolPlugin() as PluginDefinition<unknown>);
   catalog.set("tool-shell", () => createShellToolPlugin() as PluginDefinition<unknown>);
   catalog.set("tool-question", () => createQuestionToolPlugin());
+  catalog.set("tool-document", () => createDocumentToolPlugin() as PluginDefinition<unknown>);
   catalog.set("sandbox-local", () => createLocalSandboxPlugin() as PluginDefinition<unknown>);
   catalog.set("sandbox-docker", () => createDockerSandboxPlugin() as PluginDefinition<unknown>);
   catalog.set("sandbox-remote", () => createRemoteSandboxPlugin() as PluginDefinition<unknown>);

@@ -38,6 +38,7 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "calculator",
   "list_files",
   "read_file",
+  "read_document",
   "glob",
   "grep",
   "update_plan",
@@ -60,6 +61,8 @@ const DEFAULT_BUILD_TOOLS = [
   "write_file",
   "edit_file",
   "delete_path",
+  "export_document",
+  "convert_document",
   "scaffold_plugin",
   "mount_plugin",
   "run_command"

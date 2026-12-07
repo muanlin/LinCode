@@ -165,6 +165,7 @@ export const AcmeAuditKey = defineServiceKey<AcmeAuditService>("acme.audit");
 | `runtime:service:ready` / `disposing` / `disposed` | 单值服务上下线通知（驱动 `ctx.inject`） | `{ serviceId, ownerId }` |
 | `agent:turn:start` / `agent:turn:end` | 单轮对话开始与结束 | `{ userInput }` / `{ status, steps, toolCallsExecuted, usage?, endReason?, error? }` |
 | `agent:step:start` / `agent:step:end` / `agent:text:delta` | 单步推理与流式文本增量 | `{ step, usage? }` / `{ delta }` |
+| `agent:artifact:created` | 工具产出结构化富产物（SVG/图片/JSON/表格/文件） | `{ callId, toolName, sessionId?, artifacts }` |
 | `agent:prompt:built` | 发送给模型前的 Prompt 摘要 | `{ step, messageCount, systemPrompts, toolNames }` |
 | `session:cleared` / `session:switched` / `session:active-deleted` | 会话生命周期变更 | `{ sessionId }` / `{ oldSessionId, newSessionId }` |
 | `context:compacted` | 上下文自动或手动压缩完成 | `{ sessionId, beforeTokens, afterTokens, compactedMessages }` |

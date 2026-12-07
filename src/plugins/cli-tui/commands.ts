@@ -2,12 +2,19 @@
  * LinCode Official Plugin (cli-tui) - 内置斜杠命令处理器
  */
 
+import { spawn } from "node:child_process";
+import { mkdir, stat } from "node:fs/promises";
 import os from "node:os";
-import { resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { PLUGIN_API_VERSION } from "../../contracts/plugin.ts";
 import type { Disposer } from "../../contracts/plugin.ts";
 import { APP_VERSION } from "../../version.ts";
-import type { ModelProvider } from "../../contracts/model.ts";
+import type { ContentPart, ModelProvider } from "../../contracts/model.ts";
+import {
+  inferMimeTypeFromFilename,
+  MAX_ATTACHMENTS_PER_MESSAGE
+} from "../../context/attachments.ts";
+import { resolveSafeExistingPath } from "../../core/shared/path-guard.ts";
 import type {
   CommandRegistry,
   DialogService,
@@ -23,6 +30,12 @@ import type { ToolDefinition } from "../../contracts/tool.ts";
 import type { TuiRenderer } from "./renderer.ts";
 import { displayWidth, padDisplayEnd } from "./ansi.ts";
 
+export interface PendingAttachmentQueue {
+  list(): readonly ContentPart[];
+  add(part: ContentPart): void;
+  clear(): void;
+}
+
 export interface SlashCommandContext {
   renderer: TuiRenderer;
   model: ModelProvider;
@@ -31,6 +44,7 @@ export interface SlashCommandContext {
   commands?: CommandRegistry | undefined;
   dialog?: DialogService | undefined;
   taskPlan?: TaskPlanService | undefined;
+  attachments?: PendingAttachmentQueue | undefined;
   mode?: RuntimeMode | undefined;
   cwd: string;
 }
@@ -42,6 +56,7 @@ export interface SlashCommandItem {
 }
 
 export const BUILTIN_SLASH_COMMANDS: readonly SlashCommandItem[] = [
+  { name: "/attach", description: "附带图片/文档（或 paste 粘贴剪贴板图片）", usage: "/attach <路径|paste|list|clear>" },
   { name: "/help", description: "诊断与环境信息", usage: "/help" },
   { name: "/tools", description: "查看已装配工具", usage: "/tools" },
   { name: "/keys", description: "查看快捷键面板", usage: "/keys" },
@@ -51,6 +66,7 @@ export const BUILTIN_SLASH_COMMANDS: readonly SlashCommandItem[] = [
 ];
 
 const COMMAND_DISPLAY_ORDER: readonly string[] = [
+  "/attach",
   "/models",
   "/thinking",
   "/sessions",
@@ -818,6 +834,146 @@ export function registerBuiltinSlashCommands(
         }
       }
       io.raw("");
+    }
+  });
+
+function captureWindowsClipboardImage(targetAbsPath: string): Promise<boolean> {
+  if (process.platform !== "win32") {
+    return Promise.reject(new Error("/attach paste 剪贴板贴图目前仅支持 Windows 平台"));
+  }
+  const script = `
+Add-Type -AssemblyName System.Windows.Forms
+$img = [System.Windows.Forms.Clipboard]::GetImage()
+if ($img -eq $null) { exit 2 }
+$img.Save($env:LINCODE_CLIP_OUT, [System.Drawing.Imaging.ImageFormat]::Png)
+$img.Dispose()
+`;
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+      {
+        stdio: ["ignore", "ignore", "pipe"],
+        windowsHide: true,
+        env: { ...process.env, LINCODE_CLIP_OUT: targetAbsPath }
+      }
+    );
+    const errChunks: Buffer[] = [];
+    child.stderr.on("data", (c: Buffer) => errChunks.push(c));
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        // ignore
+      }
+      rejectPromise(new Error("读取系统剪贴板图片超时"));
+    }, 8_000);
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      rejectPromise(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) {
+        resolvePromise(true);
+      } else if (code === 2) {
+        resolvePromise(false);
+      } else {
+        rejectPromise(new Error(Buffer.concat(errChunks).toString("utf8").trim() || "读取剪贴板失败"));
+      }
+    });
+  });
+}
+
+async function runAttachCommand(rawArgs: string, ctx: SlashCommandContext, io: SlashCommandIo): Promise<void> {
+  const queue = ctx.attachments;
+  if (!queue) {
+    io.warn("当前运行环境未启用附件队列。");
+    return;
+  }
+  const trimmed = rawArgs.trim();
+  if (trimmed === "" || trimmed.toLowerCase() === "list") {
+    const items = queue.list();
+    if (items.length === 0) {
+      io.info("当前无待发附件。用法：/attach <工作区相对路径> | /attach paste | /attach clear");
+      return;
+    }
+    io.raw(`待发附件 (${items.length}/${MAX_ATTACHMENTS_PER_MESSAGE})：`);
+    items.forEach((p, idx) => {
+      const label =
+        p.type === "file"
+          ? `${p.filename} (${p.mimeType})`
+          : p.type === "image"
+            ? p.alt ?? "image"
+            : "text";
+      io.raw(`  ${idx + 1}. ${label}`);
+    });
+    return;
+  }
+
+  if (trimmed.toLowerCase() === "clear") {
+    queue.clear();
+    io.info("已清空全部待发附件。");
+    return;
+  }
+
+  if (queue.list().length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+    io.warn(`待发附件数量已达上限 (${MAX_ATTACHMENTS_PER_MESSAGE})，请先发送或执行 /attach clear。`);
+    return;
+  }
+
+  if (trimmed.toLowerCase() === "paste") {
+    const relPath = join(".lincode", "tmp", `clip-${Date.now()}.png`).replace(/\\/g, "/");
+    const absPath = resolve(ctx.cwd, relPath);
+    await mkdir(resolve(ctx.cwd, ".lincode", "tmp"), { recursive: true });
+    const captured = await captureWindowsClipboardImage(absPath);
+    if (!captured) {
+      io.warn("系统剪贴板当前没有图片内容。");
+      return;
+    }
+    const st = await stat(absPath);
+    queue.add({
+      type: "file",
+      filename: basename(relPath),
+      mimeType: "image/png",
+      source: { type: "path", path: relPath },
+      sizeBytes: st.size
+    });
+    io.info(`已从剪贴板附带截图 ${relPath} (${st.size} 字节)，将在下一条消息一并发送。`);
+    return;
+  }
+
+  const unquoted = trimmed.replace(/^["']|["']$/g, "");
+  const safeAbs = await resolveSafeExistingPath(ctx.cwd, unquoted);
+  const st = await stat(safeAbs);
+  if (!st.isFile()) {
+    io.error(`路径 '${unquoted}' 不是普通文件`);
+    return;
+  }
+  const filename = basename(safeAbs);
+  const mimeType = inferMimeTypeFromFilename(filename);
+  queue.add({
+    type: "file",
+    filename,
+    mimeType,
+    source: { type: "path", path: unquoted },
+    sizeBytes: st.size
+  });
+  io.info(`已加入待发附件: ${filename} (${mimeType}, ${st.size} 字节)，当前队列 ${queue.list().length} 个。`);
+}
+
+  registerIfMissing({
+    name: "/attach",
+    description: "附带工作区图片/文档或粘贴剪贴板截图（下一轮发送）",
+    usage: "/attach <路径|paste|list|clear>",
+    category: "builtin",
+    execute: async ({ rawArgs, io }) => {
+      try {
+        await runAttachCommand(rawArgs, getCtx(), io);
+      } catch (err: unknown) {
+        io.error(err instanceof Error ? err.message : String(err));
+      }
     }
   });
 

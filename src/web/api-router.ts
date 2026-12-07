@@ -6,9 +6,9 @@
  * 边界输入（Body / Query / 路径参数）一律以 unknown 接收并运行时收窄。
  */
 
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type {
   AgentRunner,
   CommandRegistry,
@@ -31,9 +31,13 @@ import type {
   SubagentService,
   TaskPlanService,
   ToolRegistry,
-  TrajectoryService
+  TrajectoryService,
+  WebPanelSpec,
+  WebPluginRoute
 } from "../contracts/services.ts";
-import type { ChatMessage as ModelChatMessage, ThinkingLevel } from "../contracts/model.ts";
+import type { ChatMessage as ModelChatMessage, ContentPart, ThinkingLevel } from "../contracts/model.ts";
+import { inferMimeTypeFromFilename, validateContentParts } from "../context/attachments.ts";
+import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
 import { listSafeWorkspaceFiles } from "../context/project-memory.ts";
 import { APP_VERSION } from "../version.ts";
 import type { ApprovalScope, WebApprovalBridge } from "./approval-bridge.ts";
@@ -63,6 +67,8 @@ export interface WebApiDeps {
   hookService?: HookService | undefined;
   commandRegistry?: CommandRegistry | undefined;
   toolRegistry?: ToolRegistry | undefined;
+  pluginRoutes?: ReadonlyMap<string, WebPluginRoute> | undefined;
+  pluginPanels?: ReadonlyMap<string, WebPanelSpec> | undefined;
   sseHub: SseHub;
   approvalBridge: WebApprovalBridge;
   questionBridge?: WebQuestionBridge | undefined;
@@ -190,10 +196,21 @@ export function createWebApiHandler(
   };
 
   const handleChatTurn = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-    const input = body["input"];
-    if (typeof input !== "string" || input.trim() === "") {
-      throw new HttpError(400, "input 必须是非空字符串");
+    // 支持携带图片或文件附件，单独放宽对话回合请求体上限至 8 MiB（仍受 Bearer + Origin + validateContentParts 约束）
+    const chatMaxBytes = Math.max(deps.maxBodyBytes, 8 * 1024 * 1024);
+    const body = asRecord(await readJsonBody(req, chatMaxBytes));
+    const rawInput = body["input"];
+    const input = typeof rawInput === "string" ? rawInput : "";
+    let attachments: ContentPart[] | undefined;
+    if (body["attachments"] !== undefined) {
+      try {
+        attachments = validateContentParts(body["attachments"]);
+      } catch (err: unknown) {
+        throw new HttpError(400, err instanceof Error ? err.message : "attachments 格式非法");
+      }
+    }
+    if (input.trim() === "" && (!attachments || attachments.length === 0)) {
+      throw new HttpError(400, "input 必须是非空字符串，或提供至少一个合法附件");
     }
     assertIdle();
 
@@ -205,7 +222,7 @@ export function createWebApiHandler(
 
     // 异步执行 Turn，过程事件由 agent-loop 经 SSE 推送；此处只负责生命周期收尾
     void deps.agentRunner
-      .runTurn(input, controller.signal)
+      .runTurn(input, controller.signal, attachments ? { attachments } : undefined)
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
         deps.onTurnError?.(message);
@@ -366,8 +383,39 @@ export function createWebApiHandler(
         pendingQuestions: deps.questionBridge?.listPending() ?? [],
         subagents: deps.subagentService?.listRuns() ?? [],
         subagentBudget: deps.subagentService?.getBudgetSnapshot?.() ?? null,
-        plugins: deps.pluginManager?.listPlugins() ?? []
+        plugins: deps.pluginManager?.listPlugins() ?? [],
+        panels: Array.from(deps.pluginPanels?.values() ?? [])
       });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/panels") {
+      sendJson(res, 200, { panels: Array.from(deps.pluginPanels?.values() ?? []) });
+      return;
+    }
+
+    // 业务插件通过 WebServerService.registerRoute 注册的扩展路由（已过 Bearer + Origin/Host 鉴权）
+    const pluginRoute = deps.pluginRoutes?.get(`${method} ${pathname}`);
+    if (pluginRoute) {
+      const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+      const reqBody = method === "POST" ? await readJsonBody(req, deps.maxBodyBytes) : undefined;
+      const result = await pluginRoute.handler({
+        method,
+        pathname,
+        query: parsedUrl.searchParams,
+        ...(reqBody !== undefined ? { body: reqBody } : {})
+      });
+      const status = result.status ?? 200;
+      if (result.contentType && (typeof result.body === "string" || Buffer.isBuffer(result.body))) {
+        res.writeHead(status, {
+          "Content-Type": result.contentType,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff"
+        });
+        res.end(result.body);
+      } else {
+        sendJson(res, status, result.body);
+      }
       return;
     }
 
@@ -623,6 +671,45 @@ export function createWebApiHandler(
       const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(50, Math.floor(rawLimit)) : 20;
       const files = await listSafeWorkspaceFiles(deps.cwd ?? process.cwd(), q, limit);
       sendJson(res, 200, { files });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/files/download") {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const relPath = (url.searchParams.get("path") ?? "").trim();
+      if (!relPath) {
+        throw new HttpError(400, "缺少 path 查询参数");
+      }
+      let safeAbs: string;
+      try {
+        safeAbs = await resolveSafeExistingPath(deps.cwd ?? process.cwd(), relPath);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.startsWith("权限拒绝:") || msg.startsWith("路径非法:")) {
+          throw new HttpError(403, msg);
+        }
+        throw new HttpError(404, msg);
+      }
+      const st = await stat(safeAbs);
+      if (!st.isFile()) {
+        throw new HttpError(400, "目标路径不是普通文件");
+      }
+      const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
+      if (st.size > MAX_DOWNLOAD_BYTES) {
+        throw new HttpError(413, `文件体积 (${st.size} 字节) 超出下载上限 (${MAX_DOWNLOAD_BYTES} 字节)`);
+      }
+      const content = await readFile(safeAbs);
+      const filename = basename(safeAbs);
+      const asciiFallback = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+      const encodedName = encodeURIComponent(filename);
+      res.writeHead(200, {
+        "Content-Type": inferMimeTypeFromFilename(filename),
+        "Content-Length": String(content.length),
+        "Content-Disposition": `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      });
+      res.end(content);
       return;
     }
 

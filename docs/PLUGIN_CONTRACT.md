@@ -79,9 +79,9 @@ stateDiagram-v2
 
 ---
 
-## 5. 工具元数据契约（`ToolDefinition.metadata`）
+## 5. 工具元数据与富产物契约（`ToolDefinition` / `ToolRichOutput`）
 
-[src/contracts/tool.ts](../src/contracts/tool.ts) 支持可选的 `metadata` 字段，用于声明工具能力：
+[src/contracts/tool.ts](../src/contracts/tool.ts) 支持可选的 `metadata` 能力声明与 `ToolRichOutput` 富产物返回：
 
 ```ts
 export interface ToolMetadata {
@@ -90,7 +90,21 @@ export interface ToolMetadata {
   readonly hidden?: boolean;
   readonly shortDescription?: string;
 }
+
+export interface ToolRichOutput {
+  readonly output: string;                            // 给模型的文本结果（受 maxOutputChars 截断）
+  readonly artifacts?: readonly ToolArtifact[];       // 面向 UI/下游的富产物（SVG/图片/JSON/表格/文件，不截断）
+  readonly contentParts?: readonly ContentPart[];     // 供模型下一轮视觉自检的多模态块（如渲染截图）
+}
 ```
 
 - 内置工具声明 `metadata: { readOnly: true }` 后，`policy-mode` 会通过 `ctx.inject([ToolRegistryKey])` 自动识别并放行于 Plan 模式；
-- 为防止未受信任外部插件通过伪造 `metadata.readOnly` 绕过审批，`policy-mode` 仅对内置工具或 `permissionTier === "readonly"` 的受控插件采信只读元数据。
+- 为防止未受信任外部插件通过伪造 `metadata.readOnly` 绕过审批，`policy-mode` 仅对内置工具或 `permissionTier === "readonly"` 的受控插件采信只读元数据；
+- 工具返回 `artifacts` 时，`ToolExecutor` 会自动派发 `agent:artifact:created` 事件（Web UI 实时渲染产物卡片）；返回 `contentParts` 时，`agent-loop` 会自动写入 `tool` 消息的 `parts` 供视觉模型自检。
+
+---
+
+## 6. 多模态消息与 Web UI 扩展契约
+
+- **多模态与文件附件（[src/contracts/model.ts](../src/contracts/model.ts)）**：`ChatMessage` 保留 `content: string` 向下兼容，新增可选 `parts?: readonly ContentPart[]`（支持 `text`、`image` base64/URL 以及 `file` text/base64/path）；`AgentRunner.runTurn(userInput, signal?, { attachments })` 自动经 `path-guard` 安全物化工作区路径附件并在 OpenAI 兼容与 Anthropic Provider 中原生序列化。
+- **Web UI 插件扩展点（[src/contracts/services/ui.ts](../src/contracts/services/ui.ts)）**：业务插件可通过 `WebServerService.registerRoute(route)` 在 `/api/plugins/<pluginId>/<subpath>` 挂载受控路由（自动继承 Bearer Token + Host/Origin 安全鉴权），或通过 `registerPanel(panel)` 声明自定义工作台预览面板，均返回 `Disposer` 随 `PluginScope` 自动卸载。

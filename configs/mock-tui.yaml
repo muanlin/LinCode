@@ -23,6 +23,7 @@ plugins:
   - id: tool-code-search
   - id: sandbox-local
   - id: tool-shell
+  - id: tool-document
   - id: plugin-builder
   - id: session-memory
   - id: session-manager

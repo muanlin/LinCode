@@ -14,8 +14,14 @@ import {
   type ToolExecutor,
   type ToolRegistry
 } from "../contracts/services.ts";
-import type { ModelToolSpec } from "../contracts/model.ts";
-import type { ToolCall, ToolDefinition, ToolResult } from "../contracts/tool.ts";
+import type { ContentPart, ModelToolSpec } from "../contracts/model.ts";
+import type {
+  ToolArtifact,
+  ToolCall,
+  ToolDefinition,
+  ToolResult,
+  ToolRichOutput
+} from "../contracts/tool.ts";
 import { validateToolArguments } from "../tools/schema-validator.ts";
 
 export interface ToolsPluginConfig {
@@ -25,6 +31,32 @@ export interface ToolsPluginConfig {
 
 const DEFAULT_TOOL_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_OUTPUT_CHARS = 32_000;
+const MAX_INLINE_ARTIFACT_CHARS = 2 * 1024 * 1024; // 2 MiB per inline artifact
+
+function isToolRichOutput(value: unknown): value is ToolRichOutput {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { output?: unknown }).output === "string"
+  );
+}
+
+function sanitizeArtifacts(
+  artifacts: readonly ToolArtifact[] | undefined
+): readonly ToolArtifact[] | undefined {
+  if (!artifacts || artifacts.length === 0) {
+    return undefined;
+  }
+  return artifacts.map((item) => {
+    if (typeof item.content === "string" && item.content.length > MAX_INLINE_ARTIFACT_CHARS) {
+      return {
+        ...item,
+        content: item.content.slice(0, MAX_INLINE_ARTIFACT_CHARS)
+      };
+    }
+    return item;
+  });
+}
 
 function truncateToolOutput(output: string, maxChars: number): string {
   if (output.length <= maxChars) {
@@ -40,7 +72,7 @@ async function executeWithAbortRace(
   args: Record<string, unknown>,
   timeoutMs: number,
   signal?: AbortSignal
-): Promise<string> {
+): Promise<string | ToolRichOutput> {
   if (signal?.aborted) {
     throw new Error("工具执行已取消");
   }
@@ -52,7 +84,7 @@ async function executeWithAbortRace(
       ? AbortSignal.any([signal, timeoutSignal])
       : (signal ?? timeoutSignal);
 
-  return await new Promise<string>((resolve, reject) => {
+  return await new Promise<string | ToolRichOutput>((resolve, reject) => {
     let settled = false;
     const onAbort = (): void => {
       if (settled) {
@@ -70,7 +102,10 @@ async function executeWithAbortRace(
 
     combined?.addEventListener("abort", onAbort, { once: true });
     Promise.resolve()
-      .then(() => tool.execute(args, combined))
+      .then(
+        (): Promise<string | ToolRichOutput> =>
+          tool.executeRich ? tool.executeRich(args, combined) : tool.execute(args, combined)
+      )
       .then((res) => {
         if (settled) {
           return;
@@ -212,7 +247,18 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
               }
             }
 
-            const rawOutput = await executeWithAbortRace(tool, args, config.toolTimeoutMs, signal);
+            const rawResult = await executeWithAbortRace(tool, args, config.toolTimeoutMs, signal);
+            const rawOutput = isToolRichOutput(rawResult) ? rawResult.output : rawResult;
+            const artifacts = isToolRichOutput(rawResult)
+              ? sanitizeArtifacts(rawResult.artifacts)
+              : undefined;
+            const contentParts: readonly ContentPart[] | undefined =
+              isToolRichOutput(rawResult) &&
+              rawResult.contentParts &&
+              rawResult.contentParts.length > 0
+                ? rawResult.contentParts
+                : undefined;
+
             let output = truncateToolOutput(rawOutput, config.maxOutputChars);
             if (hooks) {
               const postOutcome = await hooks.runPostToolUse(
@@ -234,11 +280,20 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
                 );
               }
             }
+            if (artifacts && artifacts.length > 0) {
+              await ctx.emit("agent:artifact:created", {
+                callId: call.id,
+                toolName: call.name,
+                artifacts
+              });
+            }
             return {
               callId: call.id,
               toolName: call.name,
               ok: true,
-              output
+              output,
+              ...(artifacts ? { artifacts } : {}),
+              ...(contentParts ? { contentParts } : {})
             };
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);

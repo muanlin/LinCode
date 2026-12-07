@@ -5,7 +5,7 @@
  * 执行单轮 Agent 推理、可选绑定/恢复指定会话并干净关闭运行时。
  */
 
-import type { ModelUsage } from "../contracts/model.ts";
+import type { ContentPart, ModelUsage } from "../contracts/model.ts";
 import {
   AgentRunnerKey,
   SessionManagerKey,
@@ -33,6 +33,7 @@ export interface HeadlessTurnExecution {
 export interface RunHeadlessPrintOptions {
   runtime: PluginRuntime;
   prompt: string;
+  attachments?: readonly ContentPart[] | undefined;
   sessionId?: string | undefined;
   json?: boolean | undefined;
   writeStdout?: ((text: string) => void) | undefined;
@@ -93,7 +94,13 @@ export async function runHeadlessPrintTurn(
       }
     }
 
-    const result = await runner.runTurn(options.prompt);
+    const result = await runner.runTurn(
+      options.prompt,
+      undefined,
+      options.attachments && options.attachments.length > 0
+        ? { attachments: options.attachments }
+        : undefined
+    );
     const activeSessionId = session?.getSessionId?.() ?? options.sessionId ?? "default";
     const ok = result.status === "completed";
     const payload: HeadlessTurnPayload = {

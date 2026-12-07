@@ -43,6 +43,33 @@ export function post(path, body) {
   return api(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
 }
 
+export async function downloadWorkspaceFile(relPath, suggestedName) {
+  const activeToken = sessionStorage.getItem(TOKEN_KEY) ?? token;
+  const res = await fetch(`/api/files/download?path=${encodeURIComponent(relPath)}`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${activeToken}` }
+  });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const data = await res.json();
+      if (data && typeof data.error === "string") msg = data.error;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = suggestedName || relPath.split(/[\\/]/).pop() || "download";
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const state = {
   version: "1.2.20",
   cwd: "",

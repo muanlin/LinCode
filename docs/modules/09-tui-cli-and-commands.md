@@ -12,7 +12,7 @@
 - **UI 与 CLI 基础设施**：
   - [dialog-controller.ts](../../src/ui/dialog-controller.ts)（`DialogSelectorController` 状态机）
   - [chat.ts](../../src/cli/chat.ts)（基础 REPL 辅助）
-  - [headless.ts](../../src/cli/headless.ts)（无头单轮 CLI 执行 `--print` / `-p`、`--json` 与 `--session`）
+  - [headless.ts](../../src/cli/headless.ts)（无头单轮 CLI 执行 `--print` / `-p`、`-i`/`--image`、`-f`/`--file`、`--json` 与 `--session`）
 - **插件实现**：
   - [commands.ts](../../src/plugins/commands.ts)（`CommandRegistryKey` / `CommandManagerKey` 实现、`search`、`executeWithResult`（含 `prompt` 动作）、`.lincode/commands/*.md` 加载、`/commands reload` 与 `/init [--write] [--force]` 引导）
   - [dialog-selector.ts](../../src/plugins/dialog-selector.ts)（`DialogServiceKey` 实现）
@@ -26,7 +26,7 @@
     - [render-sidebar.ts](../../src/plugins/cli-tui/render-sidebar.ts)（自适应右侧边栏、任务/变更/上下文占比展示）
     - [render-modal.ts](../../src/plugins/cli-tui/render-modal.ts)（紧凑自适应弹窗与内联输入渲染）
     - [input.ts](../../src/plugins/cli-tui/input.ts)（按键、中文 IME/粘贴、SGR 鼠标与快捷键解析）
-    - [commands.ts](../../src/plugins/cli-tui/commands.ts)（TUI 内置命令与工具目录展示）
+    - [commands.ts](../../src/plugins/cli-tui/commands.ts)（TUI 内置命令含 `/attach <路径|paste|list|clear>` 与工具目录展示）
     - [autocomplete.ts](../../src/plugins/cli-tui/autocomplete.ts)（`/` 斜杠命令与 `@file` 工作区文件实时自动补全控制器）
     - [ansi.ts](../../src/plugins/cli-tui/ansi.ts)（ANSI 宽度计算与安全截断）
 - **测试文件**：
