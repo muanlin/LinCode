@@ -83,6 +83,21 @@ export interface LinCodeEventMap {
     status: string;
     message?: string | undefined;
   };
+
+  // 自动更新状态事件
+  "updater:available": {
+    currentVersion: string;
+    latestVersion: string;
+    targetTag?: string | undefined;
+    installMode: string;
+    releaseUrl?: string | undefined;
+  };
+  "updater:updated": {
+    fromVersion: string;
+    toVersion: string;
+    installMode: string;
+    restartRequired: boolean;
+  };
 }
 
 export type LinCodeEventName = keyof LinCodeEventMap & string;

@@ -8,13 +8,15 @@
  * - 已有 `.docx`/`.doc`/`.xlsx`/`.xls` 高保真转 `.pdf` 或旧版 `.doc`/`.xls` 读取：可选 Windows Office COM。
  */
 
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname } from "node:path";
 import type { FileChangeDiffRecord } from "../contracts/services.ts";
 import { defineRichTool, type ToolDefinition, type ToolRichOutput } from "../contracts/tool.ts";
 import {
   extractDocxMarkdown,
   extractOfficeDocumentMarkdown,
+  extractPptxMarkdown,
   extractXlsxMarkdown,
   generateDocxBuffer,
   generateXlsxBuffer,
@@ -46,6 +48,18 @@ export interface DocumentToolsOptions {
 }
 
 const DEFAULT_MAX_READ_CHARS = 48_000;
+
+async function writeDocumentAtomic(targetAbs: string, data: Buffer | string): Promise<void> {
+  await mkdir(dirname(targetAbs), { recursive: true });
+  const tempPath = `${targetAbs}.lincode-tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+  try {
+    await writeFile(tempPath, data);
+    await rename(tempPath, targetAbs);
+  } catch (err: unknown) {
+    await rm(tempPath, { force: true }).catch(() => {});
+    throw err;
+  }
+}
 
 function mimeForDocumentExt(ext: string): string {
   switch (ext.toLowerCase()) {
@@ -292,7 +306,7 @@ export function createExportDocumentTool(options: DocumentToolsOptions): ToolDef
           throw new Error("导出 .md 必须提供非空 content");
         }
         const text = title && !content.trimStart().startsWith("# ") ? `# ${title}\n\n${content}` : content;
-        await writeFile(targetAbs, text, "utf8");
+        await writeDocumentAtomic(targetAbs, text);
         sizeBytes = Buffer.byteLength(text, "utf8");
         usedEngine = "markdown-utf8";
       } else if (format === "html") {
@@ -302,7 +316,7 @@ export function createExportDocumentTool(options: DocumentToolsOptions): ToolDef
         const html = content.trimStart().startsWith("<!DOCTYPE") || content.trimStart().startsWith("<html")
           ? content
           : renderMarkdownToPrintHtml(content, title);
-        await writeFile(targetAbs, html, "utf8");
+        await writeDocumentAtomic(targetAbs, html);
         sizeBytes = Buffer.byteLength(html, "utf8");
         usedEngine = "html-print";
       } else if (format === "docx") {
@@ -310,7 +324,7 @@ export function createExportDocumentTool(options: DocumentToolsOptions): ToolDef
           throw new Error("导出 .docx 必须提供非空 Markdown content");
         }
         const buf = generateDocxBuffer({ title, markdown: content });
-        await writeFile(targetAbs, buf);
+        await writeDocumentAtomic(targetAbs, buf);
         sizeBytes = buf.length;
         usedEngine = "ooxml-pure";
       } else if (format === "xlsx") {
@@ -326,7 +340,7 @@ export function createExportDocumentTool(options: DocumentToolsOptions): ToolDef
           throw new Error("导出 .xlsx 必须提供 sheets 参数或包含 Markdown 表格的 content");
         }
         const buf = generateXlsxBuffer({ sheets });
-        await writeFile(targetAbs, buf);
+        await writeDocumentAtomic(targetAbs, buf);
         sizeBytes = buf.length;
         usedEngine = "ooxml-pure";
       } else {
@@ -424,8 +438,8 @@ export function createConvertDocumentTool(options: DocumentToolsOptions): ToolDe
   return defineRichTool({
     name: "convert_document",
     description:
-      "转换工作区内已有文档的格式（支持 .md -> .docx/.pdf/.html，.docx/.doc -> .pdf/.docx，.xlsx/.xls -> .pdf/.xlsx）。" +
-      "转换已有 Office 模板为 PDF 时优先使用高保真引擎（Windows Office COM 或 LibreOffice）。",
+      "转换工作区内已有文档的格式（支持 .md -> .docx/.pdf/.html，.docx/.doc -> .pdf/.docx/.md，.xlsx/.xls -> .pdf/.xlsx/.md，.pptx -> .pdf/.md）。" +
+      "转换已有 Office 模板为 PDF 时优先使用高保真引擎（Windows Office COM 或 LibreOffice），不可用时自动回退至 OOXML+无头浏览器。",
     parameters: {
       type: "object",
       properties: {
@@ -463,14 +477,15 @@ export function createConvertDocumentTool(options: DocumentToolsOptions): ToolDe
       const srcExt = extname(srcAbs).toLowerCase();
       const dstExt = extname(dstAbs).toLowerCase();
       let usedEngine = "auto";
+      let fallbackNote: string | undefined;
 
       if (srcExt === ".md" || srcExt === ".txt") {
         const md = await readFile(srcAbs, "utf8");
         if (dstExt === ".docx") {
-          await writeFile(dstAbs, generateDocxBuffer({ markdown: md }));
+          await writeDocumentAtomic(dstAbs, generateDocxBuffer({ markdown: md }));
           usedEngine = "ooxml-pure";
         } else if (dstExt === ".html") {
-          await writeFile(dstAbs, renderMarkdownToPrintHtml(md, basename(sourcePath, srcExt)), "utf8");
+          await writeDocumentAtomic(dstAbs, renderMarkdownToPrintHtml(md, basename(sourcePath, srcExt)));
           usedEngine = "html-print";
         } else if (dstExt === ".pdf") {
           const html = renderMarkdownToPrintHtml(md, basename(sourcePath, srcExt));
@@ -496,19 +511,36 @@ export function createConvertDocumentTool(options: DocumentToolsOptions): ToolDe
         usedEngine = pdfRes.engine;
       } else if (srcExt === ".docx" || srcExt === ".doc") {
         if (dstExt === ".pdf") {
-          if (engine !== "browser" && allowOfficeCom && process.platform === "win32") {
-            await convertWithWordCom(srcAbs, dstAbs, "pdf", {
-              timeoutMs: options.timeoutMs,
-              signal
-            });
-            usedEngine = "word-com";
-          } else if (engine !== "office-com" && detectLibreOffice()) {
+          let converted = false;
+          let comErrMsg: string | undefined;
+          if (
+            (engine === "auto" || engine === "office-com") &&
+            allowOfficeCom &&
+            process.platform === "win32"
+          ) {
+            try {
+              await convertWithWordCom(srcAbs, dstAbs, "pdf", {
+                timeoutMs: options.timeoutMs,
+                signal
+              });
+              usedEngine = "word-com";
+              converted = true;
+            } catch (err: unknown) {
+              comErrMsg = err instanceof Error ? err.message : String(err);
+              if (engine === "office-com") {
+                throw err;
+              }
+            }
+          }
+          if (!converted && engine !== "office-com" && engine !== "browser" && detectLibreOffice()) {
             await convertFileToPdfViaLibreOffice(srcAbs, dirname(dstAbs), {
               timeoutMs: options.timeoutMs,
               signal
             });
             usedEngine = "libreoffice";
-          } else if (srcExt === ".docx" && detectHeadlessBrowser(options.browserPath)) {
+            converted = true;
+          }
+          if (!converted && engine !== "office-com" && srcExt === ".docx" && detectHeadlessBrowser(options.browserPath)) {
             const md = extractDocxMarkdown(await readFile(srcAbs));
             const pdfRes = await renderHtmlToPdf(
               renderMarkdownToPrintHtml(md, basename(sourcePath, srcExt)),
@@ -516,8 +548,17 @@ export function createConvertDocumentTool(options: DocumentToolsOptions): ToolDe
               { browserPath: options.browserPath, timeoutMs: options.timeoutMs, signal }
             );
             usedEngine = `ooxml+${pdfRes.engine}`;
-          } else {
-            throw new Error(`无法将 ${srcExt} 转换为 .pdf：未找到可用 Office COM / LibreOffice / 无头浏览器引擎`);
+            converted = true;
+            if (comErrMsg) {
+              fallbackNote = `Word COM 不可用（${comErrMsg}），已自动回退至 ${usedEngine}`;
+            }
+          }
+          if (!converted) {
+            throw new Error(
+              comErrMsg
+                ? `无法将 ${srcExt} 转换为 .pdf（Word COM 失败: ${comErrMsg}，且无可用回退引擎）`
+                : `无法将 ${srcExt} 转换为 .pdf：未找到可用 Office COM / LibreOffice / 无头浏览器引擎`
+            );
           }
         } else if (srcExt === ".doc" && dstExt === ".docx") {
           if (!allowOfficeCom || process.platform !== "win32") {
@@ -527,26 +568,43 @@ export function createConvertDocumentTool(options: DocumentToolsOptions): ToolDe
           usedEngine = "word-com";
         } else if (srcExt === ".docx" && dstExt === ".md") {
           const md = extractDocxMarkdown(await readFile(srcAbs));
-          await writeFile(dstAbs, md, "utf8");
+          await writeDocumentAtomic(dstAbs, md);
           usedEngine = "ooxml-pure";
         } else {
           throw new Error(`不支持将 ${srcExt} 转换为 ${dstExt}`);
         }
       } else if (srcExt === ".xlsx" || srcExt === ".xls") {
         if (dstExt === ".pdf") {
-          if (allowOfficeCom && process.platform === "win32") {
-            await convertWithExcelCom(srcAbs, dstAbs, "pdf", {
-              timeoutMs: options.timeoutMs,
-              signal
-            });
-            usedEngine = "excel-com";
-          } else if (detectLibreOffice()) {
+          let converted = false;
+          let comErrMsg: string | undefined;
+          if (
+            (engine === "auto" || engine === "office-com") &&
+            allowOfficeCom &&
+            process.platform === "win32"
+          ) {
+            try {
+              await convertWithExcelCom(srcAbs, dstAbs, "pdf", {
+                timeoutMs: options.timeoutMs,
+                signal
+              });
+              usedEngine = "excel-com";
+              converted = true;
+            } catch (err: unknown) {
+              comErrMsg = err instanceof Error ? err.message : String(err);
+              if (engine === "office-com") {
+                throw err;
+              }
+            }
+          }
+          if (!converted && engine !== "office-com" && engine !== "browser" && detectLibreOffice()) {
             await convertFileToPdfViaLibreOffice(srcAbs, dirname(dstAbs), {
               timeoutMs: options.timeoutMs,
               signal
             });
             usedEngine = "libreoffice";
-          } else if (srcExt === ".xlsx" && detectHeadlessBrowser(options.browserPath)) {
+            converted = true;
+          }
+          if (!converted && engine !== "office-com" && srcExt === ".xlsx" && detectHeadlessBrowser(options.browserPath)) {
             const md = extractXlsxMarkdown(await readFile(srcAbs));
             const pdfRes = await renderHtmlToPdf(
               renderMarkdownToPrintHtml(md, basename(sourcePath, srcExt)),
@@ -554,8 +612,17 @@ export function createConvertDocumentTool(options: DocumentToolsOptions): ToolDe
               { browserPath: options.browserPath, timeoutMs: options.timeoutMs, signal }
             );
             usedEngine = `ooxml+${pdfRes.engine}`;
-          } else {
-            throw new Error(`无法将 ${srcExt} 转换为 .pdf：未找到可用 Excel COM / LibreOffice / 无头浏览器引擎`);
+            converted = true;
+            if (comErrMsg) {
+              fallbackNote = `Excel COM 不可用（${comErrMsg}），已自动回退至 ${usedEngine}`;
+            }
+          }
+          if (!converted) {
+            throw new Error(
+              comErrMsg
+                ? `无法将 ${srcExt} 转换为 .pdf（Excel COM 失败: ${comErrMsg}，且无可用回退引擎）`
+                : `无法将 ${srcExt} 转换为 .pdf：未找到可用 Excel COM / LibreOffice / 无头浏览器引擎`
+            );
           }
         } else if (srcExt === ".xls" && dstExt === ".xlsx") {
           if (!allowOfficeCom || process.platform !== "win32") {
@@ -565,10 +632,36 @@ export function createConvertDocumentTool(options: DocumentToolsOptions): ToolDe
           usedEngine = "excel-com";
         } else if (srcExt === ".xlsx" && dstExt === ".md") {
           const md = extractXlsxMarkdown(await readFile(srcAbs));
-          await writeFile(dstAbs, md, "utf8");
+          await writeDocumentAtomic(dstAbs, md);
           usedEngine = "ooxml-pure";
         } else {
           throw new Error(`不支持将 ${srcExt} 转换为 ${dstExt}`);
+        }
+      } else if (srcExt === ".pptx") {
+        if (dstExt === ".md") {
+          const md = extractPptxMarkdown(await readFile(srcAbs));
+          await writeDocumentAtomic(dstAbs, md);
+          usedEngine = "ooxml-pure";
+        } else if (dstExt === ".pdf") {
+          if (detectLibreOffice() && engine !== "browser") {
+            await convertFileToPdfViaLibreOffice(srcAbs, dirname(dstAbs), {
+              timeoutMs: options.timeoutMs,
+              signal
+            });
+            usedEngine = "libreoffice";
+          } else if (detectHeadlessBrowser(options.browserPath)) {
+            const md = extractPptxMarkdown(await readFile(srcAbs));
+            const pdfRes = await renderHtmlToPdf(
+              renderMarkdownToPrintHtml(md, basename(sourcePath, srcExt)),
+              dstAbs,
+              { browserPath: options.browserPath, timeoutMs: options.timeoutMs, signal }
+            );
+            usedEngine = `ooxml+${pdfRes.engine}`;
+          } else {
+            throw new Error("无法将 .pptx 转换为 .pdf：未找到可用 LibreOffice 或无头浏览器引擎");
+          }
+        } else {
+          throw new Error(`不支持将 .pptx 转换为 ${dstExt}`);
         }
       } else {
         throw new Error(`暂不支持从 '${srcExt}' 进行文档转换`);
@@ -586,7 +679,9 @@ export function createConvertDocumentTool(options: DocumentToolsOptions): ToolDe
       }
 
       return {
-        output: `已将 ${sourcePath} 转换为 ${targetPath}（大小: ${st.size} 字节，引擎: ${usedEngine}）`,
+        output:
+          `已将 ${sourcePath} 转换为 ${targetPath}（大小: ${st.size} 字节，引擎: ${usedEngine}）` +
+          (fallbackNote ? `；${fallbackNote}` : ""),
         artifacts: [
           {
             id: `conv-${Date.now().toString(36)}`,

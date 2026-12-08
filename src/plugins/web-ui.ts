@@ -81,7 +81,9 @@ const FORWARDED_EVENTS: readonly string[] = [
   "subagent:progress",
   "subagent:completed",
   "subagent:failed",
-  "subagent:cancelled"
+  "subagent:cancelled",
+  "updater:available",
+  "updater:updated"
 ];
 
 function readPositiveInt(raw: unknown, fallback: number, min: number, max: number, name: string): number {

@@ -17,9 +17,12 @@ import {
 } from "../../src/core/shared/ooxml.ts";
 import {
   detectHeadlessBrowser,
+  extractPdfTextBestEffort,
   renderHtmlToPdf,
   renderMarkdownToPrintHtml
 } from "../../src/tools/document-pdf.ts";
+import { extractPdfTextFromBuffer } from "../../src/core/shared/pdf-text.ts";
+import { createPathAttachments, materializeAttachments } from "../../src/context/attachments.ts";
 import { parseBootstrapCliArgs } from "../../src/config/cli-args.ts";
 import { buildAtFileContextHint, extractAtFileAttachments } from "../../src/context/project-memory.ts";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
@@ -296,7 +299,7 @@ test("v1.4.0 文档读写引擎与全端附件闭环", async (t) => {
         assert.match(html, /<table><thead>/);
         assert.doesNotMatch(html, /<script>/);
 
-        // 本地桌面环境（非 CI 无头 Session 0）若检测到 Edge/Chrome，顺带实测生成真实 PDF
+        // 本地桌面环境（非 CI 无头 Session 0）若检测到 Edge/Chrome，顺带实测生成真实 PDF、回读中文文本与附件解包
         if (!process.env["CI"] && detectHeadlessBrowser()) {
           const pdfPath = join(dir, "out", "real.pdf");
           const pdfRes = await renderHtmlToPdf(html, pdfPath, { timeoutMs: 25_000 });
@@ -304,7 +307,103 @@ test("v1.4.0 文档读写引擎与全端附件闭环", async (t) => {
           const pdfBytes = readFileSync(pdfPath);
           assert.equal(pdfBytes.subarray(0, 5).toString("ascii"), "%PDF-");
           assert.ok(pdfBytes.length > 1000);
+
+          // 实测纯 Node CMap 解析器精准还原 Edge 生成 PDF 中的中英文文本
+          const extracted = extractPdfTextFromBuffer(pdfBytes);
+          assert.match(extracted, /PDF 实测/);
+          assert.match(extracted, /中文/);
+
+          // 实测 read_document 可直接读回该 PDF
+          const readPdf = await executor.execute(
+            {
+              id: "c4",
+              name: "read_document",
+              rawArguments: JSON.stringify({ path: "out/real.pdf" })
+            },
+            undefined
+          );
+          assert.equal(readPdf.ok, true);
+          assert.match(readPdf.output, /PDF 实测/);
+
+          // 实测 materializeAttachments 自动将含文本 PDF 解包为纯文本块（防止 OpenAI 兼容接口 HTTP 400）
+          const matPdf = await materializeAttachments(dir, createPathAttachments(["out/real.pdf"]));
+          assert.equal(matPdf.length, 1);
+          assert.equal(matPdf[0]?.type, "file");
+          if (matPdf[0]?.type === "file") {
+            assert.equal(matPdf[0].source.type, "text");
+            if (matPdf[0].source.type === "text") {
+              assert.match(matPdf[0].source.text, /PDF 实测/);
+            }
+          }
+
+          // 实测 convert_document 在 allowOfficeCom=false 时将 .xlsx 自动通过 ooxml+browser 转为 .pdf
+          const convXlsx = await executor.execute(
+            {
+              id: "c5",
+              name: "convert_document",
+              rawArguments: JSON.stringify({
+                sourcePath: "out/bom.xlsx",
+                targetPath: "out/bom.pdf",
+                engine: "browser"
+              })
+            },
+            undefined
+          );
+          assert.equal(convXlsx.ok, true);
+          assert.match(convXlsx.output, /ooxml\+/);
+          const bomPdfText = await extractPdfTextBestEffort(join(dir, "out", "bom.pdf"));
+          assert.match(bomPdfText.text, /MCU/);
         }
+
+        // 离线确定性测试：纯 Node /ToUnicode CMap PDF 解码（beginbfchar + beginbfrange）与 .pptx -> .md 转换
+        const cmapStream = [
+          "1 begincodespacerange",
+          "<0000> <FFFF>",
+          "endcodespacerange",
+          "2 beginbfchar",
+          "<0001> <4E2D>",
+          "<0002> <6587>",
+          "endbfchar",
+          "1 beginbfrange",
+          "<0010> <0011> <0041>",
+          "endbfrange"
+        ].join("\n");
+        const contentStream = "BT /F1 12 Tf 1 0 0 1 10 20 Tm <00010002> Tj 0 -16 Td <00100011> Tj ET";
+        const syntheticPdf = Buffer.from(
+          [
+            "%PDF-1.4",
+            "1 0 obj << /Type /Page /Resources << /Font << /F1 2 0 R >> >> /Contents 4 0 R >> endobj",
+            "2 0 obj << /Type /Font /Subtype /Type0 /ToUnicode 3 0 R >> endobj",
+            `3 0 obj << /Length ${cmapStream.length} >>\nstream\n${cmapStream}\nendstream\nendobj`,
+            `4 0 obj << /Length ${contentStream.length} >>\nstream\n${contentStream}\nendstream\nendobj`,
+            "%%EOF"
+          ].join("\n"),
+          "latin1"
+        );
+        const syntheticText = extractPdfTextFromBuffer(syntheticPdf);
+        assert.equal(syntheticText, "中文\nAB");
+
+        // .pptx -> .md 转换测试
+        const samplePptx = createZipBuffer([
+          {
+            name: "ppt/slides/slide1.xml",
+            data:
+              '<?xml version="1.0" encoding="UTF-8"?>' +
+              '<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">' +
+              "<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>路线图演示页</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"
+          }
+        ]);
+        writeFileSync(join(dir, "deck.pptx"), samplePptx);
+        const convPptx = await executor.execute(
+          {
+            id: "c6",
+            name: "convert_document",
+            rawArguments: JSON.stringify({ sourcePath: "deck.pptx", targetPath: "out/deck.md" })
+          },
+          undefined
+        );
+        assert.equal(convPptx.ok, true);
+        assert.match(readFileSync(join(dir, "out", "deck.md"), "utf8"), /路线图演示页/);
       } finally {
         await runtime.shutdown();
       }

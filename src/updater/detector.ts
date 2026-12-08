@@ -25,6 +25,13 @@ import {
 
 export type InstallMode = "git" | "npm" | "full" | "subset";
 
+export type PackageManagerKind = "npm" | "pnpm" | "yarn" | "bun";
+
+export interface ManagedInstallOwner {
+  readonly name: "Volta" | "mise";
+  readonly commandPrefix: string;
+}
+
 export interface DetectedProjectState {
   readonly projectRoot: string;
   readonly installMode: InstallMode;
@@ -32,6 +39,8 @@ export interface DetectedProjectState {
   readonly isLinCodeRepo: boolean;
   readonly hasGitDir: boolean;
   readonly inNodeModules: boolean;
+  readonly packageManager: PackageManagerKind;
+  readonly managedOwner?: ManagedInstallOwner | undefined;
   readonly lockFilePath: string;
   readonly lock?: FrameworkLockFile | undefined;
 }
@@ -77,6 +86,47 @@ export async function writeFrameworkLock(
 }
 
 /**
+ * 探测安装路径是否由 Volta 或 mise 等版本管理器接管（参考 OpenCode `installedOwner` 设计）。
+ * 这些工具会独立记录包版本，原地使用 npm 覆盖会导致版本元数据不同步。
+ */
+export function detectManagedInstallOwner(targetPath: string): ManagedInstallOwner | undefined {
+  if (/[\\/]tools[\\/]image[\\/]packages[\\/]/i.test(targetPath)) {
+    return { name: "Volta", commandPrefix: "volta install " };
+  }
+  if (/[\\/]installs[\\/]npm-[^\\/]+[\\/]/i.test(targetPath)) {
+    return { name: "mise", commandPrefix: "mise use -g npm:" };
+  }
+  return undefined;
+}
+
+/**
+ * 依据安装路径与工作区锁文件识别所属包管理器（npm / pnpm / yarn / bun）。
+ */
+export function detectPackageManager(projectRoot: string): PackageManagerKind {
+  const normalized = projectRoot.replace(/\\/g, "/").toLowerCase();
+  if (normalized.includes("/.pnpm/") || normalized.includes("/pnpm/")) {
+    return "pnpm";
+  }
+  if (normalized.includes("/.bun/") || normalized.includes("/bun/install/")) {
+    return "bun";
+  }
+  if (normalized.includes("/yarn/") || normalized.includes("/.yarn/")) {
+    return "yarn";
+  }
+  const absRoot = resolve(projectRoot);
+  if (existsSync(resolve(absRoot, "pnpm-lock.yaml"))) {
+    return "pnpm";
+  }
+  if (existsSync(resolve(absRoot, "bun.lock")) || existsSync(resolve(absRoot, "bun.lockb"))) {
+    return "bun";
+  }
+  if (existsSync(resolve(absRoot, "yarn.lock"))) {
+    return "yarn";
+  }
+  return "npm";
+}
+
+/**
  * 探测当前项目的 LinCode 安装形态与当前版本号。
  */
 export async function detectProjectState(projectRoot: string): Promise<DetectedProjectState> {
@@ -108,6 +158,8 @@ export async function detectProjectState(projectRoot: string): Promise<DetectedP
   const hasGitDir = existsSync(resolve(absRoot, ".git"));
   const normalizedRoot = absRoot.replace(/\\/g, "/");
   const inNodeModules = normalizedRoot.includes("/node_modules/");
+  const packageManager = detectPackageManager(absRoot);
+  const managedOwner = inNodeModules ? detectManagedInstallOwner(absRoot) : undefined;
 
   let installMode: InstallMode;
   let currentVersion: string;
@@ -136,6 +188,8 @@ export async function detectProjectState(projectRoot: string): Promise<DetectedP
     isLinCodeRepo,
     hasGitDir,
     inNodeModules,
+    packageManager,
+    ...(managedOwner ? { managedOwner } : {}),
     lockFilePath,
     lock
   };

@@ -465,6 +465,9 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
 
   if (cli.update) {
     const res = await runUpdate({
+      targetVersion: cli.updateTarget,
+      method: cli.updateMethod,
+      executePackageManager: cli.updateMethod === "npm" || cli.updateMethod === "pnpm" || cli.updateMethod === "yarn" || cli.updateMethod === "bun",
       dryRun: cli.dryRun,
       allowMajor: cli.allowMajor,
       conflictStrategy: cli.conflictStrategy,

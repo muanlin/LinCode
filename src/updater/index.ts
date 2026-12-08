@@ -17,6 +17,7 @@ import { dirname, resolve } from "node:path";
 import {
   classifySemverUpgrade,
   isNewerVersion,
+  normalizeSemver,
   satisfiesMinVersion,
   type SemverUpgradeKind
 } from "../core/shared/semver.ts";
@@ -24,21 +25,28 @@ import { resolveLinCodePackageRoot } from "../core/shared/package-root.ts";
 import {
   applyGitUpdate,
   applyManifestPlan,
+  applyPackageManagerUpdate,
   buildNpmUpgradeCommand,
   listUpdateBackups,
   rollbackLastUpdate,
   type ApplyGitUpdateResult,
   type ApplyManifestResult,
+  type ApplyPackageManagerUpdateResult,
   type GitCommandRunner,
+  type PackageManagerRunner,
   type RollbackResult,
   type UpdateBackupManifest
 } from "./applier.ts";
 import {
   buildInitialFrameworkLock,
+  detectManagedInstallOwner,
+  detectPackageManager,
   detectProjectState,
   writeFrameworkLock,
   type DetectedProjectState,
   type InstallMode,
+  type ManagedInstallOwner,
+  type PackageManagerKind,
   type SubsetDiscoveryResult
 } from "./detector.ts";
 import {
@@ -46,6 +54,7 @@ import {
   fetchRemoteManifest,
   type LatestReleaseInfo
 } from "./github-client.ts";
+import { withUpdateLock, UPDATE_LOCK_REL_PATH, type UpdateLockOptions } from "./lockfile.ts";
 import {
   computeSha256,
   DEFAULT_GITHUB_REPO,
@@ -61,6 +70,15 @@ import {
   type UpdateConflictStrategy,
   type UpdatePlan
 } from "./planner.ts";
+import {
+  conciseOutputDetail,
+  decideUpdateAction,
+  formatUpdateErrorLines,
+  UpdateError,
+  type UpdateDecision,
+  type UpdateErrorDetails,
+  type UpdatePolicyMode
+} from "./policy.ts";
 
 export {
   buildFrameworkManifest,
@@ -74,12 +92,16 @@ export {
   type FrameworkManifest
 } from "./manifest.ts";
 export {
+  detectManagedInstallOwner,
+  detectPackageManager,
   detectProjectState,
   discoverSubsetModules,
   readFrameworkLock,
   writeFrameworkLock,
   type DetectedProjectState,
   type InstallMode,
+  type ManagedInstallOwner,
+  type PackageManagerKind,
   type SubsetDiscoveryResult
 } from "./detector.ts";
 export {
@@ -92,16 +114,31 @@ export {
 export {
   applyGitUpdate,
   applyManifestPlan,
+  applyPackageManagerUpdate,
+  buildNpmUpgradeCommand,
   listUpdateBackups,
   rollbackLastUpdate,
   UPSTREAM_SIDECAR_SUFFIX,
   type ApplyGitUpdateResult,
   type ApplyManifestResult,
+  type ApplyPackageManagerUpdateResult,
+  type PackageManagerRunner,
   type RollbackResult,
   type UpdateBackupManifest
 } from "./applier.ts";
+export {
+  conciseOutputDetail,
+  decideUpdateAction,
+  formatUpdateErrorLines,
+  UpdateError,
+  type UpdateDecision,
+  type UpdateErrorDetails,
+  type UpdatePolicyMode
+} from "./policy.ts";
+export { withUpdateLock, UPDATE_LOCK_REL_PATH, type UpdateLockOptions } from "./lockfile.ts";
 
-export type UpdateAutoMode = "auto" | "notify" | "off";
+export type UpdateAutoMode = UpdatePolicyMode;
+export type UpdateMethodOverride = InstallMode | PackageManagerKind;
 
 export interface UpdaterOptions {
   /** 目标项目根目录（未指定时自动选择工作区或 LinCode 包根目录） */
@@ -135,13 +172,21 @@ export interface UpdateCheckResult {
 }
 
 export interface RunUpdateOptions extends UpdaterOptions {
+  /** 显式指定目标版本（如 `1.4.2` 或 `v1.4.2`），跳过 releases/latest 探测并允许定点切换 */
+  readonly targetVersion?: string | undefined;
+  /** 显式覆盖自动识别的更新方式（git / npm / pnpm / yarn / bun / full / subset） */
+  readonly method?: UpdateMethodOverride | undefined;
+  /** npm/pnpm/yarn/bun 模式下是否直接调用包管理器执行升级（默认 false，仅输出命令，避免自动覆盖用户环境） */
+  readonly executePackageManager?: boolean | undefined;
   readonly dryRun?: boolean | undefined;
   readonly allowMajor?: boolean | undefined;
   readonly conflictStrategy?: UpdateConflictStrategy | undefined;
   readonly verifyTypecheck?: boolean | undefined;
   readonly autoRollbackOnVerifyFailure?: boolean | undefined;
   readonly autoInitSubset?: boolean | undefined;
+  readonly lockOptions?: UpdateLockOptions | undefined;
   readonly gitRunner?: GitCommandRunner | undefined;
+  readonly packageManagerRunner?: PackageManagerRunner | undefined;
 }
 
 export interface RunUpdateResult {
@@ -152,7 +197,9 @@ export interface RunUpdateResult {
   readonly plan?: UpdatePlan | undefined;
   readonly manifestResult?: ApplyManifestResult | undefined;
   readonly gitResult?: ApplyGitUpdateResult | undefined;
+  readonly packageManagerResult?: ApplyPackageManagerUpdateResult | undefined;
   readonly npmCommand?: string | undefined;
+  readonly structuredError?: UpdateErrorDetails | undefined;
   readonly message: string;
   readonly warnings: readonly string[];
 }
@@ -160,6 +207,8 @@ export interface RunUpdateResult {
 export interface UpdateStatusSummary {
   readonly projectRoot: string;
   readonly installMode: InstallMode;
+  readonly packageManager: PackageManagerKind;
+  readonly managedOwner?: ManagedInstallOwner | undefined;
   readonly currentVersion: string;
   readonly hasLockFile: boolean;
   readonly repo: string;
@@ -443,186 +492,343 @@ export async function initFrameworkLock(options: UpdaterOptions & {
   return { lockPath, lock, discovery };
 }
 
+function resolveEffectiveMode(
+  detected: DetectedProjectState,
+  override?: UpdateMethodOverride
+): { installMode: InstallMode; packageManager: PackageManagerKind } {
+  if (!override) {
+    return { installMode: detected.installMode, packageManager: detected.packageManager };
+  }
+  if (override === "npm" || override === "pnpm" || override === "yarn" || override === "bun") {
+    return { installMode: "npm", packageManager: override };
+  }
+  return { installMode: override, packageManager: detected.packageManager };
+}
+
 /**
- * 执行完整检查与更新编排（自动适配 Git / npm / 全量源码 / 下游子集四种形态）。
+ * 执行完整检查与更新编排（自动适配 Git / npm·pnpm·yarn·bun / 全量源码 / 下游子集，
+ * 支持 `--target` 定点版本、`--method` 覆盖与跨进程文件锁防并发竞态）。
  */
 export async function runUpdate(options: RunUpdateOptions = {}): Promise<RunUpdateResult> {
   const projectRoot = await resolveTargetRootAsync(options.projectRoot);
-  const check = await checkForUpdates({
-    ...options,
-    projectRoot,
-    forceCheck: options.forceCheck !== false
-  });
+  const state = await detectProjectState(projectRoot);
+  const { installMode: effectiveMode, packageManager: effectivePm } = resolveEffectiveMode(
+    state,
+    options.method
+  );
+
+  let check: UpdateCheckResult;
+  const explicitTargetRaw = options.targetVersion?.trim();
+  const hasExplicitTarget = Boolean(explicitTargetRaw);
+
+  if (explicitTargetRaw) {
+    const normalizedTarget = normalizeSemver(explicitTargetRaw);
+    const repo = options.repo?.trim() || state.lock?.upstream.repo || DEFAULT_GITHUB_REPO;
+    if (!normalizedTarget) {
+      const structuredError: UpdateErrorDetails = {
+        title: `非法的目标版本号 '${explicitTargetRaw}'`,
+        detail: "版本号必须符合 SemVer 格式（例如 1.4.2 或 v1.4.2）。",
+        retry: "请修正 --target 参数后重新运行更新。"
+      };
+      const badCheck: UpdateCheckResult = {
+        ok: false,
+        projectRoot,
+        installMode: effectiveMode,
+        repo,
+        currentVersion: state.currentVersion,
+        hasUpdate: false,
+        upgradeKind: "none",
+        fromCache: false,
+        hasLockFile: state.lock !== undefined,
+        error: structuredError.detail
+      };
+      return {
+        ok: false,
+        updated: false,
+        installMode: effectiveMode,
+        check: badCheck,
+        structuredError,
+        message: `${structuredError.title}: ${structuredError.detail}`,
+        warnings: []
+      };
+    }
+    const tag = explicitTargetRaw.startsWith("v") ? explicitTargetRaw : `v${normalizedTarget}`;
+    const decisionPreview = decideUpdateAction({
+      currentVersion: state.currentVersion,
+      targetVersion: normalizedTarget,
+      policy: "auto",
+      allowMajor: true,
+      explicitTarget: true
+    });
+    check = {
+      ok: true,
+      projectRoot,
+      installMode: effectiveMode,
+      repo,
+      currentVersion: state.currentVersion,
+      latestVersion: normalizedTarget,
+      targetTag: tag,
+      releaseUrl: `https://github.com/${repo}/releases/tag/${encodeURIComponent(tag)}`,
+      hasUpdate: decisionPreview.action !== "none",
+      upgradeKind: decisionPreview.upgradeKind,
+      fromCache: false,
+      hasLockFile: state.lock !== undefined
+    };
+  } else {
+    check = await checkForUpdates({
+      ...options,
+      projectRoot,
+      forceCheck: options.forceCheck !== false
+    });
+  }
 
   if (!check.ok || !check.latestVersion || !check.targetTag) {
     return {
       ok: false,
       updated: false,
-      installMode: check.installMode,
+      installMode: effectiveMode,
       check,
       message: `检查更新失败: ${check.error ?? "未能获取最新版本"}`,
       warnings: []
     };
   }
 
-  if (!check.hasUpdate) {
+  const decision = decideUpdateAction({
+    currentVersion: check.currentVersion,
+    targetVersion: check.latestVersion,
+    policy: "auto",
+    allowMajor: options.allowMajor,
+    explicitTarget: hasExplicitTarget
+  });
+
+  if (decision.action === "none") {
     return {
       ok: true,
       updated: false,
-      installMode: check.installMode,
+      installMode: effectiveMode,
       check,
-      message: `当前已是最新版本 v${check.currentVersion} (${check.repo})`,
+      message: `当前已是目标版本 v${check.currentVersion} (${check.repo})`,
       warnings: []
     };
   }
 
-  if (check.upgradeKind === "major" && !options.allowMajor) {
+  if (decision.action === "blocked-major") {
     return {
       ok: true,
       updated: false,
-      installMode: check.installMode,
+      installMode: effectiveMode,
       check,
       message: `发现跨主版本更新 v${check.currentVersion} → v${check.latestVersion} (${check.targetTag})，可能包含不兼容变更；如需升级请显式传入 --allow-major`,
       warnings: ["跨主版本升级已默认阻止，以防破坏业务代码"]
     };
   }
 
-  const state = await detectProjectState(projectRoot);
-  const warnings: string[] = [];
+  const executeBody = async (): Promise<RunUpdateResult> => {
+    const warnings: string[] = [];
 
-  if (state.installMode === "npm") {
-    const npmCommand = buildNpmUpgradeCommand(projectRoot, check.latestVersion);
-    return {
-      ok: true,
-      updated: false,
-      installMode: "npm",
-      check,
-      npmCommand,
-      message: `检测到 LinCode 以 npm 依赖包方式安装（v${check.currentVersion} → v${check.latestVersion}），请运行: ${npmCommand}`,
-      warnings
-    };
-  }
-
-  if (state.installMode === "git") {
-    const gitResult = applyGitUpdate({
-      projectRoot,
-      fromVersion: check.currentVersion,
-      toVersion: check.latestVersion,
-      targetTag: check.targetTag,
-      channel: options.channel,
-      dryRun: options.dryRun,
-      timeoutMs: options.timeoutMs,
-      gitRunner: options.gitRunner
-    });
-    return {
-      ok: gitResult.applied || Boolean(options.dryRun),
-      updated: gitResult.applied,
-      installMode: "git",
-      check,
-      gitResult,
-      message: gitResult.message,
-      warnings
-    };
-  }
-
-  // full 或 subset 模式：拉取目标版本框架清单并执行按需差量同步
-  const mirrorBaseUrl = options.mirrorBaseUrl ?? state.lock?.upstream.mirrorBaseUrl;
-  const manifest = await fetchRemoteManifest({
-    repo: check.repo,
-    tag: check.targetTag,
-    mirrorBaseUrl,
-    token: options.token,
-    timeoutMs: options.timeoutMs ?? 10000,
-    fetchImpl: options.fetchImpl
-  });
-
-  if (!satisfiesMinVersion(process.versions.node, manifest.minNodeVersion)) {
-    return {
-      ok: false,
-      updated: false,
-      installMode: state.installMode,
-      check,
-      message: `目标版本 v${manifest.version} 要求 Node.js >= ${manifest.minNodeVersion}，当前为 v${process.versions.node}，已中止更新`,
-      warnings
-    };
-  }
-
-  let lock = state.lock;
-  if (!lock) {
-    if (options.autoInitSubset === false) {
+    if (effectiveMode === "npm") {
+      if (options.executePackageManager) {
+        const pmRes = await applyPackageManagerUpdate({
+          projectRoot,
+          fromVersion: check.currentVersion,
+          toVersion: check.latestVersion!,
+          packageManager: effectivePm,
+          managedOwner: state.managedOwner,
+          dryRun: options.dryRun,
+          timeoutMs: options.timeoutMs,
+          runner: options.packageManagerRunner
+        });
+        return {
+          ok: pmRes.applied || Boolean(options.dryRun),
+          updated: pmRes.applied && !options.dryRun,
+          installMode: "npm",
+          check,
+          packageManagerResult: pmRes,
+          npmCommand: pmRes.command,
+          ...(pmRes.structuredError ? { structuredError: pmRes.structuredError } : {}),
+          message: pmRes.message,
+          warnings
+        };
+      }
+      const npmCommand = buildNpmUpgradeCommand(
+        projectRoot,
+        check.latestVersion!,
+        effectivePm,
+        state.managedOwner
+      );
+      const ownerPrefix = state.managedOwner
+        ? `检测到 LinCode 由 ${state.managedOwner.name} 托管安装`
+        : `检测到 LinCode 以 ${effectivePm} 依赖包方式安装`;
       return {
-        ok: false,
+        ok: true,
         updated: false,
-        installMode: state.installMode,
+        installMode: "npm",
         check,
-        message:
-          "当前项目尚未初始化 `.lincode/framework-lock.json`；请先运行 `lincode --init-framework-lock`（或 `/update init`）识别已包含的框架子集",
+        npmCommand,
+        message: `${ownerPrefix}（v${check.currentVersion} → v${check.latestVersion}），请运行: ${npmCommand}`,
         warnings
       };
     }
-    const initRes = await buildInitialFrameworkLock({
-      projectRoot,
-      manifest,
-      installMode: state.installMode === "full" ? "full" : "subset",
-      currentVersion: check.currentVersion,
+
+    if (effectiveMode === "git") {
+      const gitResult = applyGitUpdate({
+        projectRoot,
+        fromVersion: check.currentVersion,
+        toVersion: check.latestVersion!,
+        targetTag: check.targetTag!,
+        channel: options.channel,
+        dryRun: options.dryRun,
+        timeoutMs: options.timeoutMs,
+        gitRunner: options.gitRunner
+      });
+      return {
+        ok: gitResult.applied || Boolean(options.dryRun),
+        updated: gitResult.applied,
+        installMode: "git",
+        check,
+        gitResult,
+        ...(gitResult.structuredError ? { structuredError: gitResult.structuredError } : {}),
+        message: gitResult.message,
+        warnings
+      };
+    }
+
+    // full 或 subset 模式：拉取目标版本框架清单并执行按需差量同步
+    const mirrorBaseUrl = options.mirrorBaseUrl ?? state.lock?.upstream.mirrorBaseUrl;
+    const manifest = await fetchRemoteManifest({
       repo: check.repo,
-      channel: options.channel,
-      mirrorBaseUrl
+      tag: check.targetTag!,
+      mirrorBaseUrl,
+      token: options.token,
+      timeoutMs: options.timeoutMs ?? 10000,
+      fetchImpl: options.fetchImpl
     });
-    if (initRes.lock.modules.length === 0) {
+
+    if (!satisfiesMinVersion(process.versions.node, manifest.minNodeVersion)) {
+      const structuredError: UpdateErrorDetails = {
+        title: `Node.js 版本不满足目标要求`,
+        detail: `目标版本 v${manifest.version} 要求 Node.js >= ${manifest.minNodeVersion}，当前为 v${process.versions.node}。`,
+        retry: `请升级本地 Node.js 至 >= ${manifest.minNodeVersion} 后重新执行更新。`
+      };
       return {
         ok: false,
         updated: false,
-        installMode: state.installMode,
+        installMode: effectiveMode,
         check,
-        message: "未在当前目录探测到任何 LinCode 框架文件，已中止更新",
+        structuredError,
+        message: `${structuredError.detail}，已中止更新`,
         warnings
       };
     }
-    lock = initRes.lock;
-    warnings.push(
-      `自动探测到本项目包含 ${lock.modules.length} 个框架模块 (${lock.modules.join(", ")})，已跳过未使用的 ${initRes.discovery.skippedFrameworkFiles} 个 LinCode 文件`
-    );
+
+    let lock = state.lock;
+    if (!lock) {
+      if (options.autoInitSubset === false) {
+        return {
+          ok: false,
+          updated: false,
+          installMode: effectiveMode,
+          check,
+          message:
+            "当前项目尚未初始化 `.lincode/framework-lock.json`；请先运行 `lincode --init-framework-lock`（或 `/update init`）识别已包含的框架子集",
+          warnings
+        };
+      }
+      const initRes = await buildInitialFrameworkLock({
+        projectRoot,
+        manifest,
+        installMode: effectiveMode === "full" ? "full" : "subset",
+        currentVersion: check.currentVersion,
+        repo: check.repo,
+        channel: options.channel,
+        mirrorBaseUrl
+      });
+      if (initRes.lock.modules.length === 0) {
+        return {
+          ok: false,
+          updated: false,
+          installMode: effectiveMode,
+          check,
+          message: "未在当前目录探测到任何 LinCode 框架文件，已中止更新",
+          warnings
+        };
+      }
+      lock = initRes.lock;
+      warnings.push(
+        `自动探测到本项目包含 ${lock.modules.length} 个框架模块 (${lock.modules.join(", ")})，已跳过未使用的 ${initRes.discovery.skippedFrameworkFiles} 个 LinCode 文件`
+      );
+    }
+
+    const plan = await planManifestUpdate({
+      projectRoot,
+      lock,
+      manifest,
+      targetTag: check.targetTag!
+    });
+
+    const manifestResult = await applyManifestPlan({
+      projectRoot,
+      lock,
+      plan,
+      conflictStrategy: options.conflictStrategy,
+      dryRun: options.dryRun,
+      verifyTypecheck: options.verifyTypecheck,
+      autoRollbackOnVerifyFailure: options.autoRollbackOnVerifyFailure,
+      token: options.token,
+      timeoutMs: options.timeoutMs,
+      fetchImpl: options.fetchImpl
+    });
+
+    warnings.push(...manifestResult.warnings);
+
+    const summaryMsg = options.dryRun
+      ? `[预览] 将把 ${effectiveMode === "subset" ? "LinCode 框架子集" : "LinCode"} 从 v${plan.fromVersion} 更新至 v${plan.toVersion}：新增 ${plan.summary.add}、更新 ${plan.summary.update}、删除 ${plan.summary.delete}、冲突 ${plan.summary.conflict}（跳过未订阅的 ${plan.summary.skippedOutsideScope} 个文件）`
+      : manifestResult.rolledBack
+        ? `更新至 v${plan.toVersion} 后校验未通过，已自动回滚到 v${plan.fromVersion}`
+        : `已完成更新 v${plan.fromVersion} → v${plan.toVersion}（实际下载 ${manifestResult.downloadedFileCount} 个文件，共 ${manifestResult.downloadedBytes} 字节；跳过范围外 ${plan.summary.skippedOutsideScope} 个文件）`;
+
+    return {
+      ok: manifestResult.applied || Boolean(options.dryRun),
+      updated: manifestResult.applied && !options.dryRun,
+      installMode: effectiveMode,
+      check,
+      plan,
+      manifestResult,
+      message: summaryMsg,
+      warnings
+    };
+  };
+
+  if (options.dryRun) {
+    return executeBody();
   }
 
-  const plan = await planManifestUpdate({
-    projectRoot,
-    lock,
-    manifest,
-    targetTag: check.targetTag
-  });
-
-  const manifestResult = await applyManifestPlan({
-    projectRoot,
-    lock,
-    plan,
-    conflictStrategy: options.conflictStrategy,
-    dryRun: options.dryRun,
-    verifyTypecheck: options.verifyTypecheck,
-    autoRollbackOnVerifyFailure: options.autoRollbackOnVerifyFailure,
-    token: options.token,
-    timeoutMs: options.timeoutMs,
-    fetchImpl: options.fetchImpl
-  });
-
-  warnings.push(...manifestResult.warnings);
-
-  const summaryMsg = options.dryRun
-    ? `[预览] 将把 ${state.installMode === "subset" ? "LinCode 框架子集" : "LinCode"} 从 v${plan.fromVersion} 更新至 v${plan.toVersion}：新增 ${plan.summary.add}、更新 ${plan.summary.update}、删除 ${plan.summary.delete}、冲突 ${plan.summary.conflict}（跳过未订阅的 ${plan.summary.skippedOutsideScope} 个文件）`
-    : manifestResult.rolledBack
-      ? `更新至 v${plan.toVersion} 后校验未通过，已自动回滚到 v${plan.fromVersion}`
-      : `已完成更新 v${plan.fromVersion} → v${plan.toVersion}（实际下载 ${manifestResult.downloadedFileCount} 个文件，共 ${manifestResult.downloadedBytes} 字节；跳过范围外 ${plan.summary.skippedOutsideScope} 个文件）`;
-
-  return {
-    ok: manifestResult.applied || Boolean(options.dryRun),
-    updated: manifestResult.applied && !options.dryRun,
-    installMode: state.installMode,
-    check,
-    plan,
-    manifestResult,
-    message: summaryMsg,
-    warnings
-  };
+  try {
+    return await withUpdateLock(
+      projectRoot,
+      `update:${effectiveMode}:${check.latestVersion}`,
+      executeBody,
+      options.lockOptions
+    );
+  } catch (err: unknown) {
+    if (err instanceof UpdateError) {
+      return {
+        ok: false,
+        updated: false,
+        installMode: effectiveMode,
+        check,
+        structuredError: {
+          title: err.title,
+          detail: err.detail,
+          command: err.command,
+          retry: err.retry
+        },
+        message: `${err.title}: ${err.detail}`,
+        warnings: []
+      };
+    }
+    throw err;
+  }
 }
 
 /** 获取当前项目框架子集状态、本地修改文件与可回滚快照列表 */
@@ -652,6 +858,8 @@ export async function getUpdateStatus(projectRoot?: string): Promise<UpdateStatu
   return {
     projectRoot: absRoot,
     installMode: state.installMode,
+    packageManager: state.packageManager,
+    ...(state.managedOwner ? { managedOwner: state.managedOwner } : {}),
     currentVersion: state.currentVersion,
     hasLockFile: state.lock !== undefined,
     repo: state.lock?.upstream.repo ?? DEFAULT_GITHUB_REPO,
@@ -665,10 +873,16 @@ export async function getUpdateStatus(projectRoot?: string): Promise<UpdateStatu
 
 export async function rollbackUpdate(
   projectRoot?: string,
-  backupId?: string
+  backupId?: string,
+  lockOptions?: UpdateLockOptions
 ): Promise<RollbackResult> {
   const absRoot = await resolveTargetRootAsync(projectRoot);
-  return rollbackLastUpdate(absRoot, backupId);
+  return withUpdateLock(
+    absRoot,
+    `rollback:${backupId ?? "latest"}`,
+    () => rollbackLastUpdate(absRoot, backupId),
+    lockOptions
+  );
 }
 
 function defaultRelaunch(prevVersion: string, newVersion: string): number {
@@ -726,12 +940,26 @@ export async function runStartupAutoUpdate(
     };
   }
 
-  if (!check.hasUpdate || !check.latestVersion) {
+  if (!check.latestVersion) {
     return { action: "up-to-date", relaunched: false };
   }
 
-  if (mode === "notify") {
-    const notice = `[update] 发现新版本 v${check.latestVersion}（当前 v${check.currentVersion}），运行 lincode --update 或 /update 升级`;
+  const decision = decideUpdateAction({
+    currentVersion: check.currentVersion,
+    targetVersion: check.latestVersion,
+    policy: mode,
+    allowMajor: options.allowMajor
+  });
+
+  if (decision.action === "none") {
+    return { action: "up-to-date", relaunched: false };
+  }
+
+  if (decision.action === "notify" || decision.action === "blocked-major") {
+    const notice =
+      decision.action === "blocked-major"
+        ? `[update] 发现跨主版本更新 v${check.latestVersion}（当前 v${check.currentVersion}），请确认兼容性后运行 lincode --update --allow-major`
+        : `[update] 发现新版本 v${check.latestVersion}（当前 v${check.currentVersion}），运行 lincode --update 或 /update apply 升级`;
     log(notice);
     return { action: "notified", relaunched: false, message: notice };
   }
@@ -829,6 +1057,9 @@ export function formatUpdateResultLines(res: RunUpdateResult): string[] {
   if (res.npmCommand) {
     lines.push(`建议命令: ${res.npmCommand}`);
   }
+  if (res.structuredError) {
+    lines.push(...formatUpdateErrorLines(res.structuredError));
+  }
   for (const w of res.warnings) {
     lines.push(`[提示] ${w}`);
   }
@@ -839,7 +1070,10 @@ export function formatUpdateResultLines(res: RunUpdateResult): string[] {
 export function formatUpdateStatusLines(status: UpdateStatusSummary): string[] {
   const lines = [
     `目标目录: ${status.projectRoot}`,
-    `安装形态: ${status.installMode}`,
+    `安装形态: ${status.installMode}${status.installMode === "npm" ? ` (${status.packageManager})` : ""}`,
+    ...(status.managedOwner
+      ? [`托管工具: ${status.managedOwner.name}（建议通过 ${status.managedOwner.commandPrefix}lincode@<version> 升级）`]
+      : []),
     `当前版本: v${status.currentVersion}`,
     `上游仓库: https://github.com/${status.repo}`,
     `锁文件: ${status.hasLockFile ? ".lincode/framework-lock.json" : "未初始化（可运行 /update init 自动探测子集）"}`

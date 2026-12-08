@@ -175,6 +175,8 @@ export interface HookService {
 
 export type UpdaterInstallMode = "git" | "npm" | "full" | "subset";
 
+export type UpdaterMethodOverride = UpdaterInstallMode | "pnpm" | "yarn" | "bun";
+
 export type UpdaterConflictStrategy =
   | "write-upstream-sidecar"
   | "skip"
@@ -188,6 +190,7 @@ export interface UpdaterCheckSummary {
   readonly repo: string;
   readonly currentVersion: string;
   readonly latestVersion?: string | undefined;
+  readonly installedVersion?: string | undefined;
   readonly targetTag?: string | undefined;
   readonly releaseUrl?: string | undefined;
   readonly hasUpdate: boolean;
@@ -228,6 +231,9 @@ export interface UpdaterRollbackSummary {
 export interface UpdaterService {
   check(options?: { forceCheck?: boolean | undefined }): Promise<UpdaterCheckSummary>;
   apply(options?: {
+    targetVersion?: string | undefined;
+    method?: UpdaterMethodOverride | undefined;
+    executePackageManager?: boolean | undefined;
     dryRun?: boolean | undefined;
     allowMajor?: boolean | undefined;
     conflictStrategy?: UpdaterConflictStrategy | undefined;

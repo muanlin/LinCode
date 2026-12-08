@@ -19,6 +19,16 @@ const VALID_CONFLICT_STRATEGIES = new Set<UpdateConflictStrategyConfig>([
   "keep-local",
   "use-upstream"
 ]);
+export type CliUpdateMethod = "git" | "npm" | "pnpm" | "yarn" | "bun" | "full" | "subset";
+const VALID_UPDATE_METHODS = new Set<CliUpdateMethod>([
+  "git",
+  "npm",
+  "pnpm",
+  "yarn",
+  "bun",
+  "full",
+  "subset"
+]);
 
 export interface BootstrapCliArgs {
   help: boolean;
@@ -26,6 +36,8 @@ export interface BootstrapCliArgs {
   doctor: boolean;
   checkUpdate: boolean;
   update: boolean;
+  updateTarget?: string | undefined;
+  updateMethod?: CliUpdateMethod | undefined;
   dryRun: boolean;
   allowMajor: boolean;
   conflictStrategy?: UpdateConflictStrategyConfig | undefined;
@@ -77,6 +89,8 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
   let doctor = false;
   let checkUpdate = false;
   let update = false;
+  let updateTarget: string | undefined;
+  let updateMethod: CliUpdateMethod | undefined;
   let dryRun = false;
   let allowMajor = false;
   let conflictStrategy: UpdateConflictStrategyConfig | undefined;
@@ -108,6 +122,29 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
       checkUpdate = true;
     } else if (arg === "--update") {
       update = true;
+    } else if (arg === "--target" || arg.startsWith("--target=")) {
+      const { value, nextIdx } = readFlagValue(
+        argv,
+        i,
+        "--target",
+        "CLI 参数 --target 缺少目标版本号（例如 1.4.2 或 v1.4.2）"
+      );
+      i = nextIdx;
+      updateTarget = value;
+    } else if (arg === "--method" || arg.startsWith("--method=")) {
+      const { value, nextIdx } = readFlagValue(
+        argv,
+        i,
+        "--method",
+        "CLI 参数 --method 缺少更新方式（git | npm | pnpm | yarn | bun | full | subset）"
+      );
+      i = nextIdx;
+      if (!VALID_UPDATE_METHODS.has(value as CliUpdateMethod)) {
+        throw new Error(
+          `不支持的更新方式 '${value}'，仅支持 git | npm | pnpm | yarn | bun | full | subset`
+        );
+      }
+      updateMethod = value as CliUpdateMethod;
     } else if (arg === "--dry-run") {
       dryRun = true;
     } else if (arg === "--allow-major") {
@@ -241,6 +278,8 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
     doctor,
     checkUpdate,
     update,
+    updateTarget,
+    updateMethod,
     dryRun,
     allowMajor,
     conflictStrategy,
@@ -283,6 +322,8 @@ export function formatCliHelpText(version: string): string {
     "  --doctor             执行离线环境、API Key 与工作区安全配置自检并退出",
     "  --check-update       从 GitHub 检查 LinCode 最新版本并退出",
     "  --update             立即更新 LinCode 或当前衍生项目的 LinCode 框架子集并退出",
+    "  --target <version>   配合 --update 指定目标版本号（例如 1.4.2 或 v1.4.2）",
+    "  --method <mode>      配合 --update 显式指定更新方式（git|npm|pnpm|yarn|bun|full|subset）",
     "  --dry-run            配合 --update 仅预览变更计划，不写入本地文件",
     "  --conflict <mode>    配合 --update 指定本地修改冲突策略（write-upstream-sidecar|skip|keep-local|use-upstream）",
     "  --allow-major        配合 --update 允许跨主版本升级",

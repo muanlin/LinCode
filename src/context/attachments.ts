@@ -15,6 +15,7 @@ import {
   detectOfficeDocumentKind,
   extractOfficeDocumentMarkdown
 } from "../core/shared/ooxml.ts";
+import { extractPdfTextFromBuffer } from "../core/shared/pdf-text.ts";
 import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
 
 export const MAX_ATTACHMENTS_PER_MESSAGE = 8;
@@ -283,6 +284,32 @@ function tryConvertOfficeBufferToTextPart(
   }
 }
 
+function tryConvertPdfBufferToTextPart(
+  filename: string,
+  mimeType: string,
+  buf: Buffer,
+  sizeBytes: number
+): ContentPart | undefined {
+  if (mimeType !== "application/pdf" && !filename.toLowerCase().endsWith(".pdf")) {
+    return undefined;
+  }
+  try {
+    const extracted = extractPdfTextFromBuffer(buf);
+    if (!extracted) {
+      return undefined;
+    }
+    return {
+      type: "file",
+      filename,
+      mimeType: "text/plain",
+      source: { type: "text", text: clipAttachmentText(extracted) },
+      sizeBytes
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * 将本地相对文件路径数组构建为待物化的 `ContentPart[]`（供 CLI `-i`/`-f` 与 TUI `/attach` 使用）。
  */
@@ -313,7 +340,7 @@ export async function materializeAttachments(
   const result: ContentPart[] = [];
   for (const part of parts) {
     if (part.type === "file" && part.source.type === "base64") {
-      // Web UI 上传的 Office OOXML 文件自动在服务端解包为可读 Markdown，便于全模型理解
+      // Web UI 上传的 Office OOXML 与含文本 PDF 自动在服务端提取为可读文本，兼容全系模型（防止 OpenAI 兼容接口 HTTP 400）
       if (detectOfficeDocumentKind(part.filename)) {
         const buf = Buffer.from(part.source.data, "base64");
         const converted = tryConvertOfficeBufferToTextPart(
@@ -323,6 +350,19 @@ export async function materializeAttachments(
         );
         if (converted) {
           result.push(converted);
+          continue;
+        }
+      }
+      if (part.mimeType === "application/pdf" || part.filename.toLowerCase().endsWith(".pdf")) {
+        const buf = Buffer.from(part.source.data, "base64");
+        const convertedPdf = tryConvertPdfBufferToTextPart(
+          part.filename,
+          part.mimeType,
+          buf,
+          part.sizeBytes ?? buf.length
+        );
+        if (convertedPdf) {
+          result.push(convertedPdf);
           continue;
         }
       }
@@ -365,6 +405,12 @@ export async function materializeAttachments(
     const officePart = tryConvertOfficeBufferToTextPart(filename, buf, st.size);
     if (officePart) {
       result.push(officePart);
+      continue;
+    }
+
+    const pdfTextPart = tryConvertPdfBufferToTextPart(filename, mimeType, buf, st.size);
+    if (pdfTextPart) {
+      result.push(pdfTextPart);
       continue;
     }
 

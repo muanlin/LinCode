@@ -14,7 +14,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { inflateSync } from "node:zlib";
+import { extractPdfTextFromBuffer } from "../core/shared/pdf-text.ts";
 
 export interface PdfRenderOptions {
   title?: string | undefined;
@@ -491,34 +491,8 @@ export async function convertFileToPdfViaLibreOffice(
   return { engine: "libreoffice", executablePath: soffice };
 }
 
-function unescapePdfLiteral(raw: string): string {
-  return raw
-    .replace(/\\n/g, "\n")
-    .replace(/\\r/g, "\r")
-    .replace(/\\t/g, "\t")
-    .replace(/\\\(/g, "(")
-    .replace(/\\\)/g, ")")
-    .replace(/\\\\/g, "\\");
-}
-
-function extractTextFromPdfContentStream(content: string): string {
-  const pieces: string[] = [];
-  for (const m of content.matchAll(/\(((?:\\.|[^\\()])*)\)\s*Tj|\[((?:[^\]])*?)\]\s*TJ/g)) {
-    if (m[1] !== undefined) {
-      pieces.push(unescapePdfLiteral(m[1]));
-    } else if (m[2] !== undefined) {
-      let row = "";
-      for (const inner of m[2].matchAll(/\(((?:\\.|[^\\()])*)\)/g)) {
-        row += unescapePdfLiteral(inner[1] ?? "");
-      }
-      if (row) pieces.push(row);
-    }
-  }
-  return pieces.join(" ").replace(/\s{2,}/g, " ").trim();
-}
-
 /**
- * 尽力从 PDF 提取纯文本：优先本机 `pdftotext`，否则使用内置纯 Node 轻量流解析兜底。
+ * 尽力从 PDF 提取纯文本：优先本机 `pdftotext`，否则使用内置纯 Node CMap/流解析引擎（支持中文与 Edge/Chrome/Word 生成的 PDF）。
  */
 export async function extractPdfTextBestEffort(
   pdfAbsPath: string,
@@ -534,35 +508,11 @@ export async function extractPdfTextBestEffort(
       return { text: res.stdout.trim(), engine: "pdftotext" };
     }
   } catch {
-    // 本机无 pdftotext，进入纯 Node 轻量提取兜底
+    // 本机无 pdftotext，进入纯 Node CMap 引擎提取
   }
 
   const rawBuf = await readFile(pdfAbsPath);
-  const latin = rawBuf.toString("latin1");
-  const chunks: string[] = [];
-
-  // 扫描 stream ... endstream 并尝试对 FlateDecode 流解压提取文字操作符
-  const streamRe = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
-  let streamCount = 0;
-  for (const m of latin.matchAll(streamRe)) {
-    if (streamCount >= 200) break;
-    streamCount += 1;
-    const rawSlice = m[1] ?? "";
-    const streamBuf = Buffer.from(rawSlice, "latin1");
-    let decodedText = "";
-    try {
-      const inflated = inflateSync(streamBuf, { maxOutputLength: 2 * 1024 * 1024 });
-      decodedText = inflated.toString("latin1");
-    } catch {
-      decodedText = rawSlice;
-    }
-    const extracted = extractTextFromPdfContentStream(decodedText);
-    if (extracted) {
-      chunks.push(extracted);
-    }
-  }
-
-  const combined = chunks.join("\n").trim();
+  const combined = extractPdfTextFromBuffer(rawBuf);
   if (combined !== "") {
     return { text: combined, engine: "node-stream" };
   }
@@ -570,7 +520,7 @@ export async function extractPdfTextBestEffort(
     text: "",
     engine: "node-stream",
     note:
-      "未能从该 PDF 直接提取纯文本（可能为扫描图片或复合 CID 字体编码，且本机未安装 pdftotext）。" +
-      "建议通过 `@路径` 或附件功能将此 PDF 直接作为多模态文档发送给支持 PDF/视觉的模型读取。"
+      "未能从该 PDF 直接提取纯文本（可能为纯扫描图片 PDF，且本机未安装 pdftotext）。" +
+      "建议通过 `@路径` 或附件功能将此 PDF 发送给支持视觉/PDF 的模型读取。"
   };
 }

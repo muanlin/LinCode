@@ -31,23 +31,39 @@ $ErrorActionPreference = 'Stop'
 $inPath = $env:LINCODE_OFFICE_IN
 $outPath = $env:LINCODE_OFFICE_OUT
 $fmt = [int]$env:LINCODE_OFFICE_FMT
+$beforePids = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+$spawnedPids = @()
 $word = $null
 $doc = $null
 try {
   $word = New-Object -ComObject Word.Application
+  $spawnedPids = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Where-Object { $_ -notin $beforePids })
   $word.Visible = $false
   $word.DisplayAlerts = 0
   $word.AutomationSecurity = 3
+  $word.ScreenUpdating = $false
   $doc = $word.Documents.Open($inPath, $false, $true, $false, '', '', $false, '', '', 0, 0, $false, $false, 0, $true)
   $doc.SaveAs([ref]$outPath, [ref]$fmt)
 } finally {
-  if ($doc -ne $null) { try { $doc.Close($false) } catch {} }
+  if ($doc -ne $null) {
+    try { $doc.Saved = $true } catch {}
+    try { $doc.Close($false) } catch {}
+    try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($doc) } catch {}
+  }
   if ($word -ne $null) {
     try { $word.Quit($false) } catch {}
     try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($word) } catch {}
   }
-  [GC]::Collect()
-  [GC]::WaitForPendingFinalizers()
+  foreach ($p in $spawnedPids) {
+    try {
+      $proc = Get-Process -Id $p -ErrorAction SilentlyContinue
+      if ($proc -ne $null) {
+        if (-not $proc.WaitForExit(1500)) {
+          Stop-Process -Id $p -Force -ErrorAction SilentlyContinue
+        }
+      }
+    } catch {}
+  }
 }
 `;
 
@@ -56,13 +72,20 @@ $ErrorActionPreference = 'Stop'
 $inPath = $env:LINCODE_OFFICE_IN
 $outPath = $env:LINCODE_OFFICE_OUT
 $mode = $env:LINCODE_OFFICE_MODE
+$beforePids = @(Get-Process -Name EXCEL -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+$spawnedPids = @()
 $excel = $null
 $wb = $null
 try {
   $excel = New-Object -ComObject Excel.Application
+  $spawnedPids = @(Get-Process -Name EXCEL -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Where-Object { $_ -notin $beforePids })
   $excel.Visible = $false
   $excel.DisplayAlerts = $false
   $excel.AutomationSecurity = 3
+  $excel.EnableEvents = $false
+  $excel.AskToUpdateLinks = $false
+  $excel.ScreenUpdating = $false
+  $excel.AlertBeforeOverwriting = $false
   $wb = $excel.Workbooks.Open($inPath, 0, $true)
   if ($mode -eq 'pdf') {
     $wb.ExportAsFixedFormat(0, $outPath)
@@ -72,13 +95,25 @@ try {
     throw "Unsupported Excel COM mode: $mode"
   }
 } finally {
-  if ($wb -ne $null) { try { $wb.Close($false) } catch {} }
+  if ($wb -ne $null) {
+    try { $wb.Saved = $true } catch {}
+    try { $wb.Close($false) } catch {}
+    try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wb) } catch {}
+  }
   if ($excel -ne $null) {
     try { $excel.Quit() } catch {}
     try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel) } catch {}
   }
-  [GC]::Collect()
-  [GC]::WaitForPendingFinalizers()
+  foreach ($p in $spawnedPids) {
+    try {
+      $proc = Get-Process -Id $p -ErrorAction SilentlyContinue
+      if ($proc -ne $null) {
+        if (-not $proc.WaitForExit(1500)) {
+          Stop-Process -Id $p -Force -ErrorAction SilentlyContinue
+        }
+      }
+    } catch {}
+  }
 }
 `;
 
@@ -123,6 +158,12 @@ function runPowerShellCom(
 
     const killChild = (): void => {
       try {
+        if (child.pid !== undefined) {
+          spawn("taskkill", ["/F", "/T", "/PID", String(child.pid)], {
+            stdio: "ignore",
+            windowsHide: true
+          }).unref();
+        }
         child.kill();
       } catch {
         // 忽略已结束子进程

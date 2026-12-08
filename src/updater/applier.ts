@@ -9,11 +9,20 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { normalizeSemver } from "../core/shared/semver.ts";
 import { fetchRemoteFiles } from "./github-client.ts";
-import { writeFrameworkLock } from "./detector.ts";
+import {
+  detectManagedInstallOwner,
+  detectPackageManager,
+  writeFrameworkLock,
+  type ManagedInstallOwner,
+  type PackageManagerKind
+} from "./detector.ts";
+import { conciseOutputDetail, type UpdateErrorDetails } from "./policy.ts";
 import {
   assertSafeRelativePath,
   FRAMEWORK_LOCK_REL_PATH,
@@ -95,6 +104,38 @@ export interface ApplyGitUpdateResult {
   readonly strategy: "ff-merge" | "checkout-tag" | "pull-ff" | "skipped";
   readonly message: string;
   readonly rebuiltDist?: boolean | undefined;
+  readonly structuredError?: UpdateErrorDetails | undefined;
+}
+
+export type PackageManagerRunner = (
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  timeoutMs: number
+) => GitCommandResult;
+
+export interface ApplyPackageManagerUpdateResult {
+  readonly applied: boolean;
+  readonly packageManager: PackageManagerKind;
+  readonly command: string;
+  readonly fromVersion: string;
+  readonly toVersion: string;
+  readonly verifiedVersion?: string | undefined;
+  readonly message: string;
+  readonly structuredError?: UpdateErrorDetails | undefined;
+}
+
+async function writeFileAtomic(targetAbs: string, data: Buffer | string): Promise<void> {
+  await mkdir(dirname(targetAbs), { recursive: true });
+  const suffix = randomBytes(4).toString("hex");
+  const tempPath = `${targetAbs}.lincode-tmp-${process.pid}-${suffix}`;
+  try {
+    await writeFile(tempPath, data);
+    await rename(tempPath, targetAbs);
+  } catch (err: unknown) {
+    await rm(tempPath, { force: true }).catch(() => {});
+    throw err;
+  }
 }
 
 function assertContainedPath(projectRoot: string, relPath: string): string {
@@ -344,15 +385,14 @@ export async function applyManifestPlan(options: {
       "utf-8"
     );
 
-    // 5. 应用新增、更新、删除与冲突参照文件
+    // 5. 应用新增、更新、删除与冲突参照文件（原子临时文件 + rename，避免中断导致残缺框架文件）
     for (const op of toAdd) {
       const targetAbs = assertContainedPath(absRoot, op.localRelPath);
       const buf = contentMap.get(op.upstreamPath);
       if (!buf) {
         throw new Error(`内部错误: 暂存区缺少新增文件 '${op.upstreamPath}'`);
       }
-      await mkdir(dirname(targetAbs), { recursive: true });
-      await writeFile(targetAbs, buf);
+      await writeFileAtomic(targetAbs, buf);
       addedFiles.push(op.localRelPath);
     }
 
@@ -362,8 +402,7 @@ export async function applyManifestPlan(options: {
       if (!buf) {
         throw new Error(`内部错误: 暂存区缺少更新文件 '${op.upstreamPath}'`);
       }
-      await mkdir(dirname(targetAbs), { recursive: true });
-      await writeFile(targetAbs, buf);
+      await writeFileAtomic(targetAbs, buf);
       updatedFiles.push(op.localRelPath);
     }
 
@@ -382,8 +421,7 @@ export async function applyManifestPlan(options: {
       if (!buf) {
         continue;
       }
-      await mkdir(dirname(sidecarAbs), { recursive: true });
-      await writeFile(sidecarAbs, buf);
+      await writeFileAtomic(sidecarAbs, buf);
       sidecarFiles.push(sidecarRel);
     }
 
@@ -431,7 +469,8 @@ export async function applyManifestPlan(options: {
     const check = runProjectTypecheck(absRoot);
     typecheckPassed = check.ok;
     if (!check.ok) {
-      warnings.push(`更新后类型校验失败:\n${check.output}`);
+      const detail = conciseOutputDetail(check.output) ?? "tsc --noEmit 返回非零退出码";
+      warnings.push(`更新后类型校验失败:\n${detail}`);
       if (options.autoRollbackOnVerifyFailure !== false) {
         await rollbackLastUpdate(absRoot);
         rolledBack = true;
@@ -624,13 +663,20 @@ export function applyGitUpdate(options: {
 
   const fetchRes = runGit(["fetch", "--tags", "origin"], absRoot, timeoutMs);
   if (fetchRes.status !== 0) {
+    const detail = conciseOutputDetail(fetchRes.stderr) ?? conciseOutputDetail(fetchRes.stdout) ?? "git fetch 退出码非零";
     return {
       applied: false,
       fromVersion: options.fromVersion,
       toVersion: options.toVersion,
       targetTag: options.targetTag,
       strategy: "skipped",
-      message: `git fetch 失败: ${fetchRes.stderr.trim()}`
+      message: `git fetch 失败: ${detail}`,
+      structuredError: {
+        title: "Git 拉取远端标签失败",
+        detail,
+        command: "git fetch --tags origin",
+        retry: "请检查网络与远端仓库配置后重新执行 lincode --update。"
+      }
     };
   }
 
@@ -639,13 +685,20 @@ export function applyGitUpdate(options: {
     strategy = "pull-ff";
     const pullRes = runGit(["pull", "--ff-only", "origin", "main"], absRoot, timeoutMs);
     if (pullRes.status !== 0) {
+      const detail = conciseOutputDetail(pullRes.stderr) ?? conciseOutputDetail(pullRes.stdout) ?? "git pull 失败";
       return {
         applied: false,
         fromVersion: options.fromVersion,
         toVersion: options.toVersion,
         targetTag: options.targetTag,
         strategy: "skipped",
-        message: `git pull --ff-only 失败: ${pullRes.stderr.trim()}`
+        message: `git pull --ff-only 失败: ${detail}`,
+        structuredError: {
+          title: "Git 快进合并 main 分支失败",
+          detail,
+          command: "git pull --ff-only origin main",
+          retry: "请先同步或变基本地提交后重新运行 lincode --update。"
+        }
       };
     }
   } else {
@@ -655,13 +708,20 @@ export function applyGitUpdate(options: {
       strategy = "checkout-tag";
       const coRes = runGit(["checkout", options.targetTag], absRoot, timeoutMs);
       if (coRes.status !== 0) {
+        const detail = conciseOutputDetail(coRes.stderr) ?? conciseOutputDetail(coRes.stdout) ?? "git checkout 失败";
         return {
           applied: false,
           fromVersion: options.fromVersion,
           toVersion: options.toVersion,
           targetTag: options.targetTag,
           strategy: "skipped",
-          message: `切换至标签 '${options.targetTag}' 失败: ${coRes.stderr.trim()}`
+          message: `切换至标签 '${options.targetTag}' 失败: ${detail}`,
+          structuredError: {
+            title: `无法切换至标签 ${options.targetTag}`,
+            detail,
+            command: `git checkout ${options.targetTag}`,
+            retry: "请确认该标签已存在于远端仓库且工作树无冲突后重试。"
+          }
         };
       }
     }
@@ -692,14 +752,196 @@ export function applyGitUpdate(options: {
   };
 }
 
-/** 构造 npm 包态对应的推荐升级命令 */
-export function buildNpmUpgradeCommand(projectRoot: string, targetVersion: string): string {
+function isGlobalNodeModulesPath(projectRoot: string): boolean {
   const normalized = projectRoot.replace(/\\/g, "/").toLowerCase();
-  const looksGlobal =
+  return (
     normalized.includes("/npm/node_modules/") ||
     normalized.includes("/lib/node_modules/") ||
-    normalized.includes("/pnpm/global/");
-  return looksGlobal
-    ? `npm install -g lincode@${targetVersion}`
-    : `npm install lincode@${targetVersion}`;
+    normalized.includes("/pnpm/global/") ||
+    normalized.includes("/.bun/install/global/") ||
+    normalized.includes("/yarn/global/")
+  );
+}
+
+function resolvePackageManagerBinary(pm: PackageManagerKind): string {
+  if (process.platform === "win32" && pm !== "bun") {
+    return `${pm}.cmd`;
+  }
+  return pm;
+}
+
+function buildPackageManagerArgs(
+  pm: PackageManagerKind,
+  targetSpec: string,
+  isGlobal: boolean
+): string[] {
+  if (pm === "pnpm") {
+    return isGlobal ? ["add", "--global", targetSpec] : ["add", targetSpec];
+  }
+  if (pm === "yarn") {
+    return isGlobal ? ["global", "add", targetSpec] : ["add", targetSpec];
+  }
+  if (pm === "bun") {
+    return isGlobal ? ["install", "--global", targetSpec] : ["add", targetSpec];
+  }
+  return isGlobal ? ["install", "--global", targetSpec] : ["install", targetSpec];
+}
+
+function defaultPackageManagerRunner(
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  timeoutMs: number
+): GitCommandResult {
+  const res = spawnSync(command, [...args], {
+    cwd,
+    encoding: "utf-8",
+    timeout: timeoutMs,
+    windowsHide: true
+  });
+  return {
+    status: res.status ?? 1,
+    stdout: res.stdout ?? "",
+    stderr: res.stderr ?? (res.error ? res.error.message : "")
+  };
+}
+
+/** 构造包管理器 / 版本管理器（npm / pnpm / yarn / bun / Volta / mise）对应的推荐升级命令 */
+export function buildNpmUpgradeCommand(
+  projectRoot: string,
+  targetVersion: string,
+  packageManager?: PackageManagerKind,
+  managedOwner?: ManagedInstallOwner
+): string {
+  const cleanVer = targetVersion.trim().replace(/^v/, "");
+  const targetSpec = `lincode@${cleanVer}`;
+  const owner = managedOwner ?? detectManagedInstallOwner(projectRoot);
+  if (owner) {
+    return `${owner.commandPrefix}${targetSpec}`;
+  }
+  const pm = packageManager ?? detectPackageManager(projectRoot);
+  const isGlobal = isGlobalNodeModulesPath(projectRoot);
+  const args = buildPackageManagerArgs(pm, targetSpec, isGlobal);
+  return `${pm} ${args.join(" ")}`;
+}
+
+/**
+ * 执行包管理器升级（参考 OpenCode：Volta/mise 托管守卫 + Windows `.cmd` 安全调用 + 安装后版本落盘校验）。
+ */
+export async function applyPackageManagerUpdate(options: {
+  readonly projectRoot: string;
+  readonly fromVersion: string;
+  readonly toVersion: string;
+  readonly packageManager?: PackageManagerKind | undefined;
+  readonly managedOwner?: ManagedInstallOwner | undefined;
+  readonly dryRun?: boolean | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly runner?: PackageManagerRunner | undefined;
+}): Promise<ApplyPackageManagerUpdateResult> {
+  const absRoot = resolve(options.projectRoot);
+  const pm = options.packageManager ?? detectPackageManager(absRoot);
+  const owner = options.managedOwner ?? detectManagedInstallOwner(absRoot);
+  const displayCommand = buildNpmUpgradeCommand(absRoot, options.toVersion, pm, owner);
+
+  if (owner) {
+    const structuredError: UpdateErrorDetails = {
+      title: `当前 LinCode 由 ${owner.name} 托管安装`,
+      detail: `该副本位于 ${owner.name} 托管目录，直接调用 ${pm} 升级会导致版本管理器元数据失步，已跳过自动覆盖。`,
+      command: displayCommand,
+      retry: `请运行上述命令升级，然后重启 LinCode。`
+    };
+    return {
+      applied: false,
+      packageManager: pm,
+      command: displayCommand,
+      fromVersion: options.fromVersion,
+      toVersion: options.toVersion,
+      message: `${structuredError.title}，请运行: ${displayCommand}`,
+      structuredError
+    };
+  }
+
+  if (options.dryRun) {
+    return {
+      applied: false,
+      packageManager: pm,
+      command: displayCommand,
+      fromVersion: options.fromVersion,
+      toVersion: options.toVersion,
+      message: `[预览] 将通过 ${pm} 执行升级命令: ${displayCommand}`
+    };
+  }
+
+  const cleanVer = options.toVersion.trim().replace(/^v/, "");
+  const targetSpec = `lincode@${cleanVer}`;
+  const isGlobal = isGlobalNodeModulesPath(absRoot);
+  const args = buildPackageManagerArgs(pm, targetSpec, isGlobal);
+  const bin = resolvePackageManagerBinary(pm);
+  const runCmd = options.runner ?? defaultPackageManagerRunner;
+  const timeoutMs = options.timeoutMs ?? 5 * 60_000;
+
+  const result = runCmd(bin, args, absRoot, timeoutMs);
+  if (result.status !== 0) {
+    const detail =
+      conciseOutputDetail(result.stderr) ??
+      conciseOutputDetail(result.stdout) ??
+      `${pm} 退出码 ${result.status}（无错误输出）`;
+    const structuredError: UpdateErrorDetails = {
+      title: `${pm} 升级 LinCode 失败`,
+      detail,
+      command: displayCommand,
+      retry: `请修复上述问题后手动运行 ${displayCommand}。`
+    };
+    return {
+      applied: false,
+      packageManager: pm,
+      command: displayCommand,
+      fromVersion: options.fromVersion,
+      toVersion: options.toVersion,
+      message: `${structuredError.title}: ${detail}`,
+      structuredError
+    };
+  }
+
+  // 安装后核验 package.json 实际版本（捕获前缀错位导致“命令成功但当前副本未变”的经典问题）
+  let verifiedVersion: string | undefined;
+  const pkgPath = resolve(absRoot, "package.json");
+  if (existsSync(pkgPath) && (pm === "npm" || pm === "bun" || pm === "yarn")) {
+    try {
+      const parsed = JSON.parse(await readFile(pkgPath, "utf-8")) as { version?: unknown };
+      if (typeof parsed.version === "string") {
+        verifiedVersion = normalizeSemver(parsed.version) ?? parsed.version;
+      }
+    } catch {
+      // ignore
+    }
+    if (verifiedVersion && verifiedVersion !== cleanVer) {
+      const structuredError: UpdateErrorDetails = {
+        title: `${pm} 未更新当前运行的 LinCode 副本`,
+        detail: `${pm} 返回成功，但 ${absRoot} 处的版本仍为 v${verifiedVersion}（目标 v${cleanVer}），可能安装了另一 Node 前缀下的副本。`,
+        command: displayCommand,
+        retry: `请确认 PATH 中的 ${pm} 与当前 Node 前缀一致后手动升级。`
+      };
+      return {
+        applied: false,
+        packageManager: pm,
+        command: displayCommand,
+        fromVersion: options.fromVersion,
+        toVersion: options.toVersion,
+        verifiedVersion,
+        message: structuredError.detail,
+        structuredError
+      };
+    }
+  }
+
+  return {
+    applied: true,
+    packageManager: pm,
+    command: displayCommand,
+    fromVersion: options.fromVersion,
+    toVersion: options.toVersion,
+    ...(verifiedVersion ? { verifiedVersion } : {}),
+    message: `已通过 ${pm} 将 LinCode 从 v${options.fromVersion} 升级至 v${cleanVer}`
+  };
 }

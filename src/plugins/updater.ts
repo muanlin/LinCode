@@ -15,6 +15,7 @@ import {
   DialogServiceKey,
   UpdaterServiceKey,
   type UpdaterConflictStrategy,
+  type UpdaterMethodOverride,
   type UpdaterService
 } from "../contracts/services.ts";
 import {
@@ -44,6 +45,16 @@ const VALID_CONFLICT_STRATEGIES = new Set<UpdaterConflictStrategy>([
   "skip",
   "keep-local",
   "use-upstream"
+]);
+
+const VALID_METHODS = new Set<UpdaterMethodOverride>([
+  "git",
+  "npm",
+  "pnpm",
+  "yarn",
+  "bun",
+  "full",
+  "subset"
 ]);
 
 export function createUpdaterPlugin(): PluginDefinition<UpdaterPluginConfig> {
@@ -103,12 +114,24 @@ export function createUpdaterPlugin(): PluginDefinition<UpdaterPluginConfig> {
         checkIntervalMinutes: config.checkIntervalMinutes
       };
 
+      // 会话内已落盘版本追踪（参考 OpenCode `installedVersion` Ref）：避免重复提示已安装待重启的版本
+      let sessionInstalledVersion: string | undefined;
+
       const service: UpdaterService = {
         async check(options) {
           const res = await checkForUpdates({
             ...baseOpts,
             forceCheck: options?.forceCheck ?? true
           });
+          if (res.ok && res.hasUpdate && res.latestVersion && res.latestVersion !== sessionInstalledVersion) {
+            ctx.emit("updater:available", {
+              currentVersion: res.currentVersion,
+              latestVersion: res.latestVersion,
+              targetTag: res.targetTag,
+              installMode: res.installMode,
+              releaseUrl: res.releaseUrl
+            });
+          }
           return {
             ok: res.ok,
             projectRoot: res.projectRoot,
@@ -116,9 +139,10 @@ export function createUpdaterPlugin(): PluginDefinition<UpdaterPluginConfig> {
             repo: res.repo,
             currentVersion: res.currentVersion,
             latestVersion: res.latestVersion,
+            ...(sessionInstalledVersion ? { installedVersion: sessionInstalledVersion } : {}),
             targetTag: res.targetTag,
             releaseUrl: res.releaseUrl,
-            hasUpdate: res.hasUpdate,
+            hasUpdate: res.hasUpdate && res.latestVersion !== sessionInstalledVersion,
             upgradeKind: res.upgradeKind,
             fromCache: res.fromCache,
             hasLockFile: res.hasLockFile,
@@ -129,11 +153,23 @@ export function createUpdaterPlugin(): PluginDefinition<UpdaterPluginConfig> {
         async apply(options) {
           const res = await runUpdate({
             ...baseOpts,
+            targetVersion: options?.targetVersion,
+            method: options?.method,
+            executePackageManager: options?.executePackageManager,
             dryRun: options?.dryRun,
             allowMajor: options?.allowMajor ?? config.allowMajor,
             conflictStrategy: options?.conflictStrategy ?? config.conflictStrategy,
             verifyTypecheck: true
           });
+          if (res.updated && res.check.latestVersion) {
+            sessionInstalledVersion = res.check.latestVersion;
+            ctx.emit("updater:updated", {
+              fromVersion: res.check.currentVersion,
+              toVersion: res.check.latestVersion,
+              installMode: res.installMode,
+              restartRequired: true
+            });
+          }
           return {
             ok: res.ok,
             updated: res.updated,
@@ -270,14 +306,33 @@ export function createUpdaterPlugin(): PluginDefinition<UpdaterPluginConfig> {
                   rawConflict && VALID_CONFLICT_STRATEGIES.has(rawConflict as UpdaterConflictStrategy)
                     ? (rawConflict as UpdaterConflictStrategy)
                     : config.conflictStrategy;
+                const targetArg = args.find((a) => a.startsWith("--target="));
+                const targetVersion = targetArg?.slice("--target=".length).trim() || undefined;
+                const methodArg = args.find((a) => a.startsWith("--method="));
+                const rawMethod = methodArg?.slice("--method=".length).trim();
+                const method =
+                  rawMethod && VALID_METHODS.has(rawMethod as UpdaterMethodOverride)
+                    ? (rawMethod as UpdaterMethodOverride)
+                    : undefined;
 
                 const res = await runUpdate({
                   ...baseOpts,
+                  targetVersion,
+                  method,
                   dryRun,
                   allowMajor,
                   conflictStrategy,
                   verifyTypecheck: true
                 });
+                if (res.updated && res.check.latestVersion) {
+                  sessionInstalledVersion = res.check.latestVersion;
+                  ctx.emit("updater:updated", {
+                    fromVersion: res.check.currentVersion,
+                    toVersion: res.check.latestVersion,
+                    installMode: res.installMode,
+                    restartRequired: true
+                  });
+                }
                 const lines = formatUpdateResultLines(res);
                 if (res.updated) {
                   lines.push("提示: 更新已落盘，重启 LinCode 后立即加载最新版本。");
@@ -291,10 +346,26 @@ export function createUpdaterPlugin(): PluginDefinition<UpdaterPluginConfig> {
               }
 
               const check = await checkForUpdates({ ...baseOpts, forceCheck: true });
+              const lines = formatUpdateCheckLines(check);
+              if (sessionInstalledVersion && check.latestVersion === sessionInstalledVersion) {
+                lines.push(`已就绪: 本次会话已安装 v${sessionInstalledVersion}，请重启 LinCode 使新版本生效。`);
+              } else if (check.ok && check.hasUpdate && check.latestVersion) {
+                ctx.emit("updater:available", {
+                  currentVersion: check.currentVersion,
+                  latestVersion: check.latestVersion,
+                  targetTag: check.targetTag,
+                  installMode: check.installMode,
+                  releaseUrl: check.releaseUrl
+                });
+              }
               showLines(
                 "检查 LinCode 更新 (/update)",
-                check.hasUpdate ? `发现新版本 v${check.latestVersion}` : `当前 v${check.currentVersion}`,
-                formatUpdateCheckLines(check)
+                sessionInstalledVersion && check.latestVersion === sessionInstalledVersion
+                  ? `已安装 v${sessionInstalledVersion}（待重启）`
+                  : check.hasUpdate
+                    ? `发现新版本 v${check.latestVersion}`
+                    : `当前 v${check.currentVersion}`,
+                lines
               );
             }
           })

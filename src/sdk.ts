@@ -181,6 +181,7 @@ export {
   type UpdaterCheckSummary,
   type UpdaterConflictStrategy,
   type UpdaterInstallMode,
+  type UpdaterMethodOverride,
   type UpdaterRollbackSummary,
   type UpdaterRunSummary,
   type UpdaterService,

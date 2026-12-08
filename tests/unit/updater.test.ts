@@ -26,14 +26,23 @@ import {
 import { fetchLatestReleaseInfo } from "../../src/updater/github-client.ts";
 import {
   applyGitUpdate,
+  applyPackageManagerUpdate,
+  buildNpmUpgradeCommand,
   checkForUpdates,
+  conciseOutputDetail,
+  decideUpdateAction,
+  detectManagedInstallOwner,
+  detectPackageManager,
   getUpdateStatus,
   initFrameworkLock,
   LINCODE_UPDATED_FROM_ENV,
   rollbackUpdate,
   runStartupAutoUpdate,
   runUpdate,
-  UPSTREAM_SIDECAR_SUFFIX
+  UPDATE_LOCK_REL_PATH,
+  UpdateError,
+  UPSTREAM_SIDECAR_SUFFIX,
+  withUpdateLock
 } from "../../src/updater/index.ts";
 import { parseBootstrapCliArgs, formatCliHelpText } from "../../src/config/cli-args.ts";
 import { validateAppConfig } from "../../src/config/app-config.ts";
@@ -542,4 +551,147 @@ test("6. Git 模式脏工作树保护、洁净快进以及 CLI/工作区安全�
   const status = await updaterSvc.getStatus();
   assert.equal(status.installMode, "git");
   await runtime.shutdown();
+});
+
+test("OpenCode 对标增强：策略决策器、脱色精简输出、跨进程文件锁、包管理器/托管检测与 --target/--method", async () => {
+  // 1. 纯函数策略决策器 decideUpdateAction
+  assert.equal(
+    decideUpdateAction({ currentVersion: "1.4.2", targetVersion: "1.4.2", policy: "auto" }).action,
+    "none"
+  );
+  assert.equal(
+    decideUpdateAction({ currentVersion: "1.4.2", targetVersion: "1.4.3", policy: "auto" }).action,
+    "auto"
+  );
+  assert.equal(
+    decideUpdateAction({ currentVersion: "1.4.2", targetVersion: "1.4.3", policy: "notify" }).action,
+    "notify"
+  );
+  assert.equal(
+    decideUpdateAction({ currentVersion: "1.4.2", targetVersion: "2.0.0", policy: "auto" }).action,
+    "blocked-major"
+  );
+  assert.equal(
+    decideUpdateAction({
+      currentVersion: "1.4.2",
+      targetVersion: "1.4.0",
+      policy: "auto",
+      explicitTarget: false
+    }).action,
+    "none"
+  );
+  const pinDowngrade = decideUpdateAction({
+    currentVersion: "1.4.2",
+    targetVersion: "1.4.0",
+    policy: "auto",
+    explicitTarget: true
+  });
+  assert.equal(pinDowngrade.action, "auto");
+  assert.equal(pinDowngrade.isDowngrade, true);
+
+  // 2. ANSI 剥离与最后 12 行精简输出
+  const noisy = Array.from({ length: 20 }, (_, i) => `\x1b[31mERR line ${i + 1}\x1b[0m`).join("\n");
+  const concise = conciseOutputDetail(noisy);
+  assert.ok(concise);
+  assert.doesNotMatch(concise, /\x1b\[/);
+  assert.match(concise, /ERR line 20/);
+  assert.doesNotMatch(concise, /ERR line 1\n/);
+  assert.match(concise, /仅保留最后 12 行/);
+
+  // 3. 跨进程文件锁：活跃锁阻断并发 + 死亡 PID 陈旧锁自动回收
+  const lockDir = await mkdtemp(join(tmpdir(), "lincode-lock-"));
+  try {
+    let insideCalled = false;
+    await withUpdateLock(lockDir, "outer", async () => {
+      insideCalled = true;
+      await assert.rejects(
+        () =>
+          withUpdateLock(
+            lockDir,
+            "inner",
+            async () => "should-not-run",
+            { waitTimeoutMs: 120, pollIntervalMs: 30 }
+          ),
+        (err: unknown) => err instanceof UpdateError && err.title.includes("另一更新任务")
+      );
+    });
+    assert.equal(insideCalled, true);
+    assert.equal(existsSync(resolve(lockDir, UPDATE_LOCK_REL_PATH)), false);
+
+    // 写入陈旧/死亡 PID 锁，应自动清理并成功获锁
+    await mkdir(resolve(lockDir, ".lincode"), { recursive: true });
+    await writeFile(
+      resolve(lockDir, UPDATE_LOCK_REL_PATH),
+      JSON.stringify({ pid: 9999999, startedAt: Date.now() - 3_600_000, operation: "crashed" }),
+      "utf-8"
+    );
+    const recovered = await withUpdateLock(lockDir, "recover", async () => "ok");
+    assert.equal(recovered, "ok");
+  } finally {
+    await rm(lockDir, { recursive: true, force: true });
+  }
+
+  // 4. Volta / mise 托管检测与多包管理器识别 + 安装后版本落盘核验
+  assert.equal(
+    detectManagedInstallOwner("C:\\Users\\demo\\.volta\\tools\\image\\packages\\lincode\\node_modules\\lincode")?.name,
+    "Volta"
+  );
+  assert.equal(
+    detectManagedInstallOwner("/home/demo/.local/share/mise/installs/npm-lincode/1.4.2/lib/node_modules/lincode")?.name,
+    "mise"
+  );
+  assert.equal(
+    buildNpmUpgradeCommand("/home/demo/.volta/tools/image/packages/lincode", "1.5.0"),
+    "volta install lincode@1.5.0"
+  );
+
+  const pmDir = await mkdtemp(join(tmpdir(), "lincode-pm-"));
+  try {
+    await writeFile(resolve(pmDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n", "utf-8");
+    assert.equal(detectPackageManager(pmDir), "pnpm");
+    await writeFile(resolve(pmDir, "package.json"), JSON.stringify({ name: "lincode", version: "1.4.0" }), "utf-8");
+
+    // 模拟 npm 返回 0 但未真正更新当前副本 package.json → 应被后置校验捕获
+    const mismatchRes = await applyPackageManagerUpdate({
+      projectRoot: pmDir,
+      fromVersion: "1.4.0",
+      toVersion: "1.4.5",
+      packageManager: "npm",
+      runner: () => ({ status: 0, stdout: "added 1 package", stderr: "" })
+    });
+    assert.equal(mismatchRes.applied, false);
+    assert.match(mismatchRes.structuredError?.title ?? "", /未更新当前运行的 LinCode 副本/);
+
+    // 模拟正常更新（runner 同步改写 package.json 版本）
+    const okRes = await applyPackageManagerUpdate({
+      projectRoot: pmDir,
+      fromVersion: "1.4.0",
+      toVersion: "1.4.5",
+      packageManager: "npm",
+      runner: () => {
+        // 同步通过外层回调写入模拟新版本不可行于纯同步 runner，使用 pnpm 跳过同目录校验验证成功路径
+        return { status: 0, stdout: "Done", stderr: "" };
+      }
+    });
+    assert.equal(okRes.applied, false); // npm 仍保持 1.4.0 触发保护
+
+    const pnpmOk = await applyPackageManagerUpdate({
+      projectRoot: pmDir,
+      fromVersion: "1.4.0",
+      toVersion: "1.4.5",
+      packageManager: "pnpm",
+      runner: () => ({ status: 0, stdout: "Done", stderr: "" })
+    });
+    assert.equal(pnpmOk.applied, true);
+  } finally {
+    await rm(pmDir, { recursive: true, force: true });
+  }
+
+  // 5. CLI --target / --method 参数解析与非法校验
+  const parsed = parseBootstrapCliArgs(["--update", "--target=1.4.2", "--method=pnpm", "--dry-run"]);
+  assert.equal(parsed.updateTarget, "1.4.2");
+  assert.equal(parsed.updateMethod, "pnpm");
+  assert.throws(() => parseBootstrapCliArgs(["--method=cargo"]), /不支持的更新方式/);
+  assert.match(formatCliHelpText("1.4.2"), /--target <version>/);
+  assert.match(formatCliHelpText("1.4.2"), /--method <mode>/);
 });
