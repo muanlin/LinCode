@@ -11,7 +11,9 @@ import type { AppConfig } from "../config/app-config.ts";
 import {
   findWorkspaceConfigFile,
   loadWorkspaceConfigFile,
-  mergeWorkspaceAppConfig
+  mergeWorkspaceAppConfig,
+  normalizeWorkspaceStateDir,
+  validateWorkspaceStoragePaths
 } from "../config/workspace-config.ts";
 import { APP_VERSION } from "../version.ts";
 
@@ -42,9 +44,11 @@ const API_KEY_ENV_NAMES = [
 
 export async function runDoctorDiagnostics(options: {
   workspaceDir?: string | undefined;
+  workspaceStateDir?: string | undefined;
   baseConfig?: AppConfig | undefined;
 }): Promise<DoctorReport> {
   const workspaceDir = resolve(options.workspaceDir ?? process.cwd());
+  const stateName = normalizeWorkspaceStateDir(options.workspaceStateDir);
   const checks: DoctorCheckItem[] = [];
 
   // 1. Node.js 版本检查 (>= 24)
@@ -76,17 +80,19 @@ export async function runDoctorDiagnostics(options: {
   });
 
   // 3. 工作区局部配置文件安全校验
-  const wsPath = await findWorkspaceConfigFile(workspaceDir);
-  if (!wsPath) {
+  const workspaceConfigLabel = `工作区配置 (${stateName}/config.*)`;
+  try {
+    const wsPath = await findWorkspaceConfigFile(workspaceDir, stateName);
+    if (!wsPath) {
     checks.push({
       id: "workspace-config",
-      label: "工作区配置 (.lincode/config.*)",
+      label: workspaceConfigLabel,
       status: "ok",
       detail: "未发现项目级覆盖配置（使用全局/预设配置）"
     });
-  } else {
-    try {
+    } else {
       const wsConfig = await loadWorkspaceConfigFile(wsPath);
+      await validateWorkspaceStoragePaths(workspaceDir, wsConfig);
       if (options.baseConfig) {
         mergeWorkspaceAppConfig(options.baseConfig, wsConfig);
       } else {
@@ -94,25 +100,25 @@ export async function runDoctorDiagnostics(options: {
       }
       checks.push({
         id: "workspace-config",
-        label: "工作区配置 (.lincode/config.*)",
+        label: workspaceConfigLabel,
         status: "ok",
         detail: `${wsPath}（通过安全边界校验）`
       });
-    } catch (err: unknown) {
+    }
+  } catch (err: unknown) {
       checks.push({
         id: "workspace-config",
-        label: "工作区配置 (.lincode/config.*)",
+        label: workspaceConfigLabel,
         status: "fail",
         detail: err instanceof Error ? err.message : String(err)
       });
-    }
   }
 
   // 4. 工作区本地插件目录扫描提示
-  const localPluginsDir = resolve(workspaceDir, ".lincode", "plugins");
+  const localPluginsDir = resolve(workspaceDir, stateName, "plugins");
   checks.push({
     id: "local-plugins-dir",
-    label: "本地插件目录 (.lincode/plugins)",
+    label: `本地插件目录 (${stateName}/plugins)`,
     status: "ok",
     detail: existsSync(localPluginsDir) ? `已存在 (${localPluginsDir})` : "尚未创建（按需自动发现）"
   });

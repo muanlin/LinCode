@@ -192,6 +192,47 @@ test("插件化 Agent 循环与计算工具测试", async (t) => {
     }
   });
 
+  await t.test("会话记录保存推理文本、工具元数据、模型和结束信息", async () => {
+    const provider = new MockModelProvider([
+      {
+        content: "先算一下。",
+        reasoningContent: "用户要加法，调用 calculator。",
+        finishReason: "tool_calls",
+        toolCalls: [{ id: "call-meta", name: "calculator", rawArguments: '{"op":"add","a":1,"b":2}' }]
+      },
+      {
+        content: "结果是 3。",
+        finishReason: "stop"
+      }
+    ]);
+    const runtime = await startAgentRuntime({ provider, tools: [calculatorTool] });
+    try {
+      const runner = runtime.getService(AgentRunnerKey);
+      const session = runtime.getService(SessionServiceKey);
+      const res = await runner.runTurn("计算 1 + 2");
+      assert.equal(res.status, "completed");
+
+      const history = session.getHistory();
+      const firstAssistant = history.find((m) => m.role === "assistant");
+      assert.equal(firstAssistant?.reasoningContent, "用户要加法，调用 calculator。");
+      assert.equal(firstAssistant?.modelId, "mock");
+      assert.equal(firstAssistant?.finishReason, "tool_calls");
+      assert.ok(firstAssistant?.time && firstAssistant.time.start <= firstAssistant.time.end);
+
+      const toolResult = history.find((m) => m.role === "tool");
+      assert.equal(toolResult?.toolCallId, "call-meta");
+      assert.equal(toolResult?.toolName, "calculator");
+      assert.equal(toolResult?.toolStatus, "completed");
+      assert.ok(toolResult?.time && toolResult.time.start <= toolResult.time.end);
+
+      const lastAssistant = history.at(-1);
+      assert.equal(lastAssistant?.role, "assistant");
+      assert.equal(lastAssistant?.finishReason, "stop");
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
   await t.test("异常工具参数、未知工具与除零：转为结构化错误回填，不崩溃", async () => {
     const provider = new MockModelProvider([
       {

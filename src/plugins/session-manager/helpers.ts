@@ -3,7 +3,6 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { isAbsolute, relative, resolve } from "node:path";
 import type { ChatMessage } from "../../contracts/model.ts";
 import { assertValidSessionId, SESSION_ID_PATTERN } from "../../storage/fork-helper.ts";
 
@@ -23,15 +22,6 @@ export function createUniqueSessionId(existingIds: ReadonlySet<string>): string 
   return `ses_${stamp}_${Date.now().toString(36)}`;
 }
 
-export function resolveSafeExportPath(rawPath: string, baseDir: string): string {
-  const resolved = isAbsolute(rawPath) ? resolve(rawPath) : resolve(baseDir, rawPath);
-  const rel = relative(baseDir, resolved);
-  if (rel.startsWith("..") || isAbsolute(rel)) {
-    throw new Error(`导出路径越界: '${rawPath}' 必须位于 '${baseDir}' 内`);
-  }
-  return resolved;
-}
-
 export function buildPreview(messages: readonly ChatMessage[]): string {
   const firstUser = messages.find((m) => m.role === "user" && m.content.trim() !== "");
   const target = firstUser ?? messages.find((m) => m.role !== "system" && m.content.trim() !== "");
@@ -40,32 +30,6 @@ export function buildPreview(messages: readonly ChatMessage[]): string {
   }
   const singleLine = target.content.replace(/\r?\n/g, " ").trim();
   return singleLine.length > 48 ? `${singleLine.slice(0, 45)}...` : singleLine;
-}
-
-export function formatAsMarkdown(sessionId: string, messages: readonly ChatMessage[]): string {
-  const lines: string[] = [
-    `# LinCode 会话导出: ${sessionId}`,
-    "",
-    `- 导出时间: ${new Date().toISOString()}`,
-    `- 消息数: ${messages.length}`,
-    ""
-  ];
-
-  for (const msg of messages) {
-    lines.push(`## [${msg.role}]`);
-    lines.push("");
-    if (msg.content.trim() !== "") {
-      lines.push(msg.content);
-      lines.push("");
-    }
-    if (msg.toolCalls && msg.toolCalls.length > 0) {
-      lines.push("```json");
-      lines.push(JSON.stringify(msg.toolCalls, null, 2));
-      lines.push("```");
-      lines.push("");
-    }
-  }
-  return lines.join("\n");
 }
 
 export function formatAsJsonl(sessionId: string, messages: readonly ChatMessage[]): string {

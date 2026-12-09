@@ -64,6 +64,10 @@ export {
 
 export {
   AgentRunnerKey,
+  AgentInstructionRegistryKey,
+  type AgentInstructionContributor,
+  type AgentInstructionInput,
+  type AgentInstructionRegistry,
   ApprovalPortKey,
   CommandManagerKey,
   CommandRegistryKey,
@@ -145,6 +149,7 @@ export {
   type SandboxKind,
   type SandboxService,
   type SessionExportFormat,
+  type SessionEvent,
   type SessionExportResult,
   type SessionForkOptions,
   type SessionForkResult,

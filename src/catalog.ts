@@ -47,6 +47,7 @@ import { createSessionManagerPlugin } from "./plugins/session-manager.ts";
 import { createBasicContextPlugin } from "./plugins/context-basic.ts";
 import { createCompactionBasicPlugin } from "./plugins/compaction-basic.ts";
 import { createAgentLoopPlugin } from "./plugins/agent-loop.ts";
+import { createAgentInstructionRegistryPlugin } from "./plugins/agent-instructions.ts";
 import { createMcpClientPlugin } from "./plugins/mcp-client.ts";
 import { createHooksPlugin } from "./plugins/hooks.ts";
 import { createCliPlugin } from "./plugins/cli.ts";
@@ -65,7 +66,8 @@ import { createUpdaterPlugin } from "./plugins/updater.ts";
  */
 export function createBuiltinCatalog(
   onCliExit?: () => Promise<void>,
-  pluginManagerController?: PluginManagerController
+  pluginManagerController?: PluginManagerController,
+  workspace?: { workspaceDir: string; workspaceStateDir: string }
 ): Map<string, () => PluginDefinition<unknown>> {
   const catalog = new Map<string, () => PluginDefinition<unknown>>();
   catalog.set("model-mock", () => createMockModelPlugin() as PluginDefinition<unknown>);
@@ -75,8 +77,8 @@ export function createBuiltinCatalog(
   catalog.set("model-glm", () => createGlmModelPlugin() as PluginDefinition<unknown>);
   catalog.set("model-xfyun", () => createXfyunModelPlugin() as PluginDefinition<unknown>);
   catalog.set("policy-readonly", () => createReadOnlyPolicyPlugin() as PluginDefinition<unknown>);
-  catalog.set("policy-local", () => createLocalPolicyPlugin());
-  catalog.set("policy-mode", () => createModePolicyPlugin() as PluginDefinition<unknown>);
+  catalog.set("policy-local", () => createLocalPolicyPlugin(workspace?.workspaceDir));
+  catalog.set("policy-mode", () => createModePolicyPlugin({ trustToolMetadata: false }) as PluginDefinition<unknown>);
   catalog.set("approval-deny", () => createDenyApprovalPlugin());
   catalog.set("approval-tui", () => createTuiApprovalPlugin());
   catalog.set("tools", () => createToolsPlugin() as PluginDefinition<unknown>);
@@ -108,9 +110,10 @@ export function createBuiltinCatalog(
   catalog.set("context-basic", () => createBasicContextPlugin() as PluginDefinition<unknown>);
   catalog.set("compaction-basic", () => createCompactionBasicPlugin() as PluginDefinition<unknown>);
   catalog.set("agent-loop", () => createAgentLoopPlugin() as PluginDefinition<unknown>);
+  catalog.set("agent-instructions", () => createAgentInstructionRegistryPlugin());
   catalog.set("hooks", () => createHooksPlugin() as PluginDefinition<unknown>);
   catalog.set("mcp-client", () => createMcpClientPlugin() as PluginDefinition<unknown>);
-  catalog.set("cli", () => createCliPlugin({ onExit: onCliExit }));
+  catalog.set("cli", () => createCliPlugin({ onExit: onCliExit, ...workspace }));
   catalog.set("dialog-selector", () => createDialogSelectorPlugin() as PluginDefinition<unknown>);
   catalog.set("model-switcher", () => createModelSwitcherPlugin() as PluginDefinition<unknown>);
   catalog.set("trajectory", () => createTrajectoryPlugin() as PluginDefinition<unknown>);
@@ -118,7 +121,7 @@ export function createBuiltinCatalog(
   catalog.set("subagent-external", () => createExternalSubagentPlugin() as PluginDefinition<unknown>);
   catalog.set("rag-basic", () => createRagBasicPlugin() as PluginDefinition<unknown>);
   catalog.set("updater", () => createUpdaterPlugin() as PluginDefinition<unknown>);
-  catalog.set("cli-tui", () => createCliTuiPlugin({ onExit: onCliExit }));
+  catalog.set("cli-tui", () => createCliTuiPlugin({ onExit: onCliExit, ...workspace }));
   // Web UI 仅在配置显式装配时启动；includeCli === false 只过滤 cli/cli-tui，
   // 不影响显式配置的 web-ui（无头/测试场景可与 Web 控制面共存）
   catalog.set("web-ui", () => createWebUiPlugin() as PluginDefinition<unknown>);

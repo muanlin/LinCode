@@ -25,12 +25,6 @@ const DEFAULT_MAX_FILE_CHARS = 6_000;
 const DEFAULT_MAX_TOTAL_MENTION_CHARS = 16_000;
 const MAX_READ_BYTES = 256 * 1024;
 
-const INSTRUCTION_CANDIDATES = [
-  "LINCODE.md",
-  ".lincode/LINCODE.md",
-  "AGENTS.md"
-] as const;
-
 async function readBoundedTextFile(
   absPath: string,
   maxChars: number
@@ -67,13 +61,14 @@ async function readBoundedTextFile(
   }
 }
 
-async function listRuleFiles(rootDir: string): Promise<string[]> {
+async function listRuleFiles(rootDir: string, workspaceStateDir: string): Promise<string[]> {
   try {
-    const safeRulesDir = await resolveSafeExistingPath(rootDir, ".lincode/rules");
+    const rulesDir = `${workspaceStateDir}/rules`;
+    const safeRulesDir = await resolveSafeExistingPath(rootDir, rulesDir);
     const entries = await readdir(safeRulesDir, { withFileTypes: true });
     return entries
       .filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".md"))
-      .map((e) => join(".lincode/rules", e.name).replace(/\\/g, "/"))
+      .map((e) => join(rulesDir, e.name).replace(/\\/g, "/"))
       .sort((a, b) => a.localeCompare(b));
   } catch {
     return [];
@@ -85,10 +80,11 @@ async function listRuleFiles(rootDir: string): Promise<string[]> {
  */
 export async function loadWorkspaceInstructions(
   rootDir: string,
-  maxTotalChars = DEFAULT_MAX_INSTRUCTIONS_CHARS
+  maxTotalChars = DEFAULT_MAX_INSTRUCTIONS_CHARS,
+  workspaceStateDir = ".lincode"
 ): Promise<string | undefined> {
-  const ruleFiles = await listRuleFiles(rootDir);
-  const candidates = [...INSTRUCTION_CANDIDATES, ...ruleFiles];
+  const ruleFiles = await listRuleFiles(rootDir, workspaceStateDir);
+  const candidates = ["LINCODE.md", `${workspaceStateDir}/LINCODE.md`, "AGENTS.md", ...ruleFiles];
   const sections: string[] = [];
   let remaining = Math.max(200, maxTotalChars);
 

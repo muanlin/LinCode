@@ -47,6 +47,9 @@
    - 请求体限流（默认 256 KB，超出 `413`）；静态资源仅允许 `index.html` / `styles.css` / `app.js` / `formatters.js` / `markdown.js` / `modal-engine.js` / `modals.js` / `prompt-dock.js` / `state.js` / `transcript.js` 固定白名单，严禁拼接用户输入路径。
 4. **前端 XSS 防线**：所有模型输出、工具参数、文件路径与 Diff 一律 `textContent` / `createElement` 渲染，严禁对不可信内容拼接 `innerHTML`（防 Prompt Injection 窃取 Bearer Token）。
 5. **并发与边界**。发起回合、会话切换、会话删除与斜杠命令通过 Web 控制面的空闲检查互斥，操作未结束前冲突请求返回 `409`。Body、Query 和路径参数以 `unknown` 接收并运行时收窄。SSE 心跳定时器调用 `unref`，客户端写入异常时移除该连接。
+6. **流式增量补丁**：`agent:text:delta` 仅重渲当前 step 的 assistant 文本节点（`patchStreamingAssistantText`），不做全量 `replaceChildren`，保证流式输出期间工具分组/弹层按钮 DOM 稳定、鼠标点击可用；结构性事件仍走全量渲染。权限切换 `/api/permission` 不受回合空闲互斥限制。
+
+7. **会话导出**。会话面板支持下载 Markdown 和结构化 JSON。认证后的 `GET /api/session/export?id=<id>&format=transcript` 直接返回结构化 JSON，`GET /api/sessions/:id/export?format=transcript` 返回含 `content` 字段的响应。两条读取路由在回合运行期间可用。
 
 ## 5. 局部验证命令
 

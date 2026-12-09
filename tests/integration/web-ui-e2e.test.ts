@@ -428,6 +428,20 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       const qPending = qPendingEv.data as { questionId: string; questions: unknown[] };
       assert.equal(qPending.questions.length, 1);
 
+      const directExport = "/api/session/export?id=p18-web&format=transcript";
+      const unauthorizedExport = await fetch(`${baseUrl}${directExport}`);
+      assert.equal(unauthorizedExport.status, 401);
+      await unauthorizedExport.text();
+      const runningExport = await api(directExport);
+      assert.equal(runningExport.status, 200);
+      const snapshot = (await runningExport.json()) as {
+        info: { id: string };
+        messages: Array<{ text?: string; content?: Array<{ type: string; state?: { status: string } }> }>;
+      };
+      assert.equal(snapshot.info.id, "p18-web");
+      assert.equal(snapshot.messages[0]?.text, "开始 P18 全链路测试");
+      assert.equal(snapshot.messages[1]?.content?.find((part) => part.type === "tool")?.state?.status, "pending");
+
       const switchWhileRunning = await api("/api/sessions/other/switch", { method: "POST" });
       assert.equal(switchWhileRunning.status, 409);
       const commandWhileRunning = await api("/api/commands/execute", {
@@ -506,6 +520,10 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       assert.equal(exportRes.status, 200);
       const exportBody = (await exportRes.json()) as { content: string };
       assert.ok(exportBody.content.includes("开始 P18 全链路测试"));
+      const transcriptRes = await api("/api/sessions/p18-web/export?format=transcript");
+      assert.equal(transcriptRes.status, 200);
+      const transcriptBody = (await transcriptRes.json()) as { content: string };
+      assert.deepEqual(JSON.parse(transcriptBody.content), await (await api(directExport)).json());
 
       const subRes = await api("/api/subagents");
       assert.equal(subRes.status, 200);

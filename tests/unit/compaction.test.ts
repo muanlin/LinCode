@@ -50,6 +50,32 @@ function createTestModelPlugin(
 }
 
 describe("P17 上下文自动压缩与预算治理 (compaction)", () => {
+  it("按应用配置限制未压缩消息条数，并用已压缩边界避免重复触发", async () => {
+    const runtime = new PluginRuntime(silentLoggerFactory);
+    try {
+      await runtime.startAll([
+        { plugin: createTestModelPlugin(async () => ({ content: "summary", finishReason: "stop" })) },
+        { plugin: createMemorySessionPlugin() },
+        { plugin: createCompactionBasicPlugin(), config: {
+          maxContextTokens: 100_000, maxUncompactedMessages: 8, preserveRecentGroups: 2, enableLlmSummary: false
+        } }
+      ]);
+      const session = runtime.getService(SessionServiceKey);
+      const compaction = runtime.getService(CompactionServiceKey);
+      for (let i = 0; i < 4; i += 1) {
+        session.append({ role: "user", content: `step ${i}` });
+        session.append({ role: "assistant", content: "done" });
+      }
+      const pressure = compaction.evaluatePressure(session.getHistory(), "default");
+      assert.ok(pressure.ratio < 0.1);
+      assert.equal(pressure.needsCompaction, true);
+      assert.equal((await compaction.compactIfNeeded("default")).compacted, true);
+      assert.equal(compaction.evaluatePressure(session.getHistory(), "default").needsCompaction, false);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
   it("Tier 1: pruneToolResultHeadTail 保留头尾内容并折叠中间冗余行", () => {
     const lines = Array.from({ length: 60 }, (_, idx) => `line-${idx + 1}: payload data content`);
     const raw = lines.join("\n");

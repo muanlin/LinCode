@@ -6,8 +6,9 @@
  * 方式严格禁止项目配置放宽安全策略、权限档位上限、沙箱隔离或钩子边界。
  */
 
-import { access, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { resolveSafeExistingPath, resolveSafeWritePath } from "../core/shared/path-guard.ts";
 import {
   PLUGIN_PERMISSION_TIER_RANK,
   type PermissionPolicyMode,
@@ -23,11 +24,20 @@ import {
   type PluginRegistryConfig
 } from "./app-config.ts";
 
-const WORKSPACE_CONFIG_CANDIDATES = [
-  ".lincode/config.yaml",
-  ".lincode/config.yml",
-  ".lincode/config.json"
-] as const;
+const WORKSPACE_CONFIG_CANDIDATES = ["config.yaml", "config.yml", "config.json"] as const;
+const WORKSPACE_PLUGIN = Symbol("workspace-plugin");
+
+export function isWorkspacePluginEntry(entry: PluginEntryConfig): boolean {
+  return WORKSPACE_PLUGIN in entry;
+}
+
+export function normalizeWorkspaceStateDir(name = ".lincode"): string {
+  if (!/^[a-zA-Z0-9._-]+$/.test(name) || name.endsWith(".") ||
+      /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) {
+    throw new Error("workspaceStateDir 必须是工作区下的单个相对目录名");
+  }
+  return name;
+}
 
 const MODE_RANK: Readonly<Record<RuntimeMode, number>> = {
   plan: 0,
@@ -51,6 +61,7 @@ function isSecurityLockedPluginId(pluginId: string): boolean {
   }
   return (
     pluginId === "hooks" ||
+    pluginId === "agent-instructions" ||
     pluginId === "tool-shell" ||
     pluginId === "tool-files-delete" ||
     pluginId === "tool-files-write" ||
@@ -240,17 +251,29 @@ function mergeAutoDiscoverConfig(
 }
 
 /** 按优先级在工作区 `.lincode/` 下查找本地配置文件 */
-export async function findWorkspaceConfigFile(workspaceDir: string): Promise<string | undefined> {
+export async function findWorkspaceConfigFile(workspaceDir: string, workspaceStateDir = ".lincode"): Promise<string | undefined> {
   for (const rel of WORKSPACE_CONFIG_CANDIDATES) {
-    const abs = join(workspaceDir, rel);
+    const path = join(normalizeWorkspaceStateDir(workspaceStateDir), rel);
     try {
-      await access(abs);
-      return abs;
-    } catch {
-      // 继续尝试下一个候选文件名
+      return await resolveSafeExistingPath(workspaceDir, path);
+    } catch (err: unknown) {
+      if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) throw err;
     }
   }
   return undefined;
+}
+
+export async function validateWorkspaceStoragePaths(workspaceDir: string, config: AppConfig): Promise<void> {
+  for (const plugin of config.plugins) {
+    const fields = plugin.id === "storage-jsonl" ? ["dir"] : plugin.id === "session-manager" ? ["dir", "exportDir"] : [];
+    for (const field of fields) {
+      const path = asPlainObject(plugin.config)?.[field];
+      if (typeof path === "string" && path.trim() !== "") {
+        assertSafeRelativeWorkspacePath(path, `plugins['${plugin.id}'].config.${field}`);
+        await resolveSafeWritePath(workspaceDir, path);
+      }
+    }
+  }
 }
 
 /** 读取并校验工作区本地配置（允许省略 plugins 字段，仅追加局部覆盖） */
@@ -363,6 +386,9 @@ export function mergeWorkspaceAppConfig(base: AppConfig, workspace: AppConfig): 
     }
 
     const wsConfigObj = asPlainObject(wsPlugin.config);
+    if (wsConfigObj && ["workspaceDir", "workspaceStateDir", "applicationRootDir"].some((key) => Object.hasOwn(wsConfigObj, key))) {
+      throw new Error(`安全策略拒绝: 项目配置禁止覆盖插件 '${wsPlugin.id}' 的宿主目录参数`);
+    }
     if (wsConfigObj && typeof wsConfigObj["rootDir"] === "string") {
       throw new Error(
         `安全策略拒绝: 项目配置禁止覆盖插件 '${wsPlugin.id}' 的 rootDir 工作区根路径`
@@ -384,6 +410,10 @@ export function mergeWorkspaceAppConfig(base: AppConfig, workspace: AppConfig): 
           `安全策略拒绝: 项目配置禁止使用外部模块替换内置插件 '${wsPlugin.id}'`
         );
       }
+      if (baseEntry.packageName && (wsPlugin.packageName !== undefined && wsPlugin.packageName !== baseEntry.packageName ||
+          wsPlugin.subpath !== undefined && wsPlugin.subpath !== baseEntry.subpath)) {
+        throw new Error(`安全策略拒绝: 项目配置禁止替换基础插件 '${wsPlugin.id}' 的 npm 包或子路径`);
+      }
       const baseConfigObj = asPlainObject(baseEntry.config);
       const mergedConfig =
         baseConfigObj && wsConfigObj
@@ -402,10 +432,12 @@ export function mergeWorkspaceAppConfig(base: AppConfig, workspace: AppConfig): 
         ...(mergedConfig !== undefined ? { config: mergedConfig } : {})
       };
     } else {
-      mergedPlugins.push({
+      const workspaceEntry = {
         ...wsPlugin,
+        [WORKSPACE_PLUGIN]: true,
         ...(effectiveTier !== undefined ? { permissionTier: effectiveTier } : {})
-      });
+      };
+      mergedPlugins.push(workspaceEntry);
     }
   }
 

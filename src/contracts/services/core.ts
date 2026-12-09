@@ -5,6 +5,27 @@
 import { defineServiceKey, type Disposer } from "../plugin.ts";
 import type { ChatMessage, ContentPart, ModelProvider, ModelToolSpec, ModelUsage } from "../model.ts";
 import type { ToolCall, ToolDefinition, ToolResult } from "../tool.ts";
+import type { RuntimeMode } from "./runtime-ext.ts";
+
+export interface AgentInstructionInput {
+  readonly sessionId: string;
+  readonly mode: RuntimeMode;
+  readonly input: string;
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface AgentInstructionContributor {
+  readonly id: string;
+  contribute(input: AgentInstructionInput): readonly string[] | Promise<readonly string[]>;
+}
+
+export interface AgentInstructionRegistry {
+  register(contributor: AgentInstructionContributor): Disposer;
+  collect(input: AgentInstructionInput, maxChars: number): Promise<readonly string[]>;
+}
+
+export const AgentInstructionRegistryKey =
+  defineServiceKey<AgentInstructionRegistry>("agent.instructions");
 
 export interface AgentTurnResult {
   status: "completed" | "budget_exhausted" | "cancelled";
@@ -105,6 +126,15 @@ export interface SessionForkResult {
   messages: ChatMessage[];
 }
 
+export interface SessionEvent {
+  formatVersion: number;
+  sessionId: string;
+  seq: number;
+  timestamp: string;
+  type: "message";
+  message: ChatMessage;
+}
+
 export interface SessionService {
   getHistory(): ChatMessage[];
   append(message: ChatMessage): void;
@@ -119,6 +149,8 @@ export interface SessionService {
   deferSessionChange?(change: () => Promise<unknown>): boolean;
   listSessionIds?(): Promise<string[]> | string[];
   getSessionMessages?(sessionId: string): Promise<ChatMessage[] | undefined> | ChatMessage[] | undefined;
+  /** 读取原始已保存事件，保留时间与序号，且不注入恢复消息。 */
+  readSessionEvents?(sessionId: string): Promise<SessionEvent[] | undefined>;
   deleteSession?(sessionId: string): Promise<boolean> | boolean;
 }
 
@@ -137,7 +169,11 @@ export interface SessionSearchMatch {
   snippets: string[];
 }
 
-export type SessionExportFormat = "md" | "json" | "jsonl";
+export type SessionExportFormat = "md" | "json" | "jsonl" | "transcript";
+
+export function isSessionExportFormat(value: unknown): value is SessionExportFormat {
+  return value === "md" || value === "json" || value === "jsonl" || value === "transcript";
+}
 
 export interface SessionExportResult {
   sessionId: string;

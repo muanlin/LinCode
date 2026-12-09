@@ -86,7 +86,7 @@ export async function writeFrameworkLock(
 }
 
 /**
- * 探测安装路径是否由 Volta 或 mise 等版本管理器接管（参考 OpenCode `installedOwner` 设计）。
+ * 检查安装路径是否由 Volta 或 mise 等版本管理器接管。
  * 这些工具会独立记录包版本，原地使用 npm 覆盖会导致版本元数据不同步。
  */
 export function detectManagedInstallOwner(targetPath: string): ManagedInstallOwner | undefined {

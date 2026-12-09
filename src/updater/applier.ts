@@ -864,7 +864,7 @@ export function buildNpmUpgradeCommand(
 }
 
 /**
- * 执行包管理器升级（参考 OpenCode：Volta/mise 托管守卫 + Windows `.cmd` 安全调用 + 安装后版本落盘校验）。
+ * 通过包管理器升级，检查 Volta/mise 托管状态，兼容 Windows `.cmd`，并核验安装后的版本。
  */
 export async function applyPackageManagerUpdate(options: {
   readonly projectRoot: string;

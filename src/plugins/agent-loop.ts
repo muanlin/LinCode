@@ -7,6 +7,8 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readdir } from "node:fs/promises";
+import { estimateHistoryTokens } from "../context/compaction.ts";
+import { normalizeWorkspaceStateDir } from "../config/workspace-config.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   formatAttachmentSummary,
@@ -21,6 +23,7 @@ import {
 } from "../context/project-memory.ts";
 import {
   AgentRunnerKey,
+  AgentInstructionRegistryKey,
   CompactionServiceKey,
   ContextBuilderKey,
   ModeServiceKey,
@@ -45,6 +48,7 @@ export interface AgentLoopPluginConfig {
   maxSteps: number;
   maxToolCalls: number;
   rootDir: string;
+  workspaceStateDir: string;
 }
 
 const DEFAULT_MAX_STEPS = 80;
@@ -121,7 +125,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       SessionServiceKey,
       ContextBuilderKey
     ],
-    optionalRequires: [ModeServiceKey, CompactionServiceKey],
+    optionalRequires: [ModeServiceKey, CompactionServiceKey, AgentInstructionRegistryKey],
     provides: [AgentRunnerKey],
 
     validateConfig(raw: unknown): AgentLoopPluginConfig {
@@ -136,7 +140,10 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
         typeof r["rootDir"] === "string" && r["rootDir"].trim() !== ""
           ? r["rootDir"]
           : process.cwd();
-      return { maxSteps, maxToolCalls, rootDir };
+      const workspaceStateDir = normalizeWorkspaceStateDir(
+        typeof r["workspaceStateDir"] === "string" ? r["workspaceStateDir"] : undefined
+      );
+      return { maxSteps, maxToolCalls, rootDir, workspaceStateDir };
     },
 
     activate(ctx, config) {
@@ -147,6 +154,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       const contextBuilder = ctx.get(ContextBuilderKey);
       const modeService = ctx.getOptional(ModeServiceKey);
       const compactionService = ctx.getOptional(CompactionServiceKey);
+      const instructionRegistry = ctx.getOptional(AgentInstructionRegistryKey);
 
       ctx.on<{ provider?: ModelProvider }>("model:switched", (ev) => {
         if (ev.provider) {
@@ -179,7 +187,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
         "当需要并行调研多个模块或隔离长上下文任务时，可调用 spawn_subagent / run_subagents_parallel。" +
         OUTPUT_FORMAT_SYSTEM_PROMPT;
 
-      const IGNORE_SNAPSHOT_ENTRIES = new Set([".git", ".lincode", "node_modules"]);
+      const IGNORE_SNAPSHOT_ENTRIES = new Set([".git", ".lincode", config.workspaceStateDir, "node_modules"]);
       let lastWorkspaceEntries: Set<string> | undefined;
       let checkedInitialRestore = false;
 
@@ -288,7 +296,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             : undefined;
 
           const [workspaceInstructions, atFileContext] = await Promise.all([
-            loadWorkspaceInstructions(config.rootDir),
+            loadWorkspaceInstructions(config.rootDir, undefined, config.workspaceStateDir),
             buildAtFileContextHint(config.rootDir, trimmed)
           ]);
 
@@ -307,6 +315,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let totalCompletionTokens = 0;
           let hasUsage = false;
           let emptyReplyRetries = 0;
+          let emptyLengthRetries = 0;
+          let nextMaxTokens: number | undefined;
           let lengthContinueRetries = 0;
           let modelTimeoutRetries = 0;
           let contextOverflowRetries = 0;
@@ -334,7 +344,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                     config.rootDir,
                     extracted.path,
                     extracted.content,
-                    reason
+                    reason,
+                    config.workspaceStateDir
                   );
                   savedPaths.push(saved.draftRelPath);
                 } catch {
@@ -487,8 +498,21 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               .map((content) => ({ role: "system" as const, content }));
             emptyReplyHint = undefined;
             steeringHint = undefined;
-            const messages =
-              transientSystems.length > 0 ? [...transientSystems, ...baseMessages] : baseMessages;
+            const messages = [...transientSystems, ...baseMessages];
+            if (instructionRegistry) {
+              const available = model.contextWindow === undefined
+                ? 6_000
+                : model.contextWindow - (model.maxOutputTokens ?? 2048) - estimateHistoryTokens(messages);
+              const instructions = await instructionRegistry.collect({
+                sessionId: activeSessionId ?? "default",
+                mode: mode ?? "build",
+                input: userInput,
+                signal
+              }, Math.min(6_000, available));
+              if (signal?.aborted) return savePartialAndCancel();
+              const insertAt = transientSystems.length + baseMessages.filter((message) => message.role === "system").length;
+              messages.splice(insertAt, 0, ...instructions.map((content) => ({ role: "system" as const, content })));
+            }
             await ctx.emit("agent:prompt:built", {
               step: steps,
               messageCount: messages.length,
@@ -496,11 +520,14 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               toolNames: registry.list().map((t) => t.name)
             });
             let response: ModelResponse;
+            const stepStartedAt = Date.now();
+            const maxTokens = nextMaxTokens;
             try {
               response = await runModelStep(
                 {
                   messages,
                   tools: registry.listSpecs(),
+                  ...(maxTokens !== undefined ? { maxTokens } : {}),
                   signal
                 },
                 steps
@@ -575,13 +602,26 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
             const toolCalls = response.toolCalls ?? [];
             if (toolCalls.length === 0 && response.content.trim() === "") {
-              if (toolCallsExecuted > 0 && emptyReplyRetries < 1 && steps < config.maxSteps) {
+              if (response.finishReason === "length") {
+                if (emptyLengthRetries < 2 && steps < config.maxSteps) {
+                  emptyLengthRetries += 1;
+                  const used = response.usage?.completionTokens ?? maxTokens ?? 16_384;
+                  nextMaxTokens = Math.min(model.maxOutputTokens ?? 65_536, Math.max(32_768, used * 2));
+                  emptyReplyHint =
+                    "[系统提示] 上一步已耗尽输出 Token，未返回正文或工具调用。请缩短推理并直接给出接下来的操作或简明答复。";
+                  continue;
+                }
+                if (accumulatedReply.trim() === "") {
+                  throw new Error("模型耗尽输出 Token，未返回可见文本或工具调用");
+                }
+              } else if (toolCallsExecuted > 0 && emptyReplyRetries < 1 && steps < config.maxSteps) {
                 emptyReplyRetries += 1;
                 emptyReplyHint =
                   "[系统提示] 工具已执行完毕，但上一轮未返回可见文本。请直接根据已有工具结果向用户总结作答，不要输出空内容。";
                 continue;
               }
             }
+            nextMaxTokens = undefined;
 
             if (signal?.aborted) {
               return savePartialAndCancel();
@@ -591,7 +631,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               role: "assistant",
               content: response.content,
               toolCalls: response.toolCalls,
-              ...(response.usage ? { usage: response.usage } : {})
+              ...(response.usage ? { usage: response.usage } : {}),
+              // 保存推理文本、模型标识、结束原因与起止时间，供会话分析。
+              ...(response.reasoningContent ? { reasoningContent: response.reasoningContent } : {}),
+              modelId: model.name,
+              finishReason: response.finishReason,
+              time: { start: stepStartedAt, end: Date.now() }
             });
 
             if (toolCalls.length === 0) {
@@ -640,6 +685,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 append({
                   role: "tool",
                   toolCallId: pending.id,
+                  toolName: pending.name,
+                  toolStatus: "cancelled",
                   content: "错误: 执行已取消"
                 });
               }
@@ -650,7 +697,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
             const executeSingleToolCall = async (
               call: ToolCall
-            ): Promise<{ result: ToolResult; normalizedOutput: string; isQuestionAnswered: boolean }> => {
+            ): Promise<{ result: ToolResult; normalizedOutput: string; isQuestionAnswered: boolean; startedAt: number }> => {
+              const startedAt = Date.now();
               // 残缺文件保护：当模型因 max_tokens (length) 截断而产生写盘或半截 JSON 工具调用时，
               // 拦截落盘并将已生成片段抢救至 .lincode/interrupted-writes/，避免覆盖产生损坏文件。
               if (
@@ -676,7 +724,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                     output: truncatedOut
                   },
                   normalizedOutput: truncatedOut,
-                  isQuestionAnswered: false
+                  isQuestionAnswered: false,
+                  startedAt
                 };
               }
 
@@ -703,12 +752,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 result.toolName === "question" &&
                 result.ok &&
                 normalizedOutput.startsWith("# Questions\n");
-              return { result, normalizedOutput, isQuestionAnswered };
+              return { result, normalizedOutput, isQuestionAnswered, startedAt };
             };
 
             const finalizeToolResult = async (
               call: ToolCall,
-              execRes: { result: ToolResult; normalizedOutput: string; isQuestionAnswered: boolean }
+              execRes: { result: ToolResult; normalizedOutput: string; isQuestionAnswered: boolean; startedAt: number }
             ): Promise<void> => {
               const { result, normalizedOutput, isQuestionAnswered } = execRes;
               if (isQuestionAnswered) {
@@ -732,7 +781,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                   : normalizedOutput,
                 ...(result.contentParts && result.contentParts.length > 0
                   ? { parts: result.contentParts }
-                  : {})
+                  : {}),
+                // 保存工具名、执行状态与起止时间，供会话分析。
+                toolName: result.toolName,
+                toolStatus: result.ok ? "completed" : "error",
+                time: { start: execRes.startedAt, end: Date.now() }
               });
 
               // Doom-Loop 重复调用检测：连续 3 次以完全相同参数调用同一工具时注入纠偏提示
@@ -766,6 +819,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 append({
                   role: "tool",
                   toolCallId: call.id,
+                  toolName: call.name,
+                  toolStatus: "error",
                   content: `错误: 已超出单轮最大工具调用次数 (${config.maxToolCalls})`
                 });
                 callIndex += 1;

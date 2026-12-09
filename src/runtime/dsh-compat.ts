@@ -19,6 +19,7 @@ import {
 } from "../contracts/plugin.ts";
 import {
   AgentRunnerKey,
+  AgentInstructionRegistryKey,
   ApprovalPortKey,
   CommandRegistryKey,
   CompactionServiceKey,
@@ -104,6 +105,7 @@ export interface DshPluginSpec<TConfig = unknown> {
 }
 
 const DSH_SERVICE_MAP = new Map<string, ServiceKey<unknown>>([
+  ["agent.instructions", AgentInstructionRegistryKey],
   ["model", ModelProviderKey],
   ["llm", ModelProviderKey],
   ["modelProvider", ModelProviderKey],

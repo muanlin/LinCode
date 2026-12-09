@@ -349,7 +349,6 @@ export interface PermissionPopupParams {
   style: AnsiStyle;
   themeBarCode: string;
   themeText: (text: string) => string;
-  isBusy: boolean;
   permPopupOpen: boolean;
   hasModal: boolean;
   activePerm: PermissionPolicyMode;
@@ -365,7 +364,8 @@ export function renderPermissionPopup(
   frameParts: string[],
   params: PermissionPopupParams
 ): PermPopupHitbox | undefined {
-  if (params.isBusy || !params.permPopupOpen || params.hasModal) {
+  // 权限弹层为纯视图浮层：回合进行中也允许打开与切换（档位即时生效于后续工具执行）
+  if (!params.permPopupOpen || params.hasModal) {
     return undefined;
   }
 

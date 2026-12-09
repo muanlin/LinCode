@@ -674,7 +674,7 @@ test("6. Git 模式脏工作树保护、洁净快进以及 CLI/工作区安全�
   await runtime.shutdown();
 });
 
-test("OpenCode 对标增强：策略决策器、脱色精简输出、跨进程文件锁、包管理器/托管检测与 --target/--method", async () => {
+test("更新策略、诊断输出、跨进程文件锁、包管理器与 --target/--method", async () => {
   // 1. 纯函数策略决策器 decideUpdateAction
   assert.equal(
     decideUpdateAction({ currentVersion: "1.4.2", targetVersion: "1.4.2", policy: "auto" }).action,

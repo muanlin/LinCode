@@ -12,6 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { cp, mkdir, open, readdir, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, relative, resolve } from "node:path";
+import { resolveSafeWritePath } from "../core/shared/path-guard.ts";
 
 export const FILE_BACKUPS_REL_DIR = ".lincode/file-backups";
 export const INTERRUPTED_WRITES_REL_DIR = ".lincode/interrupted-writes";
@@ -53,6 +54,7 @@ const OMISSION_MARKER_RE =
 
 export interface AtomicWriteOptions {
   readonly rootDir?: string | undefined;
+  readonly workspaceStateDir?: string | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly createBackup?: boolean | undefined;
 }
@@ -96,24 +98,25 @@ async function pruneOldEntries(dirAbs: string, maxKeep: number): Promise<void> {
   }
 }
 
-async function backupExistingFile(rootDir: string, targetAbsPath: string): Promise<string | undefined> {
+async function backupExistingFile(rootDir: string, targetAbsPath: string, stateName = ".lincode"): Promise<string | undefined> {
   if (!existsSync(targetAbsPath)) {
     return undefined;
   }
   try {
     const rel = relative(resolve(rootDir), targetAbsPath).replace(/\\/g, "/");
-    if (rel.startsWith("..") || rel.startsWith(".lincode/")) {
+    if (rel.startsWith("..") || rel.startsWith(`${stateName}/`)) {
       return undefined;
     }
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const shortHash = createHash("sha256").update(rel).digest("hex").slice(0, 8);
     const snapshotDirName = `${stamp}_${shortHash}`;
-    const backupsRoot = resolve(rootDir, FILE_BACKUPS_REL_DIR);
-    const destAbs = resolve(backupsRoot, snapshotDirName, rel);
+    const relativeRoot = `${stateName}/file-backups`;
+    const backupsRoot = await resolveSafeWritePath(rootDir, relativeRoot);
+    const destAbs = await resolveSafeWritePath(rootDir, `${relativeRoot}/${snapshotDirName}/${rel}`);
     await mkdir(dirname(destAbs), { recursive: true });
     await cp(targetAbsPath, destAbs);
     void pruneOldEntries(backupsRoot, MAX_BACKUP_SNAPSHOTS);
-    return `${FILE_BACKUPS_REL_DIR}/${snapshotDirName}/${rel}`;
+    return `${relativeRoot}/${snapshotDirName}/${rel}`;
   } catch {
     return undefined;
   }
@@ -135,7 +138,7 @@ export async function atomicWriteTextFile(
 
   let backupRelPath: string | undefined;
   if (options.createBackup !== false && options.rootDir && existsSync(targetAbsPath)) {
-    backupRelPath = await backupExistingFile(options.rootDir, targetAbsPath);
+    backupRelPath = await backupExistingFile(options.rootDir, targetAbsPath, options.workspaceStateDir);
   }
 
   const tmpPath = `${targetAbsPath}.lincode-tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
@@ -168,19 +171,21 @@ export async function saveInterruptedWriteDraft(
   rootDir: string,
   targetPathHint: string | undefined,
   partialContent: string,
-  reason: string
+  reason: string,
+  stateName = ".lincode"
 ): Promise<InterruptedDraftResult> {
-  const draftsRoot = resolve(rootDir, INTERRUPTED_WRITES_REL_DIR);
+  const relativeRoot = `${stateName}/interrupted-writes`;
+  const draftsRoot = await resolveSafeWritePath(rootDir, relativeRoot);
   await mkdir(draftsRoot, { recursive: true });
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const rawBase = targetPathHint ? basename(targetPathHint) : "unnamed";
   const safeBase = rawBase.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 64) || "unnamed";
   const baseName = `${stamp}_${safeBase}`;
-  const draftRelPath = `${INTERRUPTED_WRITES_REL_DIR}/${baseName}.partial`;
-  const metaRelPath = `${INTERRUPTED_WRITES_REL_DIR}/${baseName}.meta.json`;
-  const draftAbsPath = resolve(rootDir, draftRelPath);
-  const metaAbsPath = resolve(rootDir, metaRelPath);
+  const draftRelPath = `${relativeRoot}/${baseName}.partial`;
+  const metaRelPath = `${relativeRoot}/${baseName}.meta.json`;
+  const draftAbsPath = await resolveSafeWritePath(rootDir, draftRelPath);
+  const metaAbsPath = await resolveSafeWritePath(rootDir, metaRelPath);
 
   const bytes = Buffer.byteLength(partialContent, "utf-8");
   await writeFile(draftAbsPath, partialContent, "utf-8");

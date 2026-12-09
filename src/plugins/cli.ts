@@ -20,6 +20,7 @@ import {
 
 export interface CliPluginOptions {
   onExit?: (() => Promise<void>) | undefined;
+  workspaceDir?: string | undefined;
 }
 
 export function createCliPlugin(options: CliPluginOptions = {}): PluginDefinition {
@@ -156,7 +157,7 @@ export function createCliPlugin(options: CliPluginOptions = {}): PluginDefinitio
               let turnPrompt = trimmed;
               if (trimmed.startsWith("/")) {
                 if (commands) {
-                  const res = await commands.executeWithResult(trimmed, process.cwd(), io);
+                  const res = await commands.executeWithResult(trimmed, options.workspaceDir ?? process.cwd(), io);
                   if (res.action === "exit") {
                     break;
                   }

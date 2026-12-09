@@ -2,12 +2,14 @@
  * LinCode - 局部精确编辑工具插件 (tool-files-edit)
  */
 
+import { normalizeWorkspaceStateDir } from "../config/workspace-config.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import { TaskPlanServiceKey, ToolRegistryKey } from "../contracts/services.ts";
 import { createEditFileTool } from "../tools/files-edit.ts";
 
 export interface FilesEditPluginConfig {
   rootDir: string;
+  workspaceStateDir?: string | undefined;
 }
 
 export function createFilesEditToolPlugin(): PluginDefinition<FilesEditPluginConfig> {
@@ -22,7 +24,8 @@ export function createFilesEditToolPlugin(): PluginDefinition<FilesEditPluginCon
       if (typeof raw === "object" && raw !== null && "rootDir" in raw) {
         const rootDir = (raw as { rootDir: unknown }).rootDir;
         if (typeof rootDir === "string" && rootDir.trim() !== "") {
-          return { rootDir };
+          const stateName = "workspaceStateDir" in raw ? raw.workspaceStateDir : undefined;
+          return { rootDir, workspaceStateDir: normalizeWorkspaceStateDir(typeof stateName === "string" ? stateName : undefined) };
         }
       }
       return { rootDir: process.cwd() };
@@ -35,6 +38,7 @@ export function createFilesEditToolPlugin(): PluginDefinition<FilesEditPluginCon
         registry.register(
           createEditFileTool({
             rootDir: config.rootDir,
+            workspaceStateDir: config.workspaceStateDir,
             onFileEdited: taskPlan ? (change) => taskPlan.recordFileChange(change) : undefined
           })
         )

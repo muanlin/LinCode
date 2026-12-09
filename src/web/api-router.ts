@@ -9,6 +9,7 @@
 import { readFile, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, join } from "node:path";
+import { isSessionExportFormat } from "../contracts/services.ts";
 import type {
   AgentRunner,
   CommandRegistry,
@@ -23,7 +24,6 @@ import type {
   RagSearchMode,
   RagService,
   RuntimeMode,
-  SessionExportFormat,
   SessionManager,
   SessionService,
   SessionSummary,
@@ -139,10 +139,6 @@ function isRagSearchMode(value: unknown): value is RagSearchMode {
   return value === "hybrid" || value === "bm25" || value === "vector";
 }
 
-function isExportFormat(value: unknown): value is SessionExportFormat {
-  return value === "md" || value === "json" || value === "jsonl";
-}
-
 function parseQuestionAnswers(raw: unknown): string[][] | null | undefined {
   if (raw === null) {
     return null;
@@ -161,7 +157,10 @@ function parseQuestionAnswers(raw: unknown): string[][] | null | undefined {
 }
 
 function sendJson(res: ServerResponse, statusCode: number, data: unknown): void {
-  const body = JSON.stringify(data);
+  sendJsonText(res, statusCode, JSON.stringify(data));
+}
+
+function sendJsonText(res: ServerResponse, statusCode: number, body: string): void {
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
@@ -449,6 +448,18 @@ export function createWebApiHandler(
         currentSessionId: currentSessionId(),
         sessions: await listSessionSummaries()
       });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/session/export") {
+      const manager = requireService(deps.sessionManager, "会话导出");
+      const { searchParams } = new URL(req.url ?? "/", "http://127.0.0.1");
+      if ((searchParams.get("format") ?? "transcript") !== "transcript") {
+        throw new HttpError(400, "format 仅支持 transcript");
+      }
+      const sessionId = assertSessionId(searchParams.get("id") ?? manager.getCurrentSessionId());
+      const { content } = await manager.exportSession({ sessionId, format: "transcript" });
+      sendJsonText(res, 200, content);
       return;
     }
 
@@ -808,8 +819,8 @@ export function createWebApiHandler(
           const manager = requireService(deps.sessionManager, "会话导出");
           const url = new URL(req.url ?? "/", "http://127.0.0.1");
           const rawFmt = url.searchParams.get("format") ?? "md";
-          if (!isExportFormat(rawFmt)) {
-            throw new HttpError(400, "format 仅支持 md | json | jsonl");
+          if (!isSessionExportFormat(rawFmt)) {
+            throw new HttpError(400, "format 仅支持 md | json | jsonl | transcript");
           }
           const exported = await manager.exportSession({ sessionId, format: rawFmt });
           sendJson(res, 200, {

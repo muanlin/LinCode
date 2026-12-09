@@ -1,7 +1,6 @@
 /**
  * LinCode - 交互式用户提问工具插件 (tool-question)
  *
- * 参考 OpenCode `question` 工具设计：
  * 模型在执行过程中可通过该工具向用户发起结构化单选/多选或自定义文本提问，
  * 通过事件总线 `ui:question:request` 在底部输入框区域渲染选择面板并等待用户响应。
  */

@@ -5,7 +5,6 @@
 ## 1. 架构与生态参考
 
 - **DeepSeek Harness**：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)（参考提交：`22ddee3792402c3e70ec5f86a63c3e3e895a2f60`，[架构文档](https://github.com/deepseek-ai/deepseek-harness/blob/22ddee3792402c3e70ec5f86a63c3e3e895a2f60/docs/architecture.md)）。LinCode 的插件微内核（`PluginScope` 逆序回收、`ctx.effect`、`ctx.inject`、`ctx.plugin` 与事务性热重载 `reload`）以及 `src/runtime/dsh-compat.ts` 次级兼容层参考了其插件化时空可组合模型。
-- **OpenCode**：[anomalyco/opencode](https://github.com/anomalyco/opencode)。LinCode 的全屏交互终端 `cli-tui`（Alternate Screen Buffer、命令弹窗、居中模态框）与 `Plan / Build` 双模式切换参考了其终端交互与模式隔离理念。
 
 ## 2. 运行时与协议官方文档
 

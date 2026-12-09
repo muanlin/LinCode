@@ -7,7 +7,7 @@
  * 支持能力：
  * - 列出会话与搜索 (/sessions)
  * - 新建与分叉会话 (/new, /fork)
- * - 会话子命令管理 (/session list|find|switch|fork|export|delete)
+ * - 会话子命令管理 (/sessions list|find|switch|fork|export|delete)
  */
 
 import { mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
@@ -20,6 +20,7 @@ import {
   SessionManagerKey,
   SessionServiceKey,
   ToolRegistryKey,
+  isSessionExportFormat,
   type SessionExportFormat,
   type SessionExportResult,
   type SessionForkOptions,
@@ -27,17 +28,20 @@ import {
   type SessionManager,
   type SessionSearchMatch,
   type SessionSummary,
-  type SessionSwitchResult
+  type SessionSwitchResult,
+  type SlashCommandIo
 } from "../../contracts/services.ts";
-import { JsonlSessionStore } from "../../storage/jsonl-store.ts";
+import { resolveSafeWritePath } from "../../core/shared/path-guard.ts";
+import { normalizeWorkspaceStateDir } from "../../config/workspace-config.ts";
+import { JsonlSessionStore, SESSION_FORMAT_VERSION } from "../../storage/jsonl-store.ts";
+import { buildSessionTranscript } from "../../storage/session-transcript.ts";
+import { formatAsMarkdown } from "../../storage/session-markdown.ts";
 import {
   SESSION_ID_PATTERN,
   buildPreview,
   createUniqueSessionId,
   formatAsJsonl,
-  formatAsMarkdown,
   makeSnippet,
-  resolveSafeExportPath,
   validateSessionId
 } from "./helpers.ts";
 import {
@@ -47,6 +51,8 @@ import {
 } from "./modals.ts";
 
 export interface SessionManagerConfig {
+  rootDir: string;
+  workspaceStateDir: string;
   dir?: string | undefined;
   exportDir: string;
   registerTools: boolean;
@@ -64,19 +70,23 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
 
     validateConfig(raw: unknown): SessionManagerConfig {
       const r = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+      const rootDir = typeof r["rootDir"] === "string" ? resolve(r["rootDir"]) : process.cwd();
+      const workspaceStateDir = normalizeWorkspaceStateDir(
+        typeof r["workspaceStateDir"] === "string" ? r["workspaceStateDir"] : undefined
+      );
       const dir =
         typeof r["dir"] === "string" && r["dir"].trim() !== ""
-          ? resolve(r["dir"])
+          ? resolve(rootDir, r["dir"])
           : undefined;
       const exportDir =
         typeof r["exportDir"] === "string" && r["exportDir"].trim() !== ""
-          ? resolve(r["exportDir"])
-          : resolve(process.cwd(), ".lincode", "exports");
+          ? resolve(rootDir, r["exportDir"])
+          : resolve(rootDir, workspaceStateDir, "exports");
       const registerTools =
         typeof r["registerTools"] === "boolean" ? r["registerTools"] : true;
       const registerCommands =
         typeof r["registerCommands"] === "boolean" ? r["registerCommands"] : true;
-      return { dir, exportDir, registerTools, registerCommands };
+      return { rootDir, workspaceStateDir, dir, exportDir, registerTools, registerCommands };
     },
 
     async activate(ctx, config) {
@@ -86,7 +96,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
       const dialog = ctx.getOptional(DialogServiceKey);
 
       const sessionDir =
-        config.dir ?? session.getStorageDir?.() ?? resolve(process.cwd(), ".lincode", "sessions");
+        config.dir ?? session.getStorageDir?.() ?? resolve(config.rootDir, config.workspaceStateDir, "sessions");
 
       const loadSessionMessages = async (targetId: string): Promise<ChatMessage[]> => {
         const currentId = session.getSessionId?.() ?? "default";
@@ -183,7 +193,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
 
           // 必须同时检查内存与磁盘中的会话，避免显式 ID 命中尚未落盘的内存会话时被误报为“新建”。
           if (explicitId && explicitId !== "" && allIds.has(targetId)) {
-            throw new Error(`会话 '${targetId}' 已存在，如需切换请使用 /session switch ${targetId}`);
+            throw new Error(`会话 '${targetId}' 已存在，如需切换请使用 /sessions switch ${targetId}`);
           }
 
           const result = await session.switchSession(targetId);
@@ -370,33 +380,52 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         async exportSession(options): Promise<SessionExportResult> {
           const targetId = validateSessionId(options.sessionId ?? manager.getCurrentSessionId());
           const format: SessionExportFormat = options.format ?? "md";
-          const messages = await loadSessionMessages(targetId);
-
           let content: string;
-          if (format === "md") {
-            content = formatAsMarkdown(targetId, messages);
-          } else if (format === "json") {
-            content = JSON.stringify(
-              {
-                sessionId: targetId,
-                exportedAt: new Date().toISOString(),
-                messageCount: messages.length,
-                messages
-              },
-              null,
-              2
-            );
-          } else if (format === "jsonl") {
-            content = formatAsJsonl(targetId, messages);
+          if (format === "transcript") {
+            const directory = config.rootDir;
+            let events = await session.readSessionEvents?.(targetId);
+            const active = targetId === manager.getCurrentSessionId();
+            const memory = events ? undefined : active ? session.getHistory() : await session.getSessionMessages?.(targetId);
+            if (!events && !memory?.length && !active) {
+              events = await new JsonlSessionStore(sessionDir, targetId).readEvents();
+              if (!events) throw new Error(`会话 '${targetId}' 不存在`);
+            }
+            const snapshot = events ?? (memory ?? []).map((message, index) => ({
+              formatVersion: SESSION_FORMAT_VERSION,
+              sessionId: targetId,
+              seq: index + 1,
+              timestamp: new Date(message.time?.start ?? 0).toISOString(),
+              type: "message" as const,
+              message
+            }));
+            content = JSON.stringify(buildSessionTranscript(snapshot, { sessionId: targetId, directory }), null, 2) + "\n";
           } else {
-            throw new Error(`不支持的导出格式 '${String(format)}'，仅支持 md / json / jsonl`);
+            const messages = await loadSessionMessages(targetId);
+            if (format === "md") {
+              content = formatAsMarkdown(targetId, messages);
+            } else if (format === "json") {
+              content = JSON.stringify(
+                {
+                  sessionId: targetId,
+                  exportedAt: new Date().toISOString(),
+                  messageCount: messages.length,
+                  messages
+                },
+                null,
+                2
+              );
+            } else if (format === "jsonl") {
+              content = formatAsJsonl(targetId, messages);
+            } else {
+              throw new Error(`不支持的导出格式 '${String(format)}'，仅支持 md / json / jsonl / transcript`);
+            }
           }
 
           let outputPath: string | undefined;
           if (options.outputPath !== undefined && options.outputPath.trim() !== "") {
-            outputPath = resolveSafeExportPath(options.outputPath, process.cwd());
+            outputPath = await resolveSafeWritePath(config.rootDir, options.outputPath);
             await mkdir(dirname(outputPath), { recursive: true });
-            await writeFile(outputPath, content, "utf-8");
+            await writeFile(outputPath, content, { encoding: "utf-8", flag: format === "transcript" ? "wx" : "w" });
           }
 
           return {
@@ -412,7 +441,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           const currentId = manager.getCurrentSessionId();
           if (validId === currentId) {
             throw new Error(
-              `不能删除当前活跃会话 '${validId}'，请使用 deleteActiveSession() 或 /session delete-active`
+              `不能删除当前活跃会话 '${validId}'，请使用 deleteActiveSession() 或 /sessions delete-active`
             );
           }
           const deletedMemory = (await session.deleteSession?.(validId)) === true;
@@ -474,7 +503,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           return;
         }
         if (!keyword.trim()) {
-          io.warn("用法: /session find <关键词>");
+          io.warn("用法: /sessions find <关键词>");
           return;
         }
         const results = await manager.findSessions(keyword);
@@ -527,7 +556,47 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         }
       };
 
+      const executeExportCommand = async (
+        args: readonly string[],
+        io: SlashCommandIo,
+        defaultFormat: SessionExportFormat = "md"
+      ) => {
+        const first = args[0]?.toLowerCase();
+        const second = args[1]?.toLowerCase();
+        const formatOnly = isSessionExportFormat(first) && !isSessionExportFormat(second);
+        const targetId = validateSessionId((formatOnly ? undefined : args[0]) ?? manager.getCurrentSessionId());
+        const format = (formatOnly ? first : second) ?? defaultFormat;
+        if (!isSessionExportFormat(format)) {
+          io.warn("导出格式仅支持 md / json / jsonl / transcript");
+          return;
+        }
+        const extension = format === "transcript" ? "transcript.json" : format;
+        const requestedPath = args.slice(formatOnly ? 1 : 2).join(" ").replace(/^(["'])(.*)\1$/, "$2");
+        const outputPath = requestedPath || resolve(config.exportDir, `${targetId}.${extension}`);
+        const result = await manager.exportSession({ sessionId: targetId, format, outputPath });
+        const status = `已导出会话 '${result.sessionId}' (${result.format}) -> ${result.outputPath}`;
+        if (dialog) {
+          await openSessionListModal(dialog, manager, config.exportDir, "", `✓ ${status}`);
+        } else {
+          io.info(status);
+        }
+      };
+
       if (commands && config.registerCommands) {
+        disposers.push(
+          commands.register({
+            name: "/export",
+            description: "导出会话记录，默认使用 结构化 JSON",
+            usage: "/export [id] [transcript|md|json|jsonl] [path]",
+            async execute({ args, io }) {
+              try {
+                await executeExportCommand(args, io, "transcript");
+              } catch (err: unknown) {
+                io.error(err instanceof Error ? err.message : String(err));
+              }
+            }
+          })
+        );
         disposers.push(
           commands.register({
             name: "/fork",
@@ -535,17 +604,6 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
             usage: "/fork [序号] [新ID]",
             execute: async ({ args, io }) => {
               await executeForkCommand(args, io);
-            }
-          })
-        );
-
-        disposers.push(
-          commands.register({
-            name: "/sessions",
-            description: "管理、搜索与切换会话",
-            usage: "/sessions",
-            execute: async ({ io }) => {
-              await printSessions(io);
             }
           })
         );
@@ -570,12 +628,12 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
 
         disposers.push(
           commands.register({
-            name: "/session",
-            description: "会话子命令管理",
-            usage: "/session <子命令>",
+            name: "/sessions",
+            description: "浏览、搜索、切换、分叉、导出或删除会话",
+            usage: "/sessions [list|find|switch|fork|export|delete|delete-active]",
             execute: async ({ args, io }) => {
-              if (args.length === 0 && dialog) {
-                await openSessionListModal(dialog, manager, config.exportDir);
+              if (args.length === 0) {
+                await printSessions(io);
                 return;
               }
               const sub = (args[0] ?? "help").toLowerCase();
@@ -597,7 +655,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                       if (dialog) {
                         await openSessionListModal(dialog, manager, config.exportDir);
                       } else {
-                        io.warn("用法: /session switch <sessionId>");
+                        io.warn("用法: /sessions switch <sessionId>");
                       }
                       return;
                     }
@@ -612,40 +670,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                     return;
                   }
                   case "export": {
-                    const targetId = args[1] ?? manager.getCurrentSessionId();
-                    const formatArg = (args[2] ?? "md").toLowerCase();
-                    if (formatArg !== "md" && formatArg !== "json" && formatArg !== "jsonl") {
-                      if (dialog) {
-                        await openSessionListModal(
-                          dialog,
-                          manager,
-                          config.exportDir,
-                          "",
-                          "✗ 导出格式仅支持 md / json / jsonl"
-                        );
-                      } else {
-                        io.warn("导出格式仅支持 md / json / jsonl");
-                      }
-                      return;
-                    }
-                    const outPath =
-                      args[3] ?? resolve(config.exportDir, `${targetId}.${formatArg}`);
-                    const res = await manager.exportSession({
-                      sessionId: targetId,
-                      format: formatArg,
-                      outputPath: outPath
-                    });
-                    if (dialog) {
-                      await openSessionListModal(
-                        dialog,
-                        manager,
-                        config.exportDir,
-                        "",
-                        `✓ 已导出会话 '${res.sessionId}' (${res.format}) -> ${res.outputPath}`
-                      );
-                    } else {
-                      io.info(`已导出会话 '${res.sessionId}' (${res.format}) -> ${res.outputPath}`);
-                    }
+                    await executeExportCommand(args.slice(1), io);
                     return;
                   }
                   case "delete":
@@ -662,7 +687,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                           "请选择要删除的会话并按 Del / 点击 [Del 删除]"
                         );
                       } else {
-                        io.warn("用法: /session delete <sessionId>");
+                        io.warn("用法: /sessions delete <sessionId>");
                       }
                       return;
                     }
@@ -674,7 +699,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                         io.info(`已删除活跃会话 '${targetId}'，已切换到新会话 '${res.sessionId}'。`);
                       } else {
                         io.warn(
-                          `删除当前活跃会话将清空所有状态并返回欢迎页，请加 --yes 确认: /session delete ${targetId} --yes`
+                          `删除当前活跃会话将清空所有状态并返回欢迎页，请加 --yes 确认: /sessions delete ${targetId} --yes`
                         );
                       }
                       return;
@@ -706,7 +731,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                       io.info(`已删除活跃会话 '${currentId}'，已切换到新会话 '${res.sessionId}'。`);
                     } else {
                       io.warn(
-                        `删除当前活跃会话将清空所有状态并返回欢迎页，请加 --yes 确认: /session delete-active --yes`
+                        `删除当前活跃会话将清空所有状态并返回欢迎页，请加 --yes 确认: /sessions delete-active --yes`
                       );
                     }
                     return;
@@ -714,13 +739,13 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                   default: {
                     io.raw("");
                     io.raw("会话管理命令:");
-                    io.raw("  /session list                        列出所有会话");
-                    io.raw("  /session find <关键词>               查找匹配的会话");
-                    io.raw("  /session switch <id>                 切换或新建会话");
-                    io.raw("  /session fork [节点序号] [新ID]       从指定节点分叉出新会话");
-                    io.raw("  /session export [id] [md|json|jsonl] [path]  导出会话");
-                    io.raw("  /session delete <id>                 删除指定会话（活跃会话会弹窗确认）");
-                    io.raw("  /session delete-active               删除当前活跃会话并重置欢迎页");
+                    io.raw("  /sessions list                        列出所有会话");
+                    io.raw("  /sessions find <关键词>               查找匹配的会话");
+                    io.raw("  /sessions switch <id>                 切换或新建会话");
+                    io.raw("  /sessions fork [节点序号] [新ID]       从指定节点分叉出新会话");
+                    io.raw("  /sessions export [id] [md|json|jsonl|transcript] [path]  导出会话");
+                    io.raw("  /sessions delete <id>                 删除指定会话（活跃会话会弹窗确认）");
+                    io.raw("  /sessions delete-active               删除当前活跃会话并重置欢迎页");
                     io.raw("");
                     return;
                   }
@@ -768,12 +793,12 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         disposers.push(
           tools.register({
             name: "session_export",
-            description: "导出会话 (md/json/jsonl)",
+            description: "导出会话 (md/json/jsonl/transcript)",
             parameters: {
               type: "object",
               properties: {
                 sessionId: { type: "string", description: "会话 ID，默认当前会话" },
-                format: { type: "string", description: "导出格式: md / json / jsonl" },
+                format: { type: "string", description: "导出格式: md / json / jsonl / transcript" },
                 outputPath: { type: "string", description: "可选输出文件路径" }
               }
             },
@@ -781,7 +806,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
               const sessionId =
                 typeof args["sessionId"] === "string" ? args["sessionId"] : undefined;
               const format =
-                args["format"] === "md" || args["format"] === "json" || args["format"] === "jsonl"
+                isSessionExportFormat(args["format"])
                   ? args["format"]
                   : "md";
               const outputPath =

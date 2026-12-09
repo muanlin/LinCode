@@ -201,6 +201,13 @@ export async function openSessionsModal(pushHistory = false) {
         }
       },
       {
+        label: "导出结构化 JSON",
+        onClick: async (item) => {
+          if (!item) return;
+          await downloadExport(item.id, "transcript");
+        }
+      },
+      {
         label: "删除",
         danger: true,
         onClick: async (item) => {
@@ -222,14 +229,17 @@ export async function openSessionsModal(pushHistory = false) {
 export async function downloadExport(sessionId, format) {
   try {
     const res = await api(`/api/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`);
-    const blob = new Blob([res.content], { type: "text/plain;charset=utf-8" });
+    const blob = new Blob([res.content], {
+      type: format === "transcript" ? "application/json;charset=utf-8" : "text/plain;charset=utf-8"
+    });
+    const extension = format === "transcript" ? "transcript.json" : res.format;
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${res.sessionId}.${res.format}`;
+    a.download = `${res.sessionId}.${extension}`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`已导出 ${res.sessionId}.${res.format}`);
+    showToast(`已导出 ${res.sessionId}.${extension}`);
   } catch (err) {
     showToast(`导出失败: ${err.message}`, "error");
   }

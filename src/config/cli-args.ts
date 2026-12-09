@@ -307,6 +307,7 @@ export function formatCliHelpText(version: string): string {
     "用法:",
     "  lincode [选项]",
     "  lin [选项]",
+    "  lincode export [sessionId] [--format transcript|jsonl|md] [--out <path>]",
     "",
     "选项:",
     "  --config <path>      指定应用配置文件（支持 .json / .yaml / .yml）",

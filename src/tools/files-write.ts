@@ -17,6 +17,7 @@ import { resolveSafeWritePath } from "./path-guard.ts";
 
 export interface FilesWriteOptions {
   rootDir: string;
+  workspaceStateDir?: string | undefined;
   maxWriteBytes?: number | undefined;
   onFileWritten?: ((change: Omit<FileChangeDiffRecord, "updatedAt">) => void) | undefined;
 }
@@ -83,7 +84,8 @@ export function createWriteFileTool(options: FilesWriteOptions): ToolDefinition 
             options.rootDir,
             rawPath,
             content,
-            integrity.reason ?? "写入内容疑似残缺"
+            integrity.reason ?? "写入内容疑似残缺",
+            options.workspaceStateDir
           );
           throw new Error(
             `残缺文件保护已拦截写入 '${rawPath}': ${integrity.reason}。` +
@@ -94,6 +96,7 @@ export function createWriteFileTool(options: FilesWriteOptions): ToolDefinition 
 
       const writeRes = await atomicWriteTextFile(targetFile, content, {
         rootDir: options.rootDir,
+        workspaceStateDir: options.workspaceStateDir,
         signal,
         createBackup: oldText !== null
       });

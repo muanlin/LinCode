@@ -53,6 +53,8 @@ export function buildForkSlice(
       cloned.push({
         role: "tool",
         toolCallId: tc.id,
+        toolName: tc.name,
+        toolStatus: "cancelled",
         content: "[分叉截断] 该工具调用未包含在分叉节点范围内。"
       });
       answered.add(tc.id);

@@ -36,6 +36,64 @@ test("P6 JSONL 会话持久化与恢复测试", async (t) => {
     assert.equal(report.messages[1]?.content, "你好！有什么可以帮你？");
   });
 
+  await t.test("1b. 会话分析元数据（推理文本、工具状态、模型和起止时间）往返一致", async () => {
+    const s1 = new JsonlSessionStore(dir, "s-meta");
+    await s1.appendMessage({
+      role: "assistant",
+      content: "先查一下。",
+      reasoningContent: "需要读取文件确认。",
+      modelId: "mock",
+      finishReason: "tool_calls",
+      time: { start: 1000, end: 1400 },
+      toolCalls: [{ id: "tc-1", name: "read_file", rawArguments: "{}" }]
+    });
+    await s1.appendMessage({
+      role: "tool",
+      toolCallId: "tc-1",
+      toolName: "read_file",
+      toolStatus: "completed",
+      time: { start: 1400, end: 1500 },
+      content: "ok"
+    });
+    await s1.flush();
+
+    const report = await new JsonlSessionStore(dir, "s-meta").recover();
+    assert.equal(report.messages.length, 2);
+    const assistant = report.messages[0]!;
+    assert.equal(assistant.reasoningContent, "需要读取文件确认。");
+    assert.equal(assistant.modelId, "mock");
+    assert.equal(assistant.finishReason, "tool_calls");
+    assert.deepEqual(assistant.time, { start: 1000, end: 1400 });
+    const tool = report.messages[1]!;
+    assert.equal(tool.toolName, "read_file");
+    assert.equal(tool.toolStatus, "completed");
+    assert.deepEqual(tool.time, { start: 1400, end: 1500 });
+  });
+
+  await t.test("1c. 非法元数据（toolStatus/time）拒绝加载", async () => {
+    const badPath = join(dir, "s-badmeta.jsonl");
+    const base = {
+      formatVersion: SESSION_FORMAT_VERSION,
+      sessionId: "s-badmeta",
+      seq: 1,
+      timestamp: new Date().toISOString(),
+      type: "message"
+    };
+    await writeFile(
+      badPath,
+      JSON.stringify({ ...base, message: { role: "tool", content: "x", toolStatus: "running" } }) + "\n",
+      "utf-8"
+    );
+    await assert.rejects(() => new JsonlSessionStore(dir, "s-badmeta").recover(), /toolStatus/);
+
+    await writeFile(
+      badPath,
+      JSON.stringify({ ...base, message: { role: "assistant", content: "x", time: { start: "a", end: 2 } } }) + "\n",
+      "utf-8"
+    );
+    await assert.rejects(() => new JsonlSessionStore(dir, "s-badmeta").recover(), /time/);
+  });
+
   await t.test("2. 尾部半行损坏：忽略半行并保留此前全部有效事件", async () => {
     const store = new JsonlSessionStore(dir, "s-tail");
     await store.appendMessage({ role: "user", content: "第一句" });

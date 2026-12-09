@@ -5,7 +5,7 @@
 import { spawn } from "node:child_process";
 import { mkdir, stat } from "node:fs/promises";
 import os from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { PLUGIN_API_VERSION } from "../../contracts/plugin.ts";
 import type { Disposer } from "../../contracts/plugin.ts";
 import { APP_VERSION } from "../../version.ts";
@@ -14,7 +14,7 @@ import {
   inferMimeTypeFromFilename,
   MAX_ATTACHMENTS_PER_MESSAGE
 } from "../../context/attachments.ts";
-import { resolveSafeExistingPath } from "../../core/shared/path-guard.ts";
+import { resolveSafeExistingPath, resolveSafeWritePath } from "../../core/shared/path-guard.ts";
 import type {
   CommandRegistry,
   DialogService,
@@ -47,6 +47,7 @@ export interface SlashCommandContext {
   attachments?: PendingAttachmentQueue | undefined;
   mode?: RuntimeMode | undefined;
   cwd: string;
+  workspaceStateDir?: string | undefined;
 }
 
 export interface SlashCommandItem {
@@ -70,6 +71,7 @@ const COMMAND_DISPLAY_ORDER: readonly string[] = [
   "/models",
   "/thinking",
   "/sessions",
+  "/export",
   "/new",
   "/fork",
   "/compact",
@@ -86,7 +88,6 @@ const COMMAND_DISPLAY_ORDER: readonly string[] = [
   "/init",
   "/hooks",
   "/commands",
-  "/session",
   "/tools",
   "/plugins",
   "/mcp",
@@ -421,7 +422,7 @@ function buildHelpCategories(ctx: SlashCommandContext): Array<{
 
   const sessionId = ctx.session.getSessionId?.() ?? "default";
   const sessionDir =
-    ctx.session.getStorageDir?.() ?? resolve(ctx.cwd, ".lincode", "sessions");
+    ctx.session.getStorageDir?.() ?? resolve(ctx.cwd, ctx.workspaceStateDir ?? ".lincode", "sessions");
   const history = ctx.session.getHistory();
   const toolsList = ctx.tools.list();
   const cmdList = listAllSlashCommands(ctx.commands);
@@ -563,7 +564,7 @@ function buildHelpCategories(ctx: SlashCommandContext): Array<{
 function buildHelpPlainLines(ctx: SlashCommandContext): string[] {
   const sessionId = ctx.session.getSessionId?.() ?? "default";
   const sessionDir =
-    ctx.session.getStorageDir?.() ?? resolve(ctx.cwd, ".lincode", "sessions");
+    ctx.session.getStorageDir?.() ?? resolve(ctx.cwd, ctx.workspaceStateDir ?? ".lincode", "sessions");
   const toolsList = ctx.tools.list();
   const cmdList = listAllSlashCommands(ctx.commands);
   const toolColW = Math.max(19, ...toolsList.map((t) => displayWidth(t.name) + 2));
@@ -915,9 +916,9 @@ async function runAttachCommand(rawArgs: string, ctx: SlashCommandContext, io: S
   }
 
   if (trimmed.toLowerCase() === "paste") {
-    const relPath = join(".lincode", "tmp", `clip-${Date.now()}.png`).replace(/\\/g, "/");
-    const absPath = resolve(ctx.cwd, relPath);
-    await mkdir(resolve(ctx.cwd, ".lincode", "tmp"), { recursive: true });
+    const relPath = join(ctx.workspaceStateDir ?? ".lincode", "tmp", `clip-${Date.now()}.png`).replace(/\\/g, "/");
+    const absPath = await resolveSafeWritePath(ctx.cwd, relPath);
+    await mkdir(dirname(absPath), { recursive: true });
     const captured = await captureWindowsClipboardImage(absPath);
     if (!captured) {
       io.warn("系统剪贴板当前没有图片内容。");

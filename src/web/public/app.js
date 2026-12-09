@@ -69,6 +69,7 @@ import {
 import {
   configureTranscript,
   loadHistoryIntoEntries,
+  patchStreamingAssistantText,
   renderTranscript,
   scheduleTranscriptRender,
   toggleAllToolGroups,
@@ -523,7 +524,7 @@ async function runSlashCommand(rawLine) {
     await openThinkingModal();
     return;
   }
-  if (cmd === "/sessions" || cmd === "/session") {
+  if (cmd === "/sessions" && !arg) {
     await openSessionsModal();
     return;
   }
@@ -808,12 +809,18 @@ function handleSseEvent(name, data) {
     case "agent:text:delta": {
       state.entries = state.entries.filter((e) => e.kind !== "thinking");
       const last = state.entries[state.entries.length - 1];
+      let fullText;
       if (last && last.kind === "assistant" && last.step === data.step) {
         last.text += data.delta ?? "";
+        fullText = last.text;
       } else {
-        state.entries.push({ kind: "assistant", step: data.step, text: data.delta ?? "" });
+        fullText = data.delta ?? "";
+        state.entries.push({ kind: "assistant", step: data.step, text: fullText });
       }
-      scheduleTranscriptRender();
+      // 增量补丁保持工具分组按钮 DOM 稳定，流式期间鼠标仍可点击展开/收起
+      if (!patchStreamingAssistantText(data.step, fullText)) {
+        scheduleTranscriptRender();
+      }
       break;
     }
 

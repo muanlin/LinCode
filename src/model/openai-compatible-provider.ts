@@ -17,7 +17,7 @@ import type {
 } from "../contracts/model.ts";
 import type { ToolCall } from "../contracts/tool.ts";
 import { isTextLikeMimeType } from "../context/attachments.ts";
-import { isRecord, readSseLines, sendJsonPost } from "./http-transport.ts";
+import { isRecord, readSseLines, sendJsonPost, type SendJsonPostResult } from "./http-transport.ts";
 import { resolveModelContextSpecs } from "./model-specs.ts";
 
 export interface OpenAICompatibleOptions {
@@ -161,6 +161,8 @@ export function serializeOpenAIMessages(
       out.push({
         role: "assistant",
         content: msg.content || null,
+        // DeepSeek 官方规范：工具多步续接需回传上一轮 reasoning_content，否则思考链断裂
+        ...(msg.reasoningContent ? { reasoning_content: msg.reasoningContent } : {}),
         tool_calls: msg.toolCalls.map((tc) => ({
           id: tc.id,
           type: "function",
@@ -263,7 +265,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
   private async sendRequest(
     request: ModelRequest,
     stream: boolean
-  ): Promise<{ response: Response; timeoutSignal: AbortSignal }> {
+  ): Promise<SendJsonPostResult> {
     if (request.signal?.aborted) {
       throw new Error("请求在发送前已取消");
     }
@@ -303,6 +305,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       },
       payload,
       timeoutMs: this.timeoutMs,
+      streamIdleTimeout: stream,
       signal: request.signal,
       providerLabel: this.providerLabel,
       apiKeyEnvName: this.apiKeyEnvName,
@@ -363,8 +366,9 @@ export class OpenAICompatibleProvider implements ModelProvider {
   }
 
   async *completeStream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
-    const { response, timeoutSignal } = await this.sendRequest(request, true);
+    const { response, timeoutSignal, streamTimeout } = await this.sendRequest(request, true);
     if (!response.body) {
+      streamTimeout?.dispose();
       throw new Error(`${this.providerLabel} 流式响应缺少 body`);
     }
 
@@ -461,7 +465,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
         timeoutSignal,
         signal: request.signal,
         providerLabel: this.providerLabel,
-        timeoutMs: this.timeoutMs
+        timeoutMs: this.timeoutMs,
+        streamTimeout
       })) {
         let reachedDone = false;
         for (const ev of processLine(line)) {

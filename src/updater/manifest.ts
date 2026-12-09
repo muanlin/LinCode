@@ -121,6 +121,8 @@ export function classifyFileToModule(relPath: string): string | undefined {
     norm.startsWith("src/contracts/") ||
     norm.startsWith("src/runtime/") ||
     norm === "src/sdk.ts" ||
+    norm === "src/workspace.ts" ||
+    norm === "src/documents.ts" ||
     norm === "src/version.ts"
   ) {
     return "kernel";
@@ -137,7 +139,7 @@ export function classifyFileToModule(relPath: string): string | undefined {
   if (norm.startsWith("src/rag/")) return "rag";
   if (norm.startsWith("src/web/")) return "web";
   if (norm.startsWith("src/eval/")) return "eval";
-  if (norm === "src/catalog.ts" || norm === "src/bootstrap.ts" || norm === "bin/lincode.ts") {
+  if (norm === "src/catalog.ts" || norm === "src/bootstrap.ts" || norm === "src/host.ts" || norm === "bin/lincode.ts") {
     return "app";
   }
   if (norm.startsWith("src/plugins/")) {
