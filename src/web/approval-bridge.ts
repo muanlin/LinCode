@@ -1,10 +1,8 @@
 /**
  * LinCode - P16 Web 审批桥接 (approval-bridge)
  *
- * 关键契约：approval-tui 在 `ctx.emit("ui:approval:request")` 的 Promise resolve 后，
- * 若发现尚未 respond() 会立即默认拒绝。因此 handleApprovalEvent 必须返回一个
- * 挂起的 Promise<void>，直到用户提交决策 / 超时 / AbortSignal 中止 / 插件卸载时，
- * 先调用 ev.respond(approved) 再 resolve，保证审批闭环不被提前拒绝。
+ * Web 插件在事件派发期间接管请求。桥接负责在决策、超时、中止或卸载时结案，
+ * 清理挂起记录并调用 respond。返回的 Promise 表示这次交互已经结束。
  */
 
 import { randomUUID } from "node:crypto";

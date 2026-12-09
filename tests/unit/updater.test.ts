@@ -4,8 +4,12 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -21,6 +25,7 @@ import {
   FRAMEWORK_LOCK_REL_PATH,
   MANIFEST_FILENAME,
   resolveModuleClosure,
+  UPDATE_BACKUP_REL_DIR,
   type FrameworkManifest
 } from "../../src/updater/manifest.ts";
 import { fetchLatestReleaseInfo } from "../../src/updater/github-client.ts";
@@ -208,7 +213,7 @@ test("3. GitHub 版本探测支持免限流重定向与 Tags API 回退", async 
   assert.equal(r2.source, "tags-api");
 });
 
-test("4. 下游部分框架衍生项目：自动嗅探子集、仅下载变更文件、冲突侧车保护与回滚", async () => {
+test("4. 下游部分框架衍生项目：自动嗅探子集、仅下载变更文件、冲突侧车保护与回滚", async (t) => {
   const tmpDir = await mkdtemp(join(tmpdir(), "lincode-subset-updater-"));
   try {
     // 构造衍生项目（仅包含 kernel + plugin:agent-loop，完全不包含 plugin:web-ui / plugin:cli-tui）
@@ -346,8 +351,124 @@ test("4. 下游部分框架衍生项目：自动嗅探子集、仅下载变更�
       /SHA-256 不匹配/
     );
     assert.equal(await readFile(resolve(tmpDir, "src/runtime/plugin-runtime.ts"), "utf-8"), "export const runtimeV = '1.4.0';\n");
+
+    // The second add cannot create its parent. The first add has already been applied.
+    const blocked = "src/z-blocked/new.ts";
+    await writeText(tmpDir, "src/z-blocked", "local-file");
+    const brokenFiles = { ...v150FileMap, [blocked]: { module: "kernel", content: "blocked" } };
+    const brokenFetch = createMockGithubFetch({
+      latestTag: "v1.5.0",
+      manifest: makeRemoteManifest("1.5.0", brokenFiles),
+      fileContents: { ...rawContents, [blocked]: "blocked" },
+      requestedUrls: []
+    });
+    const lockBefore = await readFile(resolve(tmpDir, FRAMEWORK_LOCK_REL_PATH), "utf-8");
+    await assert.rejects(() => runUpdate({ projectRoot: tmpDir, fetchImpl: brokenFetch }), /z-blocked/);
+    assert.equal(existsSync(resolve(tmpDir, "src/runtime/new-helper.ts")), false);
+    assert.equal(await readFile(resolve(tmpDir, "src/z-blocked"), "utf-8"), "local-file");
+    assert.equal(await readFile(resolve(tmpDir, FRAMEWORK_LOCK_REL_PATH), "utf-8"), lockBefore);
+
+    // 在所有文件替换后注入框架锁的发布故障，回滚本次更新。
+    const lockPath = resolve(tmpDir, FRAMEWORK_LOCK_REL_PATH);
+    const rename = fsPromises.rename;
+    let faultInjected = false;
+    const failLockWrite: typeof rename = async (source, destination) => {
+      if (destination === lockPath && !faultInjected) {
+        faultInjected = true;
+        assert.ok(existsSync(resolve(tmpDir, "src/runtime/new-helper.ts")));
+        throw new Error("注入框架锁写入故障");
+      }
+      return rename(source, destination);
+    };
+    const mockedRename = t.mock.method(fsPromises, "rename", failLockWrite);
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(() => runUpdate({ projectRoot: tmpDir, fetchImpl: mockFetch }), /注入框架锁写入故障/);
+      assert.equal(faultInjected, true);
+      assert.equal(existsSync(resolve(tmpDir, "src/runtime/new-helper.ts")), false);
+      assert.equal(await readFile(lockPath, "utf-8"), lockBefore);
+    } finally {
+      mockedRename.mock.restore();
+      syncBuiltinESMExports();
+    }
+
+    // Simulate termination after apply and before the transaction's completion marker.
+    const sidecar = `src/plugins/agent-loop.ts${UPSTREAM_SIDECAR_SUFFIX}`;
+    await writeText(tmpDir, sidecar, "previous comparison");
+    const interrupted = await runUpdate({ projectRoot: tmpDir, fetchImpl: mockFetch });
+    const journal = resolve(tmpDir, UPDATE_BACKUP_REL_DIR, interrupted.manifestResult!.backupId!, "backup-manifest.json");
+    const manifest = JSON.parse(await readFile(journal, "utf-8"));
+    await writeFile(journal, JSON.stringify({ ...manifest, inProgress: true }));
+    const recovered = await rollbackUpdate(tmpDir);
+    assert.equal(recovered.backupId, interrupted.manifestResult?.backupId);
+    assert.equal(await readFile(resolve(tmpDir, sidecar), "utf-8"), "previous comparison");
+    assert.equal(await readFile(resolve(tmpDir, FRAMEWORK_LOCK_REL_PATH), "utf-8"), lockBefore);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("并发更新获锁后重新读取包版本，同一版本只安装一次", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "lincode-update-recheck-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const root = join(dir, "node_modules", "lincode");
+  await writeText(root, "package.json", JSON.stringify({ name: "lincode", version: "1.4.0" }));
+  let installs = 0;
+  const update = () => runUpdate({
+    projectRoot: root,
+    method: "npm",
+    executePackageManager: true,
+    targetVersion: "1.4.1",
+    packageManagerRunner() {
+      installs += 1;
+      writeFileSync(join(root, "package.json"), JSON.stringify({ name: "lincode", version: "1.4.1" }));
+      return { status: 0, stdout: "", stderr: "" };
+    }
+  });
+  const results = await Promise.all([update(), update()]);
+  assert.equal(installs, 1);
+  assert.equal(results.filter((result) => result.updated).length, 1);
+  assert.ok(results.every((result) => result.ok));
+});
+
+test("更新锁跨进程互斥，持锁进程退出后多个等待者依次进入", { timeout: 10_000 }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "lincode-update-process-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const moduleUrl = new URL("../../src/updater/lockfile.ts", import.meta.url).href;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { withUpdateLock } from ${JSON.stringify(moduleUrl)};
+    await withUpdateLock(process.argv[1], "child", async () => {
+      console.log("locked");
+      await new Promise((resolve) => setTimeout(resolve, 30000));
+    });
+  `, dir], { stdio: ["ignore", "pipe", "pipe"] });
+  const exited = once(child, "exit");
+  try {
+    await Promise.race([
+      once(child.stdout, "data"),
+      exited.then(() => { throw new Error("测试进程未取得更新锁"); })
+    ]);
+    const marker = resolve(dir, UPDATE_LOCK_REL_PATH);
+    const metadata = JSON.parse(await readFile(marker, "utf-8"));
+    await writeFile(marker, JSON.stringify({ ...metadata, startedAt: 1 }));
+    await assert.rejects(
+      withUpdateLock(dir, "aged", async () => "unexpected", { waitTimeoutMs: 0, staleAfterMs: 1000 }),
+      (error: unknown) => error instanceof UpdateError && error.title.includes("另一更新任务")
+    );
+    child.kill();
+    await exited;
+
+    let active = 0;
+    await Promise.all(["first", "second", "third"].map((label) => withUpdateLock(dir, label, async () => {
+      active += 1;
+      assert.equal(active, 1);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      active -= 1;
+    }, { pollIntervalMs: 20 })));
+    assert.equal(existsSync(marker), false);
+  } finally {
+    child.kill();
+    await exited;
   }
 });
 

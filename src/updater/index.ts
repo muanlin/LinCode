@@ -28,6 +28,7 @@ import {
   applyPackageManagerUpdate,
   buildNpmUpgradeCommand,
   listUpdateBackups,
+  recoverInterruptedUpdates,
   rollbackLastUpdate,
   type ApplyGitUpdateResult,
   type ApplyManifestResult,
@@ -421,18 +422,34 @@ export async function checkForUpdates(options: UpdaterOptions = {}): Promise<Upd
 /**
  * 为当前项目（尤其是只包含部分框架的衍生项目）自动扫描 LinCode 文件并生成 `.lincode/framework-lock.json`。
  */
-export async function initFrameworkLock(options: UpdaterOptions & {
+interface InitFrameworkLockOptions extends UpdaterOptions {
   readonly explicitModules?: readonly string[] | undefined;
   readonly rootMapping?: Readonly<Record<string, string>> | undefined;
   readonly localManifestPath?: string | undefined;
   readonly currentVersion?: string | undefined;
   readonly write?: boolean | undefined;
-}): Promise<{
+}
+
+export async function initFrameworkLock(options: InitFrameworkLockOptions): Promise<{
   readonly lockPath?: string | undefined;
   readonly lock: FrameworkLockFile;
   readonly discovery: SubsetDiscoveryResult;
 }> {
   const projectRoot = await resolveTargetRootAsync(options.projectRoot);
+  if (options.write === false) {
+    return initFrameworkLockAtRoot(projectRoot, options);
+  }
+  return withUpdateLock(projectRoot, "init", async () => {
+    await recoverInterruptedUpdates(projectRoot);
+    return initFrameworkLockAtRoot(projectRoot, options);
+  });
+}
+
+async function initFrameworkLockAtRoot(projectRoot: string, options: InitFrameworkLockOptions): Promise<{
+  readonly lockPath?: string | undefined;
+  readonly lock: FrameworkLockFile;
+  readonly discovery: SubsetDiscoveryResult;
+}> {
   const state = await detectProjectState(projectRoot);
   const repo = options.repo?.trim() || state.lock?.upstream.repo || DEFAULT_GITHUB_REPO;
   const channel = options.channel ?? state.lock?.upstream.channel ?? "stable";
@@ -511,6 +528,50 @@ function resolveEffectiveMode(
  */
 export async function runUpdate(options: RunUpdateOptions = {}): Promise<RunUpdateResult> {
   const projectRoot = await resolveTargetRootAsync(options.projectRoot);
+  if (options.dryRun) {
+    return runUpdateAtRoot(projectRoot, options);
+  }
+
+  try {
+    return await withUpdateLock(projectRoot, "update", async () => {
+      const recovered = await recoverInterruptedUpdates(projectRoot);
+      const result = await runUpdateAtRoot(projectRoot, options);
+      return {
+        ...result,
+        warnings: [...recovered.map((backup) => `已恢复中断的更新快照 '${backup.backupId}'`), ...result.warnings]
+      };
+    }, options.lockOptions);
+  } catch (err: unknown) {
+    if (!(err instanceof UpdateError)) {
+      throw err;
+    }
+    const state = await detectProjectState(projectRoot);
+    const { installMode } = resolveEffectiveMode(state, options.method);
+    const message = `${err.title}: ${err.detail}`;
+    return {
+      ok: false,
+      updated: false,
+      installMode,
+      check: {
+        ok: false,
+        projectRoot,
+        installMode,
+        repo: options.repo?.trim() || state.lock?.upstream.repo || DEFAULT_GITHUB_REPO,
+        currentVersion: state.currentVersion,
+        hasUpdate: false,
+        upgradeKind: "none",
+        fromCache: false,
+        hasLockFile: state.lock !== undefined,
+        error: message
+      },
+      structuredError: { title: err.title, detail: err.detail, command: err.command, retry: err.retry },
+      message,
+      warnings: []
+    };
+  }
+}
+
+async function runUpdateAtRoot(projectRoot: string, options: RunUpdateOptions): Promise<RunUpdateResult> {
   const state = await detectProjectState(projectRoot);
   const { installMode: effectiveMode, packageManager: effectivePm } = resolveEffectiveMode(
     state,
@@ -799,36 +860,7 @@ export async function runUpdate(options: RunUpdateOptions = {}): Promise<RunUpda
     };
   };
 
-  if (options.dryRun) {
-    return executeBody();
-  }
-
-  try {
-    return await withUpdateLock(
-      projectRoot,
-      `update:${effectiveMode}:${check.latestVersion}`,
-      executeBody,
-      options.lockOptions
-    );
-  } catch (err: unknown) {
-    if (err instanceof UpdateError) {
-      return {
-        ok: false,
-        updated: false,
-        installMode: effectiveMode,
-        check,
-        structuredError: {
-          title: err.title,
-          detail: err.detail,
-          command: err.command,
-          retry: err.retry
-        },
-        message: `${err.title}: ${err.detail}`,
-        warnings: []
-      };
-    }
-    throw err;
-  }
+  return executeBody();
 }
 
 /** 获取当前项目框架子集状态、本地修改文件与可回滚快照列表 */
@@ -880,7 +912,11 @@ export async function rollbackUpdate(
   return withUpdateLock(
     absRoot,
     `rollback:${backupId ?? "latest"}`,
-    () => rollbackLastUpdate(absRoot, backupId),
+    async () => {
+      const recovered = await recoverInterruptedUpdates(absRoot);
+      const requested = backupId ? recovered.find((item) => item.backupId === backupId) : recovered[0];
+      return requested ?? rollbackLastUpdate(absRoot, backupId);
+    },
     lockOptions
   );
 }
@@ -1051,7 +1087,7 @@ export function formatUpdateResultLines(res: RunUpdateResult): string[] {
       lines.push(`  - ${f}`);
     }
   }
-  if (res.manifestResult?.backupId) {
+  if (res.manifestResult?.backupId && !res.manifestResult.rolledBack) {
     lines.push(`回滚快照: ${res.manifestResult.backupId}（可使用 --rollback-update 或 /update rollback 恢复）`);
   }
   if (res.npmCommand) {
@@ -1096,7 +1132,7 @@ export function formatUpdateStatusLines(status: UpdateStatusSummary): string[] {
   }
   lines.push(`可用回滚快照: ${status.backups.length} 个`);
   for (const b of status.backups.slice(0, 5)) {
-    lines.push(`  - ${b.backupId} (v${b.fromVersion} → v${b.toVersion})`);
+    lines.push(`  - ${b.backupId} (v${b.fromVersion} → v${b.toVersion})${b.inProgress ? "，等待恢复" : ""}`);
   }
   return lines;
 }

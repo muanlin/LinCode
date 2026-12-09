@@ -11,6 +11,7 @@ import {
   type ApprovalRequest,
   type ApprovalUiEvent
 } from "../contracts/services.ts";
+import { requestUiResponse } from "../ui/request-response.ts";
 
 export type { ApprovalUiEvent };
 
@@ -24,45 +25,15 @@ export function createTuiApprovalPlugin(): PluginDefinition {
     activate(ctx) {
       ctx.provide(ApprovalPortKey, {
         async requestApproval(request: ApprovalRequest, signal?: AbortSignal): Promise<boolean> {
-          if (signal?.aborted || ctx.signal.aborted) {
-            return false;
-          }
-
-          return new Promise<boolean>((resolve) => {
-            let settled = false;
-            const settle = (approved: boolean): void => {
-              if (settled) {
-                return;
-              }
-              settled = true;
-              signal?.removeEventListener("abort", onAbort);
-              ctx.signal.removeEventListener("abort", onAbort);
-              resolve(approved);
-            };
-
-            const onAbort = (): void => {
-              settle(false);
-            };
-
-            signal?.addEventListener("abort", onAbort, { once: true });
-            ctx.signal.addEventListener("abort", onAbort, { once: true });
-
-            void ctx
-              .emit<ApprovalUiEvent>("ui:approval:request", {
-                request,
-                signal,
-                respond: settle
-              })
-              .then(() => {
-                // 若没有任何 UI 监听器处理该事件，安全默认拒绝
-                if (!settled) {
-                  settle(false);
-                }
-              })
-              .catch(() => {
-                settle(false);
-              });
-          });
+          const requestSignal = signal ? AbortSignal.any([ctx.signal, signal]) : ctx.signal;
+          return requestUiResponse(false, requestSignal, (respond, claim) =>
+            ctx.emit<ApprovalUiEvent>("ui:approval:request", {
+              request,
+              signal: requestSignal,
+              respond,
+              claim
+            })
+          );
         }
       });
     }

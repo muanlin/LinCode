@@ -39,14 +39,14 @@
 ## 4. 核心机制与不变量
 
 1. **激活期不阻塞**：`activate()` 仅实例化基础设施、注册服务与事件订阅；`server.listen()` 必须在 `start()`（由 `startDeferred()` 触发）中执行。`stop()` 与 `ctx.onDispose` 共用幂等清理：中止在途 Turn → `approvalBridge.dispose()` → `sseHub.closeAll()` → `ticketStore.clear()` → `server.close()` + `closeAllConnections()`，保证 `runtime.stop()` 不被活跃 TCP 连接挂起。
-2. **审批挂起 Promise 契约**：`approval-tui` 在 `ctx.emit("ui:approval:request")` resolve 后若未 `respond()` 会立即默认拒绝。因此 `WebApprovalBridge.handleApprovalEvent` 必须返回挂起的 `Promise<void>`，直到用户决策 / 超时 / `signal` 中止 / 卸载时**先 `ev.respond(approved)` 再 resolve**。
+2. **审批与提问接管**。Web 监听器同步调用 `ev.claim()` 接管请求，桥接等待用户答复，并在超时、中止或卸载时清理挂起项。普通事件监听器的超时与用户响应期限独立。没有界面接管或答复时，审批默认拒绝，提问返回取消。
 3. **安全防线**：
    - 除 `GET /api/health` 与静态资源外全部端点需 `Authorization: Bearer <token>`（`crypto.timingSafeEqual` 恒定时间比对）；`/api/events` 例外改用一次性 SSE 票据（30s TTL、单次消费）。
    - `allowRemote === false`（默认）时 Host 头必须匹配回环地址（防 DNS Rebinding）；携带 `Origin` 头必须精确匹配允许来源（防 CSRF）；非回环绑定必须显式 `allowRemote: true` 且提供长度 >= 32 的固定令牌。
    - 令牌经启动横幅 `#token=` 传递，前端存入 `sessionStorage` 后立即 `history.replaceState` 抹除地址栏；日志、错误与 `/api/health` 绝不包含令牌；`model:switched` 事件脱敏后才广播（原始载荷含 provider 实例）。
    - 请求体限流（默认 256 KB，超出 `413`）；静态资源仅允许 `index.html` / `styles.css` / `app.js` / `formatters.js` / `markdown.js` / `modal-engine.js` / `modals.js` / `prompt-dock.js` / `state.js` / `transcript.js` 固定白名单，严禁拼接用户输入路径。
 4. **前端 XSS 防线**：所有模型输出、工具参数、文件路径与 Diff 一律 `textContent` / `createElement` 渲染，严禁对不可信内容拼接 `innerHTML`（防 Prompt Injection 窃取 Bearer Token）。
-5. **并发与边界**：单实例 `activeTurnController` 防止并发 `runTurn` 污染同一会话（运行中返回 `409`）；所有 Body/Query/路径参数以 `unknown` 接收并运行时收窄；SSE 心跳定时器 `unref`，单客户端写入异常自动移除不连累其他客户端。
+5. **并发与边界**。发起回合、会话切换、会话删除与斜杠命令通过 Web 控制面的空闲检查互斥，操作未结束前冲突请求返回 `409`。Body、Query 和路径参数以 `unknown` 接收并运行时收窄。SSE 心跳定时器调用 `unref`，客户端写入异常时移除该连接。
 
 ## 5. 局部验证命令
 

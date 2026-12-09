@@ -147,6 +147,7 @@ export class JsonlSessionStore {
   private writeChain: Promise<void> = Promise.resolve();
   /** recover() 发现尾部半行时，在下一次写入前先把文件截断到最后一个完整事件。 */
   private pendingTruncateContent: string | undefined;
+  private needsNewline = false;
 
   constructor(dir: string, sessionId: string) {
     if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
@@ -163,6 +164,8 @@ export class JsonlSessionStore {
     } catch (err: unknown) {
       if (isNodeError(err) && err.code === "ENOENT") {
         this.lastSeq = 0;
+        this.pendingTruncateContent = undefined;
+        this.needsNewline = false;
         return {
           messages: [],
           lastSeq: 0,
@@ -213,6 +216,7 @@ export class JsonlSessionStore {
     }
 
     this.lastSeq = seq;
+    this.needsNewline = !truncatedTail && rawContent.length > 0 && !rawContent.endsWith("\n");
     this.pendingTruncateContent = truncatedTail
       ? validLines.length > 0
         ? `${validLines.join("\n")}\n`
@@ -245,7 +249,9 @@ export class JsonlSessionStore {
         type: "message",
         message
       };
-      await appendFile(this.filePath, `${JSON.stringify(event)}\n`, "utf-8");
+      const separator = this.needsNewline ? "\n" : "";
+      await appendFile(this.filePath, `${separator}${JSON.stringify(event)}\n`, "utf-8");
+      this.needsNewline = false;
       this.lastSeq = nextSeq;
     });
 
@@ -262,6 +268,7 @@ export class JsonlSessionStore {
       await mkdir(dirname(this.filePath), { recursive: true });
       await writeFile(this.filePath, "", "utf-8");
       this.pendingTruncateContent = undefined;
+      this.needsNewline = false;
       this.lastSeq = 0;
     });
     this.writeChain = write.then(

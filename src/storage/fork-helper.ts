@@ -2,7 +2,7 @@
  * LinCode - 会话分叉共享切片构造器
  *
  * 保证 Append-only 分叉语义：深拷贝源会话前缀，不修改源历史，
- * 若分叉点恰好落在未配对的 assistant toolCalls 上则补齐合成 tool 结果。
+ * 若分叉点落在工具调用组内，则保留已有结果并补齐剩余结果。
  */
 
 import type { ChatMessage } from "../contracts/model.ts";
@@ -33,14 +33,29 @@ export function buildForkSlice(
   }
 
   const cloned = structuredClone(sourceMessages.slice(0, targetIndex + 1));
-  const last = cloned[cloned.length - 1];
-  if (last && last.role === "assistant" && last.toolCalls && last.toolCalls.length > 0) {
-    for (const tc of last.toolCalls) {
+  const answered = new Set<string>();
+  let assistantIndex = cloned.length - 1;
+  for (; assistantIndex >= 0; assistantIndex -= 1) {
+    const message = cloned[assistantIndex]!;
+    if (message.role !== "tool") {
+      break;
+    }
+    if (message.toolCallId) {
+      answered.add(message.toolCallId);
+    }
+  }
+  const assistant = cloned[assistantIndex];
+  if (assistant?.role === "assistant") {
+    for (const tc of assistant.toolCalls ?? []) {
+      if (answered.has(tc.id)) {
+        continue;
+      }
       cloned.push({
         role: "tool",
         toolCallId: tc.id,
         content: "[分叉截断] 该工具调用未包含在分叉节点范围内。"
       });
+      answered.add(tc.id);
     }
   }
 

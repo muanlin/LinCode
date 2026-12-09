@@ -11,10 +11,11 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { normalizeSemver } from "../core/shared/semver.ts";
 import { fetchRemoteFiles } from "./github-client.ts";
+import { writeFileAtomic } from "./atomic-file.ts";
 import {
   detectManagedInstallOwner,
   detectPackageManager,
@@ -51,6 +52,7 @@ export interface UpdateBackupManifest {
   readonly addedFiles: readonly string[];
   readonly sidecarFiles: readonly string[];
   readonly previousLockJson: string | null;
+  readonly inProgress?: boolean | undefined;
 }
 
 export interface ApplyManifestResult {
@@ -125,19 +127,6 @@ export interface ApplyPackageManagerUpdateResult {
   readonly structuredError?: UpdateErrorDetails | undefined;
 }
 
-async function writeFileAtomic(targetAbs: string, data: Buffer | string): Promise<void> {
-  await mkdir(dirname(targetAbs), { recursive: true });
-  const suffix = randomBytes(4).toString("hex");
-  const tempPath = `${targetAbs}.lincode-tmp-${process.pid}-${suffix}`;
-  try {
-    await writeFile(tempPath, data);
-    await rename(tempPath, targetAbs);
-  } catch (err: unknown) {
-    await rm(tempPath, { force: true }).catch(() => {});
-    throw err;
-  }
-}
-
 function assertContainedPath(projectRoot: string, relPath: string): string {
   const safeRel = assertSafeRelativePath(relPath, "目标文件路径");
   const absRoot = resolve(projectRoot);
@@ -186,7 +175,7 @@ function makeBackupId(fromVersion: string, toVersion: string): string {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const safeFrom = fromVersion.replace(/[^a-zA-Z0-9._-]/g, "_");
   const safeTo = toVersion.replace(/[^a-zA-Z0-9._-]/g, "_");
-  return `${stamp}_v${safeFrom}_to_v${safeTo}`;
+  return `${stamp}_v${safeFrom}_to_v${safeTo}_${randomBytes(4).toString("hex")}`;
 }
 
 /**
@@ -328,11 +317,8 @@ export async function applyManifestPlan(options: {
   // 2. 写入临时暂存区（确保所有文件先完整落盘再开始替换）
   const backupId = makeBackupId(plan.fromVersion, plan.toVersion);
   const stagingDir = resolve(absRoot, UPDATE_STAGING_REL_DIR, backupId);
-  await mkdir(stagingDir, { recursive: true });
-
   const backupDir = resolve(absRoot, UPDATE_BACKUP_REL_DIR, backupId);
   const backupFilesRoot = resolve(backupDir, "files");
-  await mkdir(backupFilesRoot, { recursive: true });
 
   const lockAbsPath = resolve(absRoot, FRAMEWORK_LOCK_REL_PATH);
   const previousLockJson = existsSync(lockAbsPath)
@@ -344,6 +330,9 @@ export async function applyManifestPlan(options: {
   const updatedFiles: string[] = [];
   const deletedFiles: string[] = [];
   const sidecarFiles: string[] = [];
+  let backupManifest: UpdateBackupManifest | undefined;
+  let typecheckPassed: boolean | undefined;
+  let rolledBack = false;
 
   try {
     for (const item of downloaded) {
@@ -352,22 +341,28 @@ export async function applyManifestPlan(options: {
       await writeFile(stagedPath, item.content);
     }
 
-    // 3. 备份即将被覆盖或删除的本地文件
-    for (const op of [...toUpdate, ...toDelete]) {
-      const targetAbs = assertContainedPath(absRoot, op.localRelPath);
+    // 3. 备份即将覆盖或删除的本地文件，含前一次已经生成的冲突参照。
+    const plannedSidecars = toSidecar.map((op) => `${op.localRelPath}${UPSTREAM_SIDECAR_SUFFIX}`);
+    const paths = new Set([...toAdd, ...toUpdate, ...toDelete].map((op) => op.localRelPath));
+    for (const rel of plannedSidecars) {
+      paths.add(rel);
+    }
+    for (const rel of paths) {
+      const targetAbs = assertContainedPath(absRoot, rel);
       if (existsSync(targetAbs)) {
-        const backupAbs = resolve(backupFilesRoot, op.localRelPath);
+        const backupAbs = resolve(backupFilesRoot, rel);
         await mkdir(dirname(backupAbs), { recursive: true });
         await cp(targetAbs, backupAbs);
         backedUpFiles.push({
-          localRelPath: op.localRelPath,
-          backupRelPath: `files/${op.localRelPath}`
+          localRelPath: rel,
+          backupRelPath: `files/${rel}`
         });
       }
     }
 
     // 4. 先写出备份元数据，确保即便写入阶段中断也能完整回滚
-    const backupManifest: UpdateBackupManifest = {
+    const existingPaths = new Set(backedUpFiles.map((file) => file.localRelPath));
+    const pendingBackup: UpdateBackupManifest = {
       schemaVersion: 1,
       backupId,
       fromVersion: plan.fromVersion,
@@ -375,15 +370,15 @@ export async function applyManifestPlan(options: {
       targetTag: plan.targetTag,
       createdAt: new Date().toISOString(),
       backedUpFiles,
-      addedFiles: toAdd.map((o) => o.localRelPath),
-      sidecarFiles: toSidecar.map((o) => `${o.localRelPath}${UPSTREAM_SIDECAR_SUFFIX}`),
-      previousLockJson
+      addedFiles: [...toAdd, ...toUpdate]
+        .map((op) => op.localRelPath)
+        .filter((rel) => !existingPaths.has(rel)),
+      sidecarFiles: plannedSidecars.filter((rel) => !existingPaths.has(rel)),
+      previousLockJson,
+      inProgress: true
     };
-    await writeFile(
-      resolve(backupDir, "backup-manifest.json"),
-      `${JSON.stringify(backupManifest, null, 2)}\n`,
-      "utf-8"
-    );
+    await writeBackupManifest(backupDir, pendingBackup);
+    backupManifest = pendingBackup;
 
     // 5. 应用新增、更新、删除与冲突参照文件（原子临时文件 + rename，避免中断导致残缺框架文件）
     for (const op of toAdd) {
@@ -458,25 +453,38 @@ export async function applyManifestPlan(options: {
       updatedAt: new Date().toISOString()
     };
     await writeFrameworkLock(absRoot, nextLock);
-  } finally {
-    await rm(stagingDir, { recursive: true, force: true });
-  }
 
-  // 7. 可选类型检查并在失败时自动回滚
-  let typecheckPassed: boolean | undefined;
-  let rolledBack = false;
-  if (options.verifyTypecheck) {
-    const check = runProjectTypecheck(absRoot);
-    typecheckPassed = check.ok;
-    if (!check.ok) {
-      const detail = conciseOutputDetail(check.output) ?? "tsc --noEmit 返回非零退出码";
-      warnings.push(`更新后类型校验失败:\n${detail}`);
-      if (options.autoRollbackOnVerifyFailure !== false) {
-        await rollbackLastUpdate(absRoot);
-        rolledBack = true;
-        warnings.push("已自动回滚到更新前快照，避免破坏本地项目编译。");
+    if (options.verifyTypecheck) {
+      const check = runProjectTypecheck(absRoot);
+      typecheckPassed = check.ok;
+      if (!check.ok) {
+        const detail = conciseOutputDetail(check.output) ?? "tsc --noEmit 返回非零退出码";
+        warnings.push(`更新后类型校验失败:\n${detail}`);
+        if (options.autoRollbackOnVerifyFailure !== false) {
+          await restoreUpdateBackup(absRoot, pendingBackup);
+          rolledBack = true;
+          warnings.push("已自动回滚到本次更新前的快照。");
+        }
       }
     }
+    if (!rolledBack) {
+      await writeBackupManifest(backupDir, { ...pendingBackup, inProgress: false });
+    }
+  } catch (error) {
+    if (backupManifest) {
+      try {
+        await restoreUpdateBackup(absRoot, backupManifest);
+      } catch (restoreError) {
+        throw new AggregateError([error, restoreError], `更新失败且未能还原快照 '${backupId}'`);
+      }
+    } else {
+      await rm(backupDir, { recursive: true, force: true }).catch(() => {});
+    }
+    throw error;
+  } finally {
+    await rm(stagingDir, { recursive: true, force: true }).catch((error: unknown) => {
+      warnings.push(`暂存目录清理失败: ${String(error)}`);
+    });
   }
 
   if (skippedConflicts.length > 0) {
@@ -510,6 +518,10 @@ export async function applyManifestPlan(options: {
 }
 
 /** 列出当前项目可用的更新备份快照（按时间倒序） */
+async function writeBackupManifest(backupDir: string, manifest: UpdateBackupManifest): Promise<void> {
+  await writeFileAtomic(resolve(backupDir, "backup-manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
 export async function listUpdateBackups(projectRoot: string): Promise<UpdateBackupManifest[]> {
   const backupRoot = resolve(projectRoot, UPDATE_BACKUP_REL_DIR);
   if (!existsSync(backupRoot)) {
@@ -523,7 +535,7 @@ export async function listUpdateBackups(projectRoot: string): Promise<UpdateBack
     if (!existsSync(manifestPath)) continue;
     try {
       const parsed = JSON.parse(await readFile(manifestPath, "utf-8")) as UpdateBackupManifest;
-      if (parsed.schemaVersion === 1 && typeof parsed.backupId === "string") {
+      if (parsed.schemaVersion === 1 && parsed.backupId === entry.name) {
         manifests.push(parsed);
       }
     } catch {
@@ -555,19 +567,44 @@ export async function rollbackLastUpdate(
     };
   }
 
+  return restoreUpdateBackup(absRoot, target);
+}
+
+/** Restore snapshots left in flight by an interrupted apply or rollback. Call under the update lock. */
+export async function recoverInterruptedUpdates(projectRoot: string): Promise<RollbackResult[]> {
+  const results: RollbackResult[] = [];
+  for (const backup of await listUpdateBackups(projectRoot)) {
+    if (backup.inProgress) {
+      results.push(await restoreUpdateBackup(projectRoot, backup));
+    }
+  }
+  return results;
+}
+
+async function restoreUpdateBackup(
+  absRoot: string,
+  target: UpdateBackupManifest
+): Promise<RollbackResult> {
   const backupDir = resolve(absRoot, UPDATE_BACKUP_REL_DIR, target.backupId);
   const restoredFiles: string[] = [];
   const removedAddedFiles: string[] = [];
   const removedSidecarFiles: string[] = [];
 
-  for (const entry of target.backedUpFiles) {
-    const srcAbs = resolve(backupDir, entry.backupRelPath);
-    const destAbs = assertContainedPath(absRoot, entry.localRelPath);
-    if (existsSync(srcAbs)) {
-      await mkdir(dirname(destAbs), { recursive: true });
-      await cp(srcAbs, destAbs);
-      restoredFiles.push(entry.localRelPath);
-    }
+  const copies = target.backedUpFiles.map((entry) => ({
+    entry,
+    source: assertContainedPath(backupDir, entry.backupRelPath),
+    destination: assertContainedPath(absRoot, entry.localRelPath)
+  }));
+  for (const copy of copies) {
+    await stat(copy.source);
+  }
+  if (!target.inProgress) {
+    await writeBackupManifest(backupDir, { ...target, inProgress: true });
+  }
+  for (const { entry, source, destination } of copies) {
+    const info = await stat(source);
+    await writeFileAtomic(destination, await readFile(source), info.mode & 0o777);
+    restoredFiles.push(entry.localRelPath);
   }
 
   for (const addedRel of target.addedFiles) {
@@ -588,13 +625,14 @@ export async function rollbackLastUpdate(
 
   const lockAbsPath = resolve(absRoot, FRAMEWORK_LOCK_REL_PATH);
   if (target.previousLockJson !== null) {
-    await mkdir(dirname(lockAbsPath), { recursive: true });
-    await writeFile(lockAbsPath, target.previousLockJson, "utf-8");
+    await writeFileAtomic(lockAbsPath, target.previousLockJson);
   } else if (existsSync(lockAbsPath)) {
     await rm(lockAbsPath, { force: true });
   }
 
-  await rm(backupDir, { recursive: true, force: true });
+  await rm(resolve(backupDir, "backup-manifest.json"), { force: true });
+  await rm(backupDir, { recursive: true, force: true }).catch(() => {});
+  await rm(resolve(absRoot, UPDATE_STAGING_REL_DIR, target.backupId), { recursive: true, force: true }).catch(() => {});
 
   return {
     rolledBack: true,

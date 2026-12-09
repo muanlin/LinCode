@@ -129,6 +129,38 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         return new Set<string>([currentId, ...memIds, ...diskIds]);
       };
 
+      const deleteActiveSession = async (interruptTurn = true): Promise<SessionSwitchResult> => {
+        const oldId = manager.getCurrentSessionId();
+        if (interruptTurn) {
+          await ctx.emit("session:active-delete:before", { sessionId: oldId });
+        }
+
+        const result = await manager.createSession!();
+        try {
+          await session.deleteSession?.(oldId);
+        } catch {
+          // 旧会话内存清理失败不阻断流程
+        }
+
+        try {
+          await unlink(resolve(sessionDir, `${oldId}.jsonl`));
+        } catch (err: unknown) {
+          if (!(err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT")) {
+            throw err;
+          }
+        }
+
+        await ctx.emit("session:active-deleted", { oldSessionId: oldId, newSessionId: result.sessionId });
+        return result;
+      };
+
+      const deferSessionChange = (change: () => Promise<unknown>): boolean =>
+        session.deferSessionChange?.(async () => {
+          if (!ctx.signal.aborted) {
+            await change();
+          }
+        }) === true;
+
       const manager: SessionManager = {
         getCurrentSessionId(): string {
           return session.getSessionId?.() ?? "default";
@@ -176,16 +208,22 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
               ? validateSessionId(rawNewId)
               : createUniqueSessionId(allIds);
 
-          const result = await session.forkSession(targetId, options?.upToIndex);
+          const activate = options?.activate !== false;
+          if (!activate && !session.deferSessionChange) {
+            throw new Error("当前会话存储插件不支持分叉后保留活跃会话");
+          }
+          const result = await session.forkSession(targetId, options?.upToIndex, { activate });
           await ctx.emit("session:forked", {
             sourceSessionId: result.sourceSessionId,
             sessionId: result.sessionId,
             forkedUpToIndex: result.forkedUpToIndex
           });
-          await ctx.emit("session:switched", {
-            sessionId: result.sessionId,
-            created: false
-          });
+          if (activate) {
+            await ctx.emit("session:switched", {
+              sessionId: result.sessionId,
+              created: false
+            });
+          }
           return result;
         },
 
@@ -396,36 +434,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           await ctx.emit("session:deleted", { sessionId: validId });
         },
 
-        async deleteActiveSession(): Promise<SessionSwitchResult> {
-          const oldId = manager.getCurrentSessionId();
-          await ctx.emit("session:active-delete:before", { sessionId: oldId });
-
-          const result = await manager.createSession!();
-
-          try {
-            await session.deleteSession?.(oldId);
-          } catch {
-            // 旧会话内存清理失败不阻断流程
-          }
-
-          const oldFilePath = resolve(sessionDir, `${oldId}.jsonl`);
-          try {
-            await unlink(oldFilePath);
-          } catch (err: unknown) {
-            if (
-              !(err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT")
-            ) {
-              throw err;
-            }
-          }
-
-          await ctx.emit("session:active-deleted", {
-            oldSessionId: oldId,
-            newSessionId: result.sessionId
-          });
-
-          return result;
-        }
+        deleteActiveSession: () => deleteActiveSession()
       };
 
       ctx.provide(SessionManagerKey, manager);
@@ -786,7 +795,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         disposers.push(
           tools.register({
             name: "session_create",
-            description: "在 sessions 目录新建一个包含唯一 ID 的 jsonl 会话文件并切换过去",
+            description: "新建唯一 ID 的会话，并在当前对话回合结束后切换过去",
             parameters: {
               type: "object",
               properties: {
@@ -794,7 +803,11 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
               }
             },
             async execute(args) {
-              const sessionId = typeof args["sessionId"] === "string" ? args["sessionId"] : undefined;
+              const requestedId = typeof args["sessionId"] === "string" ? args["sessionId"].trim() : "";
+              const sessionId = requestedId ? validateSessionId(requestedId) : undefined;
+              if (deferSessionChange(() => manager.createSession!(sessionId))) {
+                return JSON.stringify({ sessionId, switchDeferred: true });
+              }
               const res = await manager.createSession!(sessionId);
               return JSON.stringify(
                 {
@@ -811,7 +824,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         disposers.push(
           tools.register({
             name: "session_switch",
-            description: "切换或新建会话",
+            description: "在当前对话回合结束后切换或新建会话",
             parameters: {
               type: "object",
               properties: {
@@ -820,7 +833,10 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
               required: ["sessionId"]
             },
             async execute(args) {
-              const sessionId = typeof args["sessionId"] === "string" ? args["sessionId"] : "";
+              const sessionId = validateSessionId(typeof args["sessionId"] === "string" ? args["sessionId"] : "");
+              if (deferSessionChange(() => manager.switchSession(sessionId))) {
+                return JSON.stringify({ sessionId, switchDeferred: true });
+              }
               const res = await manager.switchSession(sessionId);
               return JSON.stringify(res, null, 2);
             }
@@ -830,7 +846,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         disposers.push(
           tools.register({
             name: "session_fork",
-            description: "从当前会话指定消息索引节点分叉出新会话 (Append-only) 并切换过去",
+            description: "从当前会话指定消息索引分叉，并在当前对话回合结束后切换过去",
             parameters: {
               type: "object",
               properties: {
@@ -849,8 +865,17 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                 typeof args["upToIndex"] === "number" ? args["upToIndex"] : undefined;
               const newSessionId =
                 typeof args["newSessionId"] === "string" ? args["newSessionId"] : undefined;
-              const res = await manager.forkSession!({ upToIndex, newSessionId });
-              return JSON.stringify(res, null, 2);
+              let branch: SessionForkResult | undefined;
+              const switchDeferred = deferSessionChange(async () => {
+                if (branch) {
+                  const branchId = branch.sessionId;
+                  if ((await readAllSessionIds()).has(branchId)) {
+                    await manager.switchSession(branchId);
+                  }
+                }
+              });
+              branch = await manager.forkSession!({ upToIndex, newSessionId, activate: !switchDeferred });
+              return JSON.stringify(switchDeferred ? { ...branch, switchDeferred } : branch, null, 2);
             }
           })
         );
@@ -866,15 +891,29 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
               },
               required: ["sessionId"]
             },
-            async execute(args) {
+            async execute(args, signal) {
               const sessionId = typeof args["sessionId"] === "string" ? args["sessionId"] : "";
               if (sessionId.trim() === manager.getCurrentSessionId() && dialog) {
-                const confirmed = await new Promise<boolean>((resolveConfirm) => {
-                  openActiveDeleteConfirmModal(dialog, manager, sessionId.trim(), false, resolveConfirm);
+                const targetId = sessionId.trim();
+                let confirmed = false;
+                const deferred = deferSessionChange(async () => {
+                  if (confirmed) {
+                    if (targetId === manager.getCurrentSessionId()) {
+                      await deleteActiveSession(false);
+                    } else {
+                      await manager.deleteSession(targetId);
+                    }
+                  }
+                });
+                await new Promise<void>((resolveConfirm) => {
+                  openActiveDeleteConfirmModal(dialog, manager, targetId, false, (accepted) => {
+                    confirmed = accepted && !signal?.aborted;
+                    resolveConfirm();
+                  }, !deferred);
                 });
                 return confirmed
-                  ? `已确认删除当前活跃会话 '${sessionId.trim()}' 并重置为全新会话`
-                  : `用户已取消删除当前活跃会话 '${sessionId.trim()}'`;
+                  ? `已确认删除会话 '${targetId}'${deferred ? "，将在本轮结束后执行" : ""}`
+                  : `用户已取消删除当前活跃会话 '${targetId}'`;
               }
               await manager.deleteSession(sessionId);
               return `已删除会话 '${sessionId}'`;

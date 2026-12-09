@@ -13,6 +13,7 @@ import {
   type QuestionPromptItem,
   type QuestionUiEvent
 } from "../contracts/services.ts";
+import { requestUiResponse } from "../ui/request-response.ts";
 
 const CUSTOM_OPTION_LABELS = new Set([
   "自定义",
@@ -159,38 +160,15 @@ export function createQuestionToolPlugin(): PluginDefinition {
               return "用户取消了提问（执行已中止）。";
             }
 
-            const answers = await new Promise<string[][] | null>((resolve) => {
-              let settled = false;
-              const settle = (value: string[][] | null): void => {
-                if (settled) {
-                  return;
-                }
-                settled = true;
-                signal?.removeEventListener("abort", onAbort);
-                ctx.signal.removeEventListener("abort", onAbort);
-                resolve(value);
-              };
-              const onAbort = (): void => {
-                settle(null);
-              };
-              signal?.addEventListener("abort", onAbort, { once: true });
-              ctx.signal.addEventListener("abort", onAbort, { once: true });
-
-              void ctx
-                .emit<QuestionUiEvent>("ui:question:request", {
-                  request: { questions },
-                  signal,
-                  respond: settle
-                })
-                .then(() => {
-                  if (!settled) {
-                    settle(null);
-                  }
-                })
-                .catch(() => {
-                  settle(null);
-                });
-            });
+            const requestSignal = signal ? AbortSignal.any([ctx.signal, signal]) : ctx.signal;
+            const answers = await requestUiResponse<string[][] | null>(null, requestSignal, (respond, claim) =>
+              ctx.emit<QuestionUiEvent>("ui:question:request", {
+                request: { questions },
+                signal: requestSignal,
+                respond,
+                claim
+              })
+            );
 
             if (!answers) {
               return "用户取消了提问（Esc 关闭），未提供回答。请勿重复强制弹窗，可直接询问或按默认方案说明。";

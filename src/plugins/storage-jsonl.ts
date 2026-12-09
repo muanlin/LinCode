@@ -12,6 +12,7 @@ import { SessionServiceKey } from "../contracts/services.ts";
 import type { ChatMessage } from "../contracts/model.ts";
 import { JsonlSessionStore } from "../storage/jsonl-store.ts";
 import { assertValidSessionId, buildForkSlice } from "../storage/fork-helper.ts";
+import { SessionActivity } from "../storage/session-activity.ts";
 
 const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
@@ -101,7 +102,12 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
         await store.flush();
       });
 
+      const activity = new SessionActivity((error) => {
+        ctx.logger.error("回合结束后的会话切换失败: " + (error instanceof Error ? error.message : String(error)));
+      });
       ctx.provide(SessionServiceKey, {
+        withTurn: (run) => activity.withTurn(run),
+        deferSessionChange: (change) => activity.defer(change),
         getHistory() {
           return messages;
         },
@@ -118,6 +124,7 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
           }
         },
         clear() {
+          activity.assertCanMutate();
           messages.length = 0;
           persistedCount = 0;
           const activeStore = store;
@@ -171,56 +178,63 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
           }
         },
         async switchSession(targetSessionId: string) {
-          await store.flush();
-          const nextStore = new JsonlSessionStore(config.dir, targetSessionId);
-          const recovered = await recoverAndPersistSession(nextStore, targetSessionId, ctx.logger);
-          const created = recovered.messages.length === 0;
+          return activity.mutate(async () => {
+            await store.flush();
+            const nextStore = new JsonlSessionStore(config.dir, targetSessionId);
+            const recovered = await recoverAndPersistSession(nextStore, targetSessionId, ctx.logger);
+            const created = recovered.messages.length === 0;
 
-          store = nextStore;
-          currentSessionId = targetSessionId;
-          messages.length = 0;
-          messages.push(...recovered.messages);
-          persistedCount = recovered.persistedCount;
-          seedSystemPrompt();
+            store = nextStore;
+            currentSessionId = targetSessionId;
+            messages.length = 0;
+            messages.push(...recovered.messages);
+            persistedCount = recovered.persistedCount;
+            seedSystemPrompt();
 
-          return {
-            sessionId: currentSessionId,
-            messages: [...messages],
-            created
-          };
+            return {
+              sessionId: currentSessionId,
+              messages: [...messages],
+              created
+            };
+          });
         },
-        async forkSession(newSessionId: string, upToIndex?: number) {
-          await store.flush();
-          const validId = assertValidSessionId(newSessionId);
-          const nextStore = new JsonlSessionStore(config.dir, validId);
-          const existing = await nextStore.recover();
-          if (existing.messages.length > 0) {
-            throw new Error(`目标分叉会话 '${validId}' 已存在，禁止覆盖`);
-          }
-
-          const sourceSessionId = currentSessionId;
-          const { messages: forkedMessages, forkedUpToIndex } = buildForkSlice(messages, upToIndex);
-
-          const hasNonSystem = forkedMessages.some((m) => m.role !== "system");
-          if (hasNonSystem) {
-            for (const msg of forkedMessages) {
-              await nextStore.appendMessage(msg);
+        async forkSession(newSessionId, upToIndex, options) {
+          const activate = options?.activate !== false;
+          return activity.mutate(async () => {
+            await store.flush();
+            const validId = assertValidSessionId(newSessionId);
+            const nextStore = new JsonlSessionStore(config.dir, validId);
+            const existing = await nextStore.recover();
+            if (existing.messages.length > 0) {
+              throw new Error(`目标分叉会话 '${validId}' 已存在，禁止覆盖`);
             }
-            await nextStore.flush();
-          }
 
-          store = nextStore;
-          currentSessionId = validId;
-          messages.length = 0;
-          messages.push(...forkedMessages);
-          persistedCount = hasNonSystem ? forkedMessages.length : 0;
+            const sourceSessionId = currentSessionId;
+            const { messages: forkedMessages, forkedUpToIndex } = buildForkSlice(messages, upToIndex);
 
-          return {
-            sourceSessionId,
-            sessionId: currentSessionId,
-            forkedUpToIndex,
-            messages: [...messages]
-          };
+            const shouldPersist = !activate || forkedMessages.some((m) => m.role !== "system");
+            if (shouldPersist) {
+              for (const msg of forkedMessages) {
+                await nextStore.appendMessage(msg);
+              }
+              await nextStore.flush();
+            }
+
+            if (activate) {
+              store = nextStore;
+              currentSessionId = validId;
+              messages.length = 0;
+              messages.push(...forkedMessages);
+              persistedCount = shouldPersist ? forkedMessages.length : 0;
+            }
+
+            return {
+              sourceSessionId,
+              sessionId: validId,
+              forkedUpToIndex,
+              messages: [...forkedMessages]
+            };
+          }, !activate);
         }
       });
     }

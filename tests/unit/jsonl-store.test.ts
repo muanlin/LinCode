@@ -4,7 +4,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -49,6 +49,20 @@ test("P6 JSONL 会话持久化与恢复测试", async (t) => {
     assert.equal(recovered.lastSeq, 1);
     assert.equal(recovered.messages.length, 1);
     assert.equal(recovered.messages[0]?.content, "第一句");
+  });
+
+  await t.test("完整尾行缺失换行时，首次追加仍保留两条独立记录", async () => {
+    const store = new JsonlSessionStore(dir, "no-final-newline");
+    await store.appendMessage({ role: "user", content: "before" });
+    const raw = await readFile(store.filePath, "utf-8");
+    await writeFile(store.filePath, raw.trimEnd(), "utf-8");
+
+    const reopened = new JsonlSessionStore(dir, store.sessionId);
+    assert.equal((await reopened.recover()).truncatedTail, false);
+    await reopened.appendMessage({ role: "assistant", content: "after" });
+    const recovered = await new JsonlSessionStore(dir, store.sessionId).recover();
+    assert.deepEqual(recovered.messages.map((msg) => msg.content), ["before", "after"]);
+    assert.equal(recovered.lastSeq, 2);
   });
 
   await t.test("3. 中间行损坏或未知 formatVersion：拒绝加载", async () => {

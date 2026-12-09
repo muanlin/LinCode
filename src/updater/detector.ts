@@ -8,8 +8,9 @@
  */
 
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { writeFileAtomic } from "./atomic-file.ts";
 import { normalizeSemver } from "../core/shared/semver.ts";
 import {
   computeSha256,
@@ -80,8 +81,7 @@ export async function writeFrameworkLock(
 ): Promise<string> {
   const validated = validateFrameworkLock(lock);
   const lockPath = resolve(projectRoot, FRAMEWORK_LOCK_REL_PATH);
-  await mkdir(dirname(lockPath), { recursive: true });
-  await writeFile(lockPath, `${JSON.stringify(validated, null, 2)}\n`, "utf-8");
+  await writeFileAtomic(lockPath, `${JSON.stringify(validated, null, 2)}\n`);
   return lockPath;
 }
 

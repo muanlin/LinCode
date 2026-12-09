@@ -428,6 +428,14 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       const qPending = qPendingEv.data as { questionId: string; questions: unknown[] };
       assert.equal(qPending.questions.length, 1);
 
+      const switchWhileRunning = await api("/api/sessions/other/switch", { method: "POST" });
+      assert.equal(switchWhileRunning.status, 409);
+      const commandWhileRunning = await api("/api/commands/execute", {
+        method: "POST",
+        body: JSON.stringify({ line: "/new" })
+      });
+      assert.equal(commandWhileRunning.status, 409);
+
       const qAnsRes = await api(`/api/questions/${qPending.questionId}/answer`, {
         method: "POST",
         body: JSON.stringify({ answers: [["中文"]] })

@@ -271,9 +271,22 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         sseHub.broadcast("model:switched", { name: ev.name, presetId: ev.presetId });
       });
 
-      // 关键契约：返回挂起的 Promise，直到 Web 端决策/超时/中止/卸载才 respond 并 resolve
-      ctx.on<ApprovalUiEvent>("ui:approval:request", (ev) => approvalBridge.handleApprovalEvent(ev));
-      ctx.on<QuestionUiEvent>("ui:question:request", (ev) => questionBridge.handleQuestionEvent(ev));
+      ctx.on<ApprovalUiEvent>("ui:approval:request", (ev) => {
+        if (!ev.claim) {
+          return approvalBridge.handleApprovalEvent(ev);
+        }
+        if (ev.claim()) {
+          void approvalBridge.handleApprovalEvent(ev).catch(() => ev.respond(false));
+        }
+      });
+      ctx.on<QuestionUiEvent>("ui:question:request", (ev) => {
+        if (!ev.claim) {
+          return questionBridge.handleQuestionEvent(ev);
+        }
+        if (ev.claim()) {
+          void questionBridge.handleQuestionEvent(ev).catch(() => ev.respond(null));
+        }
+      });
 
       for (const sessionResetEvent of ["session:switched", "session:cleared", "session:active-deleted"]) {
         ctx.on<unknown>(sessionResetEvent, () => {

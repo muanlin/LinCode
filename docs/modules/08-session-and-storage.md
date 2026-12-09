@@ -28,14 +28,15 @@
 
 - **提供**：
   - `SessionServiceKey`（L488），接口 `SessionService`（L80–L91）：`getHistory`、`append`、`clear`、`switchSession`、`forkSession`、`listSessionIds`、`getSessionMessages`、`deleteSession`。
+  - 第三方存储可实现 `withTurn`、`deferSessionChange` 和 `forkSession` 的 `activate: false` 选项，以支持回合结束后再切换会话。
   - `SessionManagerKey`（L489），接口 `SessionManager`（L165–L184）：会话列表摘要、搜索、导出（`md`/`json`/`jsonl`）、分叉与删除。
 - **消费**：`CommandRegistryKey`、`DialogServiceKey`（可选，`/session` 与 `/fork` 弹窗）、`ToolRegistryKey`（注册 `session_fork` 工具）。
 
 ## 4. 核心机制与不变量
 
 1. **懒落盘与写链恢复**：`storage-jsonl` 在空会话时不创建 `.jsonl` 文件，首条用户消息写入后连同系统提示一并落盘；写链单次失败不能永久锁死后续写入。
-2. **损坏尾部与路径安全**：`jsonl-store` 恢复时若遇到半行尾部需安全截断并补换行；`deleteSession` / `switchSession` 必须校验 `sessionId` 合法性，防止路径穿越。
-3. **分叉补全配对**：`buildForkSlice` 从任意索引分叉时，必须对未配对的 `toolCalls` 合成补齐取消/占位结果，确保新会话历史结构合法。
+2. **损坏尾部与路径安全**。恢复后首次追加时清理损坏的尾行，或为缺失换行符的完整事件补分隔符。`deleteSession` 和 `switchSession` 校验会话 ID。
+3. **分叉补全配对**。分叉点落在工具调用组内时保留已有结果，为余下调用补齐占位结果。模型发起分叉时先保存目标分支，工具结果和终态写回源会话后再切换。用户发起的分叉仍立即切换。
 
 ## 5. 局部验证命令
 
