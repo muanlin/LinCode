@@ -1,10 +1,8 @@
 /**
  * LinCode - P18 Web 交互提问桥接 (question-bridge)
  *
- * 与 WebApprovalBridge 对称：tool-question 通过事件总线发出 `ui:question:request` 后，
- * handleQuestionEvent 必须返回挂起的 Promise<void>，直到 Web 端提交答案 / 取消 /
- * 超时 / AbortSignal 中止 / 插件卸载时，先调用 ev.respond(answers) 再 resolve，
- * 避免 tool-question 误判无 UI 监听而提前返回 null。
+ * Web 插件在事件派发期间接管请求。用户答复、取消、超时、中止或卸载时，
+ * 桥接清理挂起记录并调用 respond。返回的 Promise 表示这次交互已经结束。
  */
 
 import { randomUUID } from "node:crypto";

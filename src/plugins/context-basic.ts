@@ -17,7 +17,7 @@ import {
 } from "../contracts/services.ts";
 import type { ChatMessage, ModelProvider } from "../contracts/model.ts";
 import { computeDynamicContextBudget, resolveModelContextSpecs } from "../model/model-specs.ts";
-import { formatCompactionSummaryMessage, groupAtomicMessages } from "../context/compaction.ts";
+import { formatCompactionSummaryMessage } from "../context/compaction.ts";
 
 export interface BasicContextConfig {
   /** 显式固定最大消息数（省略时随当前模型上下文窗口动态放大，避免长任务提前失忆） */
@@ -59,6 +59,26 @@ function projectMessage(
     };
   }
   return { ...msg };
+}
+
+function* groupsFromNewest(messages: readonly ChatMessage[]): Generator<readonly ChatMessage[]> {
+  let end = messages.length;
+  while (end > 0) {
+    let start = end - 1;
+    while (start >= 0 && messages[start]?.role === "tool") {
+      start -= 1;
+    }
+    const candidate = messages[start];
+    if (candidate?.role === "assistant" && candidate.toolCalls?.length) {
+      yield messages.slice(start, end);
+    } else {
+      // Match the forward grouping rule for tool messages without a preceding call.
+      for (let i = end - 1; i >= Math.max(start, 0); i -= 1) {
+        yield [messages[i]!];
+      }
+    }
+    end = start;
+  }
 }
 
 export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig> {
@@ -156,33 +176,28 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
           }
 
           const pruneFn = compaction ? compaction.pruneToolContent.bind(compaction) : undefined;
-          const dialogMsgs = activeDialogRaw.map((m) =>
-            projectMessage(m, config.maxToolOutputChars, pruneFn)
-          );
-
           const { maxMessages, maxTotalChars } = resolveDynamicLimits();
           const budget = Math.max(1, maxMessages - systemMsgs.length);
           const systemChars = systemMsgs.reduce((sum, m) => sum + estimateMessageChars(m), 0);
-          const groups = groupAtomicMessages(dialogMsgs);
           const kept: ChatMessage[][] = [];
           let used = 0;
           let usedChars = systemChars;
 
-          for (let i = groups.length - 1; i >= 0; i -= 1) {
-            const group = groups[i]!;
-            const groupChars = group.reduce((sum, m) => sum + estimateMessageChars(m), 0);
-            if (
-              kept.length > 0 &&
-              (used + group.length > budget || usedChars + groupChars > maxTotalChars)
-            ) {
+          for (const rawGroup of groupsFromNewest(activeDialogRaw)) {
+            if (kept.length > 0 && used + rawGroup.length > budget) {
               break;
             }
-            kept.unshift(group);
+            const group = rawGroup.map((message) => projectMessage(message, config.maxToolOutputChars, pruneFn));
+            const groupChars = group.reduce((sum, m) => sum + estimateMessageChars(m), 0);
+            if (kept.length > 0 && usedChars + groupChars > maxTotalChars) {
+              break;
+            }
+            kept.push(group);
             used += group.length;
             usedChars += groupChars;
           }
 
-          return [...systemMsgs, ...kept.flat()];
+          return [...systemMsgs, ...kept.reverse().flat()];
         }
       });
     }

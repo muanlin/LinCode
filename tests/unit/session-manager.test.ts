@@ -280,8 +280,6 @@ describe("官方会话管理插件 (session-manager)", () => {
 
       // 在第一个会话写入内容后才落盘创建文件
       session.append({ role: "user", content: "第一会话专属内容" });
-      await new Promise((r) => setTimeout(r, 30));
-      await stat(join(sessionDir, `${firstId}.jsonl`));
 
       // 通过 session_create 工具新建第二个唯一 ID 会话
       const createTool = tools.get("session_create");
@@ -295,13 +293,17 @@ describe("官方会话管理插件 (session-manager)", () => {
       assert.ok(secondId.startsWith("ses_"));
       assert.notEqual(secondId, firstId);
       assert.equal(createdJson.created, true);
+      await stat(join(sessionDir, `${firstId}.jsonl`));
       // 尚未写入首条消息前不应创建文件
       await assert.rejects(() => stat(join(sessionDir, `${secondId}.jsonl`)));
 
       // 在第二个会话写入内容后，不应污染第一个会话文件
       session.append({ role: "user", content: "第二会话专属内容" });
-      await new Promise((r) => setTimeout(r, 30));
-      await stat(join(sessionDir, `${secondId}.jsonl`));
+
+      // 切换会排空旧会话的追加队列，再读取两个文件。
+      const switchedBack = await manager.switchSession(firstId);
+      assert.equal(switchedBack.created, false);
+      assert.ok(switchedBack.messages.some((m) => m.content === "第一会话专属内容"));
 
       const firstRawBefore = await readFile(join(sessionDir, `${firstId}.jsonl`), "utf-8");
       const secondRaw = await readFile(join(sessionDir, `${secondId}.jsonl`), "utf-8");
@@ -311,11 +313,8 @@ describe("官方会话管理插件 (session-manager)", () => {
       assert.ok(!secondRaw.includes("第一会话专属内容"));
 
       // 切回第一个会话并追加消息：只修改 firstId.jsonl
-      const switchedBack = await manager.switchSession(firstId);
-      assert.equal(switchedBack.created, false);
-      assert.ok(switchedBack.messages.some((m) => m.content === "第一会话专属内容"));
       session.append({ role: "assistant", content: "切回后追加" });
-      await new Promise((r) => setTimeout(r, 30));
+      await session.switchSession!(firstId);
 
       const firstRawAfter = await readFile(join(sessionDir, `${firstId}.jsonl`), "utf-8");
       const secondRawAfter = await readFile(join(sessionDir, `${secondId}.jsonl`), "utf-8");

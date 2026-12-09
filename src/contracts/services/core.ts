@@ -43,6 +43,8 @@ export interface ApprovalUiEvent {
   request: ApprovalRequest;
   signal?: AbortSignal | undefined;
   respond(approved: boolean): void;
+  /** Claim the request synchronously when answering after the listener returns. */
+  claim?(): boolean;
 }
 
 export interface QuestionOptionItem {
@@ -66,6 +68,8 @@ export interface QuestionUiEvent {
   request: QuestionRequest;
   signal?: AbortSignal | undefined;
   respond(answers: string[][] | null): void;
+  /** Claim the request synchronously when answering after the listener returns. */
+  claim?(): boolean;
 }
 
 export interface ToolRegistry {
@@ -90,6 +94,8 @@ export interface SessionForkOptions {
   upToIndex?: number | undefined;
   /** 可选指定新会话 ID；省略时自动生成唯一 ID */
   newSessionId?: string | undefined;
+  /** 设置为 false 时创建分支并保留当前活跃会话。 */
+  activate?: boolean | undefined;
 }
 
 export interface SessionForkResult {
@@ -106,7 +112,11 @@ export interface SessionService {
   getSessionId?(): string;
   getStorageDir?(): string | undefined;
   switchSession?(sessionId: string): Promise<SessionSwitchResult>;
-  forkSession?(newSessionId: string, upToIndex?: number): Promise<SessionForkResult>;
+  forkSession?(newSessionId: string, upToIndex?: number, options?: { activate: boolean }): Promise<SessionForkResult>;
+  /** 在回合执行和延后的会话操作期间保护活跃会话。 */
+  withTurn?<T>(run: () => Promise<T>): Promise<T>;
+  /** 在回合内登记会话操作，等终态事件派发后执行。 */
+  deferSessionChange?(change: () => Promise<unknown>): boolean;
   listSessionIds?(): Promise<string[]> | string[];
   getSessionMessages?(sessionId: string): Promise<ChatMessage[] | undefined> | ChatMessage[] | undefined;
   deleteSession?(sessionId: string): Promise<boolean> | boolean;

@@ -1,11 +1,16 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   WebApprovalBridge,
   type ApprovalResolvedEvent,
   type PendingApprovalView
 } from "../../src/web/approval-bridge.ts";
 import type { ApprovalUiEvent } from "../../src/contracts/services.ts";
+import { ApprovalPortKey } from "../../src/contracts/services.ts";
+import { PLUGIN_API_VERSION, type PluginDefinition } from "../../src/contracts/plugin.ts";
+import { createTuiApprovalPlugin } from "../../src/plugins/approval-tui.ts";
+import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
 
 function makeEvent(signal?: AbortSignal): {
   ev: ApprovalUiEvent;
@@ -58,6 +63,44 @@ async function isPending(promise: Promise<void>): Promise<boolean> {
 }
 
 describe("P16 web-approval-bridge: 挂起与用户决策", () => {
+  it("已接管的审批超过普通监听器时限后仍可答复，取消时立即清理", async () => {
+    const { bridge } = makeBridge(1000);
+    const runtime = new PluginRuntime({ listenerTimeoutMs: 5 });
+    const ui: PluginDefinition = {
+      id: "approval-test-ui", version: "1.0.0", apiVersion: PLUGIN_API_VERSION,
+      activate(ctx) {
+        ctx.onDispose(() => bridge.dispose());
+        ctx.on<ApprovalUiEvent>("ui:approval:request", (event) => {
+          if (event.claim?.()) {
+            void bridge.handleApprovalEvent(event);
+          }
+        });
+      }
+    };
+    try {
+      await runtime.startAll([{ plugin: createTuiApprovalPlugin() }, { plugin: ui }]);
+      const port = runtime.getService(ApprovalPortKey);
+      const { request } = makeEvent().ev;
+      const pending = port.requestApproval(request);
+      await sleep(25);
+      assert.equal(bridge.resolve(bridge.listPending()[0]!.approvalId, true), true);
+      assert.equal(await pending, true);
+
+      const abort = new AbortController();
+      const cancelled = port.requestApproval(request, abort.signal);
+      await sleep(0);
+      assert.equal(bridge.listPending().length, 1);
+      abort.abort();
+      assert.equal(await cancelled, false);
+      assert.deepEqual(bridge.listPending(), []);
+
+      await runtime.unmount(ui.id);
+      assert.equal(await port.requestApproval(request), false);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
   it("审批前 Promise 保持挂起，resolve 后 respond(true) 且 Promise 结束", async () => {
     const { bridge, pending, resolved } = makeBridge();
     const { ev, responses } = makeEvent();

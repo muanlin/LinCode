@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../../src/contracts/plugin.ts";
 import type { ToolDefinition } from "../../src/contracts/tool.ts";
+import type { ModelProvider, ModelRequest } from "../../src/contracts/model.ts";
 import {
   AgentRunnerKey,
   ModelProviderKey,
@@ -24,7 +25,7 @@ import { calculatorTool } from "../../src/tools/calculator.ts";
 const silentLogger = () => ({ info: () => {}, warn: () => {}, error: () => {} });
 
 async function startAgentRuntime(options: {
-  provider: MockModelProvider;
+  provider: ModelProvider;
   tools?: readonly ToolDefinition[];
   maxSteps?: number;
   maxToolCalls?: number;
@@ -87,6 +88,77 @@ async function startAgentRuntime(options: {
 }
 
 test("插件化 Agent 循环与计算工具测试", async (t) => {
+  await t.test("卸载取消在途模型，并等取消终态写回后再返回", async () => {
+    const ready = Promise.withResolvers<void>();
+    const runtime = await startAgentRuntime({
+      provider: {
+        name: "interruptible-model",
+        async *completeStream(request: ModelRequest) {
+          yield { type: "text_delta", delta: "已生成片段" };
+          const aborted = Promise.withResolvers<void>();
+          request.signal?.addEventListener("abort", () => aborted.resolve(), { once: true });
+          ready.resolve();
+          await aborted.promise;
+          request.signal?.throwIfAborted();
+        },
+        async complete() {
+          throw new Error("本用例使用流式请求");
+        }
+      }
+    });
+    try {
+      const runner = runtime.getService(AgentRunnerKey);
+      const session = runtime.getService(SessionServiceKey);
+      const turn = runner.runTurn("开始");
+      await ready.promise;
+      await assert.rejects(session.switchSession!("other"), /当前会话正在运行/);
+      const unloaded = await runtime.unmount("agent-loop");
+      assert.deepEqual(unloaded.errors, []);
+      assert.equal((await turn).status, "cancelled");
+      assert.match(session.getHistory().at(-1)?.content ?? "", /已生成片段[\s\S]*生成已取消/);
+      await session.switchSession!("other");
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  await t.test("卸载会话提供者时取消在途工具并补齐对应结果", async () => {
+    const ready = Promise.withResolvers<void>();
+    const runtime = await startAgentRuntime({
+      provider: new MockModelProvider([{
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [{ id: "pending-call", name: "wait_tool", rawArguments: "{}" }]
+      }]),
+      tools: [{
+        name: "wait_tool",
+        description: "等待取消",
+        parameters: { type: "object", properties: {} },
+        async execute(_args, signal) {
+          const aborted = Promise.withResolvers<void>();
+          signal?.addEventListener("abort", () => aborted.resolve(), { once: true });
+          ready.resolve();
+          await aborted.promise;
+          signal?.throwIfAborted();
+          return "结束";
+        }
+      }]
+    });
+    try {
+      const runner = runtime.getService(AgentRunnerKey);
+      const session = runtime.getService(SessionServiceKey);
+      const turn = runner.runTurn("等待");
+      await ready.promise;
+      const unloaded = await runtime.unmount("session-memory");
+      assert.deepEqual(unloaded.errors, []);
+      assert.equal(runtime.getState("agent-loop"), "dormant");
+      assert.equal((await turn).status, "cancelled");
+      assert.equal(session.getHistory().find((message) => message.role === "tool")?.toolCallId, "pending-call");
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
   await t.test("完整工具闭环：用户提问 2+3 -> 调用 calculator -> 回填结果 -> 最终回答", async () => {
     const provider = new MockModelProvider([
       {

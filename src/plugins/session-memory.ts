@@ -6,6 +6,7 @@ import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.t
 import { SessionServiceKey } from "../contracts/services.ts";
 import type { ChatMessage } from "../contracts/model.ts";
 import { assertValidSessionId, buildForkSlice } from "../storage/fork-helper.ts";
+import { SessionActivity } from "../storage/session-activity.ts";
 
 export interface MemorySessionConfig {
   systemPrompt: string;
@@ -38,7 +39,12 @@ export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfi
       let currentSessionId = "default";
       sessions.set(currentSessionId, buildInitialMessages());
 
+      const activity = new SessionActivity((error) => {
+        ctx.logger.error("回合结束后的会话切换失败: " + (error instanceof Error ? error.message : String(error)));
+      });
       ctx.provide(SessionServiceKey, {
+        withTurn: (run) => activity.withTurn(run),
+        deferSessionChange: (change) => activity.defer(change),
         getHistory() {
           return sessions.get(currentSessionId)!;
         },
@@ -46,6 +52,7 @@ export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfi
           sessions.get(currentSessionId)!.push(message);
         },
         clear() {
+          activity.assertCanMutate();
           const list = sessions.get(currentSessionId)!;
           list.length = 0;
           list.push(...buildInitialMessages());
@@ -67,39 +74,46 @@ export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfi
           return sessions.delete(targetSessionId);
         },
         async switchSession(targetSessionId: string) {
-          if (!/^[a-zA-Z0-9_-]+$/.test(targetSessionId)) {
-            throw new Error(`非法的 sessionId '${targetSessionId}'，仅允许字母、数字、下划线与连字符`);
-          }
-          const created = !sessions.has(targetSessionId);
-          if (created) {
-            sessions.set(targetSessionId, buildInitialMessages());
-          }
-          currentSessionId = targetSessionId;
-          return {
-            sessionId: currentSessionId,
-            messages: [...sessions.get(currentSessionId)!],
-            created
-          };
+          return activity.mutate(async () => {
+            if (!/^[a-zA-Z0-9_-]+$/.test(targetSessionId)) {
+              throw new Error(`非法的 sessionId '${targetSessionId}'，仅允许字母、数字、下划线与连字符`);
+            }
+            const created = !sessions.has(targetSessionId);
+            if (created) {
+              sessions.set(targetSessionId, buildInitialMessages());
+            }
+            currentSessionId = targetSessionId;
+            return {
+              sessionId: currentSessionId,
+              messages: [...sessions.get(currentSessionId)!],
+              created
+            };
+          });
         },
-        async forkSession(newSessionId: string, upToIndex?: number) {
-          const validId = assertValidSessionId(newSessionId);
-          if (sessions.has(validId)) {
-            throw new Error(`目标分叉会话 '${validId}' 已存在，禁止覆盖`);
-          }
-          const sourceSessionId = currentSessionId;
-          const sourceMessages = sessions.get(sourceSessionId)!;
-          const { messages: forkedMessages, forkedUpToIndex } = buildForkSlice(
-            sourceMessages,
-            upToIndex
-          );
-          sessions.set(validId, forkedMessages);
-          currentSessionId = validId;
-          return {
-            sourceSessionId,
-            sessionId: currentSessionId,
-            forkedUpToIndex,
-            messages: [...forkedMessages]
-          };
+        async forkSession(newSessionId, upToIndex, options) {
+          const activate = options?.activate !== false;
+          return activity.mutate(async () => {
+            const validId = assertValidSessionId(newSessionId);
+            if (sessions.has(validId)) {
+              throw new Error(`目标分叉会话 '${validId}' 已存在，禁止覆盖`);
+            }
+            const sourceSessionId = currentSessionId;
+            const sourceMessages = sessions.get(sourceSessionId)!;
+            const { messages: forkedMessages, forkedUpToIndex } = buildForkSlice(
+              sourceMessages,
+              upToIndex
+            );
+            sessions.set(validId, forkedMessages);
+            if (activate) {
+              currentSessionId = validId;
+            }
+            return {
+              sourceSessionId,
+              sessionId: validId,
+              forkedUpToIndex,
+              messages: [...forkedMessages]
+            };
+          }, !activate);
         }
       });
     }

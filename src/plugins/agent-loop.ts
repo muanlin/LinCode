@@ -5,6 +5,7 @@
  * 绝不导入具体模型、工具或存储实现。
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readdir } from "node:fs/promises";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
@@ -27,6 +28,7 @@ import {
   SessionServiceKey,
   ToolExecutorKey,
   ToolRegistryKey,
+  type AgentRunner,
   type AgentTurnOptions,
   type AgentTurnResult
 } from "../contracts/services.ts";
@@ -107,6 +109,7 @@ async function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig> {
+  let stopTurns: (() => Promise<void>) | undefined;
   return {
     id: "agent-loop",
     version: "1.0.0",
@@ -202,12 +205,29 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
         checkedInitialRestore = false;
       });
 
-      ctx.provide(AgentRunnerKey, {
+      let released = false;
+      const turnScope = new AsyncLocalStorage<symbol>();
+      const turns = new Map<symbol, Promise<AgentTurnResult>>();
+      stopTurns = async () => {
+        const current = turnScope.getStore();
+        await Promise.allSettled([...turns].filter(([id]) => id !== current).map(([, turn]) => turn));
+      };
+      ctx.onDispose(() => {
+        released = true;
+      });
+      const append: typeof session.append = (message) => {
+        if (!released) {
+          session.append(message);
+        }
+      };
+
+      const runner: AgentRunner = {
         async runTurn(
           userInput: string,
           signal?: AbortSignal,
           turnOptions?: AgentTurnOptions
         ): Promise<AgentTurnResult> {
+          const activeSessionId = session.getSessionId?.();
           const trimmed = userInput.trim();
           const hasAttachments =
             turnOptions?.attachments !== undefined && turnOptions.attachments.length > 0;
@@ -272,7 +292,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             buildAtFileContextHint(config.rootDir, trimmed)
           ]);
 
-          session.append({
+          append({
             role: "user",
             content: effectiveUserContent,
             ...(materializedParts && materializedParts.length > 0
@@ -382,7 +402,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               const hasOpenToolCalls =
                 tailMsg?.role === "assistant" && (tailMsg.toolCalls?.length ?? 0) > 0;
               if (!hasOpenToolCalls) {
-                session.append({
+                append({
                   role: "assistant",
                   content: `${partial}${rescueNote}\n\n[生成已取消]`.trim()
                 });
@@ -427,7 +447,6 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
             steps += 1;
             await ctx.emit("agent:step:start", { step: steps });
-            const activeSessionId = session.getSessionId?.();
             await compactionService?.compactIfNeeded(activeSessionId, signal);
             const baseMessages = contextBuilder.buildMessages(session.getHistory(), {
               sessionId: activeSessionId
@@ -564,8 +583,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               }
             }
 
+            if (signal?.aborted) {
+              return savePartialAndCancel();
+            }
             stepStreamedText = "";
-            session.append({
+            append({
               role: "assistant",
               content: response.content,
               toolCalls: response.toolCalls,
@@ -615,7 +637,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               // 否则历史会留下不配对的 toolCalls，导致下一次模型请求失败。
               for (let i = startIndex; i < toolCalls.length; i += 1) {
                 const pending = toolCalls[i]!;
-                session.append({
+                append({
                   role: "tool",
                   toolCallId: pending.id,
                   content: "错误: 执行已取消"
@@ -702,7 +724,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                   ? { artifactCount: result.artifacts.length }
                   : {})
               });
-              session.append({
+              append({
                 role: "tool",
                 toolCallId: result.callId,
                 content: isQuestionAnswered
@@ -741,7 +763,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
               if (toolCallsExecuted >= config.maxToolCalls) {
                 hitBudget = true;
-                session.append({
+                append({
                   role: "tool",
                   toolCallId: call.id,
                   content: `错误: 已超出单轮最大工具调用次数 (${config.maxToolCalls})`
@@ -797,10 +819,13 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             }
 
             for (const userMsg of pendingUserMessages) {
-              session.append({ role: "user", content: userMsg });
+              append({ role: "user", content: userMsg });
               await ctx.emit("agent:question:answered", { content: userMsg });
             }
 
+            if (signal?.aborted) {
+              return savePartialAndCancel();
+            }
             if (hitBudget) {
               return finishTurn(
                 {
@@ -838,7 +863,25 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             throw err;
           }
         }
+      };
+      ctx.provide(AgentRunnerKey, {
+        async runTurn(input, signal, options) {
+          const turnSignal = signal ? AbortSignal.any([ctx.signal, signal]) : ctx.signal;
+          ctx.signal.throwIfAborted();
+          const id = Symbol();
+          const run = () => runner.runTurn(input, turnSignal, options);
+          const work = turnScope.run(id, () => session.withTurn ? session.withTurn(run) : run());
+          turns.set(id, work);
+          try {
+            return await work;
+          } finally {
+            turns.delete(id);
+          }
+        }
       });
+    },
+    stop() {
+      return stopTurns?.();
     }
   };
 }

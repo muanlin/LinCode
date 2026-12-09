@@ -1,15 +1,7 @@
-/**
- * LinCode - 跨进程更新互斥锁 (Cross-Process Update Lock)
- *
- * 参考 OpenCode `EffectFlock("cli-upgrade")` 设计，以零外部依赖实现跨进程文件锁：
- * - 防止同时打开多个终端/Web 实例时并发触发自动更新或回滚造成文件损坏；
- * - 锁文件记录 `{ pid, startedAt, operation }`，自动探测并清理崩溃进程遗留的陈旧锁；
- * - 无论正常完成还是异常抛出均在 `finally` 中释放锁。
- */
-
-import { existsSync } from "node:fs";
-import { mkdir, open, readFile, rm } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { UpdateError } from "./policy.ts";
 
 export const UPDATE_LOCK_REL_PATH = ".lincode/update.lock";
@@ -18,56 +10,58 @@ export interface UpdateLockMetadata {
   readonly pid: number;
   readonly startedAt: number;
   readonly operation: string;
+  readonly owner?: string | undefined;
 }
 
 export interface UpdateLockOptions {
-  /** 等待其他更新进程释放锁的最长时间（毫秒，默认 15s） */
   readonly waitTimeoutMs?: number | undefined;
-  /** 锁文件超过该时长未释放时视为陈旧锁（毫秒，默认 15 分钟） */
+  /** @deprecated A live owner keeps the lock regardless of its age. */
   readonly staleAfterMs?: number | undefined;
-  /** 轮询间隔（毫秒，默认 120ms） */
   readonly pollIntervalMs?: number | undefined;
 }
 
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    return false;
+function databasePath(projectRoot: string): string {
+  const root = resolve(projectRoot).replaceAll("\\", "/");
+  const key = process.platform === "win32" ? root.toLowerCase() : root;
+  const installed = key.indexOf("/node_modules/");
+  if (installed < 0) {
+    return resolve(root, ".lincode", "update-lock.sqlite");
   }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException | undefined)?.code;
-    // EPERM 表示进程存活但无权发信号；ESRCH 表示进程已不存在
-    return code === "EPERM";
-  }
+  // Package managers may replace the package directory while the updater is running.
+  const digest = createHash("sha256").update(key).digest("hex");
+  return resolve(root.slice(0, installed + 1), ".lincode", `update-lock-${digest}.sqlite`);
 }
 
-async function readLockMetadata(lockPath: string): Promise<UpdateLockMetadata | undefined> {
+async function readMetadata(path: string): Promise<UpdateLockMetadata | undefined> {
   try {
-    const raw = JSON.parse(await readFile(lockPath, "utf-8")) as Partial<UpdateLockMetadata>;
-    if (
-      typeof raw.pid === "number" &&
-      typeof raw.startedAt === "number" &&
-      typeof raw.operation === "string"
-    ) {
-      return { pid: raw.pid, startedAt: raw.startedAt, operation: raw.operation };
+    const raw = JSON.parse(await readFile(path, "utf-8")) as Partial<UpdateLockMetadata> | null;
+    if (raw && typeof raw.pid === "number" && Number.isInteger(raw.pid) && raw.pid > 0 &&
+        typeof raw.startedAt === "number" && typeof raw.operation === "string") {
+      return {
+        pid: raw.pid,
+        startedAt: raw.startedAt,
+        operation: raw.operation,
+        owner: typeof raw.owner === "string" ? raw.owner : undefined
+      };
     }
-  } catch {
-    // 锁文件可能正在写入或已损坏
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
   }
   return undefined;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolvePromise) => {
-    setTimeout(resolvePromise, ms);
-  });
+function ownerHasExited(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
 }
 
-/**
- * 在跨进程互斥锁保护下执行更新或回滚操作。
- */
+/** SQLite holds the OS file lock until its connection closes, including after a process crash. */
 export async function withUpdateLock<T>(
   projectRoot: string,
   operation: string,
@@ -75,71 +69,79 @@ export async function withUpdateLock<T>(
   options: UpdateLockOptions = {}
 ): Promise<T> {
   const lockPath = resolve(projectRoot, UPDATE_LOCK_REL_PATH);
-  const waitTimeoutMs = Math.max(0, options.waitTimeoutMs ?? 15_000);
-  const staleAfterMs = Math.max(1_000, options.staleAfterMs ?? 15 * 60_000);
-  const pollIntervalMs = Math.max(20, options.pollIntervalMs ?? 120);
-  const deadline = Date.now() + waitTimeoutMs;
-
-  await mkdir(dirname(lockPath), { recursive: true });
-
+  const dbPath = databasePath(projectRoot);
+  const deadline = Date.now() + Math.max(0, options.waitTimeoutMs ?? 15_000);
+  const pollInterval = Math.max(20, options.pollIntervalMs ?? 120);
+  const { DatabaseSync } = await import("node:sqlite");
+  await mkdir(dirname(dbPath), { recursive: true });
+  const db = new DatabaseSync(dbPath);
+  const owner = randomUUID();
+  const temporaryMarker = `${lockPath}.${owner}`;
   let acquired = false;
-  let lastOwner: UpdateLockMetadata | undefined;
+  let published = false;
 
-  while (!acquired) {
-    try {
-      const handle = await open(lockPath, "wx");
-      try {
-        const meta: UpdateLockMetadata = {
-          pid: process.pid,
-          startedAt: Date.now(),
-          operation
-        };
-        await handle.writeFile(`${JSON.stringify(meta, null, 2)}\n`, "utf-8");
-      } finally {
-        await handle.close();
-      }
-      acquired = true;
-    } catch (err: unknown) {
-      const code = (err as NodeJS.ErrnoException | undefined)?.code;
-      if (code !== "EEXIST") {
-        throw err;
-      }
-
-      const existing = await readLockMetadata(lockPath);
-      lastOwner = existing;
-      const isStale =
-        existing !== undefined &&
-        (Date.now() - existing.startedAt > staleAfterMs || !isProcessAlive(existing.pid));
-
-      if (isStale) {
-        await rm(lockPath, { force: true }).catch(() => {});
-        continue;
-      }
-
-      if (Date.now() >= deadline) {
-        const ownerDesc = existing
-          ? `PID ${existing.pid} (${existing.operation})`
-          : "另一 LinCode 进程";
-        throw new UpdateError({
-          title: "已有另一更新任务正在运行",
-          detail: `等待更新锁超时：${ownerDesc} 正持有 ${UPDATE_LOCK_REL_PATH}。`,
-          retry: `请等待该进程完成后重试；如确认已异常退出，可删除 ${lockPath} 后重新执行更新。`
-        });
-      }
-
-      await sleep(pollIntervalMs);
+  const wait = async (): Promise<void> => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      const current = await readMetadata(lockPath);
+      const description = current ? `PID ${current.pid} (${current.operation})` : "另一 LinCode 进程";
+      throw new UpdateError({
+        title: "已有另一更新任务正在运行",
+        detail: `等待更新锁超时：${description} 正持有更新锁，或旧版更新状态无法验证。`,
+        retry: "请在持锁进程退出后重试。如遗留旧版锁标记，请先确认所记录的进程已经退出。"
+      });
     }
-  }
+    await delay(Math.min(remaining, pollInterval));
+  };
 
   try {
+    db.exec("PRAGMA busy_timeout = 0");
+    while (!acquired) {
+      try {
+        db.exec("BEGIN IMMEDIATE");
+        acquired = true;
+      } catch (error) {
+        // SQLITE_BUSY: Another connection holds the reserved lock.
+        if ((error as { errcode?: number }).errcode !== 5) {
+          throw error;
+        }
+        await wait();
+      }
+    }
+
+    // Serialize legacy marker recovery under the database lock. A live or unverified
+    // legacy owner is allowed to finish before this updater touches the installation.
+    await mkdir(dirname(lockPath), { recursive: true });
+    const metadata: UpdateLockMetadata = { pid: process.pid, startedAt: Date.now(), operation, owner };
+    await writeFile(temporaryMarker, JSON.stringify(metadata), { flag: "wx" });
+    while (!published) {
+      try {
+        await link(temporaryMarker, lockPath);
+        published = true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+          throw error;
+        }
+        const current = await readMetadata(lockPath);
+        if (current && (current.owner || ownerHasExited(current.pid))) {
+          await rm(lockPath, { force: true });
+        } else {
+          await wait();
+        }
+      }
+    }
+    await rm(temporaryMarker, { force: true });
     return await fn();
   } finally {
-    // 仅清理仍归属本进程的锁文件，避免误删后续获锁者的锁
-    if (existsSync(lockPath)) {
-      const current = await readLockMetadata(lockPath);
-      if (!current || current.pid === process.pid) {
-        await rm(lockPath, { force: true }).catch(() => {});
+    try {
+      if (acquired) {
+        await rm(temporaryMarker, { force: true }).catch(() => {});
       }
+      if (published && (await readMetadata(lockPath))?.owner === owner) {
+        await rm(lockPath, { force: true });
+      }
+    } finally {
+      db.close();
     }
   }
 }

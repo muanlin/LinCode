@@ -62,6 +62,7 @@ test("P5 能力插件化与配置装配集成测试", async (t) => {
 
   await t.test("2. 禁用 tool-files-read 后，其 schema 与执行入口均消失", async () => {
     const config: AppConfig = {
+      autoDiscover: { enabled: false },
       plugins: [
         { id: "model-mock" },
         { id: "policy-readonly" },
@@ -74,7 +75,7 @@ test("P5 能力插件化与配置装配集成测试", async (t) => {
       ]
     };
 
-    const runtime = await startFromAppConfig(config, { includeCli: false, silentLogger: true });
+    const runtime = await startFromAppConfig(config, { includeCli: false, silentLogger: true, persistPluginState: false });
     const registry = runtime.getService(ToolRegistryKey);
     const executor = runtime.getService(ToolExecutorKey);
 

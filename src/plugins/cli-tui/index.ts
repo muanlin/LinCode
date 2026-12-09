@@ -309,15 +309,14 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         | undefined;
 
       ctx.on<ApprovalUiEvent>("ui:approval:request", (ev) => {
-        if (!tuiOut.isTTY) {
-          ev.respond(false);
+        if (!tuiOut.isTTY || ev.signal?.aborted || (ev.claim && !ev.claim())) {
           return;
         }
         if (!ev.request.requireExplicitConfirm && sessionAlwaysAllowed.has(ev.request.toolName)) {
           ev.respond(true);
           return;
         }
-        return new Promise<void>((resolveDock) => {
+        const pending = new Promise<void>((resolveDock) => {
           let done = false;
           const finish = (approved: boolean): void => {
             if (done) {
@@ -428,14 +427,17 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
           syncDock();
         });
+        if (!ev.claim) {
+          return pending;
+        }
+        void pending.catch(() => ev.respond(false));
       });
 
       ctx.on<QuestionUiEvent>("ui:question:request", (ev) => {
-        if (!tuiOut.isTTY || ev.request.questions.length === 0) {
-          ev.respond(null);
+        if (!tuiOut.isTTY || ev.request.questions.length === 0 || ev.signal?.aborted || (ev.claim && !ev.claim())) {
           return;
         }
-        return new Promise<void>((resolveDock) => {
+        const pending = new Promise<void>((resolveDock) => {
           let done = false;
           const finish = (answers: string[][] | null): void => {
             if (done) {
@@ -752,6 +754,10 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
           syncDock();
         });
+        if (!ev.claim) {
+          return pending;
+        }
+        void pending.catch(() => ev.respond(null));
       });
 
       let permPopupOpen = false;

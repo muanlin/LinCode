@@ -176,12 +176,23 @@ export function createWebApiHandler(
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   // 单实例 Turn 控制器：防止并发 runTurn 污染同一会话
   let activeTurnController: AbortController | undefined;
+  let pendingOperation = false;
 
   const isTurnRunning = (): boolean => activeTurnController !== undefined;
 
   const assertIdle = (): void => {
-    if (isTurnRunning()) {
-      throw new HttpError(409, "当前已有运行中的对话回合，请先等待完成或取消");
+    if (isTurnRunning() || pendingOperation) {
+      throw new HttpError(409, "当前会话正在运行或切换，请等待当前操作结束");
+    }
+  };
+
+  const withIdle = async <T>(operation: () => Promise<T>): Promise<T> => {
+    assertIdle();
+    pendingOperation = true;
+    try {
+      return await operation();
+    } finally {
+      pendingOperation = false;
     }
   };
 
@@ -241,18 +252,17 @@ export function createWebApiHandler(
     if (rawId !== undefined && typeof rawId !== "string") {
       throw new HttpError(400, "sessionId 必须是字符串");
     }
-    assertIdle();
     const manager = deps.sessionManager;
     if (rawId !== undefined) {
       const sessionId = assertSessionId(rawId);
-      const result = manager
-        ? await manager.switchSession(sessionId)
-        : await requireService(deps.sessionService.switchSession?.bind(deps.sessionService), "会话切换")(sessionId);
+      const result = await withIdle(() => manager
+        ? manager.switchSession(sessionId)
+        : requireService(deps.sessionService.switchSession?.bind(deps.sessionService), "会话切换")(sessionId));
       sendJson(res, 200, { sessionId: result.sessionId, created: result.created });
       return;
     }
     const createSession = requireService(manager?.createSession?.bind(manager), "会话创建");
-    const result = await createSession();
+    const result = await withIdle(() => createSession());
     sendJson(res, 200, { sessionId: result.sessionId, created: result.created });
   };
 
@@ -278,15 +288,16 @@ export function createWebApiHandler(
       throw new HttpError(400, "仅支持分叉当前活跃会话，请先切换到目标会话");
     }
     if (deps.sessionManager?.forkSession) {
-      const result = await deps.sessionManager.forkSession({ upToIndex, newSessionId });
+      const fork = deps.sessionManager.forkSession.bind(deps.sessionManager);
+      const result = await withIdle(() => fork({ upToIndex, newSessionId }));
       sendJson(res, 200, result);
       return;
     }
     const fork = requireService(deps.sessionService.forkSession?.bind(deps.sessionService), "会话分叉");
-    const result = await fork(
+    const result = await withIdle(() => fork(
       typeof newSessionId === "string" ? newSessionId : `fork-${Date.now()}`,
       upToIndex
-    );
+    ));
     sendJson(res, 200, result);
   };
 
@@ -654,7 +665,7 @@ export function createWebApiHandler(
         error: (msg) => lines.push({ kind: "error", text: msg }),
         raw: (msg) => lines.push({ kind: "raw", text: msg })
       };
-      const result = await registry.executeWithResult(line.trim(), deps.cwd ?? process.cwd(), io);
+      const result = await withIdle(() => registry.executeWithResult(line.trim(), deps.cwd ?? process.cwd(), io));
       sendJson(res, 200, {
         handled: result.handled,
         action: result.action,
@@ -817,14 +828,13 @@ export function createWebApiHandler(
           return;
         }
         if (method === "POST" && action === "switch" && segments.length === 4) {
-          assertIdle();
           const manager = deps.sessionManager;
-          const result = manager
-            ? await manager.switchSession(sessionId)
-            : await requireService(
+          const result = await withIdle(() => manager
+            ? manager.switchSession(sessionId)
+            : requireService(
                 deps.sessionService.switchSession?.bind(deps.sessionService),
                 "会话切换"
-              )(sessionId);
+              )(sessionId));
           sendJson(res, 200, { sessionId: result.sessionId, messages: result.messages });
           return;
         }
@@ -835,8 +845,8 @@ export function createWebApiHandler(
         if (method === "DELETE" && action === undefined && segments.length === 3) {
           if (deps.sessionManager) {
             if (sessionId === currentSessionId() && deps.sessionManager.deleteActiveSession) {
-              assertIdle();
-              const switched = await deps.sessionManager.deleteActiveSession();
+              const deleteActive = deps.sessionManager.deleteActiveSession.bind(deps.sessionManager);
+              const switched = await withIdle(() => deleteActive());
               sendJson(res, 200, {
                 deleted: true,
                 activeReset: true,
@@ -844,12 +854,13 @@ export function createWebApiHandler(
               });
               return;
             }
-            await deps.sessionManager.deleteSession(sessionId);
+            const deleteSession = deps.sessionManager.deleteSession.bind(deps.sessionManager);
+            await withIdle(() => deleteSession(sessionId));
             sendJson(res, 200, { deleted: true });
             return;
           }
           const deleter = deps.sessionService.deleteSession?.bind(deps.sessionService);
-          const deleted = deleter ? await deleter(sessionId) : false;
+          const deleted = deleter ? await withIdle(async () => deleter(sessionId)) : false;
           sendJson(res, 200, { deleted });
           return;
         }

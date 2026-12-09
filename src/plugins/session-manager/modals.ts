@@ -25,7 +25,8 @@ export function openActiveDeleteConfirmModal(
   manager: SessionManager,
   targetId: string,
   usePush: boolean,
-  onFinished?: (confirmed: boolean) => void
+  onFinished?: (confirmed: boolean) => void,
+  deleteOnConfirm = true
 ): void {
   if (!dialog) {
     onFinished?.(false);
@@ -59,7 +60,9 @@ export function openActiveDeleteConfirmModal(
       if (choice.id === "confirm") {
         finish(true);
         dialog.closeModal();
-        await manager.deleteActiveSession!();
+        if (deleteOnConfirm) {
+          await manager.deleteActiveSession!();
+        }
         return;
       }
       finish(false);

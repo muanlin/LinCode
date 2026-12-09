@@ -12,7 +12,12 @@ import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
 import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { createSessionManagerPlugin } from "../../src/plugins/session-manager.ts";
+import { createAgentLoopPlugin } from "../../src/plugins/agent-loop.ts";
+import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
+import { createMockModelPlugin } from "../../src/plugins/model-mock.ts";
+import { JsonlSessionStore } from "../../src/storage/jsonl-store.ts";
 import {
+  AgentRunnerKey,
   CommandRegistryKey,
   ModeServiceKey,
   SessionManagerKey,
@@ -21,6 +26,46 @@ import {
 } from "../../src/contracts/services.ts";
 
 describe("Append-only 会话分叉 (/fork)", () => {
+  it("模型发起分叉时，原回合在源会话结案，分支补齐截断的调用结果", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-turn-fork-"));
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    try {
+      await runtime.startAll([
+        { plugin: createJsonlSessionPlugin(), config: { dir, sessionId: "origin", systemPrompt: "" } },
+        { plugin: createReadOnlyPolicyPlugin(), config: { allowedTools: ["session_list", "session_fork"] } },
+        { plugin: createToolsPlugin() },
+        { plugin: createSessionManagerPlugin(), config: { dir, registerCommands: false } },
+        { plugin: createBasicContextPlugin() },
+        { plugin: createAgentLoopPlugin(), config: { rootDir: dir } },
+        {
+          plugin: createMockModelPlugin(),
+          config: {
+            replies: [{ content: "", finishReason: "tool_calls", toolCalls: [
+              { id: "list", name: "session_list", rawArguments: "{}" },
+              { id: "fork", name: "session_fork", rawArguments: '{"newSessionId":"branch"}' }
+            ] }, "分叉完成"]
+          }
+        }
+      ]);
+
+      const runner = runtime.getService(AgentRunnerKey);
+      const session = runtime.getService(SessionServiceKey);
+      assert.equal((await runner.runTurn("分叉")).reply, "分叉完成");
+      assert.equal(session.getSessionId?.(), "branch");
+      const origin = await new JsonlSessionStore(dir, "origin").recover();
+      const branch = await new JsonlSessionStore(dir, "branch").recover();
+      assert.equal(origin.unfinishedToolCallsRecovered, 0);
+      assert.equal(branch.unfinishedToolCallsRecovered, 0);
+      assert.deepEqual(origin.messages.filter((msg) => msg.role === "tool").map((msg) => msg.toolCallId), ["list", "fork"]);
+      assert.equal(origin.messages.at(-1)?.content, "分叉完成");
+      assert.deepEqual(branch.messages.filter((msg) => msg.role === "tool").map((msg) => msg.toolCallId), ["list", "fork"]);
+      assert.match(branch.messages.at(-1)?.content ?? "", /分叉截断/);
+    } finally {
+      await runtime.shutdown();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("storage-jsonl 支持从指定节点分叉且不修改源会话文件", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lincode-fork-jsonl-"));
     const sessionDir = join(dir, "sessions");
