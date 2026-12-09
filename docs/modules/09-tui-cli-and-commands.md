@@ -3,7 +3,7 @@
 ## 1. 职责与边界
 
 - **负责**：基础非交互/行式 CLI（`cli.ts`、`chat.ts`）、全屏交互终端 TUI（`cli-tui/`：Alternate Screen Buffer、SGR 1006 鼠标、自适应右侧边栏、快捷键与权限浮层）、统一命令管理器（`CommandRegistryKey` / `CommandManagerKey`）以及居中模态弹窗控制器（`DialogServiceKey`、`dialog-controller.ts`）。
-- **不负责**：具体命令内部业务逻辑（如 `/models`、`/plugins`、`/session` 由各自板块通过 `CommandRegistryKey` 注册）。
+- **不负责**：具体命令内部业务逻辑（如 `/models`、`/plugins`、`/sessions` 由各自板块通过 `CommandRegistryKey` 注册）。
 
 ## 2. 代码与测试白名单
 
@@ -26,6 +26,7 @@
     - [render-sidebar.ts](../../src/plugins/cli-tui/render-sidebar.ts)（自适应右侧边栏、任务/变更/上下文占比展示）
     - [render-modal.ts](../../src/plugins/cli-tui/render-modal.ts)（紧凑自适应弹窗与内联输入渲染）
     - [input.ts](../../src/plugins/cli-tui/input.ts)（按键、中文 IME/粘贴、SGR 鼠标与快捷键解析）
+    - [mouse.ts](../../src/plugins/cli-tui/mouse.ts)（主视图左键分发：权限弹层/工具分组/跳回最新在回合中可点击，输入类操作空闲门控）
     - [commands.ts](../../src/plugins/cli-tui/commands.ts)（TUI 内置命令含 `/attach <路径|paste|list|clear>` 与工具目录展示）
     - [autocomplete.ts](../../src/plugins/cli-tui/autocomplete.ts)（`/` 斜杠命令与 `@file` 工作区文件实时自动补全控制器）
     - [ansi.ts](../../src/plugins/cli-tui/ansi.ts)（ANSI 宽度计算与安全截断）
@@ -49,6 +50,9 @@
 1. **激活期不阻塞**：`cli` 与 `cli-tui` 在 `activate()` 中仅注册服务和事件监听，输入循环必须放在 `start()`（由 `startDeferred()` 触发），防止启动死锁。
 2. **ANSI 宽字符安全截断**：所有弹窗、侧边栏与行截断必须走 `ansi.ts` 的显示宽度裁剪并闭合重置转义序列，避免终端背景色溢出或列错位。
 3. **命令动作收口**：斜杠命令统一通过 `executeWithResult` 返回 `"none" | "clear" | "exit"`，由 `cli` / `cli-tui` 统一处理清屏或退出。
+4. **回合中的鼠标可用性**：权限弹层（含渲染层 `renderPermissionPopup`）与工具分组/工具输出展开、跳回最新为纯视图或即时生效操作，回合进行中仍响应左键；改写输入、切换思考档等操作保持空闲门控（`mouse.ts`）。
+
+5. **会话命令**。`/sessions` 打开会话列表，可附加 `find`、`switch`、`fork`、`export` 或 `delete` 子命令。`/export` 导出当前会话，`lincode export` 导出已保存的日志。
 
 ## 5. 局部验证命令
 

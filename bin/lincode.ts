@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runBootstrap } from "../src/bootstrap.ts";
+import { runBootstrap } from "../src/host.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const localConfig = resolve(__dirname, "..", "configs/xfyun-tui.json");

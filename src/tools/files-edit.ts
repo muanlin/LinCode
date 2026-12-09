@@ -14,6 +14,7 @@ import { resolveSafeExistingPath } from "./path-guard.ts";
 
 export interface FilesEditOptions {
   rootDir: string;
+  workspaceStateDir?: string | undefined;
   maxFileBytes?: number | undefined;
   onFileEdited?: ((change: Omit<FileChangeDiffRecord, "updatedAt">) => void) | undefined;
 }
@@ -191,6 +192,7 @@ export function createEditFileTool(options: FilesEditOptions): ToolDefinition {
 
       await atomicWriteTextFile(safeFile, applied.nextContent, {
         rootDir: options.rootDir,
+        workspaceStateDir: options.workspaceStateDir,
         signal,
         createBackup: true
       });

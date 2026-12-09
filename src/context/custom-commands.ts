@@ -80,11 +80,13 @@ export function renderCustomCommandTemplate(
 
 /** 扫描并解析 `<workspaceDir>/.lincode/commands/*.md` 自定义斜杠命令 */
 export async function loadCustomMarkdownCommands(
-  workspaceDir: string
+  workspaceDir: string,
+  workspaceStateDir = ".lincode"
 ): Promise<CustomMarkdownCommandSpec[]> {
+  const commandsDir = `${workspaceStateDir}/commands`;
   let safeDir: string;
   try {
-    safeDir = await resolveSafeExistingPath(workspaceDir, ".lincode/commands");
+    safeDir = await resolveSafeExistingPath(workspaceDir, commandsDir);
   } catch {
     return [];
   }
@@ -106,7 +108,7 @@ export async function loadCustomMarkdownCommands(
     if (!VALID_CMD_NAME.test(baseName)) {
       continue;
     }
-    const relPath = `.lincode/commands/${entry.name}`;
+    const relPath = `${commandsDir}/${entry.name}`;
     let safeFile: string;
     try {
       safeFile = await resolveSafeExistingPath(workspaceDir, relPath);

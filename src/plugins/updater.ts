@@ -114,7 +114,7 @@ export function createUpdaterPlugin(): PluginDefinition<UpdaterPluginConfig> {
         checkIntervalMinutes: config.checkIntervalMinutes
       };
 
-      // 会话内已落盘版本追踪（参考 OpenCode `installedVersion` Ref）：避免重复提示已安装待重启的版本
+      // 跟踪已落盘版本，避免重复提示已安装待重启的版本。
       let sessionInstalledVersion: string | undefined;
 
       const service: UpdaterService = {

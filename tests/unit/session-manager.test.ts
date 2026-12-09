@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
@@ -119,7 +119,7 @@ describe("官方会话管理插件 (session-manager)", () => {
     }
   });
 
-  it("通过 CommandRegistry 与 cli-tui 执行 /sessions 与 /session find/switch/delete", async () => {
+  it("通过 CommandRegistry 与 cli-tui 执行 /sessions 子命令和 /export", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lincode-sm-cmd-"));
     const sessionDir = join(dir, "sessions");
     const exportDir = join(dir, "exports");
@@ -173,9 +173,24 @@ describe("官方会话管理插件 (session-manager)", () => {
 
       await handleSlashCommandAsync("/help", cmdCtx);
       await handleSlashCommandAsync("/sessions", cmdCtx);
-      await handleSlashCommandAsync("/session find DeepSeekHarness", cmdCtx);
-      await handleSlashCommandAsync("/session switch s2", cmdCtx);
-      await handleSlashCommandAsync("/session delete s1", cmdCtx);
+      assert.equal(commands.list().some(({ name }) => name === "/session"), false);
+      await handleSlashCommandAsync("/sessions find DeepSeekHarness", cmdCtx);
+      const outputRoot = join(process.cwd(), ".lincode");
+      await mkdir(outputRoot, { recursive: true });
+      const outputDir = await mkdtemp(join(outputRoot, "test-export-"));
+      try {
+        const outputPath = join(outputDir, "s1 transcript.transcript.json").replaceAll("\\", "/");
+        const explicitPath = join(outputDir, "explicit.transcript.json").replaceAll("\\", "/");
+        await handleSlashCommandAsync(`/export transcript "${outputPath}"`, cmdCtx);
+        await handleSlashCommandAsync(`/sessions export s1 transcript "${explicitPath}"`, cmdCtx);
+        const exported = await readFile(outputPath, "utf-8");
+        assert.equal(exported, await readFile(explicitPath, "utf-8"));
+        assert.equal(JSON.parse(exported).messages[0].text, "查找关键词 DeepSeekHarness");
+      } finally {
+        await rm(outputDir, { recursive: true, force: true });
+      }
+      await handleSlashCommandAsync("/sessions switch s2", cmdCtx);
+      await handleSlashCommandAsync("/sessions delete s1", cmdCtx);
 
       const joined = output.join("");
       assert.match(joined, /\/sessions/);
@@ -214,7 +229,7 @@ describe("官方会话管理插件 (session-manager)", () => {
       // 显式 ID 已存在于内存但尚未落盘时，也必须拒绝“新建”并提示切换。
       await assert.rejects(
         () => manager.createSession!("demo-session"),
-        /已存在.*\/session switch/
+        /已存在.*\/sessions switch/
       );
 
       const list = await manager.listSessions();

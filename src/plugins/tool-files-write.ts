@@ -2,12 +2,14 @@
  * LinCode - 受控文件写入工具插件 (tool-files-write)
  */
 
+import { normalizeWorkspaceStateDir } from "../config/workspace-config.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import { TaskPlanServiceKey, ToolRegistryKey } from "../contracts/services.ts";
 import { createWriteFileTool } from "../tools/files-write.ts";
 
 export interface FilesWritePluginConfig {
   rootDir: string;
+  workspaceStateDir?: string | undefined;
 }
 
 export function createFilesWriteToolPlugin(): PluginDefinition<FilesWritePluginConfig> {
@@ -22,7 +24,8 @@ export function createFilesWriteToolPlugin(): PluginDefinition<FilesWritePluginC
       if (typeof raw === "object" && raw !== null && "rootDir" in raw) {
         const rootDir = (raw as { rootDir: unknown }).rootDir;
         if (typeof rootDir === "string" && rootDir.trim() !== "") {
-          return { rootDir };
+          const stateName = "workspaceStateDir" in raw ? raw.workspaceStateDir : undefined;
+          return { rootDir, workspaceStateDir: normalizeWorkspaceStateDir(typeof stateName === "string" ? stateName : undefined) };
         }
       }
       return { rootDir: process.cwd() };
@@ -35,6 +38,7 @@ export function createFilesWriteToolPlugin(): PluginDefinition<FilesWritePluginC
         registry.register(
           createWriteFileTool({
             rootDir: config.rootDir,
+            workspaceStateDir: config.workspaceStateDir,
             onFileWritten: taskPlan ? (change) => taskPlan.recordFileChange(change) : undefined
           })
         )

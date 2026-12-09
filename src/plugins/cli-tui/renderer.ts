@@ -1,7 +1,7 @@
 /**
  * LinCode Official Plugin (cli-tui) - 全屏独立交互终端渲染器
  *
- * 参考 OpenCode CLI 与 Claude Code CLI 的终端界面架构：
+ * 终端界面行为：
  * - TTY 模式下进入备用屏幕缓冲区 (Alternate Screen Buffer)，拥有独立全屏视口
  * - 顶部状态栏 + 中部可滚动对话流 + 底部固定输入栏与状态栏
  * - 退出时自动恢复原 PowerShell / 终端现场
@@ -450,8 +450,14 @@ export class TuiRenderer {
           entry.resultPreview =
             compact.length > 72 ? `${compact.slice(0, 69)}...` : compact || "done";
           entry.fullOutput = msg.content;
-          if (msg.content.startsWith("错误:") || msg.content.startsWith("[恢复提示]")) {
+          // 优先使用已保存的状态与耗时，旧记录按结果前缀推断状态。
+          if (msg.toolStatus === "completed" || msg.toolStatus === "error" || msg.toolStatus === "cancelled") {
+            entry.status = msg.toolStatus === "completed" ? "ok" : "error";
+          } else if (msg.content.startsWith("错误:") || msg.content.startsWith("[恢复提示]")) {
             entry.status = "error";
+          }
+          if (msg.time && typeof msg.time.start === "number" && typeof msg.time.end === "number") {
+            entry.elapsedMs = Math.max(0, msg.time.end - msg.time.start);
           }
         }
       }
@@ -1118,7 +1124,7 @@ export class TuiRenderer {
     this.lastPromptDockHitbox = undefined;
 
     if (this.entries.length === 0 && this.bannerInfo && !this.promptDockState) {
-      // OpenCode 风格居中大 Logo + 宽松留白 + 居中输入框首页
+      // 欢迎页的标志与输入框居中排列。
       const cardW = Math.max(50, Math.min(76, cols - 8));
       const cardLeft = Math.max(3, Math.floor((cols - cardW) / 2) + 1);
       const logoLines = this.buildBigLogoLines(); // 4 行高
@@ -1162,7 +1168,7 @@ export class TuiRenderer {
         frameParts.push(moveTo(hintRow + 2, cardLeft) + prefix + styledNotice);
       }
 
-      // 底部角落状态栏（留出 1 行底边距与左右边距，对齐 OpenCode 风格）
+      // 底部状态栏保留一行底边距及左右边距。
       const footerLeft = `${s.green("●")} ${s.dim(`${this.bannerInfo.toolNames.length} tools loaded`)} ${s.gray("/tools")}`;
       const footerRight = s.dim(APP_VERSION);
       const footerGap = Math.max(1, cols - displayWidth(footerLeft) - displayWidth(footerRight) - 6);
@@ -1637,7 +1643,6 @@ export class TuiRenderer {
       style: this.style,
       themeBarCode: this.themeBarCode(),
       themeText: (text) => this.themeText(text),
-      isBusy: this.isBusy,
       permPopupOpen: this.permPopupOpen,
       hasModal: Boolean(this.modalState),
       activePerm: this.bannerInfo?.permissionMode ?? this.permissionMode,

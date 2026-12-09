@@ -206,6 +206,7 @@ export function renderTranscript() {
     }
     if (entry.kind === "assistant") {
       const box = el("div", "tui-assistant-entry");
+      box.setAttribute("data-step", String(entry.step ?? ""));
       renderSafeMarkdown(box, entry.text);
       timeline.append(box);
       continue;
@@ -329,6 +330,25 @@ export function scheduleTranscriptRender() {
   });
 }
 
+/**
+ * 流式 delta 增量补丁：仅重渲当前 step 的 assistant 文本节点，保持工具分组/弹层按钮
+ * DOM 稳定。全量 replaceChildren 会在 mousedown/mouseup 之间销毁点击目标，导致
+ * 流式输出期间鼠标无法展开工具链。返回 false 时调用方回退全量渲染。
+ */
+export function patchStreamingAssistantText(step, text) {
+  if (typeof step !== "number" || !Number.isFinite(step)) return false;
+  const timeline = $("timeline");
+  if (!timeline) return false;
+  const node = timeline.querySelector(`.tui-assistant-entry[data-step="${step}"]`);
+  if (!node) return false;
+  renderSafeMarkdown(node, text);
+  if (!state.userScrolledUp) {
+    timeline.scrollTop = timeline.scrollHeight;
+  }
+  updateJumpLatestPill();
+  return true;
+}
+
 export function updateJumpLatestPill() {
   const timeline = $("timeline");
   const pill = $("jump-latest-btn");
@@ -392,6 +412,9 @@ export function loadHistoryIntoEntries(messages) {
       state.entries.push({ kind: "user", text: m.content });
     } else if (m.role === "assistant") {
       restoredTokens += m.usage?.totalTokens ?? 0;
+      if (m.reasoningContent && m.reasoningContent.trim() !== "") {
+        state.entries.push({ kind: "thinking", text: m.reasoningContent });
+      }
       if (m.content && m.content.trim() !== "") {
         state.entries.push({ kind: "assistant", text: m.content });
       }
@@ -415,8 +438,14 @@ export function loadHistoryIntoEntries(messages) {
         const compact = m.content.replace(/\r?\n/g, " ⏎ ").trim();
         target.resultPreview = compact.length > 72 ? `${compact.slice(0, 69)}...` : (compact || "done");
         target.fullOutput = m.content;
-        if (m.content.startsWith("错误") || m.content.startsWith("策略拒绝") || m.content.startsWith("[恢复提示]")) {
+        // 优先使用已保存的状态与耗时，旧记录按结果前缀推断状态。
+        if (m.toolStatus === "completed" || m.toolStatus === "error" || m.toolStatus === "cancelled") {
+          target.status = m.toolStatus === "completed" ? "ok" : "error";
+        } else if (m.content.startsWith("错误") || m.content.startsWith("策略拒绝") || m.content.startsWith("[恢复提示]")) {
           target.status = "error";
+        }
+        if (m.time && typeof m.time.start === "number" && typeof m.time.end === "number") {
+          target.elapsedMs = Math.max(0, m.time.end - m.time.start);
         }
       }
     }

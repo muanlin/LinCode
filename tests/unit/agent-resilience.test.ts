@@ -44,6 +44,45 @@ function makeSilentRuntime(): PluginRuntime {
   return new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
 }
 
+test("只有推理的长度截断会扩充下一步预算，耗尽重试时明确失败", async () => {
+  const budgets: (number | undefined)[] = [];
+  let neverReturnsText = false;
+  const modelPlugin: PluginDefinition = {
+    id: "length-fixture", version: "1.0.0", apiVersion: PLUGIN_API_VERSION,
+    provides: [ModelProviderKey],
+    activate(ctx) {
+      ctx.provide(ModelProviderKey, {
+        name: "length-fixture", maxOutputTokens: 40_000,
+        async complete(request) {
+          budgets.push(request.maxTokens);
+          if (!neverReturnsText && budgets.length === 2) return { content: "recovered", finishReason: "stop" };
+          return {
+            content: "", reasoningContent: "thinking", finishReason: "length",
+            usage: { promptTokens: 10, completionTokens: request.maxTokens ?? 8192, totalTokens: 8202 }
+          };
+        }
+      });
+    }
+  };
+  const runtime = makeSilentRuntime();
+  try {
+    await runtime.startAll([
+      { plugin: modelPlugin }, { plugin: createMemorySessionPlugin() },
+      { plugin: createAgentLoopPlugin() }, { plugin: createBasicContextPlugin() },
+      { plugin: createModePolicyPlugin() }, { plugin: createToolsPlugin() }
+    ]);
+    const runner = runtime.getService(AgentRunnerKey);
+    assert.equal((await runner.runTurn("first")).reply, "recovered");
+    assert.deepEqual(budgets, [undefined, 32_768]);
+    neverReturnsText = true;
+    budgets.length = 0;
+    await assert.rejects(runner.runTurn("second"), /耗尽输出 Token/);
+    assert.deepEqual(budgets, [undefined, 32_768, 40_000]);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
 test("1. 内置模型官方上下文窗口规格与动态压缩预算随模型切换实时更新", async () => {
   const byId = new Map(BUILTIN_MODEL_PRESETS.map((p) => [p.id, p]));
   assert.equal(byId.get("xfyun/spark-x2.6-4b")?.contextWindow, 1_000_000);
@@ -299,7 +338,7 @@ test("4. Agent 循环优化：高上限默认预算、截断 write_file 拦截�
 
     const runtime = makeSilentRuntime();
     await runtime.startAll([
-      { plugin: createModePolicyPlugin() },
+      { plugin: createModePolicyPlugin(), config: { additionalReadOnlyTools: ["slow_ro"] } },
       { plugin: createToolsPlugin() },
       { plugin: customPlugin },
       { plugin: createMemorySessionPlugin(), config: { systemPrompt: "sys" } },

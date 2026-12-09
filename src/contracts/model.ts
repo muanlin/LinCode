@@ -42,11 +42,21 @@ export interface ChatMessage {
   role: ChatRole;
   /** 可读文本内容（始终保留用于纯文本降级、TUI 渲染、会话检索与摘要） */
   content: string;
+  /** 可选推理文本，供会话分析与支持该字段的模型续接工具调用。 */
+  reasoningContent?: string | undefined;
   /** 可选多模态内容块（图像与文件附件）；视觉/多模态 Provider 优先序列化该字段 */
   parts?: readonly ContentPart[] | undefined;
   toolCalls?: ToolCall[] | undefined;
   toolCallId?: string | undefined;
   usage?: ModelUsage | undefined;
+  /** 助手消息的模型标识和结束原因，供会话分析。 */
+  modelId?: string | undefined;
+  finishReason?: ModelResponse["finishReason"] | undefined;
+  /** 工具结果的工具名和执行状态。 */
+  toolName?: string | undefined;
+  toolStatus?: "completed" | "error" | "cancelled" | undefined;
+  /** 消息或工具执行的起止时间戳，单位为毫秒。 */
+  time?: { readonly start: number; readonly end: number } | undefined;
 }
 
 export interface ModelToolSpec {

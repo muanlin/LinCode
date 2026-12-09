@@ -10,9 +10,11 @@ import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
 import { createAgentLoopPlugin } from "../../src/plugins/agent-loop.ts";
 import { createCliTuiPlugin } from "../../src/plugins/cli-tui/index.ts";
+import { handleTuiLeftPress } from "../../src/plugins/cli-tui/mouse.ts";
 import { createDialogSelectorPlugin } from "../../src/plugins/dialog-selector.ts";
 import { displayWidth, stripAnsi } from "../../src/plugins/cli-tui/ansi.ts";
 import { TuiRenderer, type TuiOutput } from "../../src/plugins/cli-tui/renderer.ts";
+import type { HitTestResult } from "../../src/plugins/cli-tui/renderer-types.ts";
 import {
   handleSlashCommand,
   handleSlashCommandAsync,
@@ -242,7 +244,7 @@ describe("cli-tui 插件与渲染器", () => {
     renderer.dispose();
   });
 
-  it("TTY 模式下发出用户消息后显示 OpenCode 风格思考动画与秒级计时，回复后保留精确耗时", () => {
+  it("TTY 模式发出用户消息后显示思考动画与秒级计时，回复后保留精确耗时", () => {
     let buf = "";
     const ttyOut: TuiOutput = {
       isTTY: true,
@@ -457,6 +459,110 @@ describe("cli-tui 插件与渲染器", () => {
 
     assert.deepEqual(events, ["nav:1", "nav:-1", "confirm:tab", "dismiss"]);
     assert.deepEqual(mouseEvents, [{ kind: "press", button: "left", x: 10, y: 12 }]);
+  });
+
+  it("鼠标左键：回合进行中仍可切换权限与展开工具分组，输入类操作保持空闲门控", () => {
+    let buf = "";
+    const ttyOut: TuiOutput = {
+      isTTY: true,
+      columns: 90,
+      rows: 24,
+      write: (text) => {
+        buf += text;
+      }
+    };
+    const renderer = new TuiRenderer(ttyOut, false);
+    renderer.renderBanner({
+      modelName: "mock",
+      cwd: "E:\\LinCode",
+      toolNames: ["calculator"],
+      sessionCount: 0,
+      permissionMode: "ask"
+    });
+    renderer.beginTurn();
+    renderer.onToolStart("g1", "calculator", '{"expression":"1+1"}');
+    renderer.onToolEnd("g1", "calculator", true, "2\n展开后可见的多行结果内容");
+    renderer.onToolStart("g2", "calculator", '{"expression":"2+2"}');
+    renderer.onToolEnd("g2", "calculator", true, "4\n展开后可见的多行结果内容");
+
+    const findHit = <T extends HitTestResult["target"]>(
+      target: T,
+      match?: (h: Extract<HitTestResult, { target: T }>) => boolean
+    ): (Extract<HitTestResult, { target: T }> & { x: number; y: number }) | undefined => {
+      for (let y = 0; y < 24; y += 1) {
+        for (let x = 0; x < 90; x += 1) {
+          const h = renderer.hitTest(x, y);
+          if (h.target === target) {
+            const narrowed = h as Extract<HitTestResult, { target: T }>;
+            if (!match || match(narrowed)) return { ...narrowed, x, y };
+          }
+        }
+      }
+      return undefined;
+    };
+    const press = (x: number, y: number) => handleTuiLeftPress({ kind: "press", button: "left", x, y }, deps);
+
+    const calls: string[] = [];
+    let turnActive = true;
+    let permOpen = false;
+    let permMode = "ask";
+    const deps = {
+      renderer,
+      isTurnActive: () => turnActive,
+      isPermPopupOpen: () => permOpen,
+      closePermPopup: () => {
+        permOpen = false;
+        renderer.setPermissionPopupState(false);
+      },
+      closePopup: () => calls.push("closePopup"),
+      togglePermissionPopover: () => {
+        permOpen = !permOpen;
+        renderer.setPermissionPopupState(permOpen, 0);
+        calls.push("togglePerm");
+      },
+      setPermissionMode: (m: string) => {
+        permMode = m;
+        calls.push(`setPerm:${m}`);
+      },
+      applyPopupSelection: (i: number) => calls.push(`popup:${i}`),
+      clickSidebarFile: (i: number) => calls.push(`sidebar:${i}`),
+      openSelectedFileDiff: () => calls.push("diff"),
+      cycleThinking: () => calls.push("thinking"),
+      setInputCursor: (i: number) => calls.push(`cursor:${i}`),
+      isAutocompleteOpen: () => false,
+      dismissAutocomplete: () => calls.push("dismiss")
+    };
+
+    // 回合进行中：点击权限徽章可打开弹层并选择档位
+    const permBadge = findHit("input_permission");
+    assert.ok(permBadge, "应命中权限徽章");
+    press(permBadge.x, permBadge.y);
+    assert.equal(permOpen, true);
+    const permItem = findHit("perm_item", (h) => h.index === 1);
+    assert.ok(permItem, "弹层打开后应命中 perm_item");
+    press(permItem.x, permItem.y);
+    assert.equal(permMode, "auto-safe");
+    assert.equal(permOpen, false);
+
+    // 回合进行中：点击工具分组头可切换展开/收起
+    const groupHead = findHit("transcript_tool_group");
+    assert.ok(groupHead, "应命中工具分组头");
+    const beforeExpanded = findHit("transcript_tool", (h) => h.callId === "g1") !== undefined;
+    press(groupHead.x, groupHead.y);
+    const afterExpanded = findHit("transcript_tool", (h) => h.callId === "g1") !== undefined;
+    assert.notEqual(afterExpanded, beforeExpanded);
+
+    // 回合进行中：输入框光标点击仍被门控；回合结束后恢复
+    const inputHit = findHit("input");
+    assert.ok(inputHit, "应命中输入框");
+    press(inputHit.x, inputHit.y);
+    assert.ok(!calls.some((c) => c.startsWith("cursor:")));
+    turnActive = false;
+    press(inputHit.x, inputHit.y);
+    assert.ok(calls.includes(`cursor:${inputHit.cursorIndex}`));
+
+    renderer.dispose();
+    assert.ok(buf.length > 0);
   });
 
   it("居中顶层模态弹窗 (Modal) 支持居中渲染、关闭按钮与按钮/条目点击命中，且不污染对话区", () => {
@@ -2120,7 +2226,7 @@ describe("cli-tui 插件与渲染器", () => {
       0
     );
     buf = "";
-    renderer.setPopupState([{ name: "/session", description: "会话管理" }], 0);
+    renderer.setPopupState([{ name: "/sessions", description: "会话管理" }], 0);
     // 每行必须先发 \x1b[2K 清除上一帧的 6 项弹窗与 LOGO 残留
     assert.ok(buf.includes("\x1b[2K"));
     assert.ok(!buf.includes("/cmd5"));

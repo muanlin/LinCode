@@ -140,6 +140,13 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
         getStorageDir() {
           return config.dir;
         },
+        async readSessionEvents(targetSessionId) {
+          const targetStore = targetSessionId === currentSessionId
+            ? store
+            : new JsonlSessionStore(config.dir, targetSessionId);
+          await targetStore.flush();
+          return targetStore.readEvents();
+        },
         async listSessionIds() {
           try {
             const entries = await readdir(config.dir, { withFileTypes: true });

@@ -44,6 +44,7 @@ import {
 import { TuiAutocompleteController } from "./autocomplete.ts";
 import { listSafeWorkspaceFiles } from "../../context/project-memory.ts";
 import { RawTuiInput, type SgrMouseEvent } from "./input.ts";
+import { handleTuiLeftPress } from "./mouse.ts";
 import {
   PERMISSION_MENU_OPTIONS,
   TuiRenderer,
@@ -55,6 +56,8 @@ export interface CliTuiPluginOptions {
   input?: NodeJS.ReadStream | undefined;
   output?: TuiOutput | undefined;
   useColor?: boolean | undefined;
+  workspaceDir?: string | undefined;
+  workspaceStateDir?: string | undefined;
 }
 
 export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDefinition {
@@ -97,6 +100,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
     ],
 
     activate(ctx) {
+      const cwd = options.workspaceDir ?? process.cwd();
+      const workspaceStateDir = options.workspaceStateDir ?? ".lincode";
       const runner = ctx.get(AgentRunnerKey);
       let model: ModelProvider = ctx.get(ModelProviderKey);
       const tools = ctx.get(ToolRegistryKey);
@@ -217,7 +222,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           taskPlan: taskPlanService,
           attachments: attachmentQueue,
           mode: modeService?.getMode(),
-          cwd: process.cwd()
+          cwd,
+          workspaceStateDir,
         }));
         for (const disposeCmd of builtinDisposers) {
           ctx.onDispose(disposeCmd);
@@ -800,7 +806,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           renderer.renderBanner({
             modelName: model.name,
             thinkingLevel: model.thinkingLevel,
-            cwd: process.cwd(),
+            cwd,
             toolNames: getVisibleTools(tools).map((t) => t.name),
             sessionCount: 0,
             mode: modeService?.getMode(),
@@ -848,7 +854,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         renderer.renderBanner({
           modelName: model.name,
           thinkingLevel: model.thinkingLevel,
-          cwd: process.cwd(),
+          cwd,
           toolNames: getVisibleTools(tools).map((t) => t.name),
           sessionCount: 0,
           mode: modeService?.getMode(),
@@ -964,7 +970,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               taskPlan: taskPlanService,
               attachments: attachmentQueue,
               mode: modeService?.getMode(),
-              cwd: process.cwd()
+              cwd,
+              workspaceStateDir,
             },
             {
               onClear: () => {
@@ -1048,7 +1055,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           renderer.renderBanner({
             modelName: model.name,
             thinkingLevel: model.thinkingLevel,
-            cwd: process.cwd(),
+            cwd,
             toolNames: getVisibleTools(tools).map((t) => t.name),
             sessionCount: initialHistory.length,
             mode: modeService?.getMode(),
@@ -1079,7 +1086,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
           const autocomplete = new TuiAutocompleteController({
             commands,
-            listWorkspaceFiles: (query) => listSafeWorkspaceFiles(process.cwd(), query, 12),
+            listWorkspaceFiles: (query) => listSafeWorkspaceFiles(cwd, query, 12),
             onRender: (items, selectedIdx) => {
               renderer.setPopupState([...items], selectedIdx);
             }
@@ -1293,40 +1300,35 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 return;
               }
 
-              if (ev.kind === "press" && ev.button === "left" && !activeTurnController) {
-                if (permPopupOpen) {
-                  if (hit.target === "perm_item") {
-                    permissionService?.setPermissionMode(hit.mode);
-                    closePermPopup();
-                  } else if (hit.target === "input_permission") {
-                    closePermPopup();
-                  } else if (hit.target !== "perm_box") {
-                    closePermPopup();
-                  }
-                  return;
-                }
-                if (hit.target === "popup_item") {
-                  autocomplete.setSelectedIndex(hit.index);
+              handleTuiLeftPress(ev, {
+                renderer,
+                isTurnActive: () => activeTurnController !== undefined,
+                isPermPopupOpen: () => permPopupOpen,
+                closePermPopup,
+                closePopup,
+                togglePermissionPopover,
+                setPermissionMode: (mode) => permissionService?.setPermissionMode(mode),
+                applyPopupSelection: (index) => {
+                  autocomplete.setSelectedIndex(index);
                   applyPopupSelection("enter");
-                } else if (hit.target === "sidebar_file") {
-                  if (hit.index !== renderer.getSelectedFileIndex()) {
-                    renderer.selectSidebarFile(hit.index);
+                },
+                clickSidebarFile: (index) => {
+                  if (index !== renderer.getSelectedFileIndex()) {
+                    renderer.selectSidebarFile(index);
                   } else {
                     const selected = renderer.getSelectedFileChange();
                     if (selected) {
                       openFileDiffDetailModal(dialogService, selected, false);
                     }
                   }
-                } else if (hit.target === "sidebar_diff") {
+                },
+                openSelectedFileDiff: () => {
                   const selected = renderer.getSelectedFileChange();
                   if (selected) {
                     openFileDiffDetailModal(dialogService, selected, false);
                   }
-                } else if (hit.target === "input_permission") {
-                  closePopup();
-                  togglePermissionPopover();
-                } else if (hit.target === "input_thinking") {
-                  closePopup();
+                },
+                cycleThinking: () => {
                   const supported = modelSwitcher?.getSupportedThinkingLevels?.() ?? [];
                   if (supported.length > 0 && modelSwitcher?.setThinkingLevel) {
                     const cycle: Array<typeof model.thinkingLevel> = [undefined, ...supported];
@@ -1338,18 +1340,11 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                       // 忽略不可切换模型的点击
                     }
                   }
-                } else if (hit.target === "transcript_tool_group") {
-                  renderer.toggleToolGroupById(hit.groupId);
-                } else if (hit.target === "transcript_tool") {
-                  renderer.toggleToolOutputById(hit.callId);
-                } else if (hit.target === "jump_latest") {
-                  renderer.scrollToLatest();
-                } else if (hit.target === "input") {
-                  rawInput?.setCursor(hit.cursorIndex);
-                } else if (hit.target === "outside" && autocomplete.isOpen()) {
-                  autocomplete.dismiss();
-                }
-              }
+                },
+                setInputCursor: (cursorIndex) => rawInput?.setCursor(cursorIndex),
+                isAutocompleteOpen: () => autocomplete.isOpen(),
+                dismissAutocomplete: () => autocomplete.dismiss()
+              });
             }
           });
           rawInput.start();
@@ -1382,7 +1377,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         renderer.renderBanner({
           modelName: model.name,
           thinkingLevel: model.thinkingLevel,
-          cwd: process.cwd(),
+          cwd,
           toolNames: getVisibleTools(tools).map((t) => t.name),
           sessionCount: session.getHistory().length,
           mode: modeService?.getMode(),

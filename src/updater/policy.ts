@@ -1,7 +1,7 @@
 /**
  * LinCode - 更新策略决策器与结构化诊断错误 (Update Policy & Diagnostics)
  *
- * 参考 OpenCode `updater-action.ts` 与 `UpgradeError` 设计：
+ * 更新策略与错误处理：
  * 1. 纯函数 `decideUpdateAction` 独立判定 `none | notify | auto | blocked-major`，与 IO 解耦；
  * 2. `UpdateError` 统一携带标题、脱色精简输出（最后 12 行 / 2000 字符）、建议命令与重试指引；
  * 3. `conciseOutputDetail` 自动剥离 VT/ANSI 控制字符与 `\r` 进度条噪声。

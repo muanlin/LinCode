@@ -7,6 +7,7 @@
  */
 
 import { resolve } from "node:path";
+import { normalizeWorkspaceStateDir } from "../config/workspace-config.ts";
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
@@ -29,6 +30,7 @@ import { formatDoctorReportLines, runDoctorDiagnostics } from "../diagnostics/do
 
 export interface CommandsPluginConfig {
   workspaceDir?: string | undefined;
+  workspaceStateDir: string;
 }
 
 function normalizeCommandName(name: string): string {
@@ -82,13 +84,17 @@ export function createCommandsPlugin(): PluginDefinition<CommandsPluginConfig> {
         workspaceDir:
           typeof r["workspaceDir"] === "string" && r["workspaceDir"].trim() !== ""
             ? resolve(r["workspaceDir"])
-            : undefined
+            : undefined,
+        workspaceStateDir: normalizeWorkspaceStateDir(
+          typeof r["workspaceStateDir"] === "string" ? r["workspaceStateDir"] : undefined
+        )
       };
     },
 
     async activate(ctx, config) {
       const dialog = ctx.getOptional(DialogServiceKey);
       const workspaceDir = config.workspaceDir ?? process.cwd();
+      const templates = `${config.workspaceStateDir}/commands/*.md`;
       const primary = new Map<string, SlashCommandDefinition>();
       const aliasToPrimary = new Map<string, string>();
 
@@ -238,7 +244,7 @@ export function createCommandsPlugin(): PluginDefinition<CommandsPluginConfig> {
 
       const reloadCustomCommands = async (dir: string): Promise<{ loaded: string[]; skipped: string[] }> => {
         disposeCustomCommands();
-        const specs = await loadCustomMarkdownCommands(dir);
+        const specs = await loadCustomMarkdownCommands(dir, config.workspaceStateDir);
         const loaded: string[] = [];
         const skipped: string[] = [];
         for (const spec of specs) {
@@ -270,7 +276,7 @@ export function createCommandsPlugin(): PluginDefinition<CommandsPluginConfig> {
       ctx.onDispose(
         registry.register({
           name: "/commands",
-          description: "列出或重载工作区 .lincode/commands/*.md 自定义命令",
+          description: `列出或重载工作区 ${templates} 自定义命令`,
           usage: "/commands [reload]",
           execute: async ({ args, cwd, io }) => {
             if (args[0]?.toLowerCase() === "reload") {
@@ -278,23 +284,23 @@ export function createCommandsPlugin(): PluginDefinition<CommandsPluginConfig> {
               io.info(
                 res.loaded.length > 0
                   ? `已重新加载 ${res.loaded.length} 个自定义命令: ${res.loaded.join(", ")}`
-                  : "未在 .lincode/commands/*.md 发现可加载的自定义命令。"
+                  : `未在 ${templates} 发现可加载的自定义命令。`
               );
               for (const warnMsg of res.skipped) {
                 io.warn(warnMsg);
               }
               return;
             }
-            const customSpecs = await loadCustomMarkdownCommands(cwd || workspaceDir);
+            const customSpecs = await loadCustomMarkdownCommands(cwd || workspaceDir, config.workspaceStateDir);
             if (dialog) {
               if (customSpecs.length === 0) {
                 dialog.openModal({
                   title: "工作区自定义斜杠命令 (/commands)",
-                  subtitle: "共 0 个模板 (.lincode/commands/*.md)",
+                  subtitle: `共 0 个模板 (${templates})`,
                   size: "medium",
                   lines: [
                     "当前工作区未发现自定义斜杠命令模板。",
-                    "可在 `.lincode/commands/<name>.md` 创建 Markdown 模板（支持 $ARGUMENTS / $1..$9 替换），",
+                    `可在 ${config.workspaceStateDir}/commands/<name>.md 创建 Markdown 模板（支持 $ARGUMENTS / $1..$9 替换），`,
                     "随后运行 `/commands reload` 即时加载生效。"
                   ],
                   footerHint: "Esc 关闭"
@@ -303,7 +309,7 @@ export function createCommandsPlugin(): PluginDefinition<CommandsPluginConfig> {
               }
               dialog.openModal({
                 title: "工作区自定义斜杠命令 (/commands)",
-                subtitle: `共 ${customSpecs.length} 个模板 (.lincode/commands/*.md)`,
+                subtitle: `共 ${customSpecs.length} 个模板 (${templates})`,
                 searchable: true,
                 size: "medium",
                 items: customSpecs.map((item) => ({
@@ -336,7 +342,7 @@ export function createCommandsPlugin(): PluginDefinition<CommandsPluginConfig> {
               return;
             }
             if (customSpecs.length === 0) {
-              io.info("当前未发现自定义命令。可在 `.lincode/commands/<name>.md` 创建模板并使用 `/commands reload` 重载。");
+              io.info(`当前未发现自定义命令。可在 ${config.workspaceStateDir}/commands/<name>.md 创建模板并使用 /commands reload 重载。`);
               return;
             }
             io.raw(`自定义命令 (${customSpecs.length}):`);

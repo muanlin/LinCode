@@ -20,7 +20,7 @@ export { computeArgsHash };
 
 const READ_ONLY_TOOLS = new Set(["calculator", "list_files", "read_file", "glob", "grep", "update_plan"]);
 
-export function createLocalPolicyPlugin(): PluginDefinition {
+export function createLocalPolicyPlugin(rootDir = process.cwd()): PluginDefinition {
   return {
     id: "policy-local",
     version: "1.0.0",
@@ -49,7 +49,7 @@ export function createLocalPolicyPlugin(): PluginDefinition {
 
             const diffLines =
               typeof args["path"] === "string"
-                ? await buildFileDiffPreview(process.cwd(), targetPath, content)
+                ? await buildFileDiffPreview(rootDir, targetPath, content)
                 : undefined;
 
             const approved = await approval.requestApproval(
@@ -80,7 +80,7 @@ export function createLocalPolicyPlugin(): PluginDefinition {
             const argsHash = computeArgsHash(toolName, args);
             const diffLines =
               typeof args["path"] === "string"
-                ? await buildEditDiffPreview(process.cwd(), targetPath, target, replacement, replaceAll)
+                ? await buildEditDiffPreview(rootDir, targetPath, target, replacement, replaceAll)
                 : undefined;
 
             const approved = await approval.requestApproval(

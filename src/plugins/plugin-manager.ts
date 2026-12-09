@@ -11,6 +11,7 @@
 import { realpath } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { loadNpmPluginModule } from "../runtime/package-loader.ts";
 import {
   CommandRegistryKey,
   DialogServiceKey,
@@ -52,6 +53,7 @@ export const CORE_PROTECTED_PLUGIN_IDS: ReadonlySet<string> = new Set([
   "policy-mode",
   "policy-readonly",
   "policy-local",
+  "agent-instructions",
   "session-memory",
   "storage-jsonl"
 ]);
@@ -63,6 +65,7 @@ export interface PluginInventorySeed {
   enabled: boolean;
   modulePath?: string | undefined;
   packageName?: string | undefined;
+  npmPackage?: Parameters<typeof loadNpmPluginModule>[0] | undefined;
   permissionTier?: PluginPermissionTier | undefined;
   config?: unknown;
   provides?: readonly string[] | undefined;
@@ -461,9 +464,15 @@ export function createPluginManagerPlugin(
         seed: PluginInventorySeed,
         bustCache: boolean
       ): Promise<PluginDefinition<unknown>> => {
-        if (seed.modulePath) {
-          const { absPath } = await resolveSafeModulePath(seed.modulePath);
-          const def = await loadExternalPluginModule(absPath, seed.id, bustCache);
+        if (seed.npmPackage || seed.modulePath) {
+          const loaded = seed.npmPackage ? await loadNpmPluginModule({ ...seed.npmPackage, bustCache }) : undefined;
+          const def = loaded?.definition ?? await loadExternalPluginModule(
+            (await resolveSafeModulePath(seed.modulePath!)).absPath, seed.id, bustCache
+          );
+          if (loaded) {
+            seed.modulePath = loaded.entryAbsPath;
+            seed.permissionTier = loaded.permissionTier;
+          }
           seed.version = def.version;
           seed.provides = (def.provides ?? []).map((k) => k.id);
           seed.requires = (def.requires ?? []).map((k) => k.id);
@@ -697,9 +706,16 @@ export function createPluginManagerPlugin(
         },
 
         async mountExternalPlugin(req): Promise<ManagedPluginRecord> {
+          const requested = inventory.get(req.id);
+          if (requested?.npmPackage || CORE_PROTECTED_PLUGIN_IDS.has(req.id)) {
+            throw new Error(`插件 '${req.id}' 不能由工作区模块替换`);
+          }
           const { absPath, relPath } = await resolveSafeModulePath(req.modulePath);
           const def = await loadExternalPluginModule(absPath, req.id, true);
           const existing = inventory.get(def.id);
+          if (existing?.npmPackage || CORE_PROTECTED_PLUGIN_IDS.has(def.id)) {
+            throw new Error(`插件 '${def.id}' 不能由工作区模块替换`);
+          }
 
           if (existing && existing.enabled && !req.reloadIfExists) {
             throw new Error(`插件 '${def.id}' 已挂载，如需热替换请开启 reloadIfExists`);

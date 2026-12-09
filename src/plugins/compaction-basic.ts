@@ -41,6 +41,7 @@ export interface CompactionBasicConfig {
   thresholdRatio?: number | undefined;
   preserveRecentGroups: number;
   prunedToolOutputChars: number;
+  maxUncompactedMessages: number;
   enableLlmSummary: boolean;
 }
 
@@ -105,6 +106,10 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
         thresholdRatio,
         preserveRecentGroups,
         prunedToolOutputChars,
+        maxUncompactedMessages: typeof r["maxUncompactedMessages"] === "number" &&
+          Number.isFinite(r["maxUncompactedMessages"]) && r["maxUncompactedMessages"] > 0
+          ? Math.max(8, Math.floor(r["maxUncompactedMessages"]))
+          : 0,
         enableLlmSummary
       };
     },
@@ -286,12 +291,16 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
 
           const { maxContextTokens, thresholdRatio } = resolveActiveBudget();
           const ratio = maxContextTokens > 0 ? estimatedTokens / maxContextTokens : 0;
+          const watermark = state && state.compactedUpToIndex <= dialogMsgs.length ? state.compactedUpToIndex : 0;
+          const needsByMessageCount = config.maxUncompactedMessages > 0 &&
+            dialogMsgs.length - watermark >= config.maxUncompactedMessages &&
+            planCompactionSplit(dialogMsgs, watermark, config.preserveRecentGroups).newGroupsToCompact.length > 0;
           return {
             estimatedTokens,
             maxContextTokens,
             ratio,
             lastReportedPromptTokens,
-            needsCompaction: ratio >= thresholdRatio
+            needsCompaction: ratio >= thresholdRatio || needsByMessageCount
           };
         },
 

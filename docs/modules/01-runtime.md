@@ -42,3 +42,25 @@
 node --test tests/contracts/plugin-runtime.test.ts tests/unit/dsh-compat.test.ts
 npm.cmd run typecheck
 ```
+
+## 6. 嵌入 LinCode
+
+`lincode/host` 导出 `startFromAppConfig`、`resolveBootstrapAppConfig` 和 `runBootstrap`。应用显式调用启动入口。嵌入已有进程时，`startFromAppConfig` 返回运行时，调用方负责执行 `runtime.shutdown()`。
+
+```ts
+import { runBootstrap } from "lincode/host";
+
+await runBootstrap({
+  applicationRootDir: appInstallDir,
+  workspaceDir: projectDir,
+  workspaceStateDir: ".myapp",
+  defaultConfigPath: "configs/default.json",
+  argv: process.argv.slice(2)
+});
+```
+
+- `workspaceDir` 是工程根，默认取进程当前目录。`startFromAppConfig` 使用对应的 `rootDir`，并接受 `applicationRootDir` 和 `workspaceStateDir`。
+- `workspaceStateDir` 是工程根下的单个目录名，默认 `.lincode`。局部配置、规则、会话、导出、插件自动发现和启停状态按该目录定位。可信基础配置可单独指定 JSONL 存储目录。框架更新锁继续使用 `.lincode/framework-lock.json`。
+- 基础配置的 npm 插件从 `applicationRootDir` 解析，工作区配置新增的 npm 插件从工程根解析。每个条目可通过 `packageName` 和 `subpath` 指定入口。包提供多个插件时省略包级 `lincode.pluginId`，配置条目 ID 须与插件 ID 一致。
+- `runBootstrap(defaultConfigPath)` 仍可直接调用。相对 `defaultConfigPath` 以应用安装根为基准，显式 `--config` 以工程根为基准。当指定应用安装根时，由应用管理启动时的更新。
+- `lincode/workspace` 提供工作区路径守卫，`lincode/documents` 提供 `extractPdfTextFromBuffer`。当前插件 API 版本为 `1.0`。

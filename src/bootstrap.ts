@@ -17,15 +17,22 @@ import {
 } from "./config/app-config.ts";
 import {
   findWorkspaceConfigFile,
+  isWorkspacePluginEntry,
   loadWorkspaceConfigFile,
-  mergeWorkspaceAppConfig
+  mergeWorkspaceAppConfig,
+  normalizeWorkspaceStateDir,
+  validateWorkspaceStoragePaths
 } from "./config/workspace-config.ts";
+import { applyBuiltinWorkspace, constrainBuiltinWorkspace, resolveSessionDir, resolveWorkspaceStateDir } from "./config/host-workspace.ts";
+import { resolveSafeExistingPath, resolveSafeWritePath } from "./core/shared/path-guard.ts";
 import {
   applyCliConfigOverrides,
   formatCliHelpText,
   parseBootstrapCliArgs
 } from "./config/cli-args.ts";
 import { resolveHeadlessPrompt, runHeadlessPrintTurn } from "./cli/headless.ts";
+import { parseSessionExportArgs, runSessionExport, SESSION_EXPORT_USAGE } from "./cli/session-export.ts";
+import { resolveLinCodePackageRoot } from "./core/shared/package-root.ts";
 import { createPathAttachments } from "./context/attachments.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "./diagnostics/doctor.ts";
 import {
@@ -71,7 +78,22 @@ export interface StartAppOptions {
   includeCli?: boolean | undefined;
   silentLogger?: boolean | undefined;
   rootDir?: string | undefined;
+  applicationRootDir?: string | undefined;
+  workspaceStateDir?: string | undefined;
   persistPluginState?: boolean | undefined;
+}
+
+export interface ApplicationHostOptions {
+  workspaceDir?: string | undefined;
+  applicationRootDir?: string | undefined;
+  workspaceStateDir?: string | undefined;
+  defaultConfigPath?: string | undefined;
+  argv?: readonly string[] | undefined;
+}
+
+export interface ResolveBootstrapAppConfigOptions extends Pick<ApplicationHostOptions, "workspaceDir" | "workspaceStateDir"> {
+  configPath: string;
+  disableLocalConfig?: boolean | undefined;
 }
 
 export async function startFromAppConfig(
@@ -79,10 +101,13 @@ export async function startFromAppConfig(
   options: StartAppOptions = {}
 ): Promise<PluginRuntime> {
   const rootDir = resolve(options.rootDir ?? process.cwd());
+  const applicationRootDir = resolve(options.applicationRootDir ?? rootDir);
+  const stateName = normalizeWorkspaceStateDir(options.workspaceStateDir);
+  const stateDir = await resolveWorkspaceStateDir(rootDir, stateName);
   const stateFilePath =
     options.persistPluginState === false
       ? undefined
-      : resolve(rootDir, ".lincode", "plugins-state.json");
+      : await resolveSafeWritePath(rootDir, resolve(stateDir, "plugins-state.json"));
 
   const runtime = new PluginRuntime(
     options.silentLogger
@@ -98,7 +123,7 @@ export async function startFromAppConfig(
   const autoDiscoverDirs =
     appConfig.autoDiscover?.dirs && appConfig.autoDiscover.dirs.length > 0
       ? appConfig.autoDiscover.dirs
-      : [".lincode/plugins"];
+      : [`${stateName}/plugins`];
   const autoDiscoverDisabledSet = new Set(appConfig.autoDiscover?.disabled ?? []);
 
   const inventorySeeds: PluginInventorySeed[] = [];
@@ -108,7 +133,8 @@ export async function startFromAppConfig(
     async () => {
       await runtime.shutdown();
     },
-    undefined
+    undefined,
+    { workspaceDir: rootDir, workspaceStateDir: stateName }
   );
 
   const listToolNames = (): readonly string[] => {
@@ -143,6 +169,13 @@ export async function startFromAppConfig(
   const explicitIds = new Set<string>();
   const explicitPaths = new Set<string>();
   const explicitRegistrations: PluginRegistration[] = [];
+  const needsInstructions = options.applicationRootDir !== undefined ||
+    appConfig.plugins.some((entry) => entry.id === "agent-loop" && entry.enabled !== false);
+  if (needsInstructions && !appConfig.plugins.some((entry) => entry.id === "agent-instructions")) {
+    const instructions = catalog.get("agent-instructions")!();
+    explicitIds.add(instructions.id);
+    explicitRegistrations.push({ plugin: instructions });
+  }
 
   for (const entry of appConfig.plugins) {
     if ((entry.id === "cli" || entry.id === "cli-tui") && options.includeCli === false) {
@@ -172,7 +205,10 @@ export async function startFromAppConfig(
         continue;
       }
 
-      const def = await loadExternalPluginModule(absPath, entry.id, false);
+      const safePath = options.applicationRootDir === undefined
+        ? absPath
+        : await resolveSafeExistingPath(rootDir, entry.modulePath);
+      const def = await loadExternalPluginModule(safePath, entry.id, false);
       explicitIds.add(def.id);
       inventorySeeds.push({
         id: def.id,
@@ -191,27 +227,30 @@ export async function startFromAppConfig(
 
     if (entry.packageName !== undefined) {
       explicitIds.add(entry.id);
-      if (explicitDisabled) {
-        inventorySeeds.push({
-          id: entry.id,
-          version: "0.0.0",
-          source: "package",
-          packageName: entry.packageName,
-          permissionTier: entry.permissionTier,
-          enabled: false
-        });
-        continue;
-      }
-
-      const loadedPkg = await loadNpmPluginModule({
-        rootDir,
+      const npmPackage = {
+        rootDir: isWorkspacePluginEntry(entry) ? rootDir : applicationRootDir,
         packageName: entry.packageName,
         fallbackId: entry.id,
         subpath: entry.subpath,
         allowedPackages: appConfig.registry?.allowedPackages,
         maxPermissionTier: appConfig.registry?.maxPermissionTier,
         overridePermissionTier: entry.permissionTier
-      });
+      };
+      if (explicitDisabled) {
+        inventorySeeds.push({
+          id: entry.id,
+          version: "0.0.0",
+          source: "package",
+          packageName: entry.packageName,
+          npmPackage,
+          config: entry.config,
+          permissionTier: entry.permissionTier,
+          enabled: false
+        });
+        continue;
+      }
+
+      const loadedPkg = await loadNpmPluginModule(npmPackage);
       explicitIds.add(loadedPkg.definition.id);
       explicitPaths.add(loadedPkg.entryAbsPath);
       inventorySeeds.push({
@@ -219,6 +258,7 @@ export async function startFromAppConfig(
         version: loadedPkg.definition.version,
         source: "package",
         packageName: entry.packageName,
+        npmPackage,
         permissionTier: loadedPkg.permissionTier,
         enabled: true,
         modulePath: loadedPkg.entryAbsPath,
@@ -237,6 +277,10 @@ export async function startFromAppConfig(
     }
 
     const def = factory();
+    const builtinConfig = applyBuiltinWorkspace(entry, rootDir, stateDir, stateName);
+    const config = options.applicationRootDir === undefined
+      ? builtinConfig
+      : await constrainBuiltinWorkspace(rootDir, builtinConfig);
     explicitIds.add(entry.id);
     explicitIds.add(def.id);
 
@@ -246,7 +290,7 @@ export async function startFromAppConfig(
         version: def.version,
         source: "builtin",
         enabled: false,
-        config: entry.config,
+        config,
         provides: (def.provides ?? []).map((k) => k.id),
         requires: (def.requires ?? []).map((k) => k.id),
         protected: isProtected
@@ -259,12 +303,12 @@ export async function startFromAppConfig(
       version: def.version,
       source: "builtin",
       enabled: true,
-      config: entry.config,
+      config,
       provides: (def.provides ?? []).map((k) => k.id),
       requires: (def.requires ?? []).map((k) => k.id),
       protected: isProtected
     });
-    explicitRegistrations.push({ plugin: def, config: entry.config });
+    explicitRegistrations.push({ plugin: def, config });
   }
 
   // 扫描本地自动发现目录（如 `.lincode/plugins/*.ts`）
@@ -377,29 +421,63 @@ export async function startFromAppConfig(
   return runtime;
 }
 
-export async function resolveBootstrapAppConfig(options: {
-  configPath: string;
-  workspaceDir?: string | undefined;
-  disableLocalConfig?: boolean | undefined;
-}): Promise<{ appConfig: AppConfig; workspaceConfigPath?: string | undefined }> {
+export async function resolveBootstrapAppConfig(options: ResolveBootstrapAppConfigOptions): Promise<{ appConfig: AppConfig; workspaceConfigPath?: string | undefined }> {
   const workspaceDir = resolve(options.workspaceDir ?? process.cwd());
   const baseConfig = await loadAppConfigFile(options.configPath);
   if (options.disableLocalConfig) {
     return { appConfig: baseConfig };
   }
 
-  const localConfigPath = await findWorkspaceConfigFile(workspaceDir);
+  const localConfigPath = await findWorkspaceConfigFile(workspaceDir, options.workspaceStateDir);
   if (!localConfigPath || resolve(localConfigPath) === resolve(options.configPath)) {
     return { appConfig: baseConfig };
   }
 
   const wsConfig = await loadWorkspaceConfigFile(localConfigPath);
+  await validateWorkspaceStoragePaths(workspaceDir, wsConfig);
   const merged = mergeWorkspaceAppConfig(baseConfig, wsConfig);
   return { appConfig: merged, workspaceConfigPath: localConfigPath };
 }
 
-export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
-  const cli = parseBootstrapCliArgs(process.argv.slice(2));
+function resolveSessionDirectory(appConfig: AppConfig, workspaceDir: string, stateDir: string): string {
+  const config: unknown = appConfig.plugins.find(
+    (plugin) => plugin.id === "storage-jsonl" && plugin.enabled !== false
+  )?.config;
+  return resolveSessionDir(config, workspaceDir, stateDir);
+}
+
+export function runBootstrap(defaultConfigPath?: string): Promise<void>;
+export function runBootstrap(options: ApplicationHostOptions): Promise<void>;
+export async function runBootstrap(input: string | ApplicationHostOptions = {}): Promise<void> {
+  const host = typeof input === "string" ? { defaultConfigPath: input } : input;
+  const argv = host.argv ?? process.argv.slice(2);
+  const workspaceDir = resolve(host.workspaceDir ?? process.cwd());
+  const applicationRootDir = host.applicationRootDir ? resolve(host.applicationRootDir) : undefined;
+  const defaultConfigPath = host.defaultConfigPath === undefined
+    ? undefined
+    : resolve(applicationRootDir ?? process.cwd(), host.defaultConfigPath);
+  const workspaceStateDir = normalizeWorkspaceStateDir(host.workspaceStateDir);
+  const hostStart = { rootDir: workspaceDir, applicationRootDir, workspaceStateDir };
+  if (argv[0] === "export") {
+    const options = parseSessionExportArgs(argv.slice(1));
+    if (options.help) {
+      console.log(SESSION_EXPORT_USAGE);
+      return;
+    }
+    const configPath = options.configPath
+      ? resolve(workspaceDir, options.configPath)
+      : defaultConfigPath ?? resolve(applicationRootDir ?? resolveLinCodePackageRoot(import.meta.url), "configs/mock-readonly.json");
+    const { appConfig } = await resolveBootstrapAppConfig({
+      configPath,
+      workspaceDir,
+      workspaceStateDir,
+      disableLocalConfig: options.disableLocalConfig
+    });
+    const stateDir = await resolveWorkspaceStateDir(workspaceDir, workspaceStateDir);
+    await runSessionExport(options, workspaceDir, resolveSessionDirectory(appConfig, workspaceDir, stateDir));
+    return;
+  }
+  const cli = parseBootstrapCliArgs(argv);
   if (cli.help) {
     console.log(formatCliHelpText(APP_VERSION));
     return;
@@ -409,10 +487,9 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
     return;
   }
 
-  const workspaceDir = process.cwd();
   const configPath = cli.configPath
-    ? resolve(cli.configPath)
-    : defaultConfigPath ?? resolve(workspaceDir, "configs/mock-readonly.json");
+    ? resolve(workspaceDir, cli.configPath)
+    : defaultConfigPath ?? resolve(applicationRootDir ?? workspaceDir, "configs/mock-readonly.json");
 
   if (cli.doctor) {
     let baseConfig: AppConfig | undefined;
@@ -421,7 +498,7 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
     } catch {
       baseConfig = undefined;
     }
-    const report = await runDoctorDiagnostics({ workspaceDir, baseConfig });
+    const report = await runDoctorDiagnostics({ workspaceDir, workspaceStateDir, baseConfig });
     for (const line of formatDoctorReportLines(report)) {
       console.log(line);
     }
@@ -444,7 +521,7 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
   }
 
   if (cli.rollbackUpdate) {
-    const rb = await rollbackUpdate();
+    const rb = await rollbackUpdate(host.workspaceDir);
     console.log(rb.message);
     if (!rb.rolledBack) {
       process.exitCode = 1;
@@ -453,7 +530,7 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
   }
 
   if (cli.checkUpdate) {
-    const res = await checkForUpdates({ forceCheck: true });
+    const res = await checkForUpdates({ forceCheck: true, projectRoot: host.workspaceDir });
     for (const line of formatUpdateCheckLines(res)) {
       console.log(line);
     }
@@ -465,6 +542,7 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
 
   if (cli.update) {
     const res = await runUpdate({
+      projectRoot: host.workspaceDir,
       targetVersion: cli.updateTarget,
       method: cli.updateMethod,
       executePackageManager: cli.updateMethod === "npm" || cli.updateMethod === "pnpm" || cli.updateMethod === "yarn" || cli.updateMethod === "bun",
@@ -485,11 +563,13 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
   const resolved = await resolveBootstrapAppConfig({
     configPath,
     workspaceDir,
+    workspaceStateDir,
     disableLocalConfig: cli.disableLocalConfig
   });
 
   // 默认启动期自动从 GitHub 探测新版本并更新（无头 --print、CI 与 --no-update-check 自动跳过）
   const startupUpdate = await runStartupAutoUpdate({
+    projectRoot: host.workspaceDir,
     enabled: resolved.appConfig.update?.enabled,
     mode: resolved.appConfig.update?.mode ?? "auto",
     repo: resolved.appConfig.update?.repo,
@@ -500,7 +580,7 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
     checkIntervalMinutes: resolved.appConfig.update?.checkIntervalMinutes,
     timeoutMs: resolved.appConfig.update?.timeoutMs,
     headless: cli.print,
-    disableUpdateCheck: cli.noUpdateCheck
+    disableUpdateCheck: cli.noUpdateCheck || applicationRootDir !== undefined
   });
   if (startupUpdate.relaunched) {
     process.exitCode = startupUpdate.relaunchExitCode ?? 0;
@@ -509,20 +589,8 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
 
   let effectiveSessionId = cli.sessionId;
   if (cli.continueSession && !effectiveSessionId) {
-    const jsonlEntry = resolved.appConfig.plugins.find(
-      (p) => p.id === "storage-jsonl" && p.enabled !== false
-    );
-    const jsonlCfg =
-      typeof jsonlEntry?.config === "object" &&
-      jsonlEntry.config !== null &&
-      !Array.isArray(jsonlEntry.config)
-        ? (jsonlEntry.config as Record<string, unknown>)
-        : undefined;
-    const sessionDir =
-      typeof jsonlCfg?.["dir"] === "string" && jsonlCfg["dir"].trim() !== ""
-        ? resolve(jsonlCfg["dir"])
-        : resolve(workspaceDir, ".lincode", "sessions");
-    effectiveSessionId = await findLatestSessionId(sessionDir);
+    const stateDir = await resolveWorkspaceStateDir(workspaceDir, workspaceStateDir);
+    effectiveSessionId = await findLatestSessionId(resolveSessionDirectory(resolved.appConfig, workspaceDir, stateDir));
   }
 
   const appConfig = applyCliConfigOverrides(resolved.appConfig, {
@@ -541,7 +609,7 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
     const runtime = await startFromAppConfig(appConfig, {
       includeCli: false,
       silentLogger: true,
-      rootDir: workspaceDir
+      ...hostStart
     });
     const execution = await runHeadlessPrintTurn({
       runtime,
@@ -558,7 +626,7 @@ export async function runBootstrap(defaultConfigPath?: string): Promise<void> {
 
   const runtime = await startFromAppConfig(appConfig, {
     includeCli: !cli.web,
-    rootDir: workspaceDir
+    ...hostStart
   });
 
   const hasCliTui =

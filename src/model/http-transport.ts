@@ -5,6 +5,8 @@
  * 避免重复请求构造、取消/超时信号组合、HTTP 错误脱敏与 SSE 逐行读取逻辑。
  */
 
+import { addAbortListener } from "node:events";
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -41,6 +43,7 @@ export interface SendJsonPostOptions {
   headers: Record<string, string>;
   payload: Record<string, unknown>;
   timeoutMs: number;
+  streamIdleTimeout?: boolean | undefined;
   signal?: AbortSignal | undefined;
   providerLabel: string;
   apiKeyEnvName: string;
@@ -134,10 +137,27 @@ async function waitForRetry(
   });
 }
 
-export async function sendJsonPost(
-  options: SendJsonPostOptions
-): Promise<{ response: Response; timeoutSignal: AbortSignal }> {
-  const timeoutSignal = AbortSignal.timeout(options.timeoutMs);
+export interface SendJsonPostResult {
+  response: Response;
+  timeoutSignal: AbortSignal;
+  streamTimeout?: { touch(): void; dispose(): void } | undefined;
+}
+
+function createRefreshableTimeout(timeoutMs: number) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return {
+    signal: controller.signal,
+    touch() {
+      if (!controller.signal.aborted) timer.refresh();
+    },
+    dispose() { clearTimeout(timer); }
+  };
+}
+
+export async function sendJsonPost(options: SendJsonPostOptions): Promise<SendJsonPostResult> {
+  const streamTimeout = options.streamIdleTimeout ? createRefreshableTimeout(options.timeoutMs) : undefined;
+  const timeoutSignal = streamTimeout?.signal ?? AbortSignal.timeout(options.timeoutMs);
   const combinedSignal = options.signal
     ? AbortSignal.any([options.signal, timeoutSignal])
     : timeoutSignal;
@@ -155,27 +175,53 @@ export async function sendJsonPost(
       ? options.maxRetryDelayMs
       : DEFAULT_MAX_RETRY_DELAY_MS;
 
-  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    let response: Response;
-    try {
-      response = await options.fetchImpl(options.url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...options.headers
-        },
-        body: JSON.stringify(options.payload),
-        signal: combinedSignal
-      });
-    } catch (err: unknown) {
-      if (timeoutSignal.aborted) {
-        throw new Error(`${options.providerLabel} 请求超时 (${options.timeoutMs}ms)`);
+  let returnedResponse = false;
+  try {
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      let response: Response;
+      try {
+        response = await options.fetchImpl(options.url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...options.headers
+          },
+          body: JSON.stringify(options.payload),
+          signal: combinedSignal
+        });
+      } catch (err: unknown) {
+        if (timeoutSignal.aborted) {
+          throw new Error(`${options.providerLabel} 请求超时 (${options.timeoutMs}ms)`);
+        }
+        if (options.signal?.aborted) {
+          throw new Error(`${options.providerLabel} 请求已被用户取消`);
+        }
+        if (attempt < maxRetries) {
+          const delayMs = computeRetryDelayMs(attempt, baseDelayMs, maxDelayMs);
+          await waitForRetry(delayMs, {
+            combinedSignal,
+            timeoutSignal,
+            userSignal: options.signal,
+            providerLabel: options.providerLabel,
+            timeoutMs: options.timeoutMs
+          });
+          continue;
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(`网络请求失败: ${msg}`);
       }
-      if (options.signal?.aborted) {
-        throw new Error(`${options.providerLabel} 请求已被用户取消`);
+
+      if (response.ok) {
+        streamTimeout?.touch();
+        returnedResponse = true;
+        return { response, timeoutSignal, streamTimeout };
       }
-      if (attempt < maxRetries) {
-        const delayMs = computeRetryDelayMs(attempt, baseDelayMs, maxDelayMs);
+
+      if (isRetryableStatus(response.status) && attempt < maxRetries) {
+        const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"), maxDelayMs);
+        const delayMs = computeRetryDelayMs(attempt, baseDelayMs, maxDelayMs, retryAfterMs);
+        // 尽量释放未消费的响应体，避免连接占用
+        await response.body?.cancel().catch(() => {});
         await waitForRetry(delayMs, {
           combinedSignal,
           timeoutSignal,
@@ -185,33 +231,14 @@ export async function sendJsonPost(
         });
         continue;
       }
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(`网络请求失败: ${msg}`);
+
+      throw new Error(mapHttpError(response.status, options.providerLabel, options.apiKeyEnvName));
     }
 
-    if (response.ok) {
-      return { response, timeoutSignal };
-    }
-
-    if (isRetryableStatus(response.status) && attempt < maxRetries) {
-      const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"), maxDelayMs);
-      const delayMs = computeRetryDelayMs(attempt, baseDelayMs, maxDelayMs, retryAfterMs);
-      // 尽量释放未消费的响应体，避免连接占用
-      await response.body?.cancel().catch(() => {});
-      await waitForRetry(delayMs, {
-        combinedSignal,
-        timeoutSignal,
-        userSignal: options.signal,
-        providerLabel: options.providerLabel,
-        timeoutMs: options.timeoutMs
-      });
-      continue;
-    }
-
-    throw new Error(mapHttpError(response.status, options.providerLabel, options.apiKeyEnvName));
+    throw new Error(`${options.providerLabel} 请求失败: 已耗尽重试次数`);
+  } finally {
+    if (!returnedResponse) streamTimeout?.dispose();
   }
-
-  throw new Error(`${options.providerLabel} 请求失败: 已耗尽重试次数`);
 }
 
 export async function* readSseLines(
@@ -221,18 +248,24 @@ export async function* readSseLines(
     signal?: AbortSignal | undefined;
     providerLabel: string;
     timeoutMs: number;
+    streamTimeout?: SendJsonPostResult["streamTimeout"];
   }
 ): AsyncIterable<string> {
   const reader = body.getReader();
+  const signal = options.signal ? AbortSignal.any([options.signal, options.timeoutSignal]) : options.timeoutSignal;
+  const abort = addAbortListener(signal, () => { void reader.cancel(signal.reason).catch(() => {}); });
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
 
   try {
     while (true) {
+      signal.throwIfAborted();
       const { value, done } = await reader.read();
+      signal.throwIfAborted();
       if (done) {
         break;
       }
+      options.streamTimeout?.touch();
       buffer += decoder.decode(value, { stream: true });
       let newlineIdx = buffer.indexOf("\n");
       while (newlineIdx !== -1) {
@@ -248,13 +281,17 @@ export async function* readSseLines(
     }
   } catch (err: unknown) {
     if (options.timeoutSignal.aborted) {
-      throw new Error(`${options.providerLabel} 请求超时 (${options.timeoutMs}ms)`);
+      const scope = options.streamTimeout ? "流式响应空闲" : "请求";
+      throw new Error(`${options.providerLabel} ${scope}超时 (${options.timeoutMs}ms)`);
     }
     if (options.signal?.aborted) {
       throw new Error(`${options.providerLabel} 请求已被用户取消`);
     }
     throw err;
   } finally {
+    abort[Symbol.dispose]();
+    options.streamTimeout?.dispose();
+    void reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }

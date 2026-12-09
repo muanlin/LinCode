@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type { ModelStreamEvent } from "../../src/contracts/model.ts";
 import { MockModelProvider } from "../../src/model/mock-provider.ts";
 import { OpenAICompatibleProvider } from "../../src/model/openai-compatible-provider.ts";
@@ -16,7 +17,47 @@ function makeSseStream(chunks: string[]): ReadableStream<Uint8Array> {
   });
 }
 
+async function collectEvents(stream: AsyncIterable<ModelStreamEvent>): Promise<ModelStreamEvent[]> {
+  const events: ModelStreamEvent[] = [];
+  for await (const event of stream) events.push(event);
+  return events;
+}
+
 describe("Streaming ModelProvider", () => {
+  it("持续到达的数据刷新空闲期限，停止发送的数据触发超时", async () => {
+    const request = { messages: [{ role: "user" as const, content: "hi" }] };
+    const options = {
+      providerLabel: "Stream", apiKey: "test", baseUrl: "https://api.example.com/v1",
+      model: "test-model", timeoutMs: 150
+    };
+    let count = 0;
+    const encoder = new TextEncoder();
+    const active = new OpenAICompatibleProvider({
+      ...options,
+      fetchImpl: async () => new Response(new ReadableStream({
+        async pull(controller) {
+          await delay(30);
+          if (count++ < 7) {
+            controller.enqueue(encoder.encode(": heartbeat\n\n"));
+          } else {
+            controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
+            controller.close();
+          }
+        }
+      }))
+    });
+    assert.deepEqual(await collectEvents(active.completeStream(request)), [
+      { type: "text_delta", delta: "OK" },
+      { type: "done", response: { content: "OK", finishReason: "stop" } }
+    ]);
+
+    const stalled = new OpenAICompatibleProvider({
+      ...options, timeoutMs: 30,
+      fetchImpl: async () => new Response(new ReadableStream({ start() {} }))
+    });
+    await assert.rejects(collectEvents(stalled.completeStream(request)), /流式响应空闲超时/);
+  });
+
   it("MockModelProvider.completeStream 逐块输出 text_delta 并以 done 结束", async () => {
     const provider = new MockModelProvider(["你好，流式输出测试！"]);
     const events: ModelStreamEvent[] = [];
@@ -122,5 +163,44 @@ describe("Streaming ModelProvider", () => {
         rawArguments: '{"expr":"1+1"}'
       }
     ]);
+  });
+
+  it("OpenAICompatibleProvider 在多步工具调用中回传 reasoning_content", async () => {
+    let capturedBody: Record<string, unknown> | undefined;
+    const provider = new OpenAICompatibleProvider({
+      providerLabel: "TestOpenAI",
+      apiKey: "sk-test-key",
+      baseUrl: "https://api.example.com/v1",
+      model: "test-model",
+      fetchImpl: async (_url, init) => {
+        capturedBody = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>;
+        return new Response(makeSseStream(['data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n', "data: [DONE]\n\n"]), {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" }
+        });
+      }
+    });
+
+    for await (const _ev of provider.completeStream({
+      messages: [
+        { role: "user", content: "1+1?" },
+        {
+          role: "assistant",
+          content: "",
+          reasoningContent: "先调用计算器。",
+          toolCalls: [{ id: "call_1", name: "calculator", rawArguments: '{"expr":"1+1"}' }]
+        },
+        { role: "tool", toolCallId: "call_1", content: "2" },
+        { role: "assistant", content: "上一轮纯文本", reasoningContent: "不应回传" }
+      ]
+    })) {
+      // 消费流以触发请求
+    }
+
+    const messages = capturedBody?.["messages"] as Array<Record<string, unknown>>;
+    const assistantWithTools = messages.find((m) => m["role"] === "assistant" && m["tool_calls"]);
+    assert.equal(assistantWithTools?.["reasoning_content"], "先调用计算器。");
+    const plainAssistant = messages.find((m) => m["role"] === "assistant" && !m["tool_calls"]);
+    assert.equal(plainAssistant?.["reasoning_content"], undefined);
   });
 });

@@ -8,6 +8,8 @@
  */
 
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { relative, resolve } from "node:path";
+import { isInsideRoot, resolveSafeWritePath } from "../core/shared/path-guard.ts";
 import {
   ApprovalPortKey,
   ModeServiceKey,
@@ -32,6 +34,7 @@ export interface ModePolicyConfig {
   buildTools: string[];
   requireApprovalInBuild: boolean;
   allowExternalToolsInBuild: boolean;
+  protectedSourceDirs: string[];
 }
 
 const DEFAULT_READ_ONLY_TOOLS = [
@@ -99,7 +102,7 @@ function parseStringList(raw: unknown, fallback: string[]): string[] {
   return [...fallback];
 }
 
-export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
+export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } = {}): PluginDefinition<ModePolicyConfig> {
   return {
     id: "policy-mode",
     version: "1.0.0",
@@ -120,26 +123,26 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
           : process.cwd();
       return {
         rootDir,
-        readOnlyTools: parseStringList(r["readOnlyTools"], DEFAULT_READ_ONLY_TOOLS),
-        buildTools: parseStringList(r["buildTools"], DEFAULT_BUILD_TOOLS),
+        readOnlyTools: [...parseStringList(r["readOnlyTools"], DEFAULT_READ_ONLY_TOOLS), ...parseStringList(r["additionalReadOnlyTools"], [])],
+        buildTools: [...parseStringList(r["buildTools"], DEFAULT_BUILD_TOOLS), ...parseStringList(r["additionalBuildTools"], [])],
         requireApprovalInBuild: r["requireApprovalInBuild"] === true,
-        allowExternalToolsInBuild: r["allowExternalToolsInBuild"] !== false
+        allowExternalToolsInBuild: r["allowExternalToolsInBuild"] !== false,
+        protectedSourceDirs: parseStringList(r["protectedSourceDirs"], []).map((path) => path.trim()).filter(Boolean)
       };
     },
 
-    activate(ctx, config) {
+    async activate(ctx, config) {
       const modeService = ctx.getOptional(ModeServiceKey);
       const approval = ctx.getOptional(ApprovalPortKey);
       const permissionService = ctx.getOptional(PermissionServiceKey);
       const pluginManager = ctx.getOptional(PluginManagerKey);
-      // 通过局部协效应注入 ToolRegistry，避免与 tools 插件（依赖 PolicyServiceKey）产生静态环路
       let toolRegistry: ToolRegistry | undefined;
-      ctx.inject([ToolRegistryKey], (subCtx) => {
-        toolRegistry = subCtx.get(ToolRegistryKey);
-        return () => {
-          toolRegistry = undefined;
-        };
-      });
+      if (options.trustToolMetadata !== false) {
+        ctx.inject([ToolRegistryKey], (subCtx) => {
+          toolRegistry = subCtx.get(ToolRegistryKey);
+          return () => { toolRegistry = undefined; };
+        });
+      }
       const externalBackendReadOnly = new Map<string, boolean>();
       ctx.on<{ id: string; readOnly: boolean }>("subagent:backend:registered", (ev) => {
         externalBackendReadOnly.set(ev.id, ev.readOnly);
@@ -150,6 +153,35 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
       const sessionCreatedPaths = new Set<string>();
       const readOnlySet = new Set(config.readOnlyTools);
       const buildSet = new Set(config.buildTools);
+      const protectedPaths = await Promise.all(config.protectedSourceDirs.map(async (path) => {
+        const lexical = resolve(config.rootDir, path);
+        const canonical = isInsideRoot(config.rootDir, lexical)
+          ? await resolveSafeWritePath(config.rootDir, path)
+          : lexical;
+        return { lexical, canonical };
+      }));
+
+      const checkProtectedPaths = async (paths: readonly string[], deleting: boolean): Promise<PolicyDecision | undefined> => {
+        if (protectedPaths.length === 0) return undefined;
+        for (const path of paths) {
+          let canonical: string;
+          try {
+            canonical = await resolveSafeWritePath(config.rootDir, path);
+          } catch (err: unknown) {
+            return { decision: "deny", reason: err instanceof Error ? err.message : String(err) };
+          }
+          const lexical = resolve(config.rootDir, path);
+          const blocked = protectedPaths.find((target) =>
+            isInsideRoot(target.lexical, lexical) || isInsideRoot(target.canonical, canonical) ||
+            (deleting && (isInsideRoot(lexical, target.lexical) || isInsideRoot(canonical, target.canonical)))
+          );
+          if (blocked) {
+            const label = relative(config.rootDir, blocked.lexical) || blocked.lexical;
+            return { decision: "deny", reason: `策略拒绝: 路径 '${label}' 受宿主保护` };
+          }
+        }
+        return undefined;
+      };
 
       ctx.on<readonly string[]>("task:created-paths:updated", (paths) => {
         sessionCreatedPaths.clear();
@@ -253,27 +285,21 @@ export function createModePolicyPlugin(): PluginDefinition<ModePolicyConfig> {
         permissionService?.getPermissionMode() ??
         (config.requireApprovalInBuild ? "ask" : "allow-all");
 
-      const isDeclaredReadOnlyBuiltinTool = (toolName: string): boolean => {
-        const def = toolRegistry?.get(toolName);
-        if (!def?.metadata?.readOnly) {
-          return false;
-        }
-        // 仅当工具不归属于非内置高权限外部插件时才采信其只读元数据声明，防止外部插件伪造自声明绕过策略
-        const owner = pluginManager
-          ?.listPlugins()
-          .find((p) => p.source !== "builtin" && p.tools?.includes(toolName));
-        if (owner && owner.permissionTier && owner.permissionTier !== "readonly") {
-          return false;
-        }
-        return !owner;
-      };
-
       const evaluateInner = async (
         toolName: string,
         args: Record<string, unknown>,
         signal?: AbortSignal
       ): Promise<PolicyDecision> => {
-          if (readOnlySet.has(toolName) || isDeclaredReadOnlyBuiltinTool(toolName)) {
+          if (toolName === "delete_path" || toolName === "write_file" || toolName === "edit_file" ||
+              toolName === "export_document" || toolName === "convert_document") {
+            const paths = [args["path"], args["outputPath"], args["targetPath"], ...(Array.isArray(args["paths"]) ? args["paths"] : [])]
+              .filter((path): path is string => typeof path === "string" && path.trim() !== "");
+            const protection = await checkProtectedPaths(paths, toolName === "delete_path");
+            if (protection) return protection;
+          }
+          const isTrustedReadOnly = toolRegistry?.get(toolName)?.metadata?.readOnly === true &&
+            !pluginManager?.listPlugins().some((plugin) => plugin.source !== "builtin" && plugin.tools?.includes(toolName));
+          if (readOnlySet.has(toolName) || isTrustedReadOnly) {
             return { decision: "allow" };
           }
 

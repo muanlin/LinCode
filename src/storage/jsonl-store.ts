@@ -13,17 +13,12 @@
 import { appendFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { ChatMessage } from "../contracts/model.ts";
+import type { SessionEvent } from "../contracts/services/core.ts";
+import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
+
+export type { SessionEvent } from "../contracts/services/core.ts";
 
 export const SESSION_FORMAT_VERSION = 1;
-
-export interface SessionEvent {
-  formatVersion: number;
-  sessionId: string;
-  seq: number;
-  timestamp: string;
-  type: "message";
-  message: ChatMessage;
-}
 
 export interface RecoveryReport {
   messages: ChatMessage[];
@@ -88,6 +83,39 @@ function validateEvent(raw: unknown, expectedSessionId: string, expectedSeq: num
       throw new Error("事件 message.parts 格式非法");
     }
   }
+  // 会话分析元数据为可选字段，读取时校验已提供的值。
+  if (msg["reasoningContent"] !== undefined && typeof msg["reasoningContent"] !== "string") {
+    throw new Error("事件 message.reasoningContent 必须是字符串");
+  }
+  if (msg["modelId"] !== undefined && typeof msg["modelId"] !== "string") {
+    throw new Error("事件 message.modelId 必须是字符串");
+  }
+  if (
+    msg["finishReason"] !== undefined &&
+    msg["finishReason"] !== "stop" &&
+    msg["finishReason"] !== "length" &&
+    msg["finishReason"] !== "tool_calls" &&
+    msg["finishReason"] !== "unknown"
+  ) {
+    throw new Error("事件 message.finishReason 格式非法");
+  }
+  if (msg["toolName"] !== undefined && typeof msg["toolName"] !== "string") {
+    throw new Error("事件 message.toolName 必须是字符串");
+  }
+  if (
+    msg["toolStatus"] !== undefined &&
+    msg["toolStatus"] !== "completed" &&
+    msg["toolStatus"] !== "error" &&
+    msg["toolStatus"] !== "cancelled"
+  ) {
+    throw new Error("事件 message.toolStatus 格式非法");
+  }
+  if (msg["time"] !== undefined) {
+    const t = msg["time"];
+    if (!isRecord(t) || typeof t["start"] !== "number" || typeof t["end"] !== "number") {
+      throw new Error("事件 message.time 必须包含数值 start/end");
+    }
+  }
 
   return raw as unknown as SessionEvent;
 }
@@ -132,6 +160,8 @@ function repairUnfinishedToolCalls(messages: ChatMessage[]): number {
     messages.push({
       role: "tool",
       toolCallId: tc.id,
+      toolName: tc.name,
+      toolStatus: "error",
       content: "[恢复提示] 上次运行在工具调用完成前中断，执行效果未知（未自动重放）。"
     });
     answered.add(tc.id);
@@ -157,21 +187,14 @@ export class JsonlSessionStore {
     this.filePath = resolve(dir, `${sessionId}.jsonl`);
   }
 
-  async recover(): Promise<RecoveryReport> {
+  private async readLog(forExport = false) {
     let rawContent: string;
     try {
-      rawContent = await readFile(this.filePath, "utf-8");
+      const path = forExport ? await resolveSafeExistingPath(dirname(this.filePath), this.filePath) : this.filePath;
+      rawContent = await readFile(path, "utf-8");
     } catch (err: unknown) {
       if (isNodeError(err) && err.code === "ENOENT") {
-        this.lastSeq = 0;
-        this.pendingTruncateContent = undefined;
-        this.needsNewline = false;
-        return {
-          messages: [],
-          lastSeq: 0,
-          truncatedTail: false,
-          unfinishedToolCallsRecovered: 0
-        };
+        return undefined;
       }
       throw err;
     }
@@ -182,9 +205,8 @@ export class JsonlSessionStore {
       lines.pop();
     }
 
-    const messages: ChatMessage[] = [];
+    const events: SessionEvent[] = [];
     const validLines: string[] = [];
-    let seq = 0;
     let truncatedTail = false;
 
     for (let i = 0; i < lines.length; i += 1) {
@@ -209,17 +231,32 @@ export class JsonlSessionStore {
         throw new Error(`第 ${i + 1} 行 JSON 损坏，拒绝继续加载`);
       }
 
-      const event = validateEvent(parsed, this.sessionId, seq + 1);
-      seq = event.seq;
-      messages.push(event.message);
+      const event = validateEvent(parsed, this.sessionId, events.length + 1);
+      events.push(event);
       validLines.push(line);
     }
 
-    this.lastSeq = seq;
-    this.needsNewline = !truncatedTail && rawContent.length > 0 && !rawContent.endsWith("\n");
-    this.pendingTruncateContent = truncatedTail
-      ? validLines.length > 0
-        ? `${validLines.join("\n")}\n`
+    return {
+      events,
+      truncatedTail,
+      validLines,
+      endsWithoutNewline: rawContent.length > 0 && !rawContent.endsWith("\n")
+    };
+  }
+
+  async readEvents(): Promise<SessionEvent[] | undefined> {
+    return (await this.readLog(true))?.events;
+  }
+
+  async recover(): Promise<RecoveryReport> {
+    const log = await this.readLog();
+    const messages = log?.events.map((event) => event.message) ?? [];
+    const truncatedTail = log?.truncatedTail ?? false;
+    this.lastSeq = log?.events.length ?? 0;
+    this.needsNewline = !truncatedTail && (log?.endsWithoutNewline ?? false);
+    this.pendingTruncateContent = log?.truncatedTail
+      ? log.validLines.length > 0
+        ? `${log.validLines.join("\n")}\n`
         : ""
       : undefined;
     const unfinishedToolCallsRecovered = repairUnfinishedToolCalls(messages);

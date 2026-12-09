@@ -36,6 +36,8 @@
 2. **Plan 模式硬边界**：`Plan` 模式下禁止一切写文件、改配置、危险 Shell 或 `mount_plugin` 等变更操作。
 3. **提权与删除强制确认**：`ApprovalKind` 为 `"escalation"` 或 `"delete"`（且 `requireExplicitConfirm: true`）时，即使已缓存过普通审批记忆也必须强制弹窗确认。
 
+应用的可信基础配置可通过 `policy-mode.additionalReadOnlyTools`、`additionalBuildTools` 扩充工具名单。原有 `readOnlyTools` 和 `buildTools` 可覆盖默认名单。只读权限由可信名单授予。Build 工具根据当前权限档位执行或申请审批。`protectedSourceDirs` 可保护源码目录及配置文件，文件工具修改受保护路径或删除其父目录时会被拒绝。
+
 ## 5. 局部验证命令
 
 ```powershell

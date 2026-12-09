@@ -161,6 +161,10 @@ export async function loadNpmPluginModule(options: {
   permissionTier: PluginPermissionTier;
 }> {
   const resolved = await resolveNpmPluginPackage(options);
+  const declaredId = resolved.manifestMeta?.pluginId;
+  if (declaredId !== undefined && declaredId !== options.fallbackId) {
+    throw new Error(`npm 插件包 '${options.packageName}' 声明的 pluginId '${declaredId}' 与配置 ID '${options.fallbackId}' 不一致`);
+  }
   const definition = await loadExternalPluginModule(
     resolved.entryAbsPath,
     options.fallbackId,
@@ -171,6 +175,9 @@ export async function loadNpmPluginModule(options: {
     throw new Error(
       `npm 插件包 '${options.packageName}' 导出插件 '${definition.id}' 的 apiVersion '${definition.apiVersion}' 与宿主 '${PLUGIN_API_VERSION}' 不兼容`
     );
+  }
+  if (definition.id !== options.fallbackId) {
+    throw new Error(`npm 插件包 '${options.packageName}' 导出的插件 ID '${definition.id}' 与配置 ID '${options.fallbackId}' 不一致`);
   }
 
   return {

@@ -49,6 +49,10 @@
 4. **回合归属与停机**。内置存储在回合开始时保护活跃会话。模型请求、工具和压缩共用调用方与插件生命周期的组合信号。Agent 在运行时停机时等待在途回合收尾，等待时限由运行时管理。
 5. **上下文投影**。预算选择从最新消息组向前扫描，只投影预算内的组和用于判断边界的候选组。完整工具调用组保留原始消息顺序。
 
+应用插件可通过 `lincode/sdk` 导入 `AgentInstructionRegistryKey`。在 `requires` 声明依赖，并通过 `ctx.onDispose(registry.register({ id, contribute }))` 绑定贡献者生命周期。贡献者按注册顺序收到会话 ID、模式、当前输入和取消信号。贡献文本按模型上下文余量裁剪，每步重新读取，也可通过 `agent:prompt:built` 观察。已保存会话中只记录对话历史。
+
+`compaction-basic.maxUncompactedMessages` 可为应用设定未压缩消息条数上限，默认值 0 表示按 Token 比例触发。模型耗尽输出预算且没有返回文本或工具调用时，Agent 在可用步数内增加预算重试，最终仍为空时返回错误。
+
 ## 5. 局部验证命令
 
 ```powershell
