@@ -16,6 +16,7 @@ import {
   truncateStyled,
   type BannerInfo,
   type TranscriptEntry,
+  type TuiBrand,
   type TurnSummary
 } from "./renderer-types.ts";
 
@@ -663,11 +664,16 @@ export function buildTranscriptLinesWithMeta(params: {
   return { lines, toolRanges, toolGroupRanges };
 }
 
-export function buildBoxBannerText(style: AnsiStyle, cols: number, info: BannerInfo): string {
+export function buildBoxBannerText(
+  style: AnsiStyle,
+  cols: number,
+  info: BannerInfo,
+  brand: TuiBrand = {}
+): string {
   const s = style;
   const w = Math.max(54, Math.min(82, cols - 2));
   const inner = w - 4;
-  const titleSegment = `${s.accent("◆")} ${s.bold("LinCode")} ${s.dim(`v${APP_VERSION} · Interactive CLI`)}`;
+  const titleSegment = `${s.accent("◆")} ${s.bold(brand.productName ?? "LinCode")} ${s.dim(`v${brand.productVersion ?? APP_VERSION} · Interactive CLI`)}`;
   const topFill = Math.max(2, w - 5 - displayWidth(titleSegment));
   const topBorder = `${s.gray("╭─")} ${titleSegment} ${s.gray("─".repeat(topFill) + "╮")}`;
 

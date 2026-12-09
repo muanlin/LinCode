@@ -63,7 +63,7 @@ export const BUILTIN_SLASH_COMMANDS: readonly SlashCommandItem[] = [
   { name: "/keys", description: "查看快捷键面板", usage: "/keys" },
   { name: "/diff", description: "查看文件变更 Diff", usage: "/diff" },
   { name: "/clear", description: "清空当前会话", usage: "/clear" },
-  { name: "/exit", description: "退出 LinCode", usage: "/exit" }
+  { name: "/exit", description: "退出交互终端", usage: "/exit" }
 ];
 
 const COMMAND_DISPLAY_ORDER: readonly string[] = [
@@ -328,7 +328,7 @@ function buildToolsModalSpec(
   };
 }
 
-export function buildShortcutsLines(): string[] {
+export function buildShortcutsLines(productName = "LinCode"): string[] {
   const rows: Array<[string, string]> = [
     ["Tab", "切换 Plan / Build 模式（命令弹窗内用于补全）"],
     ["Ctrl+P / Shift+Tab", "打开或轮换权限档位（每次询问 / 自动审批 / 全部允许 / 严格拦截）"],
@@ -339,7 +339,7 @@ export function buildShortcutsLines(): string[] {
     ["Ctrl+G", "打开本会话文件变更 Diff 详情弹窗"],
     ["Ctrl+K / F1", "打开快捷键面板"],
     ["Ctrl+L", "清屏并重绘终端界面"],
-    ["Ctrl+C", "中断当前生成（空闲时退出 LinCode）"],
+    ["Ctrl+C", `中断当前生成（空闲时退出 ${productName}）`],
     ["PgUp / PgDn", "上下滚动对话记录或弹窗预览"],
     ["↑ / ↓", "浏览输入历史或切换弹窗选项"],
     ["/", "打开斜杠命令补全弹窗"],
@@ -398,12 +398,12 @@ export function openFileDiffListModal(
   });
 }
 
-export function openShortcutsModal(dialog: DialogService, push = false): void {
+export function openShortcutsModal(dialog: DialogService, push = false, productName = "LinCode"): void {
   const openFn = push ? (dialog.pushModal ?? dialog.openModal) : dialog.openModal;
   openFn({
     title: "快捷键面板 (Shortcuts)",
     subtitle: "常用键盘快捷键与交互说明",
-    lines: buildShortcutsLines(),
+    lines: buildShortcutsLines(productName),
     footerHint: "PgUp/PgDn 滚动 · Esc 关闭"
   });
 }
@@ -455,6 +455,9 @@ function buildHelpCategories(ctx: SlashCommandContext): Array<{
       description: `v${APP_VERSION} · API v${PLUGIN_API_VERSION}`,
       openDetail: () => {
         pushDetail("版本与契约", [
+          ...(ctx.renderer.productName !== "LinCode"
+            ? [`${ctx.renderer.productName.padEnd(10)} : v${ctx.renderer.productVersion}`]
+            : []),
           `LinCode    : v${APP_VERSION}`,
           `Plugin API : v${PLUGIN_API_VERSION}`,
           `DSH Compat : name / inject / apply(ctx) / ctx.effect`,
@@ -541,7 +544,7 @@ function buildHelpCategories(ctx: SlashCommandContext): Array<{
       label: "快捷键面板",
       description: "Tab · Ctrl+O · Ctrl+K / F1 · Esc",
       openDetail: () => {
-        openShortcutsModal(dialog, true);
+        openShortcutsModal(dialog, true, ctx.renderer.productName);
       }
     },
     {
@@ -573,7 +576,9 @@ function buildHelpPlainLines(ctx: SlashCommandContext): string[] {
     Math.max(22, ...cmdList.map((c) => displayWidth(c.usage ?? c.name) + 2))
   );
   return [
-    `软件版本 : LinCode v${APP_VERSION} (Plugin API v${PLUGIN_API_VERSION})`,
+    ctx.renderer.productName !== "LinCode"
+      ? `软件版本 : ${ctx.renderer.productName} v${ctx.renderer.productVersion} (LinCode runtime v${APP_VERSION}, Plugin API v${PLUGIN_API_VERSION})`
+      : `软件版本 : LinCode v${APP_VERSION} (Plugin API v${PLUGIN_API_VERSION})`,
     `本机信息 : ${os.platform()} ${os.release()} (${os.arch()}) · ${os.hostname()} · Node ${process.version}`,
     `工作目录 : ${ctx.cwd}`,
     `当前模型 : ${ctx.model.name}`,
@@ -597,7 +602,7 @@ function buildHelpPlainLines(ctx: SlashCommandContext): string[] {
 function renderHelp(ctx: SlashCommandContext): void {
   const s = ctx.renderer.style;
   ctx.renderer.renderInfoRaw("");
-  ctx.renderer.renderInfoRaw(s.bold("LinCode 诊断与帮助:"));
+  ctx.renderer.renderInfoRaw(s.bold(`${ctx.renderer.productName} 诊断与帮助:`));
   for (const line of buildHelpPlainLines(ctx)) {
     ctx.renderer.renderInfoRaw(`  ${line}`);
   }
@@ -615,7 +620,7 @@ export function handleSlashCommand(
   switch (cmd) {
     case "/exit":
     case "/quit": {
-      ctx.renderer.renderInfo("再见！正在关闭 LinCode...");
+      ctx.renderer.renderInfo(`再见！正在关闭 ${ctx.renderer.productName}...`);
       return "exit";
     }
 
@@ -643,12 +648,12 @@ export function handleSlashCommand(
     case "/keys":
     case "/shortcuts": {
       if (ctx.dialog) {
-        openShortcutsModal(ctx.dialog, false);
+        openShortcutsModal(ctx.dialog, false, ctx.renderer.productName);
         return "handled";
       }
       ctx.renderer.renderInfoRaw("");
-      ctx.renderer.renderInfoRaw(s.bold("LinCode 快捷键面板:"));
-      for (const line of buildShortcutsLines()) {
+      ctx.renderer.renderInfoRaw(s.bold(`${ctx.renderer.productName} 快捷键面板:`));
+      for (const line of buildShortcutsLines(ctx.renderer.productName)) {
         ctx.renderer.renderInfoRaw(line);
       }
       ctx.renderer.renderInfoRaw("");
@@ -747,7 +752,7 @@ export function registerBuiltinSlashCommands(
         return;
       }
       io.raw("");
-      io.raw("LinCode 诊断与帮助:");
+      io.raw(`${ctx.renderer.productName} 诊断与帮助:`);
       for (const line of buildHelpPlainLines(ctx)) {
         io.raw(`  ${line}`);
       }
@@ -789,12 +794,12 @@ export function registerBuiltinSlashCommands(
     execute: ({ io }) => {
       const ctx = getCtx();
       if (ctx.dialog) {
-        openShortcutsModal(ctx.dialog, false);
+        openShortcutsModal(ctx.dialog, false, ctx.renderer.productName);
         return;
       }
       io.raw("");
-      io.raw("LinCode 快捷键面板:");
-      for (const line of buildShortcutsLines()) {
+      io.raw(`${ctx.renderer.productName} 快捷键面板:`);
+      for (const line of buildShortcutsLines(ctx.renderer.productName)) {
         io.raw(line);
       }
       io.raw("");
@@ -984,11 +989,11 @@ async function runAttachCommand(rawArgs: string, ctx: SlashCommandContext, io: S
   registerIfMissing({
     name: "/exit",
     aliases: ["/quit"],
-    description: "退出 LinCode",
+    description: "退出交互终端",
     usage: "/exit",
     category: "builtin",
     execute: ({ io }) => {
-      io.info("再见！正在关闭 LinCode...");
+      io.info(`再见！正在关闭 ${getCtx().renderer.productName}...`);
       return "exit";
     }
   });

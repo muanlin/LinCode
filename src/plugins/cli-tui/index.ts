@@ -50,6 +50,7 @@ import {
   TuiRenderer,
   type TuiOutput
 } from "./renderer.ts";
+import type { TuiBrand } from "./renderer-types.ts";
 
 export interface CliTuiPluginOptions {
   onExit?: (() => Promise<void>) | undefined;
@@ -60,7 +61,7 @@ export interface CliTuiPluginOptions {
   workspaceStateDir?: string | undefined;
 }
 
-export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDefinition {
+export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDefinition<TuiBrand> {
   const tuiIn = options.input ?? defaultInput;
   let rl: Interface | undefined;
   let rawInput: RawTuiInput | undefined;
@@ -99,7 +100,27 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       DialogServiceKey
     ],
 
-    activate(ctx) {
+    validateConfig(raw: unknown): TuiBrand {
+      const r = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+      const productName =
+        typeof r["productName"] === "string" && r["productName"].trim() !== ""
+          ? r["productName"].trim()
+          : undefined;
+      const productVersion =
+        typeof r["productVersion"] === "string" && r["productVersion"].trim() !== ""
+          ? r["productVersion"].trim()
+          : undefined;
+      const logoLines = Array.isArray(r["logoLines"])
+        ? r["logoLines"].filter((line): line is string => typeof line === "string")
+        : undefined;
+      return {
+        productName,
+        productVersion,
+        logoLines: logoLines !== undefined && logoLines.length > 0 ? logoLines : undefined
+      };
+    },
+
+    activate(ctx, config) {
       const cwd = options.workspaceDir ?? process.cwd();
       const workspaceStateDir = options.workspaceStateDir ?? ".lincode";
       const runner = ctx.get(AgentRunnerKey);
@@ -115,7 +136,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       const externalDialog = ctx.getOptional(DialogServiceKey);
       const ownDialog = externalDialog ? undefined : new DialogSelectorController();
       const dialogService: DialogService = externalDialog ?? ownDialog!;
-      const renderer = new TuiRenderer(tuiOut, options.useColor);
+      const renderer = new TuiRenderer(tuiOut, options.useColor, config);
 
       const syncDialogViewport = (): void => {
         dialogService.setViewportLimits?.({
@@ -1196,7 +1217,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             },
             onOpenShortcuts: () => {
               if (tuiOut.isTTY) {
-                openShortcutsModal(dialogService, false);
+                openShortcutsModal(dialogService, false, renderer.productName);
               }
             },
             onOpenPermissionPicker: () => {
@@ -1370,7 +1391,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             return;
           }
           running = false;
-          renderer.renderInfo("正在退出 LinCode...");
+          renderer.renderInfo(`正在退出 ${config.productName ?? "LinCode"}...`);
           rl?.close();
         });
 

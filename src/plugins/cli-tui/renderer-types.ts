@@ -29,6 +29,19 @@ export interface BannerInfo {
   permissionMode?: PermissionPolicyMode | undefined;
 }
 
+/**
+ * 产品品牌配置（cli-tui 公开配置项，应用包经配置注入）。
+ * 缺省保持 LinCode 框架自身品牌；设置后欢迎页 logo、终端标题、横幅与版本显示切换为产品品牌。
+ */
+export interface TuiBrand {
+  /** 产品名（终端标题、横幅、帮助/退出文案），缺省 "LinCode"。 */
+  productName?: string | undefined;
+  /** 产品版本（欢迎页副标题/底栏、非 TTY 横幅），缺省为运行时版本 APP_VERSION。 */
+  productVersion?: string | undefined;
+  /** 自定义欢迎页 logo（纯文本行，渲染为主题强调色）；缺省为 LinCode 字形 logo。行数任意，布局自适应。 */
+  logoLines?: readonly string[] | undefined;
+}
+
 export function formatThinkingLevelLabel(level?: ThinkingLevel): {
   text: string;
   isDefault: boolean;

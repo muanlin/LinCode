@@ -2464,3 +2464,118 @@ describe("cli-tui 插件与渲染器", () => {
     ac.dispose();
   });
 });
+
+describe("cli-tui 产品品牌配置（TuiBrand）", () => {
+  it("validateConfig 解析 productName/productVersion/logoLines 并过滤非法项", () => {
+    const plugin = createCliTuiPlugin();
+    assert.ok(plugin.validateConfig, "cli-tui 必须公开 validateConfig");
+    const parsed = plugin.validateConfig({
+      productName: "  LinEDA  ",
+      productVersion: "1.2.0",
+      logoLines: ["LINE-A", 42, "LINE-B", null]
+    });
+    assert.equal(parsed.productName, "LinEDA");
+    assert.equal(parsed.productVersion, "1.2.0");
+    assert.deepEqual(parsed.logoLines, ["LINE-A", "LINE-B"]);
+    const empty = plugin.validateConfig({ productName: "  ", logoLines: [] });
+    assert.equal(empty.productName, undefined);
+    assert.equal(empty.logoLines, undefined);
+    const none = plugin.validateConfig(undefined);
+    assert.equal(none.productName, undefined);
+    assert.equal(none.productVersion, undefined);
+  });
+
+  it("非 TTY 横幅使用产品品牌与产品版本，缺省保持 LinCode", () => {
+    const branded = createBufferOutput(false);
+    const brandedRenderer = new TuiRenderer(branded.out, false, {
+      productName: "LinEDA",
+      productVersion: "1.2.0"
+    });
+    brandedRenderer.renderBanner({
+      modelName: "mock",
+      cwd: "E:\\LinEDA",
+      toolNames: ["calculator"],
+      sessionCount: 0
+    });
+    const brandedText = branded.text();
+    assert.ok(brandedText.includes("LinEDA"));
+    assert.ok(brandedText.includes("v1.2.0"));
+    assert.ok(!brandedText.includes("LinCode"));
+
+    const plain = createBufferOutput(false);
+    const plainRenderer = new TuiRenderer(plain.out, false);
+    plainRenderer.renderBanner({
+      modelName: "mock",
+      cwd: "E:\\LinCode",
+      toolNames: ["calculator"],
+      sessionCount: 0
+    });
+    assert.ok(plain.text().includes("LinCode"));
+  });
+
+  it("TTY 欢迎页使用自定义 logo 与产品版本，终端标题切换为产品名", () => {
+    const { out, text } = createBufferOutput(true);
+    const renderer = new TuiRenderer(out, false, {
+      productName: "LinEDA",
+      productVersion: "1.2.0",
+      logoLines: ["LINEDA-LOGO-1", "LINEDA-LOGO-2"]
+    });
+    renderer.renderBanner({
+      modelName: "mock",
+      cwd: "E:\\LinEDA",
+      toolNames: ["calculator"],
+      sessionCount: 0
+    });
+    const output = text();
+    assert.ok(output.includes("LINEDA-LOGO-1"));
+    assert.ok(output.includes("LINEDA-LOGO-2"));
+    assert.ok(output.includes("v1.2.0"));
+    assert.ok(output.includes("LinEDA"), "终端标题或品牌文案应包含产品名");
+    assert.ok(!output.includes("█"), "自定义 logo 不应回退到默认字形 logo");
+    renderer.dispose();
+
+    const plain = createBufferOutput(true);
+    const plainRenderer = new TuiRenderer(plain.out, false);
+    plainRenderer.renderBanner({
+      modelName: "mock",
+      cwd: "E:\\LinCode",
+      toolNames: ["calculator"],
+      sessionCount: 0
+    });
+    const plainOutput = plain.text();
+    assert.ok(plainOutput.includes("LinCode"));
+    assert.ok(plainOutput.includes("█"), "缺省品牌应保留 LinCode 字形 logo");
+    plainRenderer.dispose();
+  });
+
+  it("斜杠命令文案跟随产品品牌（/help、/keys、/exit）", () => {
+    const { out, text } = createBufferOutput(false);
+    const renderer = new TuiRenderer(out, false, {
+      productName: "LinEDA",
+      productVersion: "1.2.0"
+    });
+    const model = new MockModelProvider(["ok"]);
+    const fakeTools: ToolRegistry = {
+      register: () => () => {},
+      list: () => [],
+      listSpecs: () => [],
+      get: () => undefined
+    };
+    const fakeSession: SessionService = {
+      getHistory: () => [],
+      append: () => {},
+      clear: () => {}
+    };
+    const ctx = { model, tools: fakeTools, session: fakeSession, renderer, cwd: "E:\\LinEDA" };
+    assert.equal(handleSlashCommand("/help", ctx), "handled");
+    assert.equal(handleSlashCommand("/keys", ctx), "handled");
+    assert.equal(handleSlashCommand("/exit", ctx), "exit");
+    const output = text();
+    assert.ok(output.includes("LinEDA 诊断与帮助"));
+    assert.ok(output.includes("LinEDA 快捷键面板"));
+    assert.ok(output.includes("空闲时退出 LinEDA"));
+    assert.ok(output.includes("正在关闭 LinEDA"));
+    assert.ok(output.includes("LinEDA v1.2.0 (LinCode runtime v"));
+    assert.ok(!output.includes("LinCode 诊断与帮助"));
+  });
+});

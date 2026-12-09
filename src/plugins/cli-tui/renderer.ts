@@ -57,6 +57,7 @@ import {
   type TranscriptEntry,
   type TranscriptToolGroupHitbox,
   type TranscriptToolHitbox,
+  type TuiBrand,
   type TuiOutput,
   type TurnSummary
 } from "./renderer-types.ts";
@@ -139,11 +140,17 @@ export class TuiRenderer {
   private modalMaxScroll = 0;
   private modalBodyRows = 8;
   private welcomeNotice: { kind: "info" | "warn" | "error"; text: string } | undefined;
+  readonly productName: string;
+  readonly productVersion: string;
+  private readonly customLogoLines: readonly string[] | undefined;
 
-  constructor(out: TuiOutput, useColor?: boolean) {
+  constructor(out: TuiOutput, useColor?: boolean, brand: TuiBrand = {}) {
     this.out = out;
     const colorEnabled = useColor ?? (out.isTTY && process.env["NO_COLOR"] === undefined);
     this.style = createAnsiStyle(colorEnabled);
+    this.productName = brand.productName ?? "LinCode";
+    this.productVersion = brand.productVersion ?? APP_VERSION;
+    this.customLogoLines = brand.logoLines;
   }
 
   private getCols(): number {
@@ -161,7 +168,7 @@ export class TuiRenderer {
     this.altScreenActive = true;
     this.fullClearPending = true;
     this.prevRowContents = [];
-    this.out.write(ANSI_ENTER_ALT_SCREEN + ANSI_ENABLE_MOUSE + setTerminalTitle("LinCode"));
+    this.out.write(ANSI_ENTER_ALT_SCREEN + ANSI_ENABLE_MOUSE + setTerminalTitle(this.productName));
   }
 
   exitAltScreen(): void {
@@ -464,7 +471,7 @@ export class TuiRenderer {
     }
 
     if (this.altScreenActive) {
-      this.out.write(setTerminalTitle(this.sessionTitle ? `LinCode · ${this.sessionTitle}` : "LinCode"));
+      this.out.write(setTerminalTitle(this.sessionTitle ? `${this.productName} · ${this.sessionTitle}` : this.productName));
     }
     if (this.out.isTTY) {
       this.renderViewport();
@@ -677,7 +684,7 @@ export class TuiRenderer {
     if (this.sessionTitle === "") {
       this.sessionTitle = summarizeSessionTitle(text);
       if (this.altScreenActive) {
-        this.out.write(setTerminalTitle(`LinCode · ${this.sessionTitle}`));
+        this.out.write(setTerminalTitle(`${this.productName} · ${this.sessionTitle}`));
       }
     }
     this.entries.push({ kind: "user", text });
@@ -1081,7 +1088,7 @@ export class TuiRenderer {
     this.hasStreamedTextInSegment = false;
     this.selectedFileIndex = 0;
     if (this.altScreenActive) {
-      this.out.write(setTerminalTitle("LinCode"));
+      this.out.write(setTerminalTitle(this.productName));
     }
     if (this.out.isTTY) {
       this.renderViewport();
@@ -1127,11 +1134,13 @@ export class TuiRenderer {
       // 欢迎页的标志与输入框居中排列。
       const cardW = Math.max(50, Math.min(76, cols - 8));
       const cardLeft = Math.max(3, Math.floor((cols - cardW) / 2) + 1);
-      const logoLines = this.buildBigLogoLines(); // 4 行高
-      const subtitle = `${this.themeText("/help")} ${s.dim(`for commands · v${APP_VERSION}`)}`;
+      const logoLines = this.customLogoLines
+        ? this.customLogoLines.map((line) => this.style.accent(line))
+        : this.buildBigLogoLines();
+      const subtitle = `${this.themeText("/help")} ${s.dim(`for commands · v${this.productVersion}`)}`;
 
-      // 总高度：logo(4) + gap(1) + subtitle(1) + gap(2) + card(5) + gap(1) + hint(1) = 15 行
-      const totalH = 15;
+      // 总高度：logo(n) + gap(1) + subtitle(1) + gap(2) + card(5) + gap(1) + hint(1) = n + 11 行
+      const totalH = logoLines.length + 11;
       const startRow = Math.max(2, Math.floor((rows - 2 - totalH) / 2));
 
       for (let i = 0; i < logoLines.length; i++) {
@@ -1141,9 +1150,9 @@ export class TuiRenderer {
       }
 
       const subPad = Math.max(1, Math.floor((cols - displayWidth(subtitle)) / 2) + 1);
-      frameParts.push(moveTo(startRow + 5, subPad) + subtitle);
+      frameParts.push(moveTo(startRow + logoLines.length + 1, subPad) + subtitle);
 
-      const cardTop = startRow + 8;
+      const cardTop = startRow + logoLines.length + 4;
       const hintRow = cardTop + 6;
       const cwdText = s.dim(truncatePlain(this.bannerInfo.cwd, Math.max(14, cardW - 30)));
       const keysText = `${s.brightWhite("tab")} ${s.dim("mode")}  ${s.brightWhite("/")} ${s.dim("commands")}  ${s.brightWhite("ctrl+c")} ${s.dim("exit")}`;
@@ -1170,7 +1179,7 @@ export class TuiRenderer {
 
       // 底部状态栏保留一行底边距及左右边距。
       const footerLeft = `${s.green("●")} ${s.dim(`${this.bannerInfo.toolNames.length} tools loaded`)} ${s.gray("/tools")}`;
-      const footerRight = s.dim(APP_VERSION);
+      const footerRight = s.dim(this.productVersion);
       const footerGap = Math.max(1, cols - displayWidth(footerLeft) - displayWidth(footerRight) - 6);
       frameParts.push(moveTo(footerRow, 4) + footerLeft + " ".repeat(footerGap) + footerRight);
 
@@ -1730,6 +1739,9 @@ export class TuiRenderer {
   }
 
   private writeBoxBanner(info: BannerInfo): void {
-    this.out.write(buildBoxBannerText(this.style, this.getCols(), info));
+    this.out.write(buildBoxBannerText(this.style, this.getCols(), info, {
+      productName: this.productName,
+      productVersion: this.productVersion
+    }));
   }
 }
