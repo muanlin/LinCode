@@ -37,7 +37,10 @@ import {
 } from "./ansi.ts";
 import type { SlashCommandItem } from "./commands.ts";
 import {
+  BUSY_TICK_MS,
   PERMISSION_MENU_OPTIONS,
+  PULSE_GLYPHS,
+  computePulseLevels,
   formatArgsPreview,
   formatModelDisplayName,
   sliceTailByWidth,
@@ -59,6 +62,7 @@ import {
   type TranscriptToolHitbox,
   type TuiBrand,
   type TuiOutput,
+  type TurnStatsSnapshot,
   type TurnSummary
 } from "./renderer-types.ts";
 import { renderRightSidebar, type SubagentSidebarSnapshot } from "./render-sidebar.ts";
@@ -104,9 +108,12 @@ export class TuiRenderer {
   private spinnerTimer: ReturnType<typeof setInterval> | undefined;
   private spinnerFrame = 0;
   private turnStartMs = 0;
+  /** 当前 / 最近一次回合的整体耗时与 token 统计（侧边栏任务规划区展示） */
+  private turnStats: TurnStatsSnapshot | undefined;
   private thinkingStartMs = 0;
   private currentStep = 0;
   private hasStreamedTextInSegment = false;
+  private hasStreamedReasoningInSegment = false;
   private readonly toolStarts = new Map<string, number>();
   private lastTokens = 0;
   private popupItems: readonly SlashCommandItem[] = [];
@@ -144,13 +151,21 @@ export class TuiRenderer {
   readonly productVersion: string;
   private readonly customLogoLines: readonly string[] | undefined;
 
-  constructor(out: TuiOutput, useColor?: boolean, brand: TuiBrand = {}) {
+  private readonly renderLogo: ((useColor: boolean) => readonly string[] | undefined) | undefined;
+
+  constructor(
+    out: TuiOutput,
+    useColor?: boolean,
+    brand: TuiBrand = {},
+    renderLogo?: (useColor: boolean) => readonly string[] | undefined
+  ) {
     this.out = out;
     const colorEnabled = useColor ?? (out.isTTY && process.env["NO_COLOR"] === undefined);
     this.style = createAnsiStyle(colorEnabled);
     this.productName = brand.productName ?? "LinCode";
     this.productVersion = brand.productVersion ?? APP_VERSION;
     this.customLogoLines = brand.logoLines;
+    this.renderLogo = renderLogo;
   }
 
   private getCols(): number {
@@ -413,10 +428,12 @@ export class TuiRenderer {
         ? restoredTokens
         : messages.reduce((sum, m) => sum + (m.usage?.totalTokens ?? 0), 0);
     this.lastTokens = Math.max(0, computedTokens);
+    this.turnStats = undefined;
     this.toolStarts.clear();
     this.isBusy = false;
     this.busyLabel = "";
     this.hasStreamedTextInSegment = false;
+    this.hasStreamedReasoningInSegment = false;
     this.selectedFileIndex = 0;
     this.collapsedToolGroups.clear();
     this.expandedToolGroups.clear();
@@ -431,6 +448,9 @@ export class TuiRenderer {
         }
         this.entries.push({ kind: "user", text: msg.content });
       } else if (msg.role === "assistant") {
+        if (msg.reasoningContent?.trim()) {
+          this.entries.push({ kind: "reasoning", step: 0, text: msg.reasoningContent });
+        }
         if (msg.content.trim() !== "") {
           this.entries.push({ kind: "assistant", text: msg.content });
         }
@@ -710,6 +730,8 @@ export class TuiRenderer {
   beginTurn(): void {
     this.turnStartMs = Date.now();
     this.thinkingStartMs = this.turnStartMs;
+    this.hasStreamedReasoningInSegment = false;
+    this.turnStats = { startMs: this.turnStartMs, tokens: 0, status: "running" };
     this.isBusy = true;
     this.currentStep = 1;
     this.busyLabel = "Thinking...";
@@ -719,11 +741,67 @@ export class TuiRenderer {
     this.scrollOffset = 0;
     if (this.out.isTTY) {
       this.renderViewport();
+      this.startBusyTicker();
+    }
+  }
+
+  /**
+   * 回合级忙碌动画时钟：从 beginTurn 持续到回合结束，覆盖思考、流式输出与工具执行全程，
+   * 统一驱动底部律动方块、思考转圈与侧边栏实时耗时。unref 避免阻止进程退出。
+   */
+  private startBusyTicker(): void {
+    if (this.spinnerTimer !== undefined || !this.out.isTTY) {
+      return;
+    }
+    this.spinnerTimer = setInterval(() => {
+      if (!this.isBusy) {
+        this.stopSpinner();
+        return;
+      }
+      this.spinnerFrame += 1;
+      this.renderViewport(true);
+    }, BUSY_TICK_MS);
+    this.spinnerTimer.unref?.();
+  }
+
+  /** 单步模型调用结束：累加本回合 token（回合结束时以汇总 usage 为准校正） */
+  onStepEnd(usage?: { totalTokens: number } | undefined): void {
+    if (!usage || !this.turnStats || this.turnStats.status !== "running") {
+      return;
+    }
+    this.turnStats.tokens += Math.max(0, usage.totalTokens);
+  }
+
+  /**
+   * 回合收口兜底：若回合因异常/取消未触发 onTurnEnd 而仍处于忙碌态，
+   * 停止动画并冻结耗时统计，防止律动方块与计时无限运行。
+   */
+  settleTurn(): void {
+    if (!this.isBusy) {
+      return;
+    }
+    this.stopSpinner();
+    this.removeThinkingEntry();
+    this.isBusy = false;
+    this.busyLabel = "";
+    this.freezeTurnStats("cancelled");
+    if (this.out.isTTY) {
+      this.renderViewport();
+    }
+  }
+
+  private freezeTurnStats(status: TurnStatsSnapshot["status"], tokens?: number): void {
+    if (!this.turnStats || this.turnStats.status !== "running") {
+      return;
+    }
+    this.turnStats.endMs = Date.now();
+    this.turnStats.status = status;
+    if (tokens !== undefined) {
+      this.turnStats.tokens = Math.max(0, tokens);
     }
   }
 
   startThinking(step: number): void {
-    this.stopSpinner();
     this.currentStep = step;
     if (step === 1 && this.turnStartMs > 0) {
       this.thinkingStartMs = this.turnStartMs;
@@ -731,6 +809,7 @@ export class TuiRenderer {
       this.thinkingStartMs = Date.now();
     }
     this.hasStreamedTextInSegment = false;
+    this.hasStreamedReasoningInSegment = false;
     this.busyLabel = step > 1 ? `Thinking (step ${step})...` : "Thinking...";
 
     if (!this.out.isTTY) {
@@ -740,12 +819,11 @@ export class TuiRenderer {
 
     this.removeThinkingEntry();
     this.entries.push({ kind: "thinking", step });
-    this.spinnerFrame = 0;
     this.renderViewport();
-    this.spinnerTimer = setInterval(() => {
-      this.spinnerFrame += 1;
-      this.renderViewport(true);
-    }, 120);
+    // 兼容未调用 beginTurn 的直接思考场景；正常回合中时钟已运行，此处为幂等调用
+    if (this.isBusy) {
+      this.startBusyTicker();
+    }
   }
 
   private removeThinkingEntry(): void {
@@ -764,9 +842,12 @@ export class TuiRenderer {
   }
 
   onTextDelta(delta: string): void {
-    this.stopSpinner();
     this.removeThinkingEntry();
     this.busyLabel = "Streaming...";
+    if (!this.out.isTTY && this.hasStreamedReasoningInSegment) {
+      this.out.write("\n");
+      this.hasStreamedReasoningInSegment = false;
+    }
     if (!this.hasStreamedTextInSegment) {
       this.hasStreamedTextInSegment = true;
       if (!this.out.isTTY) {
@@ -791,14 +872,47 @@ export class TuiRenderer {
     this.renderViewport();
   }
 
+  onReasoningDelta(delta: string, step: number): void {
+    if (delta === "") {
+      return;
+    }
+    this.removeThinkingEntry();
+    this.busyLabel = "Thinking...";
+
+    if (!this.out.isTTY) {
+      if (this.hasStreamedTextInSegment) {
+        this.out.write("\n");
+        this.hasStreamedTextInSegment = false;
+      }
+      if (!this.hasStreamedReasoningInSegment) {
+        this.out.write(`${this.style.dim(`◇ 思考过程 · Step ${step}\n`)}`);
+        this.hasStreamedReasoningInSegment = true;
+      }
+      this.out.write(delta);
+      return;
+    }
+
+    const last = this.entries.at(-1);
+    if (last?.kind === "reasoning" && last.step === step) {
+      last.text += delta;
+    } else {
+      this.entries.push({ kind: "reasoning", step, text: delta });
+    }
+    this.scrollOffset = 0;
+    this.renderViewport();
+  }
+
   onToolStart(callId: string, name: string, rawArguments?: string): void {
-    this.stopSpinner();
     this.removeThinkingEntry();
     this.busyLabel = `Running ${name}...`;
-    if (this.hasStreamedTextInSegment && !this.out.isTTY) {
+    if (
+      !this.out.isTTY &&
+      (this.hasStreamedTextInSegment || this.hasStreamedReasoningInSegment)
+    ) {
       this.out.write("\n");
     }
     this.hasStreamedTextInSegment = false;
+    this.hasStreamedReasoningInSegment = false;
     this.toolStarts.set(callId, Date.now());
     const argsPreview = formatArgsPreview(rawArguments);
 
@@ -979,6 +1093,7 @@ export class TuiRenderer {
     if (summary.usage) {
       this.lastTokens += summary.usage.totalTokens;
     }
+    this.freezeTurnStats(summary.status, summary.usage?.totalTokens);
     const elapsedSec = ((Date.now() - this.turnStartMs) / 1000).toFixed(2);
     const frozenSummary: TurnSummary = {
       ...summary,
@@ -989,6 +1104,10 @@ export class TuiRenderer {
       if (this.hasStreamedTextInSegment) {
         this.out.write("\n");
         this.hasStreamedTextInSegment = false;
+      }
+      if (this.hasStreamedReasoningInSegment) {
+        this.out.write("\n");
+        this.hasStreamedReasoningInSegment = false;
       }
       this.out.write(formatTurnSummaryLine(this.style, frozenSummary, elapsedSec) + "\n\n");
       return;
@@ -1001,7 +1120,6 @@ export class TuiRenderer {
   }
 
   renderInfo(message: string): void {
-    this.stopSpinner();
     if (!this.out.isTTY) {
       this.out.write(`${this.style.cyan("ℹ")} ${message}\n`);
       return;
@@ -1017,7 +1135,6 @@ export class TuiRenderer {
   }
 
   renderInfoRaw(line: string): void {
-    this.stopSpinner();
     if (!this.out.isTTY) {
       this.out.write(`${line}\n`);
       return;
@@ -1036,7 +1153,6 @@ export class TuiRenderer {
   }
 
   renderWarning(message: string): void {
-    this.stopSpinner();
     if (!this.out.isTTY) {
       this.out.write(`${this.style.yellow("⚠")} ${this.style.yellow(message)}\n`);
       return;
@@ -1055,10 +1171,15 @@ export class TuiRenderer {
     this.stopSpinner();
     this.removeThinkingEntry();
     this.isBusy = false;
+    this.freezeTurnStats("failed");
     if (!this.out.isTTY) {
       if (this.hasStreamedTextInSegment) {
         this.out.write("\n");
         this.hasStreamedTextInSegment = false;
+      }
+      if (this.hasStreamedReasoningInSegment) {
+        this.out.write("\n");
+        this.hasStreamedReasoningInSegment = false;
       }
       this.out.write(`${this.style.red("✗ 错误:")} ${message}\n\n`);
       return;
@@ -1082,6 +1203,7 @@ export class TuiRenderer {
     this.sessionTitle = "";
     this.scrollOffset = 0;
     this.lastTokens = 0;
+    this.turnStats = undefined;
     this.toolStarts.clear();
     this.isBusy = false;
     this.busyLabel = "";
@@ -1134,9 +1256,7 @@ export class TuiRenderer {
       // 欢迎页的标志与输入框居中排列。
       const cardW = Math.max(50, Math.min(76, cols - 8));
       const cardLeft = Math.max(3, Math.floor((cols - cardW) / 2) + 1);
-      const logoLines = this.customLogoLines
-        ? this.customLogoLines.map((line) => this.style.accent(line))
-        : this.buildBigLogoLines();
+      const logoLines = this.buildBigLogoLines();
       const subtitle = `${this.themeText("/help")} ${s.dim(`for commands · v${this.productVersion}`)}`;
 
       // 总高度：logo(n) + gap(1) + subtitle(1) + gap(2) + card(5) + gap(1) + hint(1) = n + 11 行
@@ -1550,15 +1670,17 @@ export class TuiRenderer {
       .join("  ");
   }
 
+  /** opencode 风格往返律动方块：头部大方块，尾迹体积递减，空槽灰点 */
   private buildBusyPulseBar(): string {
-    const trackLen = 8;
-    const cycle = this.spinnerFrame % ((trackLen - 2) * 2);
-    const pos = cycle <= trackLen - 2 ? cycle : (trackLen - 2) * 2 - cycle;
-    const leftDots = pos > 0 ? this.style.gray("·".repeat(pos)) : "";
-    const block = this.themeText("■■");
-    const rightCount = trackLen - 2 - pos;
-    const rightDots = rightCount > 0 ? this.style.gray("·".repeat(rightCount)) : "";
-    return `${leftDots}${block}${rightDots}`;
+    return computePulseLevels(this.spinnerFrame)
+      .map((level) => {
+        const glyph = PULSE_GLYPHS[level] ?? PULSE_GLYPHS[0];
+        if (level === 0) {
+          return this.style.gray(glyph);
+        }
+        return level === 3 ? this.style.bold(this.themeText(glyph)) : this.themeText(glyph);
+      })
+      .join("");
   }
 
   private composeDiffFrame(
@@ -1617,6 +1739,8 @@ export class TuiRenderer {
       lastTokens: this.lastTokens,
       toolCount: this.bannerInfo?.toolNames.length ?? 0,
       taskPlan: this.taskPlan,
+      turnStats: this.turnStats,
+      nowMs: Date.now(),
       subagents: this.subagentSummary,
       orderedFiles: this.getOrderedFileChanges(),
       selectedFileIndex: this.selectedFileIndex,
@@ -1688,8 +1812,12 @@ export class TuiRenderer {
     });
   }
 
-  private buildBigLogoLines(): string[] {
-    return buildBigLogoLines(this.style);
+  private buildBigLogoLines(): readonly string[] {
+    const pluginLines = this.renderLogo?.(this.style.enabled);
+    if (pluginLines?.length) {
+      return pluginLines;
+    }
+    return this.customLogoLines?.map((line) => this.style.accent(line)) ?? buildBigLogoLines(this.style);
   }
 
   private buildInputCardLines(

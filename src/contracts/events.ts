@@ -44,7 +44,8 @@ export interface LinCodeEventMap {
     systemPrompts: readonly string[];
     toolNames: readonly string[];
   };
-  "agent:text:delta": { delta: string };
+  "agent:text:delta": { delta: string; step: number };
+  "agent:reasoning:delta": { delta: string; step: number };
   "agent:artifact:created": {
     callId: string;
     toolName: string;

@@ -19,11 +19,11 @@
   - [cli.ts](../../src/plugins/cli.ts)（基础 CLI 入口）
   - `src/plugins/cli-tui/`：
     - [index.ts](../../src/plugins/cli-tui/index.ts)（TUI 插件装配、`PromptDock` 审批/提问协调与主循环）
-    - [renderer.ts](../../src/plugins/cli-tui/renderer.ts)（差量帧重绘 `composeDiffFrame`、视口、脉冲进度条与 `PromptDock`）
+    - [renderer.ts](../../src/plugins/cli-tui/renderer.ts)（差量帧重绘 `composeDiffFrame`、视口、回合级忙碌时钟驱动的律动方块与 `PromptDock`）
     - [renderer-types.ts](../../src/plugins/cli-tui/renderer-types.ts)（TUI 状态、消息/工具分组与渲染类型）
     - [render-markdown.ts](../../src/plugins/cli-tui/render-markdown.ts)（终端 Markdown 流式解析、Box-Drawing 表格与词边界折行）
     - [render-transcript.ts](../../src/plugins/cli-tui/render-transcript.ts)（消息流、Diff 预览与连续 3+ 工具分组折叠）
-    - [render-sidebar.ts](../../src/plugins/cli-tui/render-sidebar.ts)（自适应右侧边栏、任务/变更/上下文占比展示）
+    - [render-sidebar.ts](../../src/plugins/cli-tui/render-sidebar.ts)（自适应右侧边栏、任务/变更/上下文占比展示，任务规划区展示当前/最近回合整体用时与 token）
     - [render-modal.ts](../../src/plugins/cli-tui/render-modal.ts)（紧凑自适应弹窗与内联输入渲染）
     - [input.ts](../../src/plugins/cli-tui/input.ts)（按键、中文 IME/粘贴、SGR 鼠标与快捷键解析）
     - [mouse.ts](../../src/plugins/cli-tui/mouse.ts)（主视图左键分发：权限弹层/工具分组/跳回最新在回合中可点击，输入类操作空闲门控）
@@ -53,6 +53,8 @@
 4. **回合中的鼠标可用性**：权限弹层（含渲染层 `renderPermissionPopup`）与工具分组/工具输出展开、跳回最新为纯视图或即时生效操作，回合进行中仍响应左键；改写输入、切换思考档等操作保持空闲门控（`mouse.ts`）。
 
 5. **会话命令**。`/sessions` 打开会话列表，可附加 `find`、`switch`、`fork`、`export` 或 `delete` 子命令。`/export` 导出当前会话，`lincode export` 导出已保存的日志。
+6. **回合级忙碌时钟**：`beginTurn()` 启动单一 `BUSY_TICK_MS` 定时器（`unref`），覆盖思考、流式与工具执行全程，驱动底部 opencode 风格往返律动方块（`computePulseLevels`：头部 `■`，尾迹 `▪`/`·` 体积递减）与侧边栏实时用时；仅 `onTurnEnd`/`renderError`/`settleTurn`/清屏/会话切换停止。回合 token 由 `agent:step:end` 累加、`agent:turn:end` 汇总 usage 校正。
+7. **推理与回答分开展示**：`agent:reasoning:delta` 将模型提供的推理片段独立加入对话流；最终答案仍由 `agent:text:delta` 展示。加载历史时从助手消息的 `reasoningContent` 还原推理段。
 
 ## 5. 局部验证命令
 

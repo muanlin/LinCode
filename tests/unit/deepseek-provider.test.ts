@@ -49,6 +49,25 @@ test("DeepSeekProvider 适配器与异常边界测试", async (t) => {
     assert.deepEqual(res.usage, { promptTokens: 10, completionTokens: 8, totalTokens: 18 });
   });
 
+  await t.test("思考模式与档位传入 Chat Completions 请求", async () => {
+    for (const level of [undefined, "disabled", "enabled", "low", "high", "max"] as const) {
+      const provider = new DeepSeekProvider({
+        apiKey: FAKE_SECRET,
+        model: "deepseek-v4-pro",
+        thinking: level,
+        fetchImpl: async (_url, init) => {
+          const payload = JSON.parse(String(init?.body));
+          assert.deepEqual(payload.thinking,
+            level === undefined ? undefined : { type: level === "disabled" ? "disabled" : "enabled" });
+          assert.equal(payload.reasoning_effort, level === "disabled" || level === "enabled" ? undefined : level);
+          return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }));
+        }
+      });
+      await provider.complete({ messages: [{ role: "user", content: "hi" }] });
+      assert.equal(provider.thinkingLevel, level);
+    }
+  });
+
   await t.test("HTTP 401/429/5xx 报错且绝不泄露密钥", async () => {
     for (const [status, expectedPattern] of [
       [401, /认证失败.*401/],

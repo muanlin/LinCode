@@ -131,7 +131,8 @@ function isThinkingLevel(value: unknown): value is ThinkingLevel {
     value === "disabled" ||
     value === "low" ||
     value === "medium" ||
-    value === "high"
+    value === "high" ||
+    value === "max"
   );
 }
 

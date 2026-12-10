@@ -59,7 +59,13 @@ describe("Streaming ModelProvider", () => {
   });
 
   it("MockModelProvider.completeStream 逐块输出 text_delta 并以 done 结束", async () => {
-    const provider = new MockModelProvider(["你好，流式输出测试！"]);
+    const provider = new MockModelProvider([
+      {
+        content: "你好，流式输出测试！",
+        reasoningContent: "先确认问题，再组织回答。",
+        finishReason: "stop"
+      }
+    ]);
     const events: ModelStreamEvent[] = [];
 
     for await (const ev of provider.completeStream({
@@ -71,8 +77,16 @@ describe("Streaming ModelProvider", () => {
     const deltas = events
       .filter((e): e is Extract<ModelStreamEvent, { type: "text_delta" }> => e.type === "text_delta")
       .map((e) => e.delta);
+    const reasoningDeltas = events
+      .filter(
+        (e): e is Extract<ModelStreamEvent, { type: "reasoning_delta" }> =>
+          e.type === "reasoning_delta"
+      )
+      .map((e) => e.delta);
     assert.ok(deltas.length >= 2);
     assert.equal(deltas.join(""), "你好，流式输出测试！");
+    assert.ok(reasoningDeltas.length >= 2);
+    assert.equal(reasoningDeltas.join(""), "先确认问题，再组织回答。");
 
     const last = events.at(-1);
     assert.equal(last?.type, "done");
@@ -84,7 +98,8 @@ describe("Streaming ModelProvider", () => {
 
   it("OpenAICompatibleProvider.completeStream 解析 SSE 增量文本与 usage", async () => {
     const sseChunks = [
-      'data: {"choices":[{"delta":{"content":"你好"},"finish_reason":null}]}\n\n',
+      'data: {"choices":[{"delta":{"reasoning_content":"先分析"},"finish_reason":null}]}\n\n',
+      'data: {"choices":[{"delta":{"reasoning_content":"问题","content":"你好"},"finish_reason":null}]}\n\n',
       'data: {"choices":[{"delta":{"content":"，世界"},"finish_reason":null}]}\n\n',
       'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}\n\n',
       "data: [DONE]\n\n"
@@ -103,21 +118,26 @@ describe("Streaming ModelProvider", () => {
     });
 
     const deltas: string[] = [];
+    const reasoningDeltas: string[] = [];
     let finalEvent: ModelStreamEvent | undefined;
     for await (const ev of provider.completeStream({
       messages: [{ role: "user", content: "hello" }]
     })) {
       if (ev.type === "text_delta") {
         deltas.push(ev.delta);
+      } else if (ev.type === "reasoning_delta") {
+        reasoningDeltas.push(ev.delta);
       } else {
         finalEvent = ev;
       }
     }
 
     assert.deepEqual(deltas, ["你好", "，世界"]);
+    assert.deepEqual(reasoningDeltas, ["先分析", "问题"]);
     assert.equal(finalEvent?.type, "done");
     if (finalEvent?.type === "done") {
       assert.equal(finalEvent.response.content, "你好，世界");
+      assert.equal(finalEvent.response.reasoningContent, "先分析问题");
       assert.equal(finalEvent.response.finishReason, "stop");
       assert.deepEqual(finalEvent.response.usage, {
         promptTokens: 10,

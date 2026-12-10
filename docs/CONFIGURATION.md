@@ -64,9 +64,11 @@ plugins:
 | **核心循环与上下文** | `agent-loop`, `context-basic`, `compaction-basic`, `task-plan`, `trajectory` | `agent-loop`: `maxSteps`（默认 `80`） / `maxToolCalls`（默认 `200`） / `rootDir`；`compaction-basic` 与 `context-basic` 省略上限时随当前模型 `contextWindow` 动态计算 |
 | **运行管理与治理** | `mode-manager`, `commands`, `session-manager`, `plugin-manager`, `plugin-builder`, `model-switcher`, `hooks`, `updater` | `mode-manager`: `defaultMode`（默认 `build`）、`defaultPermission`；`hooks`: `rules[]`；`updater`: 注册 `UpdaterServiceKey` 与 `/update` 命令 |
 | **协议、子代理与检索** | `mcp-client`, `subagent`, `subagent-external`, `rag-basic` | `mcp-client`: `servers[]`（stdio / http）；`subagent`: `maxDepth` / `maxTotalSteps` / `maxConcurrency`；`rag-basic`: `rootDir` / `defaultMode` |
-| **交互控制面** | `cli`, `cli-tui`, `dialog-selector`, `web-ui` | `cli-tui`: `productName`（默认 `LinCode`）、`productVersion`（默认运行时版本）、`logoLines`（自定义欢迎页 logo 纯文本行，行数任意）——应用包产品品牌化公开配置，缺省保持框架自身品牌；`web-ui`: `host`（默认 `127.0.0.1`）、`port`（默认 `3847`）、`allowRemote`（默认 `false`）、`authToken` |
+| **交互控制面** | `cli`, `cli-tui`, `dialog-selector`, `web-ui` | `cli-tui`: `productName`（默认 `LinCode`）、`productVersion`（默认运行时版本）、`logoLines`（欢迎页 Logo 纯文本行，未加载 Logo 插件时使用，行数任意）——应用包产品品牌化公开配置，缺省保持框架自身品牌；`web-ui`: `host`（默认 `127.0.0.1`）、`port`（默认 `3847`）、`allowRemote`（默认 `false`）、`authToken` |
 
 ---
+
+应用可通过 [TUI Logo 插件](PLUGIN_BUILDING_GUIDE.md#tui-欢迎页-logo) 提供欢迎页图形。
 
 ## 3. 工作区 `.lincode/` 目录与安全合并规则
 

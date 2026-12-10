@@ -11,7 +11,9 @@ import { ModelProviderKey } from "../contracts/services.ts";
 import {
   DEEPSEEK_API_KEY_ENV,
   DEEPSEEK_BASE_URL,
-  DeepSeekProvider
+  DEEPSEEK_THINKING_LEVELS,
+  DeepSeekProvider,
+  type DeepSeekThinkingLevel
 } from "../model/deepseek-provider.ts";
 import {
   GLM_ALT_API_KEY_ENV,
@@ -29,7 +31,7 @@ export interface PresetModelPluginConfig {
   model: string;
   baseUrl: string;
   apiKeyEnvName: string;
-  thinking?: "enabled" | "disabled" | undefined;
+  thinking?: DeepSeekThinkingLevel | undefined;
   temperature?: number | undefined;
   timeoutMs?: number | undefined;
   defaultMaxTokens?: number | undefined;
@@ -82,8 +84,9 @@ function createPresetModelPlugin(spec: PresetModelSpec): PluginDefinition<Preset
         typeof r["apiKeyEnvName"] === "string" && r["apiKeyEnvName"].trim() !== ""
           ? r["apiKeyEnvName"].trim()
           : spec.apiKeyEnvNames[0];
-      const thinking =
-        r["thinking"] === "enabled" || r["thinking"] === "disabled" ? r["thinking"] : undefined;
+      const thinking = spec.id === "model-deepseek"
+        ? DEEPSEEK_THINKING_LEVELS.find((level) => level === r["thinking"])
+        : r["thinking"] === "enabled" || r["thinking"] === "disabled" ? r["thinking"] : undefined;
 
       return {
         model,
@@ -118,6 +121,7 @@ export function createDeepSeekModelPlugin(): PluginDefinition<PresetModelPluginC
         apiKeyEnvName: envName,
         baseUrl: config.baseUrl,
         model: config.model,
+        thinking: config.thinking,
         temperature: config.temperature,
         timeoutMs: config.timeoutMs,
         defaultMaxTokens: config.defaultMaxTokens,
@@ -138,7 +142,7 @@ export function createGlmModelPlugin(): PluginDefinition<PresetModelPluginConfig
         apiKeyEnvName: envName,
         baseUrl: config.baseUrl,
         model: config.model,
-        thinking: config.thinking,
+        thinking: config.thinking === "enabled" || config.thinking === "disabled" ? config.thinking : undefined,
         temperature: config.temperature,
         timeoutMs: config.timeoutMs,
         defaultMaxTokens: config.defaultMaxTokens,
@@ -159,7 +163,7 @@ export function createXfyunModelPlugin(): PluginDefinition<PresetModelPluginConf
         apiKeyEnvName: envName,
         baseUrl: config.baseUrl,
         model: config.model,
-        thinking: config.thinking,
+        thinking: config.thinking === "enabled" || config.thinking === "disabled" ? config.thinking : undefined,
         temperature: config.temperature,
         timeoutMs: config.timeoutMs,
         defaultMaxTokens: config.defaultMaxTokens,

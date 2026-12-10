@@ -430,7 +430,9 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             if (typeof model.completeStream === "function") {
               let finalResponse: ModelResponse | undefined;
               for await (const ev of model.completeStream(req)) {
-                if (ev.type === "text_delta") {
+                if (ev.type === "reasoning_delta") {
+                  await ctx.emit("agent:reasoning:delta", { delta: ev.delta, step });
+                } else if (ev.type === "text_delta") {
                   stepStreamedText += ev.delta;
                   await ctx.emit("agent:text:delta", { delta: ev.delta, step });
                 } else if (ev.type === "done") {
@@ -443,6 +445,9 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               return finalResponse;
             }
             const res = await model.complete(req);
+            if (res.reasoningContent) {
+              await ctx.emit("agent:reasoning:delta", { delta: res.reasoningContent, step });
+            }
             if (res.content.length > 0) {
               stepStreamedText = res.content;
               await ctx.emit("agent:text:delta", { delta: res.content, step });

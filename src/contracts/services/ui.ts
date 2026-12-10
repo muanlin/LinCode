@@ -137,6 +137,12 @@ export interface DialogService {
   handleAction?(actionKey: string): void;
 }
 
+/** TUI 欢迎页 Logo，由应用插件提供。 */
+export interface TuiLogo {
+  /** 同步返回 Logo 行。useColor 为 false 时使用纯文本，着色行须自行重置 ANSI SGR 样式。 */
+  renderLines(useColor: boolean): readonly string[];
+}
+
 /** 本地 Web UI HTTP/SSE 控制面运行信息（不含任何敏感令牌） */
 export interface WebServerInfo {
   host: string;
@@ -192,4 +198,5 @@ export interface WebServerService {
 export const CommandRegistryKey = defineServiceKey<CommandRegistry>("command.registry");
 export const CommandManagerKey = CommandRegistryKey;
 export const DialogServiceKey = defineServiceKey<DialogService>("ui.dialog");
+export const TuiLogoKey = defineServiceKey<TuiLogo>("ui.tui.logo");
 export const WebServerServiceKey = defineServiceKey<WebServerService>("ui.web.server");

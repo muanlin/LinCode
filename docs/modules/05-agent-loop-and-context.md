@@ -45,7 +45,7 @@
 
 1. **工具调用与结果严格配对**：`ContextBuilder` 裁剪历史或 `AgentLoop` 遇到取消/异常时，绝不能留下孤立的 `toolCalls` 而无对应的 `tool` 结果消息，否则模型 API 会报格式错误。
 2. **终态幂等与预算保护**：每次 turn 最多进入一次终态；达到 `maxSteps` 必须显式返回 `budget_exhausted` 并停止派发。
-3. **事件驱动可观测性**：`agent:prompt:built`、`agent:step:end`、`policy:decision` 由运行时事件总线广播，`TrajectoryRecorder` 仅被动订阅，不侵入循环主路径。
+3. **事件驱动可观测性**：`agent:prompt:built`、`agent:step:end`、`agent:reasoning:delta`、`policy:decision` 由运行时事件总线广播，`TrajectoryRecorder` 仅被动订阅，不侵入循环主路径。Provider 提供的推理增量走独立事件，不混入回答文本流。
 4. **回合归属与停机**。内置存储在回合开始时保护活跃会话。模型请求、工具和压缩共用调用方与插件生命周期的组合信号。Agent 在运行时停机时等待在途回合收尾，等待时限由运行时管理。
 5. **上下文投影**。预算选择从最新消息组向前扫描，只投影预算内的组和用于判断边界的候选组。完整工具调用组保留原始消息顺序。
 

@@ -417,6 +417,22 @@ body.view-chat #chat-screen { display: flex; }
   font-style: italic;
 }
 
+.tui-reasoning-entry {
+  margin: 4px 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--border);
+  color: var(--text-dim);
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tui-reasoning-label {
+  margin-bottom: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 .tui-turn-summary {
   padding: 4px 12px 8px;
   font-size: 13.5px;

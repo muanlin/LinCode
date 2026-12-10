@@ -58,6 +58,7 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 const FORWARDED_EVENTS: readonly string[] = [
   "agent:turn:start",
   "agent:step:start",
+  "agent:reasoning:delta",
   "agent:text:delta",
   "agent:step:end",
   "agent:tool:start",

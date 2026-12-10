@@ -25,6 +25,7 @@ import {
   SubagentServiceKey,
   TaskPlanServiceKey,
   ToolRegistryKey,
+  TuiLogoKey,
   type ApprovalUiEvent,
   type DialogOption,
   type DialogService,
@@ -97,7 +98,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       PermissionServiceKey,
       SubagentServiceKey,
       TaskPlanServiceKey,
-      DialogServiceKey
+      DialogServiceKey,
+      TuiLogoKey
     ],
 
     validateConfig(raw: unknown): TuiBrand {
@@ -136,7 +138,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       const externalDialog = ctx.getOptional(DialogServiceKey);
       const ownDialog = externalDialog ? undefined : new DialogSelectorController();
       const dialogService: DialogService = externalDialog ?? ownDialog!;
-      const renderer = new TuiRenderer(tuiOut, options.useColor, config);
+      const renderer = new TuiRenderer(tuiOut, options.useColor, config, (useColor) =>
+        ctx.getOptional(TuiLogoKey)?.renderLines(useColor)
+      );
 
       const syncDialogViewport = (): void => {
         dialogService.setViewportLimits?.({
@@ -911,6 +915,20 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         renderer.startThinking(ev.step);
       });
 
+      ctx.on<{ delta: string; step: number }>("agent:reasoning:delta", (ev) => {
+        if (suppressTurnEndUi) {
+          return;
+        }
+        renderer.onReasoningDelta(ev.delta, ev.step);
+      });
+
+      ctx.on<{ step: number; usage?: ModelUsage }>("agent:step:end", (ev) => {
+        if (suppressTurnEndUi) {
+          return;
+        }
+        renderer.onStepEnd(ev.usage);
+      });
+
       ctx.on<{ delta: string; step: number }>("agent:text:delta", (ev) => {
         if (suppressTurnEndUi) {
           return;
@@ -1046,6 +1064,10 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               }
             }
           } finally {
+            // 异常/取消未触发 agent:turn:end 时兜底收口忙碌动画与耗时统计
+            if (!suppressTurnEndUi) {
+              renderer.settleTurn();
+            }
             activeTurnController = undefined;
             activeTurnPromise = undefined;
             suppressTurnEndUi = false;

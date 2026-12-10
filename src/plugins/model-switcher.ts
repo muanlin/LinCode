@@ -33,6 +33,8 @@ function formatThinkingOptionLabel(level: ThinkingLevel | undefined): string {
       return "中";
     case "high":
       return "高";
+    case "max":
+      return "最高";
     default:
       return "默认";
   }
@@ -362,6 +364,20 @@ export function createModelSwitcherPlugin(): PluginDefinition {
             execute: ({ rawArgs, io }) => {
               const target = rawArgs.trim();
               if (target !== "") {
+                const query = target.toLowerCase();
+                const entry = service.listEntries().find((item) =>
+                  [item.id, item.model, item.displayName].some((name) => name.toLowerCase() === query)
+                );
+                if (dialog && entry) {
+                  if (!entry.configured && entry.envNames.length > 0) {
+                    dialog.openModal(buildApiKeyModalSpec(service, entry, dialog, io, true));
+                    return;
+                  }
+                  if (entry.thinkingLevels?.length) {
+                    dialog.openModal(buildThinkingModalSpec(service, entry, dialog, io));
+                    return;
+                  }
+                }
                 try {
                   const res = service.switchModel(target);
                   io.info(`已切换模型为 '${res.provider.name}'。`);

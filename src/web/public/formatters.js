@@ -77,6 +77,7 @@ export function formatThinkingLabel(level) {
     case "low": return { text: "思考: 低", isDefault: false };
     case "medium": return { text: "思考: 中", isDefault: false };
     case "high": return { text: "思考: 高", isDefault: false };
+    case "max": return { text: "思考: 最高", isDefault: false };
     default: return { text: "默认", isDefault: true };
   }
 }

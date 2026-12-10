@@ -38,7 +38,7 @@ export interface TuiBrand {
   productName?: string | undefined;
   /** 产品版本（欢迎页副标题/底栏、非 TTY 横幅），缺省为运行时版本 APP_VERSION。 */
   productVersion?: string | undefined;
-  /** 自定义欢迎页 logo（纯文本行，渲染为主题强调色）；缺省为 LinCode 字形 logo。行数任意，布局自适应。 */
+  /** 自定义欢迎页 logo（纯文本行，渲染为主题强调色）；无 Logo 插件时使用，缺省为 LinCode 字形 logo。行数任意，布局自适应。 */
   logoLines?: readonly string[] | undefined;
 }
 
@@ -57,6 +57,8 @@ export function formatThinkingLevelLabel(level?: ThinkingLevel): {
       return { text: "思考: 中", isDefault: false };
     case "high":
       return { text: "思考: 高", isDefault: false };
+    case "max":
+      return { text: "思考: 最高", isDefault: false };
     default:
       return { text: "默认", isDefault: true };
   }
@@ -293,6 +295,7 @@ export interface SidebarHitbox {
 export type TranscriptEntry =
   | { kind: "user"; text: string }
   | { kind: "thinking"; step: number }
+  | { kind: "reasoning"; step: number; text: string }
   | { kind: "assistant"; text: string }
   | {
       kind: "tool";
@@ -313,6 +316,62 @@ export type TranscriptEntry =
   | { kind: "raw"; text: string };
 
 export const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
+
+/** 回合忙碌动画刷新间隔：整个回合（思考 / 流式 / 工具执行）统一驱动，避免工具执行期间动画冻结 */
+export const BUSY_TICK_MS = 100;
+/** 底部状态栏律动方块轨道长度 */
+export const PULSE_TRACK_LEN = 8;
+/** 律动方块体积档位：0 空槽、1 小点、2 小方块、3 大方块（头部） */
+export const PULSE_GLYPHS = ["·", "·", "▪", "■"] as const;
+
+/**
+ * 计算 opencode 风格往返律动帧：头部为最大方块，身后尾迹体积依次递减，
+ * 视觉上呈现「体积递增的方块」来回扫动；到达端点时尾迹被裁剪，形成回弹挤压感。
+ * 返回每个槽位的体积档位（见 PULSE_GLYPHS），纯函数便于测试。
+ */
+export function computePulseLevels(frame: number, trackLen: number = PULSE_TRACK_LEN): number[] {
+  const len = Math.max(2, Math.floor(trackLen));
+  const span = len - 1;
+  const cycle = span * 2;
+  const t = ((Math.floor(frame) % cycle) + cycle) % cycle;
+  const forward = t < span;
+  const head = forward ? t : cycle - t;
+  const dir = forward ? 1 : -1;
+  const levels = new Array<number>(len).fill(0);
+  levels[head] = 3;
+  for (let d = 1; d <= 2; d++) {
+    const idx = head - dir * d;
+    if (idx >= 0 && idx < len) {
+      levels[idx] = 3 - d;
+    }
+  }
+  return levels;
+}
+
+/** 当前（或最近一次）回合的整体耗时与 token 统计，供侧边栏任务规划区展示 */
+export interface TurnStatsSnapshot {
+  startMs: number;
+  endMs?: number | undefined;
+  tokens: number;
+  status: "running" | "completed" | "budget_exhausted" | "cancelled" | "failed";
+}
+
+/** 耗时格式：不足 1 分钟保留 1 位小数，不足 1 小时为 `Xm YYs`，否则 `Xh YYm` */
+export function formatElapsedMs(ms: number): string {
+  const safe = Math.max(0, ms);
+  if (safe < 60_000) {
+    return `${(safe / 1000).toFixed(1)}s`;
+  }
+  const totalSec = Math.floor(safe / 1000);
+  if (totalSec < 3600) {
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${m}m ${String(s).padStart(2, "0")}s`;
+  }
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  return `${h}h ${String(m).padStart(2, "0")}m`;
+}
 export const BG_MODAL_SURFACE = "\x1b[48;5;234m";
 export const BG_MODAL_SELECTED = "\x1b[48;2;38;51;71m";
 

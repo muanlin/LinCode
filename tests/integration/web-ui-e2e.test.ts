@@ -92,6 +92,7 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
                 replies: [
                   {
                     content: "",
+                    reasoningContent: "检查目标文件与写入内容。",
                     finishReason: "tool_calls",
                     toolCalls: [
                       {
@@ -196,6 +197,17 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       const turnBody = (await turnRes.json()) as { accepted: boolean; sessionId: string };
       assert.equal(turnBody.accepted, true);
       assert.equal(turnBody.sessionId, "web-e2e");
+
+      const reasoningEv = await sse.waitFor(
+        (ev) => ev.event === "agent:reasoning:delta",
+        10_000,
+        "agent:reasoning:delta"
+      );
+      assert.equal(
+        (reasoningEv.data as { delta: string; step: number }).delta,
+        "检查目标"
+      );
+      assert.equal((reasoningEv.data as { step: number }).step, 1);
 
       // 4. 捕获 approval:pending（含 diffLines 与 approvalId）
       const pendingEv = await sse.waitFor(

@@ -215,6 +215,14 @@ export function renderTranscript() {
       timeline.append(el("div", "tui-thinking-entry", entry.text || "⟳ 思考中..."));
       continue;
     }
+    if (entry.kind === "reasoning") {
+      const box = el("div", "tui-reasoning-entry");
+      const stepLabel = entry.step > 0 ? ` · Step ${entry.step}` : "";
+      box.append(el("div", "tui-reasoning-label", `◇ 思考过程${stepLabel}`));
+      box.append(el("div", "tui-reasoning-text", entry.text ?? ""));
+      timeline.append(box);
+      continue;
+    }
     if (entry.kind === "note") {
       timeline.append(el("div", `tui-note ${entry.level || ""}`, entry.text));
       continue;
@@ -413,7 +421,7 @@ export function loadHistoryIntoEntries(messages) {
     } else if (m.role === "assistant") {
       restoredTokens += m.usage?.totalTokens ?? 0;
       if (m.reasoningContent && m.reasoningContent.trim() !== "") {
-        state.entries.push({ kind: "thinking", text: m.reasoningContent });
+        state.entries.push({ kind: "reasoning", step: 0, text: m.reasoningContent });
       }
       if (m.content && m.content.trim() !== "") {
         state.entries.push({ kind: "assistant", text: m.content });

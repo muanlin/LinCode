@@ -7,9 +7,11 @@ import { displayWidth, moveTo, wrapDisplayLines, type AnsiStyle } from "./ansi.t
 import {
   BG_MODAL_SELECTED,
   BG_MODAL_SURFACE,
+  formatElapsedMs,
   paintSurfaceRow,
   truncateByDisplayWidth,
-  type SidebarHitbox
+  type SidebarHitbox,
+  type TurnStatsSnapshot
 } from "./renderer-types.ts";
 
 export interface SubagentSidebarSnapshot {
@@ -33,6 +35,10 @@ export interface SidebarRenderParams {
   lastTokens: number;
   toolCount: number;
   taskPlan: TaskPlanSnapshot;
+  /** 当前 / 最近一次回合的整体耗时与 token；未开始任何回合时省略 */
+  turnStats?: TurnStatsSnapshot | undefined;
+  /** 渲染时刻（进行中回合的实时耗时基准），缺省取 Date.now() */
+  nowMs?: number | undefined;
   subagents?: SubagentSidebarSnapshot | undefined;
   orderedFiles: readonly FileChangeDiffRecord[];
   selectedFileIndex: number;
@@ -82,6 +88,25 @@ export function renderRightSidebar(
     steps.length > 0 ? s.light(`${doneSteps}/${steps.length} · ${pct}%`) : s.muted("0");
   const taskGap = Math.max(1, innerW - displayWidth(taskTitle) - displayWidth(taskCount));
   pushText(`${taskTitle}${" ".repeat(taskGap)}${taskCount}`);
+
+  const stats = params.turnStats;
+  if (stats) {
+    const endMs = stats.endMs ?? params.nowMs ?? Date.now();
+    const elapsedText = `用时 ${formatElapsedMs(endMs - stats.startMs)}`;
+    const tokenText = `${stats.tokens.toLocaleString("en-US")} tokens`;
+    // 状态以前缀图标表达（进行中 ▸ / 完成 ✓ / 取消或预算耗尽 ! / 失败 ✗），保证窄侧边栏下整行不被截断
+    const statusIcon =
+      stats.status === "running"
+        ? params.themeText("▸")
+        : stats.status === "completed"
+          ? s.green("✓")
+          : stats.status === "failed"
+            ? s.red("✗")
+            : s.yellow("!");
+    const paint = stats.status === "running" ? s.light : s.muted;
+    const statsLine = `  ${statusIcon} ${paint(elapsedText)} ${s.muted("·")} ${paint(tokenText)}`;
+    pushText(truncateByDisplayWidth(statsLine, innerW));
+  }
 
   if (steps.length === 0) {
     pushText(s.muted("  暂无任务拆解"));

@@ -762,7 +762,7 @@ async function setPermissionMode(mode) {
 }
 
 const SSE_EVENTS = [
-  "agent:turn:start", "agent:step:start", "agent:text:delta", "agent:step:end",
+  "agent:turn:start", "agent:step:start", "agent:reasoning:delta", "agent:text:delta", "agent:step:end",
   "agent:tool:start", "agent:tool:end", "agent:artifact:created", "agent:question:answered", "agent:turn:end",
   "web:turn:error", "context:compacted",
   "approval:pending", "approval:resolved",
@@ -821,6 +821,18 @@ function handleSseEvent(name, data) {
       if (!patchStreamingAssistantText(data.step, fullText)) {
         scheduleTranscriptRender();
       }
+      break;
+    }
+
+    case "agent:reasoning:delta": {
+      state.entries = state.entries.filter((e) => e.kind !== "thinking");
+      const last = state.entries[state.entries.length - 1];
+      if (last && last.kind === "reasoning" && last.step === data.step) {
+        last.text += data.delta ?? "";
+      } else {
+        state.entries.push({ kind: "reasoning", step: data.step, text: data.delta ?? "" });
+      }
+      scheduleTranscriptRender();
       break;
     }
 

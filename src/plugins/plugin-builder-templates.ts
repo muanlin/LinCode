@@ -23,6 +23,7 @@ export const CONTRACT_SUMMARY = {
     { key: "SessionManagerKey", id: "session.manager", dshNames: ["sessions", "sessionManager"] },
     { key: "CommandRegistryKey", id: "command.registry", dshNames: ["commands", "commandRegistry"] },
     { key: "DialogServiceKey", id: "ui.dialog", dshNames: ["dialog", "modal"] },
+    { key: "TuiLogoKey", id: "ui.tui.logo", dshNames: ["ui.tui.logo"] },
     { key: "ContextBuilderKey", id: "context.builder", dshNames: ["context", "context.builder"] },
     { key: "CompactionServiceKey", id: "context.compaction", dshNames: ["compaction", "context.compaction"] },
     { key: "AgentRunnerKey", id: "agent.runner", dshNames: ["agent", "agentRunner", "agent.runner"] },

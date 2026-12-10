@@ -42,7 +42,7 @@ export interface ChatMessage {
   role: ChatRole;
   /** 可读文本内容（始终保留用于纯文本降级、TUI 渲染、会话检索与摘要） */
   content: string;
-  /** 可选推理文本，供会话分析与支持该字段的模型续接工具调用。 */
+  /** 可选模型推理文本，单独展示并保存在会话历史中；支持该字段的模型可续接工具调用。 */
   reasoningContent?: string | undefined;
   /** 可选多模态内容块（图像与文件附件）；视觉/多模态 Provider 优先序列化该字段 */
   parts?: readonly ContentPart[] | undefined;
@@ -87,10 +87,11 @@ export interface ModelResponse {
 }
 
 export type ModelStreamEvent =
+  | { type: "reasoning_delta"; delta: string }
   | { type: "text_delta"; delta: string }
   | { type: "done"; response: ModelResponse };
 
-export type ThinkingLevel = "enabled" | "disabled" | "low" | "medium" | "high";
+export type ThinkingLevel = "enabled" | "disabled" | "low" | "medium" | "high" | "max";
 
 export interface ModelProvider {
   readonly name: string;

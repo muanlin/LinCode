@@ -14,6 +14,9 @@ export const DEEPSEEK_BASE_URL = "https://api.deepseek.com";
 export const DEEPSEEK_API_KEY_ENV = "DEEPSEEK_API_KEY";
 export const DEEPSEEK_MODELS = ["deepseek-flash", "deepseek-v4-pro"] as const;
 
+export const DEEPSEEK_THINKING_LEVELS = ["disabled", "enabled", "low", "high", "max"] as const;
+export type DeepSeekThinkingLevel = (typeof DEEPSEEK_THINKING_LEVELS)[number];
+
 export type DeepSeekModelId = (typeof DEEPSEEK_MODELS)[number] | (string & {});
 
 export interface DeepSeekOptions {
@@ -21,6 +24,7 @@ export interface DeepSeekOptions {
   apiKeyEnvName?: string | undefined;
   baseUrl?: string | undefined;
   model?: DeepSeekModelId | undefined;
+  thinking?: DeepSeekThinkingLevel | undefined;
   temperature?: number | undefined;
   timeoutMs?: number | undefined;
   defaultMaxTokens?: number | undefined;
@@ -29,13 +33,22 @@ export interface DeepSeekOptions {
 }
 
 export class DeepSeekProvider extends OpenAICompatibleProvider {
+  private readonly options: DeepSeekOptions;
+
   constructor(options: DeepSeekOptions) {
     const model = options.model ?? "deepseek-flash";
-    // DeepSeek 推理模型不透传 temperature，仅非推理模型附带温度参数
-    const extraBody =
-      model === "deepseek-reasoner" || model === "deepseek-v4-pro"
-        ? undefined
-        : buildReasoningExtraBody({ temperature: options.temperature });
+    const thinking = options.thinking;
+    const canSetTemperature = thinking === "disabled" ||
+      (thinking === undefined && model !== "deepseek-reasoner" && model !== "deepseek-v4-pro");
+    const extraBody = {
+      ...buildReasoningExtraBody({
+        thinking: thinking === undefined || thinking === "disabled" ? thinking : "enabled",
+        temperature: canSetTemperature ? options.temperature : undefined
+      }),
+      ...(thinking === "low" || thinking === "high" || thinking === "max"
+        ? { reasoning_effort: thinking }
+        : {})
+    };
 
     super({
       providerLabel: "DeepSeek",
@@ -47,7 +60,13 @@ export class DeepSeekProvider extends OpenAICompatibleProvider {
       defaultMaxTokens: options.defaultMaxTokens,
       maxCalls: options.maxCalls,
       extraBody,
+      thinkingLevel: thinking,
       fetchImpl: options.fetchImpl
     });
+    this.options = { ...options };
+  }
+
+  withThinking(thinking: DeepSeekThinkingLevel | undefined, apiKey: string): DeepSeekProvider {
+    return new DeepSeekProvider({ ...this.options, thinking, apiKey });
   }
 }

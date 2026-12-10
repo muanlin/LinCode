@@ -59,6 +59,18 @@ export class MockModelProvider implements ModelProvider {
 
   async *completeStream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
     const response = await this.complete(request);
+    if (response.reasoningContent) {
+      const chunkSize = 4;
+      for (let i = 0; i < response.reasoningContent.length; i += chunkSize) {
+        if (request.signal?.aborted) {
+          throw new Error("请求已取消 (aborted)");
+        }
+        yield {
+          type: "reasoning_delta",
+          delta: response.reasoningContent.slice(i, i + chunkSize)
+        };
+      }
+    }
     if (response.content.length > 0) {
       const chunkSize = 4;
       for (let i = 0; i < response.content.length; i += chunkSize) {

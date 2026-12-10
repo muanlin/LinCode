@@ -16,7 +16,7 @@ import type {
   ThinkingLevel
 } from "../contracts/model.ts";
 import { AnthropicMessagesProvider } from "./anthropic-provider.ts";
-import { DEEPSEEK_API_KEY_ENV, DeepSeekProvider } from "./deepseek-provider.ts";
+import { DEEPSEEK_API_KEY_ENV, DEEPSEEK_THINKING_LEVELS, DeepSeekProvider } from "./deepseek-provider.ts";
 import { GLM_ALT_API_KEY_ENV, GLM_API_KEY_ENV, GlmProvider } from "./glm-provider.ts";
 import { resolveModelContextSpecs } from "./model-specs.ts";
 import { XFYUN_API_KEY_ENV, XfyunProvider } from "./xfyun-provider.ts";
@@ -91,6 +91,7 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     model: "deepseek-flash",
     description: "高速对话与工具调用 · 1M 上下文",
     envNames: [DEEPSEEK_API_KEY_ENV],
+    thinkingLevels: DEEPSEEK_THINKING_LEVELS,
     ...resolveModelContextSpecs("deepseek-flash")
   },
   {
@@ -100,6 +101,7 @@ export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
     model: "deepseek-v4-pro",
     description: "旗舰深度推理思考模型 · 1M 上下文",
     envNames: [DEEPSEEK_API_KEY_ENV],
+    thinkingLevels: DEEPSEEK_THINKING_LEVELS,
     ...resolveModelContextSpecs("deepseek-v4-pro")
   },
 
@@ -443,14 +445,19 @@ export class ModelCatalog {
 
     let nextProvider: ModelProvider;
     switch (matched.providerKind) {
-      case "deepseek":
-        nextProvider = new DeepSeekProvider({
-          apiKey: resolvedKey.apiKey,
-          apiKeyEnvName: resolvedKey.envName,
-          model: matched.model,
-          fetchImpl: this.fetchImpl
-        });
+      case "deepseek": {
+        const thinking = DEEPSEEK_THINKING_LEVELS.find((level) => level === thinkingLevel);
+        nextProvider = matched.id === this.initialPresetId && this.initialProvider instanceof DeepSeekProvider
+          ? this.initialProvider.withThinking(thinking, resolvedKey.apiKey)
+          : new DeepSeekProvider({
+              apiKey: resolvedKey.apiKey,
+              apiKeyEnvName: resolvedKey.envName,
+              model: matched.model,
+              thinking,
+              fetchImpl: this.fetchImpl
+            });
         break;
+      }
       case "glm":
         nextProvider = new GlmProvider({
           apiKey: resolvedKey.apiKey,

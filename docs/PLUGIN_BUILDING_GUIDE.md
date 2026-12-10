@@ -103,7 +103,7 @@ npm run dev:tui
 
 ---
 
-## 2. 全部可用 `ServiceKey` 清单（23 个独立服务 + 1 个别名）
+## 2. 全部可用 `ServiceKey` 清单
 
 所有键均可直接从 `lincode/sdk` 导入：
 
@@ -131,9 +131,14 @@ npm run dev:tui
 | | `RagServiceKey` | `rag.service` | 混合检索（BM25 + 向量）工作区代码与文档 |
 | **交互控制面** | `CommandRegistryKey`（别名 `CommandManagerKey`） | `command.registry` | 注册与执行斜杠命令（推荐带 `/` 前缀） |
 | | `DialogServiceKey` | `ui.dialog` | 在 TUI 中打开/更新搜索与详情弹窗 |
+| | `TuiLogoKey` | `ui.tui.logo` | 提供 TUI 欢迎页 Logo |
 | | `WebServerServiceKey` | `ui.web.server` | 查询本地 Web 控制面地址与状态 |
 
 ---
+
+### TUI 欢迎页 Logo
+
+应用插件可从 `lincode/sdk` 导入 `TuiLogoKey`，声明 `provides: [TuiLogoKey]`，并在 `activate` 中调用 `ctx.provide(TuiLogoKey, { renderLines })`。将该插件和 `cli-tui` 加入同一配置即可使用。`renderLines(useColor)` 同步返回各行，开启颜色时可使用自带样式重置的 ANSI SGR 序列，关闭颜色时返回纯文本。欢迎页重绘时依次采用插件提供的非空行集、`cli-tui.config.logoLines`、LinCode 默认 Logo。
 
 ## 3. 定义与共享第三方自定义 `ServiceKey`
 
@@ -164,7 +169,8 @@ export const AcmeAuditKey = defineServiceKey<AcmeAuditService>("acme.audit");
 | `runtime:plugin:activated` / `dormant` / `unmounted` / `failed` | 内核插件状态迁移（仅内核派发，禁止插件伪造） | `{ pluginId, missingRequires?, error? }` |
 | `runtime:service:ready` / `disposing` / `disposed` | 单值服务上下线通知（驱动 `ctx.inject`） | `{ serviceId, ownerId }` |
 | `agent:turn:start` / `agent:turn:end` | 单轮对话开始与结束 | `{ userInput }` / `{ status, steps, toolCallsExecuted, usage?, endReason?, error? }` |
-| `agent:step:start` / `agent:step:end` / `agent:text:delta` | 单步推理与流式文本增量 | `{ step, usage? }` / `{ delta }` |
+| `agent:step:start` / `agent:step:end` | 模型调用步骤开始与结束 | `{ step }` / `{ step, usage? }` |
+| `agent:reasoning:delta` / `agent:text:delta` | 模型推理增量与回答文本增量 | `{ delta, step }` / `{ delta, step }` |
 | `agent:artifact:created` | 工具产出结构化富产物（SVG/图片/JSON/表格/文件） | `{ callId, toolName, sessionId?, artifacts }` |
 | `agent:prompt:built` | 发送给模型前的 Prompt 摘要 | `{ step, messageCount, systemPrompts, toolNames }` |
 | `session:cleared` / `session:switched` / `session:active-deleted` | 会话生命周期变更 | `{ sessionId }` / `{ oldSessionId, newSessionId }` |

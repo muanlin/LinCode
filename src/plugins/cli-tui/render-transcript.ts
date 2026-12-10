@@ -610,6 +610,19 @@ export function buildTranscriptLinesWithMeta(params: {
         lines.push("");
         break;
       }
+      case "reasoning": {
+        if (lines.length > 0 && lines.at(-1) !== "") {
+          lines.push("");
+        }
+        const stepLabel = entry.step > 0 ? ` · Step ${entry.step}` : "";
+        lines.push(`  ${s.muted(`◇ 思考过程${stepLabel}`)}`);
+        const rendered = renderMarkdownLines(entry.text, s, params.maxWidth - 5);
+        for (const line of rendered) {
+          lines.push(`  ${s.muted("│")} ${line}`);
+        }
+        lines.push("");
+        break;
+      }
       case "assistant": {
         const rendered = renderMarkdownLines(entry.text, s, params.maxWidth - 3);
         for (let idx = 0; idx < rendered.length; idx++) {

@@ -16,6 +16,10 @@ import { displayWidth, stripAnsi } from "../../src/plugins/cli-tui/ansi.ts";
 import { TuiRenderer, type TuiOutput } from "../../src/plugins/cli-tui/renderer.ts";
 import type { HitTestResult } from "../../src/plugins/cli-tui/renderer-types.ts";
 import {
+  computePulseLevels,
+  formatElapsedMs
+} from "../../src/plugins/cli-tui/renderer-types.ts";
+import {
   handleSlashCommand,
   handleSlashCommandAsync,
   listAllSlashCommands
@@ -31,6 +35,7 @@ import {
   PolicyServiceKey,
   SessionServiceKey,
   ToolRegistryKey,
+  TuiLogoKey,
   type SessionService,
   type ToolRegistry
 } from "../../src/contracts/services.ts";
@@ -69,6 +74,7 @@ describe("cli-tui 插件与渲染器", () => {
     });
     renderer.beginTurn();
     renderer.startThinking(1);
+    renderer.onReasoningDelta("先确认需求，再检查计算过程。", 1);
     renderer.onTextDelta("计算");
     renderer.onTextDelta("中");
     renderer.onToolStart("c1", "calculator", '{"expression":"2+3"}');
@@ -84,6 +90,12 @@ describe("cli-tui 插件与渲染器", () => {
 
     const output = text();
     assert.ok(output.includes("LinCode"));
+    assert.ok(output.includes("◇ 思考过程 · Step 1"));
+    assert.ok(output.includes("先确认需求，再检查计算过程。"));
+    assert.ok(
+      output.indexOf("◇ 思考过程 · Step 1") < output.indexOf("◆ 计算中"),
+      "模型推理应与最终回答分开展示"
+    );
     assert.ok(output.includes("calculator, read_file"));
     assert.ok(output.includes("◆ 计算中"));
     assert.ok(output.includes("⚙ calculator"));
@@ -2144,10 +2156,57 @@ describe("cli-tui 插件与渲染器", () => {
     renderer.beginTurn();
     buf = "";
     renderer.startThinking(2);
-    assert.ok(buf.includes("■■"), "思考期间底部状态栏应显示脉冲进度条");
+    assert.ok(buf.includes("■"), "思考期间底部状态栏应显示律动方块");
     buf = "";
     renderer.renderViewport(true);
     assert.ok(!buf.includes("Ask anything..."), "diffOnly 刷新不应重绘未变化的输入框");
+    renderer.dispose();
+  });
+
+  it("律动方块往返扫动且尾迹体积递减，耗时格式化正确", () => {
+    // 头部 3 档大方块，身后依次 2、1 档，往返周期 = (轨道长 - 1) * 2
+    assert.deepEqual(computePulseLevels(0, 8), [3, 0, 0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(computePulseLevels(3, 8), [0, 1, 2, 3, 0, 0, 0, 0]);
+    assert.deepEqual(computePulseLevels(9, 8), [0, 0, 0, 0, 0, 3, 2, 1]);
+    assert.deepEqual(computePulseLevels(14, 8), computePulseLevels(0, 8));
+    assert.equal(formatElapsedMs(12_340), "12.3s");
+    assert.equal(formatElapsedMs(65_000), "1m 05s");
+    assert.equal(formatElapsedMs(3_725_000), "1h 02m");
+  });
+
+  it("工具执行期间律动动画持续刷新，侧边栏任务规划展示整体用时与 token", async () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 120,
+      rows: 30,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, false);
+    renderer.renderBanner({ modelName: "mock", cwd: "E:\\LinCode", toolNames: ["read_file"], sessionCount: 0 });
+    renderer.appendUserMessage("测试耗时");
+    renderer.beginTurn();
+    renderer.startThinking(1);
+    renderer.onStepEnd({ totalTokens: 1500 });
+    renderer.onToolStart("t1", "read_file", "{}");
+    buf = "";
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    assert.ok(buf.length > 0, "工具执行期间忙碌时钟应持续重绘律动方块");
+    assert.match(stripAnsi(buf), /▸ 用时 \d+\.\ds · 1,500 tokens/);
+
+    renderer.onToolEnd("t1", "read_file", true, "ok");
+    renderer.onTurnEnd({
+      status: "completed",
+      steps: 2,
+      toolCallsExecuted: 1,
+      usage: { promptTokens: 3000, completionTokens: 200, totalTokens: 3200 }
+    });
+    assert.match(stripAnsi(buf), /✓ 用时 \d+\.\ds · 3,200 tokens/);
+    buf = "";
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(buf, "", "回合结束后忙碌时钟应停止");
     renderer.dispose();
   });
 
@@ -2546,6 +2605,53 @@ describe("cli-tui 产品品牌配置（TuiBrand）", () => {
     assert.ok(plainOutput.includes("LinCode"));
     assert.ok(plainOutput.includes("█"), "缺省品牌应保留 LinCode 字形 logo");
     plainRenderer.dispose();
+  });
+
+  it("TTY 启动时加载 Logo 插件，保留插件颜色并传递终端配色开关", async () => {
+    const fakeStdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setRawMode: () => {},
+      resume: () => {},
+      pause: () => {}
+    }) as unknown as NodeJS.ReadStream;
+    const logo: PluginDefinition = {
+      id: "test-tui-logo",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      provides: [TuiLogoKey],
+      activate(ctx) {
+        ctx.provide(TuiLogoKey, {
+          renderLines: (useColor) => [useColor ? "\x1b[97mTEST-LOGO\x1b[0m" : "TEST-LOGO"]
+        });
+      }
+    };
+
+    for (const useColor of [true, false]) {
+      const { out, text } = createBufferOutput(true);
+      const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+      try {
+        await runtime.startAll([
+          { plugin: createMockModelPlugin(), config: { replies: ["ok"] } },
+          { plugin: createReadOnlyPolicyPlugin() },
+          { plugin: createToolsPlugin() },
+          { plugin: createMemorySessionPlugin() },
+          { plugin: createBasicContextPlugin() },
+          { plugin: createAgentLoopPlugin() },
+          {
+            plugin: createCliTuiPlugin({ input: fakeStdin, output: out, useColor }),
+            config: { logoLines: ["CONFIG-LOGO"] }
+          },
+          { plugin: logo }
+        ]);
+        await runtime.startDeferred();
+        const expected = useColor ? "\x1b[97mTEST-LOGO\x1b[0m" : "TEST-LOGO";
+        assert.ok(text().includes(expected));
+        assert.ok(!text().includes("CONFIG-LOGO"));
+        assert.equal(text().includes("\x1b[97mTEST-LOGO"), useColor);
+      } finally {
+        await runtime.shutdown();
+      }
+    }
   });
 
   it("斜杠命令文案跟随产品品牌（/help、/keys、/exit）", () => {

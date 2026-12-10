@@ -427,6 +427,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       const deltaReasoning = delta["reasoning_content"];
       if (typeof deltaReasoning === "string" && deltaReasoning.length > 0) {
         reasoningContent += deltaReasoning;
+        yield { type: "reasoning_delta", delta: deltaReasoning };
       }
 
       const deltaContent = delta["content"];

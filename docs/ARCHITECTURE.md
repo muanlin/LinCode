@@ -154,7 +154,7 @@ sequenceDiagram
 ### 4.1 Turn 主流程
 1. **输入与瞬态上下文**：接收用户输入（TUI / Web / Headless），加载工作区记忆（`LINCODE.md` / `AGENTS.md` / `.lincode/rules/*.md`）与 `@file` 引用提示，写入 `SessionService` 并派发 `agent:turn:start`。
 2. **上下文构建与自动压缩**：若装配 `CompactionService` 且估算 Token 超出阈值，先执行非破坏性摘要压缩（不改写原始 JSONL 历史）；再由 `ContextBuilder` 组装发送给模型的消息切片。
-3. **流式推理与工具闭环**：调用 `ModelProvider.completeStream()`（回退 `complete()`），推送 `agent:text:delta`；若返回 `toolCalls`，经 `ToolExecutor` 完成参数校验、策略审批、前后置 `HookService` 与执行，结果写回会话并进入下一步；遇到 `question` 交互工具或用户取消（`AbortSignal`）时妥善保存已完成部分文本并结束本轮。
+3. **流式推理与工具闭环**：调用 `ModelProvider.completeStream()`（回退 `complete()`），将模型推理和回答分别推送为 `agent:reasoning:delta` 与 `agent:text:delta`；推理内容独立展示并随助手消息保存。若返回 `toolCalls`，经 `ToolExecutor` 完成参数校验、策略审批、前后置 `HookService` 与执行，结果写回会话并进入下一步；遇到 `question` 交互工具或用户取消（`AbortSignal`）时妥善保存已完成部分文本并结束本轮。
 4. **收尾与观测**：派发 `agent:turn:end`（携带 `status`/`steps`/`toolCallsExecuted`/`usage`），触发 `TurnEnd` 钩子、轨迹记录与工作区变更快照更新。
 
 ### 4.2 事务性热重载（`PluginRuntime.reload()`）

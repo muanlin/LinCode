@@ -62,6 +62,7 @@ describe("/models 独立模型切换插件 (model-switcher)", () => {
 
   it("model-switcher 联合 dialog-selector 与 commands 支持弹窗选择与命令行切换", async () => {
     const savedZhipu = process.env["ZHIPU_API_KEY"];
+    const savedDeepSeek = process.env["DEEPSEEK_API_KEY"];
     const savedAnthropic = process.env["ANTHROPIC_API_KEY"];
     const savedCredPath = process.env["LINCODE_CREDENTIALS_PATH"];
     const { mkdtempSync, rmSync } = await import("node:fs");
@@ -70,6 +71,7 @@ describe("/models 独立模型切换插件 (model-switcher)", () => {
     const tempCredDir = mkdtempSync(join(tmpdir(), "lincode-cred-test-"));
     process.env["LINCODE_CREDENTIALS_PATH"] = join(tempCredDir, "credentials.json");
     process.env["ZHIPU_API_KEY"] = "zhipu-key-ok";
+    process.env["DEEPSEEK_API_KEY"] = "deepseek-key-for-offline-test";
     delete process.env["ANTHROPIC_API_KEY"];
 
     const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
@@ -143,11 +145,23 @@ describe("/models 独立模型切换插件 (model-switcher)", () => {
       assert.equal(switcher.getMaskedApiKey?.("ZHIPU_API_KEY"), "new...9999");
       dialog.closeModal();
 
+      assert.equal(await commands.execute("/model deepseek-flash", process.cwd(), io), true);
+      const deepSeekItems = dialog.getRenderState?.()?.items ?? [];
+      const maxIndex = deepSeekItems.findIndex((item) => item.id === "max");
+      assert.ok(maxIndex >= 0);
+      dialog.handleSelectItem?.(maxIndex, deepSeekItems[maxIndex]!);
+      assert.equal(switcher.getCurrentModel().name, "DeepSeek:deepseek-flash");
+      assert.equal(switcher.getCurrentModel().thinkingLevel, "max");
+      assert.equal(await commands.execute("/thinking low", process.cwd(), io), true);
+      assert.equal(switcher.getCurrentModel().thinkingLevel, "low");
+
       // 命令行直达切回 initial
       assert.equal(await commands.execute("/models initial", process.cwd(), io), true);
       assert.equal(switcher.getCurrentModel().name, "mock");
       assert.ok(logs.some((l) => l.includes("已切换模型")));
     } finally {
+      if (savedDeepSeek === undefined) delete process.env["DEEPSEEK_API_KEY"];
+      else process.env["DEEPSEEK_API_KEY"] = savedDeepSeek;
       if (savedZhipu === undefined) {
         delete process.env["ZHIPU_API_KEY"];
       } else {
