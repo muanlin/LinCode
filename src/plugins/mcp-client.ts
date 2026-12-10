@@ -13,7 +13,7 @@ import {
   ToolRegistryKey,
   type DialogOption
 } from "../contracts/services.ts";
-import type { JsonSchemaObject } from "../contracts/tool.ts";
+import { ToolOutcomeError, type JsonSchemaObject } from "../contracts/tool.ts";
 import {
   StdioMcpConnection,
   StreamableHttpMcpConnection,
@@ -304,20 +304,42 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
                 : `MCP 工具 ${remoteName}`,
             parameters: schema,
             async execute(args, signal) {
-              const callRes = (await conn.request(
-                "tools/call",
-                { name: remoteName, arguments: args },
-                signal
-              )) as {
+              let callRes: {
                 content?: Array<{ type?: string; text?: string }>;
                 isError?: boolean;
               };
+              try {
+                callRes = (await conn.request(
+                  "tools/call",
+                  { name: remoteName, arguments: args },
+                  signal
+                )) as typeof callRes;
+              } catch (err: unknown) {
+                const message = err instanceof Error ? err.message : String(err);
+                throw new ToolOutcomeError(
+                  `MCP 传输失败: ${message}`,
+                  {
+                    version: 1,
+                    category: "transport",
+                    status: "unknown",
+                    retryAdvice: "verify-first",
+                    message
+                  }
+                );
+              }
               const texts = (callRes?.content ?? [])
                 .filter((c) => c.type === "text" && typeof c.text === "string")
                 .map((c) => c.text!);
               const output = texts.join("\n");
               if (callRes?.isError === true) {
-                throw new Error(output || `MCP 工具 '${remoteName}' 返回错误 (isError=true)`);
+                const message = output || `MCP 工具 '${remoteName}' 返回错误 (isError=true)`;
+                throw new ToolOutcomeError(message, {
+                  version: 1,
+                  category: "business",
+                  status: "failed",
+                  retryAdvice: "verify-first",
+                  message
+                });
               }
               return output || "(无文本输出)";
             }

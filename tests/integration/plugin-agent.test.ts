@@ -80,7 +80,10 @@ test("P5 能力插件化与配置装配集成测试", async (t) => {
     const executor = runtime.getService(ToolExecutorKey);
 
     const names = registry.listSpecs().map((s) => s.name);
-    assert.deepEqual(names, ["calculator"]);
+    assert.ok(names.includes("calculator"));
+    assert.ok(names.includes("discover_tools"));
+    assert.ok(names.includes("read_tool_output"));
+    assert.ok(!names.includes("read_file"));
 
     const denied = await executor.execute({
       id: "c-read",

@@ -114,4 +114,107 @@ describe("ToolExecutor 超时竞态与全局输出截断", () => {
       await runtime.shutdown();
     }
   });
+
+  it("读取版本化业务 outcome 并将业务失败保留为失败结果", async () => {
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    try {
+      await runtime.startAll([
+        { plugin: createReadOnlyPolicyPlugin(), config: { allowedTools: ["wire_result"] } },
+        { plugin: createToolsPlugin() }
+      ]);
+      const registry = runtime.getService(ToolRegistryKey);
+      registry.register({
+        name: "wire_result",
+        description: "返回布线业务结果",
+        parameters: { type: "object", properties: {}, required: [] },
+        async execute() {
+          return "布线完成";
+        },
+        async executeRich() {
+          return {
+            output: "布线规则检查失败",
+            outcome: {
+              version: 1,
+              status: "failed",
+              retryAdvice: "verify-first",
+              message: "先核对工程状态"
+            }
+          };
+        }
+      });
+
+      const result = await runtime.getService(ToolExecutorKey).execute({
+        id: "wire-result-1",
+        name: "wire_result",
+        rawArguments: "{}"
+      });
+
+      assert.equal(result.ok, false);
+      assert.equal(result.output, "布线规则检查失败");
+      assert.deepEqual(result.outcome, {
+        version: 1,
+        category: "business",
+        status: "failed",
+        retryAdvice: "verify-first",
+        message: "先核对工程状态"
+      });
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  it("工具发现只返回已注册工具，长输出可通过引用分块回取", async () => {
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    try {
+      await runtime.startAll([
+        {
+          plugin: createReadOnlyPolicyPlugin(),
+          config: { allowedTools: ["large_output", "discover_tools", "read_tool_output"] }
+        },
+        { plugin: createToolsPlugin(), config: { maxOutputChars: 400 } }
+      ]);
+      const registry = runtime.getService(ToolRegistryKey);
+      const executor = runtime.getService(ToolExecutorKey);
+      registry.register({
+        name: "large_output",
+        description: "提供可搜索的完整构建日志",
+        parameters: { type: "object", properties: {}, required: [] },
+        async execute() {
+          return `${"A".repeat(900)}${"B".repeat(900)}`;
+        }
+      });
+
+      const discovered = await executor.execute({
+        id: "discover-1",
+        name: "discover_tools",
+        rawArguments: '{"query":"构建日志"}'
+      });
+      assert.equal(discovered.ok, true);
+      assert.match(discovered.output, /large_output/);
+
+      const large = await executor.execute({
+        id: "large-1",
+        name: "large_output",
+        rawArguments: "{}"
+      });
+      assert.equal(large.ok, true);
+      assert.ok(large.outputReference);
+      assert.match(large.output, new RegExp(large.outputReference!));
+
+      const chunk = await executor.execute({
+        id: "read-output-1",
+        name: "read_tool_output",
+        rawArguments: JSON.stringify({
+          reference: large.outputReference,
+          offset: 900,
+          length: 400
+        })
+      });
+      assert.equal(chunk.ok, true);
+      assert.ok(chunk.output.includes("B".repeat(300)));
+      assert.ok(!chunk.output.includes("A".repeat(300)));
+    } finally {
+      await runtime.shutdown();
+    }
+  });
 });

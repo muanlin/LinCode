@@ -29,6 +29,7 @@ import {
   ModeServiceKey,
   ModelProviderKey,
   SessionServiceKey,
+  TaskPlanServiceKey,
   ToolExecutorKey,
   ToolRegistryKey,
   type AgentRunner,
@@ -54,7 +55,6 @@ export interface AgentLoopPluginConfig {
 const DEFAULT_MAX_STEPS = 80;
 const DEFAULT_MAX_TOOL_CALLS = 200;
 const MAX_PARALLEL_READONLY_TOOLS = 6;
-const DOOM_LOOP_REPEAT_THRESHOLD = 3;
 
 function isTransientModelError(msg: string): boolean {
   return /超时|timeout|ETIMEDOUT|ECONNRESET|EPIPE|fetch failed|HTTP 429|HTTP 502|HTTP 503|HTTP 504|rate limit/i.test(
@@ -71,11 +71,32 @@ function isContextOverflowError(msg: string): boolean {
 function normalizeToolCallSignature(call: ToolCall): string {
   const raw = call.rawArguments.trim();
   try {
-    const parsed = JSON.parse(raw) as unknown;
-    return `${call.name}::${JSON.stringify(parsed)}`;
+    const parsed: unknown = JSON.parse(raw);
+    return `${call.name}::${JSON.stringify(sortJsonKeys(parsed))}`;
   } catch {
-    return `${call.name}::${raw}`;
+    return `${call.name}::invalid::${raw}`;
   }
+}
+
+function sortJsonKeys(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sortJsonKeys);
+  }
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, sortJsonKeys((value as Record<string, unknown>)[key])])
+  );
+}
+
+function formatInvalidToolJson(name: string, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const position = /position\s+(\d+)/i.exec(message)?.[1];
+  const location = position === undefined ? "位置未知" : `位置 ${position}`;
+  return `错误: 工具 '${name}' 参数不是合法的 JSON (SyntaxError, ${location}): ${message}。请修正参数后重试。`;
 }
 
 function isValidJsonObjectText(raw: string): boolean {
@@ -125,7 +146,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       SessionServiceKey,
       ContextBuilderKey
     ],
-    optionalRequires: [ModeServiceKey, CompactionServiceKey, AgentInstructionRegistryKey],
+    optionalRequires: [
+      ModeServiceKey,
+      CompactionServiceKey,
+      AgentInstructionRegistryKey,
+      TaskPlanServiceKey
+    ],
     provides: [AgentRunnerKey],
 
     validateConfig(raw: unknown): AgentLoopPluginConfig {
@@ -169,22 +195,19 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       const PLAN_MODE_SYSTEM_PROMPT =
         "当前处于 LinCode Plan 模式（只读分析与规划）：仅可执行只读检索与契约查询工具，" +
         "禁止修改文件、插件或执行终端命令。如需实施修改，请提示用户按 Tab 切换到 Build 模式。" +
-        "读取 .docx/.xlsx/.pptx/.pdf 办公文档时优先调用 read_document；" +
-        "当需要并行调研多个模块或隔离长上下文任务时，可调用 spawn_subagent / run_subagents_parallel。" +
+        "读取办公文档或并行调研时，仅使用本轮工具列表中实际提供的对应能力。" +
         OUTPUT_FORMAT_SYSTEM_PROMPT;
 
       const BUILD_MODE_SYSTEM_PROMPT =
         "当前处于 LinCode Build 模式：允许修改工作区代码、新建/修改本地插件、更新 configs/*.json、" +
-        "修改客户端代码以及通过 run_command 执行受控终端命令（如 npm run typecheck / npm test）。" +
-        "读取办公文档（.docx/.xlsx/.pptx/.pdf）请使用 read_document；生成或转换 .md/.html/.docx/.xlsx/.pdf 文档请优先使用 export_document / convert_document。" +
-        "重要事实核验原则：严禁仅凭历史对话记忆直接断言文件是否存在或内容是什么；每次回答文件是否存在、目录内容或确认用户关于文件增删的反馈前，必须先调用 list_files / read_file / glob 实时核对磁盘后再作答。" +
-        "需要删除工作区文件或中间产物时，应优先使用结构化工具 delete_path 指定明确路径，禁止拼接 cd/未展开变量/通配符执行递归删除，且严禁在未经用户明确授权下尝试提权。" +
+        "修改客户端代码以及使用本轮实际提供的受控终端能力。" +
+        "重要事实核验原则：严禁仅凭历史对话记忆直接断言文件是否存在或内容是什么；回答文件状态或目录内容前，先使用本轮可用工具实时核对磁盘。" +
+        "删除工作区文件或中间产物时，使用本轮提供的结构化删除能力指定明确路径；禁止拼接 cd/未展开变量/通配符执行递归删除，且严禁在未经用户明确授权下尝试提权。" +
         "构建或修改插件（Creator Mode）时必须严格遵守 LinCode 插件契约（参考 docs/PLUGIN_BUILDING_GUIDE.md 与 src/sdk.ts，" +
         "原生插件需声明 id/version/apiVersion/requires/provides/activate 并通过 ctx.onDispose 登记清理；" +
         "DSH 风格插件需导出 name/inject/apply 并使用 ctx.effect）。" +
-        "推荐闭环流程：先调用 inspect_plugin_contracts 查询契约，用 scaffold_plugin 在 .lincode/plugins/ 下生成骨架并用 edit_file/write_file 定制逻辑，" +
-        "随后调用 validate_plugin 与 mount_plugin 直接完成类型/契约校验并热挂载生效（支持修改后事务性热重载与立即调用验证）。" +
-        "当需要并行调研多个模块或隔离长上下文任务时，可调用 spawn_subagent / run_subagents_parallel。" +
+        "插件开发时，只能使用当前工具列表中实际提供的契约检查、脚手架、编辑、校验或挂载能力；不要假定未提供的工具可用。" +
+        "需要并行调研或隔离长上下文任务时，仅使用本轮已提供的协作能力。" +
         OUTPUT_FORMAT_SYSTEM_PROMPT;
 
       const IGNORE_SNAPSHOT_ENTRIES = new Set([".git", ".lincode", config.workspaceStateDir, "node_modules"]);
@@ -321,8 +344,30 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let modelTimeoutRetries = 0;
           let contextOverflowRetries = 0;
           let budgetWarningInjected = false;
-          let lastToolSignature = "";
-          let consecutiveSameToolCount = 0;
+          let actualToolExecutions = 0;
+          let progressRevision = 0;
+          const toolProjection =
+            turnOptions?.toolNames === undefined
+              ? undefined
+              : new Set(turnOptions.toolNames.filter((name) => registry.get(name) !== undefined));
+          if (toolProjection) {
+            for (const name of ["discover_tools", "read_tool_output"]) {
+              if (registry.get(name)) {
+                toolProjection.add(name);
+              }
+            }
+          }
+          const getModelToolSpecs = (): NonNullable<ModelRequest["tools"]> => {
+            const specs = registry.listSpecs();
+            return toolProjection
+              ? specs.filter((spec) => toolProjection.has(spec.name))
+              : specs;
+          };
+          const recentToolResults = new Map<
+            string,
+            { output: string; progressRevision: number; retryAdvice: string }
+          >();
+          const toolCallAttempts = new Map<string, number>();
           let accumulatedReply = "";
           let stepStreamedText = "";
           let emptyReplyHint: string | undefined;
@@ -378,6 +423,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               status: payload.status,
               steps: payload.steps,
               toolCallsExecuted: payload.toolCallsExecuted,
+              toolCallsAttempted: payload.toolCallsExecuted,
+              actualToolExecutions,
               usage,
               ...(payload.endReason !== undefined ? { endReason: payload.endReason } : {}),
               ...(payload.error !== undefined ? { error: payload.error } : {})
@@ -491,7 +538,26 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
             const transientSystems = [
               modePrompt,
+              toolProjection
+                ? `当前任务工具投影：${getModelToolSpecs()
+                    .flatMap((spec) => (spec.name ? [spec.name] : []))
+                    .join(", ") || "无"}。只调用这些工具。${
+                    registry.get("discover_tools")
+                      ? "缺少能力时可调用 discover_tools 搜索并按需启用。"
+                      : ""
+                  }`
+                : registry.get("discover_tools")
+                  ? "仅调用本轮工具列表中实际提供的工具；如缺少目标能力，可使用 discover_tools 搜索已注册工具。"
+                  : undefined,
               workspaceInstructions,
+              (() => {
+                const plan = ctx.getOptional(TaskPlanServiceKey)?.getPlan();
+                return plan?.steps.length
+                  ? `任务检查点（续跑/压缩后持续恢复）：${plan.goal ? `目标：${plan.goal}；` : ""}${plan.steps
+                      .map((step) => `${step.title} [${step.status}]`)
+                      .join("；")}`
+                  : undefined;
+              })(),
               atFileContext,
               restoredHint,
               workspaceDeltaHint,
@@ -518,11 +584,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               const insertAt = transientSystems.length + baseMessages.filter((message) => message.role === "system").length;
               messages.splice(insertAt, 0, ...instructions.map((content) => ({ role: "system" as const, content })));
             }
+            const modelToolSpecs = getModelToolSpecs();
             await ctx.emit("agent:prompt:built", {
               step: steps,
               messageCount: messages.length,
               systemPrompts: messages.filter((m) => m.role === "system").map((m) => m.content),
-              toolNames: registry.list().map((t) => t.name)
+              toolNames: modelToolSpecs?.map((tool) => tool.name) ?? []
             });
             let response: ModelResponse;
             const stepStartedAt = Date.now();
@@ -531,7 +598,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               response = await runModelStep(
                 {
                   messages,
-                  tools: registry.listSpecs(),
+                  tools: modelToolSpecs,
                   ...(maxTokens !== undefined ? { maxTokens } : {}),
                   signal
                 },
@@ -572,7 +639,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 response = await runModelStep(
                   {
                     messages,
-                    tools: registry.listSpecs(),
+                    tools: modelToolSpecs,
                     signal
                   },
                   steps
@@ -692,6 +759,13 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                   toolCallId: pending.id,
                   toolName: pending.name,
                   toolStatus: "cancelled",
+                  toolOutcome: {
+                    version: 1,
+                    category: "execution",
+                    status: "failed",
+                    retryAdvice: "safe",
+                    message: "该调用在取消时尚未执行"
+                  },
                   content: "错误: 执行已取消"
                 });
               }
@@ -702,10 +776,18 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
             const executeSingleToolCall = async (
               call: ToolCall
-            ): Promise<{ result: ToolResult; normalizedOutput: string; isQuestionAnswered: boolean; startedAt: number }> => {
+            ): Promise<{
+              result: ToolResult;
+              normalizedOutput: string;
+              isQuestionAnswered: boolean;
+              startedAt: number;
+              executed: boolean;
+            }> => {
               const startedAt = Date.now();
-              // 残缺文件保护：当模型因 max_tokens (length) 截断而产生写盘或半截 JSON 工具调用时，
-              // 拦截落盘并将已生成片段抢救至 .lincode/interrupted-writes/，避免覆盖产生损坏文件。
+              const definition = registry.get(call.name);
+              const repeatable =
+                definition?.metadata?.readOnly !== true && definition?.interactive !== true;
+              // Preserve any recoverable partial file content before treating truncated arguments as malformed JSON.
               if (
                 response.finishReason === "length" &&
                 (call.name === "write_file" ||
@@ -726,26 +808,130 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                     callId: call.id,
                     toolName: call.name,
                     ok: false,
-                    output: truncatedOut
+                    output: truncatedOut,
+                    outcome: {
+                      version: 1,
+                      category: "execution",
+                      status: "failed",
+                      retryAdvice: "correct-input",
+                      message: truncatedOut
+                    }
                   },
                   normalizedOutput: truncatedOut,
                   isQuestionAnswered: false,
-                  startedAt
+                  startedAt,
+                  executed: false
                 };
               }
-
+              let argumentParseError: unknown;
+              try {
+                JSON.parse(call.rawArguments);
+              } catch (err: unknown) {
+                argumentParseError = err;
+              }
+              const signature = normalizeToolCallSignature(call);
+              const callAttempts = (toolCallAttempts.get(signature) ?? 0) + 1;
+              toolCallAttempts.set(signature, callAttempts);
+              if (callAttempts >= 3) {
+                steeringHint =
+                  `[防死循环提示] 工具 '${call.name}' 与参数已连续重复 ${callAttempts} 次。` +
+                  "只读轮询仍可继续，但应先比较结果；若没有状态变化，请改用能推进任务的操作或直接收尾。";
+              }
+              const previous = repeatable ? recentToolResults.get(signature) : undefined;
+              if (
+                previous &&
+                previous.progressRevision === progressRevision &&
+                previous.retryAdvice !== "safe"
+              ) {
+                const output =
+                  `错误: 已拦截工具 '${call.name}' 的无进展重复调用；上次结果为：` +
+                  `${previous.output.slice(0, 240)}。请先修正参数、核对/推进工程状态，或改为合法只读轮询后再试。`;
+                return {
+                  result: {
+                    callId: call.id,
+                    toolName: call.name,
+                    ok: false,
+                    output,
+                    outcome: {
+                      version: 1,
+                      category: "execution",
+                      status: "failed",
+                      retryAdvice: "correct-input",
+                      message: "无进展的重复调用已在执行前拦截"
+                    }
+                  },
+                  normalizedOutput: output,
+                  isQuestionAnswered: false,
+                  startedAt,
+                  executed: false
+                };
+              }
+              if (argumentParseError !== undefined) {
+                const output = formatInvalidToolJson(call.name, argumentParseError);
+                const result: ToolResult = {
+                  callId: call.id,
+                  toolName: call.name,
+                  ok: false,
+                  output,
+                  outcome: {
+                    version: 1,
+                    category: "execution",
+                    status: "failed",
+                    retryAdvice: "correct-input",
+                    message: output
+                  }
+                };
+                if (repeatable) {
+                  recentToolResults.set(signature, {
+                    output,
+                    progressRevision,
+                    retryAdvice: "correct-input"
+                  });
+                }
+                return {
+                  result,
+                  normalizedOutput: output,
+                  isQuestionAnswered: false,
+                  startedAt,
+                  executed: false
+                };
+              }
               let result: ToolResult;
+              let executed = false;
               try {
                 result = await executor.execute(call, signal);
+                executed = result.executed ?? true;
+                if (executed) {
+                  actualToolExecutions += 1;
+                }
               } catch (err: unknown) {
                 // 执行器异常也必须转成结构化 tool 结果，保证 assistant toolCalls 成对闭合。
                 const message = err instanceof Error ? err.message : String(err);
+                actualToolExecutions += 1;
+                executed = true;
                 result = {
                   callId: call.id,
                   toolName: call.name,
                   ok: false,
-                  output: `错误: 工具执行异常: ${message}`
+                  output: `错误: 工具执行异常: ${message}`,
+                  executed: true,
+                  outcome: {
+                    version: 1,
+                    category: "execution",
+                    status: "unknown",
+                    retryAdvice: "verify-first",
+                    message
+                  }
                 };
+              }
+              const outcome = result.outcome ?? {
+                version: 1 as const,
+                category: "execution" as const,
+                status: result.ok ? "succeeded" as const : "unknown" as const,
+                retryAdvice: result.ok ? "do-not-replay" as const : "verify-first" as const
+              };
+              if (repeatable && outcome.category !== "policy" && outcome.status === "succeeded") {
+                progressRevision += 1;
               }
               const normalizedOutput =
                 result.output.trim() === ""
@@ -753,18 +939,59 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                     ? "(工具执行成功，无输出内容)"
                     : "错误: 工具执行失败且未返回具体信息"
                   : result.output;
+              if (
+                repeatable &&
+                outcome.category !== "policy" &&
+                outcome.retryAdvice !== "safe"
+              ) {
+                recentToolResults.set(signature, {
+                  output: normalizedOutput,
+                  progressRevision,
+                  retryAdvice: outcome.retryAdvice
+                });
+              }
               const isQuestionAnswered =
                 result.toolName === "question" &&
                 result.ok &&
                 normalizedOutput.startsWith("# Questions\n");
-              return { result, normalizedOutput, isQuestionAnswered, startedAt };
+              if (toolProjection && call.name === "discover_tools" && result.ok) {
+                try {
+                  const discovered: unknown = JSON.parse(normalizedOutput);
+                  if (Array.isArray(discovered)) {
+                    for (const item of discovered) {
+                      if (
+                        typeof item === "object" &&
+                        item !== null &&
+                        typeof (item as { name?: unknown }).name === "string" &&
+                        registry.get((item as { name: string }).name)
+                      ) {
+                        toolProjection.add((item as { name: string }).name);
+                      }
+                    }
+                  }
+                } catch {
+                  // A malformed discovery response cannot expand the allowlisted projection.
+                }
+              }
+              return {
+                result: { ...result, outcome },
+                normalizedOutput,
+                isQuestionAnswered,
+                startedAt,
+                executed
+              };
             };
 
             const finalizeToolResult = async (
-              call: ToolCall,
-              execRes: { result: ToolResult; normalizedOutput: string; isQuestionAnswered: boolean; startedAt: number }
+              execRes: {
+                result: ToolResult;
+                normalizedOutput: string;
+                isQuestionAnswered: boolean;
+                startedAt: number;
+                executed: boolean;
+              }
             ): Promise<void> => {
-              const { result, normalizedOutput, isQuestionAnswered } = execRes;
+              const { result, normalizedOutput, isQuestionAnswered, executed } = execRes;
               if (isQuestionAnswered) {
                 pendingUserMessages.push(normalizedOutput);
               }
@@ -772,6 +999,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 callId: result.callId,
                 name: result.toolName,
                 ok: result.ok,
+                executed,
+                readOnly:
+                  registry.get(result.toolName)?.metadata?.readOnly === true &&
+                  registry.get(result.toolName)?.interactive !== true,
+                outcome: result.outcome,
                 outputPreview: normalizedOutput.slice(0, 120),
                 fullOutput: normalizedOutput,
                 ...(result.artifacts && result.artifacts.length > 0
@@ -790,22 +1022,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 // 保存工具名、执行状态与起止时间，供会话分析。
                 toolName: result.toolName,
                 toolStatus: result.ok ? "completed" : "error",
+                toolOutcome: result.outcome,
+                ...(result.outputReference
+                  ? { toolOutputReference: result.outputReference }
+                  : {}),
                 time: { start: execRes.startedAt, end: Date.now() }
               });
-
-              // Doom-Loop 重复调用检测：连续 3 次以完全相同参数调用同一工具时注入纠偏提示
-              const sig = normalizeToolCallSignature(call);
-              if (sig === lastToolSignature) {
-                consecutiveSameToolCount += 1;
-                if (consecutiveSameToolCount >= DOOM_LOOP_REPEAT_THRESHOLD) {
-                  steeringHint =
-                    `[防死循环提示] 你已连续 ${consecutiveSameToolCount} 次以完全相同的参数调用 '${call.name}'。` +
-                    "请不要继续重复相同调用，改为直接分析已有输出、调整参数或切换其他工具推进任务。";
-                }
-              } else {
-                lastToolSignature = sig;
-                consecutiveSameToolCount = 1;
-              }
             };
 
             let callIndex = 0;
@@ -835,7 +1057,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               // 连续 2 个及以上只读工具自动并发执行（保留事件与消息顺序），写盘/命令/交互工具严格串行
               const isReadOnlyCall = (c: ToolCall): boolean => {
                 const def = registry.get(c.name);
-                return def?.metadata?.readOnly === true && def.interactive !== true;
+                return def?.metadata?.readOnly === true && def?.interactive !== true;
               };
 
               if (isReadOnlyCall(call)) {
@@ -860,7 +1082,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                   }
                   const results = await Promise.all(batch.map((item) => executeSingleToolCall(item)));
                   for (let i = 0; i < batch.length; i += 1) {
-                    await finalizeToolResult(batch[i]!, results[i]!);
+                    await finalizeToolResult(results[i]!);
                   }
                   callIndex += batch.length;
                   continue;
@@ -874,7 +1096,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 rawArguments: call.rawArguments
               });
               const singleRes = await executeSingleToolCall(call);
-              await finalizeToolResult(call, singleRes);
+              await finalizeToolResult(singleRes);
               callIndex += 1;
             }
 

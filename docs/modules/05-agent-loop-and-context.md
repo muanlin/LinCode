@@ -48,6 +48,9 @@
 3. **事件驱动可观测性**：`agent:prompt:built`、`agent:step:end`、`agent:reasoning:delta`、`policy:decision` 由运行时事件总线广播，`TrajectoryRecorder` 仅被动订阅，不侵入循环主路径。Provider 提供的推理增量走独立事件，不混入回答文本流。
 4. **回合归属与停机**。内置存储在回合开始时保护活跃会话。模型请求、工具和压缩共用调用方与插件生命周期的组合信号。Agent 在运行时停机时等待在途回合收尾，等待时限由运行时管理。
 5. **上下文投影**。预算选择从最新消息组向前扫描，只投影预算内的组和用于判断边界的候选组。完整工具调用组保留原始消息顺序。
+6. **工具安全重放与业务结果**。工具签名递归排序对象键但保留数组顺序；无进展的重复调用在处理器执行前拦截，并保留调用 ID 配对结果。版本化 `outcome` 将策略、执行、传输和业务状态分别写入历史及轨迹；`verify-first` 表示副作用未知或不可重放时先核对状态。
+7. **任务投影与恢复**。`AgentTurnOptions.toolNames` 可限制模型可见工具，`discover_tools` 只检索已注册工具并允许按需加入投影。长输出通过 `read_tool_output` 分块回取；可用的任务计划以系统检查点在每轮模型请求中重注入。
+8. **评测指标**。Agent 评测报告记录首个成功工具动作耗时、完成阶段、累计 Token、实际进入处理器的次数及当前工具注册数，并与 65 个既有工具基线并列展示。
 
 应用插件可通过 `lincode/sdk` 导入 `AgentInstructionRegistryKey`。在 `requires` 声明依赖，并通过 `ctx.onDispose(registry.register({ id, contribute }))` 绑定贡献者生命周期。贡献者按注册顺序收到会话 ID、模式、当前输入和取消信号。贡献文本按模型上下文余量裁剪，每步重新读取，也可通过 `agent:prompt:built` 观察。已保存会话中只记录对话历史。
 

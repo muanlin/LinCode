@@ -4,7 +4,7 @@
  * 业务层（CLI / Agent 循环）只依赖本接口，不直接导入任何具体厂商实现。
  */
 
-import type { JsonSchemaObject, ToolCall } from "./tool.ts";
+import type { JsonSchemaObject, ToolCall, ToolOutcome } from "./tool.ts";
 
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
@@ -55,6 +55,8 @@ export interface ChatMessage {
   /** 工具结果的工具名和执行状态。 */
   toolName?: string | undefined;
   toolStatus?: "completed" | "error" | "cancelled" | undefined;
+  toolOutcome?: ToolOutcome | undefined;
+  toolOutputReference?: string | undefined;
   /** 消息或工具执行的起止时间戳，单位为毫秒。 */
   time?: { readonly start: number; readonly end: number } | undefined;
 }
@@ -108,6 +110,7 @@ export interface ModelProvider {
  * 已知内置预设厂商标识；同时允许第三方模型插件扩展任意自定义 providerKind 字符串。
  */
 export type ModelProviderKind =
+  | "bailian"
   | "xfyun"
   | "deepseek"
   | "glm"

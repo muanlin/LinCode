@@ -12,6 +12,7 @@ import {
   ModelProviderKey,
   PolicyServiceKey,
   SessionServiceKey,
+  TaskPlanServiceKey,
   ToolRegistryKey
 } from "../../src/contracts/services.ts";
 import { MockModelProvider } from "../../src/model/mock-provider.ts";
@@ -20,6 +21,7 @@ import { createAgentLoopPlugin } from "../../src/plugins/agent-loop.ts";
 import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
 import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
+import { createTaskPlanPlugin } from "../../src/plugins/task-plan.ts";
 import { calculatorTool } from "../../src/tools/calculator.ts";
 
 const silentLogger = () => ({ info: () => {}, warn: () => {}, error: () => {} });
@@ -76,6 +78,7 @@ async function startAgentRuntime(options: {
     { plugin: extraToolsPlugin },
     { plugin: createMemorySessionPlugin() as PluginDefinition<unknown>, config: { systemPrompt: "" } },
     { plugin: createBasicContextPlugin() as PluginDefinition<unknown>, config: {} },
+    { plugin: createTaskPlanPlugin() as PluginDefinition<unknown>, config: {} },
     {
       plugin: createAgentLoopPlugin() as PluginDefinition<unknown>,
       config: {
@@ -350,6 +353,205 @@ test("插件化 Agent 循环与计算工具测试", async (t) => {
         ["c1", "c2"]
       );
       assert.match(toolMsgs[1]?.content ?? "", /已取消/);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  await t.test("无效 JSON 在执行前去重，后续修正参数仍执行且结果按 ID 配对", async () => {
+    let executions = 0;
+    const buildTool: ToolDefinition = {
+      name: "build_project",
+      description: "构建项目",
+      parameters: {
+        type: "object",
+        properties: { project: { type: "string" }, fix: { type: "string" } },
+        required: ["project", "fix"]
+      },
+      async execute() {
+        executions += 1;
+        return "build completed";
+      }
+    };
+    const replies = ["{bad", "{bad", "{bad", "{bad", '{"project":"board","fix":"valid"}'].map(
+      (rawArguments, index) => ({
+        content: "",
+        finishReason: "tool_calls" as const,
+        toolCalls: [{ id: `build-${index + 1}`, name: "build_project", rawArguments }]
+      })
+    );
+    const provider = new MockModelProvider([...replies, "构建完成"]);
+    const runtime = await startAgentRuntime({ provider, tools: [buildTool] });
+    try {
+      const session = runtime.getService(SessionServiceKey);
+      const result = await runtime.getService(AgentRunnerKey).runTurn("连续构建并修正参数");
+      const toolMessages = session.getHistory().filter((message) => message.role === "tool");
+
+      assert.equal(result.status, "completed");
+      assert.equal(executions, 1);
+      assert.deepEqual(toolMessages.map((message) => message.toolCallId), [
+        "build-1",
+        "build-2",
+        "build-3",
+        "build-4",
+        "build-5"
+      ]);
+      assert.match(toolMessages[0]?.content ?? "", /build_project.*不是合法的 JSON.*位置/);
+      assert.match(toolMessages[1]?.content ?? "", /无进展重复调用/);
+      assert.equal(toolMessages[4]?.content, "build completed");
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  await t.test("交错只读轮询与 JSON 键顺序变化不能绕过重复构建拦截", async () => {
+    let buildExecutions = 0;
+    let pollExecutions = 0;
+    const buildTool: ToolDefinition = {
+      name: "build_project",
+      description: "构建项目",
+      parameters: { type: "object", properties: { path: { type: "string" }, target: { type: "string" } } },
+      async execute() {
+        buildExecutions += 1;
+        throw new Error("build failed");
+      }
+    };
+    const pollTool: ToolDefinition = {
+      name: "poll_build",
+      description: "只读构建状态轮询",
+      parameters: { type: "object", properties: { id: { type: "string" } } },
+      metadata: { readOnly: true },
+      async execute() {
+        pollExecutions += 1;
+        return "still running";
+      }
+    };
+    const provider = new MockModelProvider([
+      {
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [{ id: "build-a", name: "build_project", rawArguments: '{"path":"eda","target":"flash"}' }]
+      },
+      {
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [{ id: "poll-1", name: "poll_build", rawArguments: '{"id":"job-1"}' }]
+      },
+      {
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [{ id: "poll-2", name: "poll_build", rawArguments: '{"id":"job-1"}' }]
+      },
+      {
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [{ id: "build-b", name: "build_project", rawArguments: '{"target":"flash","path":"eda"}' }]
+      },
+      "已停止重复构建"
+    ]);
+
+    const runtime = await startAgentRuntime({ provider, tools: [buildTool, pollTool] });
+    try {
+      const session = runtime.getService(SessionServiceKey);
+      const result = await runtime.getService(AgentRunnerKey).runTurn("构建并轮询");
+      const toolMessages = session.getHistory().filter((message) => message.role === "tool");
+
+      assert.equal(result.status, "completed");
+      assert.equal(buildExecutions, 1);
+      assert.equal(pollExecutions, 2);
+      assert.deepEqual(toolMessages.map((message) => message.toolCallId), [
+        "build-a",
+        "poll-1",
+        "poll-2",
+        "build-b"
+      ]);
+      assert.match(toolMessages[3]?.content ?? "", /无进展重复调用/);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  await t.test("任务工具投影可按需发现并启用当前注册的缺失工具", async () => {
+    let executions = 0;
+    const buildTool: ToolDefinition = {
+      name: "build_project",
+      description: "构建指定 EDA 工程",
+      parameters: { type: "object", properties: { project: { type: "string" } } },
+      async execute() {
+        executions += 1;
+        return "build complete";
+      }
+    };
+    const provider = new MockModelProvider([
+      {
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [{
+          id: "discover-build",
+          name: "discover_tools",
+          rawArguments: '{"query":"build_project"}'
+        }]
+      },
+      {
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [{
+          id: "invoke-build",
+          name: "build_project",
+          rawArguments: '{"project":"eda"}'
+        }]
+      },
+      "工程构建成功"
+    ]);
+    const runtime = await startAgentRuntime({ provider, tools: [buildTool] });
+    try {
+      const result = await runtime.getService(AgentRunnerKey).runTurn(
+        "构建 EDA 工程",
+        undefined,
+        { toolNames: [] }
+      );
+      const firstToolNames = provider.recordedRequests[0]?.tools?.map((tool) => tool.name) ?? [];
+      const secondToolNames = provider.recordedRequests[1]?.tools?.map((tool) => tool.name) ?? [];
+
+      assert.equal(result.status, "completed");
+      assert.equal(executions, 1);
+      assert.deepEqual(firstToolNames.sort(), ["discover_tools", "read_tool_output"]);
+      assert.ok(secondToolNames.includes("build_project"));
+      assert.ok(!firstToolNames.includes("build_project"));
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  await t.test("任务检查点在工具续跑后的后续模型请求中重新注入", async () => {
+    const provider = new MockModelProvider([
+      {
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [{
+          id: "checkpoint-calc",
+          name: "calculator",
+          rawArguments: '{"op":"add","a":2,"b":3}'
+        }]
+      },
+      "计算完成"
+    ]);
+    const runtime = await startAgentRuntime({ provider, tools: [calculatorTool] });
+    try {
+      runtime.getService(TaskPlanServiceKey).setPlan("完成计算", [
+        { id: "step-1", title: "运行计算器", status: "in_progress" },
+        { id: "step-2", title: "核对结果", status: "pending" }
+      ]);
+
+      const result = await runtime.getService(AgentRunnerKey).runTurn("继续执行");
+      const continuation = provider.recordedRequests[1];
+
+      assert.equal(result.status, "completed");
+      assert.ok(continuation?.messages.some((message) =>
+        message.role === "system" &&
+        message.content.includes("任务检查点") &&
+        message.content.includes("运行计算器 [in_progress]")
+      ));
     } finally {
       await runtime.shutdown();
     }

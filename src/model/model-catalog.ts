@@ -16,6 +16,7 @@ import type {
   ThinkingLevel
 } from "../contracts/model.ts";
 import { AnthropicMessagesProvider } from "./anthropic-provider.ts";
+import { BAILIAN_API_KEY_ENV, BAILIAN_BASE_URL, BAILIAN_DEFAULT_MODEL, BailianProvider } from "./bailian-provider.ts";
 import { DEEPSEEK_API_KEY_ENV, DEEPSEEK_THINKING_LEVELS, DeepSeekProvider } from "./deepseek-provider.ts";
 import { GLM_ALT_API_KEY_ENV, GLM_API_KEY_ENV, GlmProvider } from "./glm-provider.ts";
 import { resolveModelContextSpecs } from "./model-specs.ts";
@@ -24,6 +25,18 @@ import { XFYUN_API_KEY_ENV, XfyunProvider } from "./xfyun-provider.ts";
 export type { ModelCatalogEntry, ModelCatalogPreset, ModelProviderKind };
 
 export const BUILTIN_MODEL_PRESETS: readonly ModelCatalogPreset[] = [
+  // 阿里云百炼
+  {
+    id: "bailian/deepseek-v4-pro",
+    providerKind: "bailian",
+    providerLabel: "Bailian",
+    model: BAILIAN_DEFAULT_MODEL,
+    description: "百炼托管 DeepSeek-V4-Pro · 1M 上下文",
+    envNames: [BAILIAN_API_KEY_ENV],
+    thinkingLevels: DEEPSEEK_THINKING_LEVELS,
+    ...resolveModelContextSpecs(BAILIAN_DEFAULT_MODEL)
+  },
+
   // 讯飞星辰 MaaS
   {
     id: "xfyun/spark-x2.6-4b",
@@ -445,6 +458,16 @@ export class ModelCatalog {
 
     let nextProvider: ModelProvider;
     switch (matched.providerKind) {
+      case "bailian":
+        nextProvider = new BailianProvider({
+          apiKey: resolvedKey.apiKey,
+          apiKeyEnvName: resolvedKey.envName,
+          baseUrl: BAILIAN_BASE_URL,
+          model: matched.model,
+          thinking: thinkingLevel ?? matched.thinking,
+          fetchImpl: this.fetchImpl
+        });
+        break;
       case "deepseek": {
         const thinking = DEEPSEEK_THINKING_LEVELS.find((level) => level === thinkingLevel);
         nextProvider = matched.id === this.initialPresetId && this.initialProvider instanceof DeepSeekProvider

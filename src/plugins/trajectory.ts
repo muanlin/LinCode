@@ -77,6 +77,11 @@ function buildStepDetailLines(turn: TrajectoryTurnView, step: TrajectoryStepView
       if (tool.outputPreview !== undefined) {
         lines.push(`    输出: ${truncateTrajectoryLine(tool.outputPreview, 72)}`);
       }
+      if (tool.outcome) {
+        lines.push(
+          `    Outcome: ${tool.outcome.category}/${tool.outcome.status} · ${tool.outcome.retryAdvice}`
+        );
+      }
     }
   }
 
@@ -226,7 +231,7 @@ export function createTrajectoryPlugin(): PluginDefinition {
       }>("policy:decision", (ev) => {
         recorder.onPolicyDecision(activeSid(), ev);
       });
-      ctx.on<{ callId: string; ok: boolean; outputPreview: string }>("agent:tool:end", (ev) => {
+      ctx.on<{ callId: string; ok: boolean; outputPreview: string; outcome?: TrajectoryStepView["tools"][number]["outcome"] }>("agent:tool:end", (ev) => {
         recorder.onToolEnd(activeSid(), ev);
       });
       ctx.on<{ status: "completed" | "cancelled" | "budget_exhausted" | "error" }>(

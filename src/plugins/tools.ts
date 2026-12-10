@@ -16,12 +16,14 @@ import {
 } from "../contracts/services.ts";
 import type { ContentPart, ModelToolSpec } from "../contracts/model.ts";
 import type {
+  ToolBusinessOutcome,
   ToolArtifact,
   ToolCall,
   ToolDefinition,
   ToolResult,
   ToolRichOutput
 } from "../contracts/tool.ts";
+import { ToolOutcomeError } from "../contracts/tool.ts";
 import { validateToolArguments } from "../tools/schema-validator.ts";
 
 export interface ToolsPluginConfig {
@@ -32,6 +34,8 @@ export interface ToolsPluginConfig {
 const DEFAULT_TOOL_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_OUTPUT_CHARS = 48_000;
 const MAX_INLINE_ARTIFACT_CHARS = 2 * 1024 * 1024; // 2 MiB per inline artifact
+const MAX_STORED_OUTPUT_CHARS = 8 * 1024 * 1024;
+const MAX_STORED_OUTPUT_TOTAL_CHARS = 32 * 1024 * 1024;
 
 function isToolRichOutput(value: unknown): value is ToolRichOutput {
   return (
@@ -39,6 +43,27 @@ function isToolRichOutput(value: unknown): value is ToolRichOutput {
     value !== null &&
     typeof (value as { output?: unknown }).output === "string"
   );
+}
+
+function readBusinessOutcome(value: unknown): ToolBusinessOutcome | undefined {
+  if (typeof value !== "object" || value === null || !Object.hasOwn(value, "outcome")) {
+    return undefined;
+  }
+  const raw = (value as { outcome?: unknown }).outcome;
+  if (
+    typeof raw !== "object" ||
+    raw === null ||
+    (raw as { version?: unknown }).version !== 1 ||
+    !["succeeded", "failed", "unknown"].includes(String((raw as { status?: unknown }).status)) ||
+    !["safe", "correct-input", "approval-required", "verify-first", "do-not-replay"].includes(
+      String((raw as { retryAdvice?: unknown }).retryAdvice)
+    ) ||
+    ((raw as { message?: unknown }).message !== undefined &&
+      typeof (raw as { message?: unknown }).message !== "string")
+  ) {
+    throw new Error("工具返回了不受支持或格式错误的 outcome (expected version 1)");
+  }
+  return raw as ToolBusinessOutcome;
 }
 
 function sanitizeArtifacts(
@@ -181,6 +206,23 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
       const policy = ctx.get(PolicyServiceKey);
       const hooks = ctx.getOptional(HookServiceKey);
       const map = new Map<string, ToolDefinition>();
+      const outputReferences = new Map<string, string>();
+      let outputReferenceSequence = 0;
+      let storedOutputChars = 0;
+
+      const storeOutputReference = (content: string): string | undefined => {
+        if (
+          content.length === 0 ||
+          content.length > MAX_STORED_OUTPUT_CHARS ||
+          storedOutputChars + content.length > MAX_STORED_OUTPUT_TOTAL_CHARS
+        ) {
+          return undefined;
+        }
+        const reference = `tool-output-${++outputReferenceSequence}`;
+        outputReferences.set(reference, content);
+        storedOutputChars += content.length;
+        return reference;
+      };
 
       const registry: ToolRegistry = {
         register(tool: ToolDefinition): Disposer {
@@ -217,6 +259,79 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
         }
       };
 
+      ctx.onDispose(
+        registry.register({
+          name: "discover_tools",
+          description: "按关键词查找当前已注册且可用的工具，返回工具名、说明与分类。",
+          parameters: {
+            type: "object",
+            properties: { query: { type: "string", description: "要查找的能力或工具关键词" } },
+            required: ["query"],
+            additionalProperties: false
+          },
+          metadata: { readOnly: true, category: "core" },
+          async execute(args) {
+            const query = typeof args["query"] === "string" ? args["query"].trim().toLowerCase() : "";
+            if (query === "") {
+              throw new Error("参数校验失败: query 必须是非空字符串");
+            }
+            const matches = registry
+              .list()
+              .filter((tool) => `${tool.name}\n${tool.description}\n${tool.metadata?.category ?? ""}`
+                .toLowerCase()
+                .includes(query))
+              .slice(0, 20)
+              .map((tool) => ({
+                name: tool.name,
+                description: tool.description,
+                category: tool.metadata?.category ?? "plugin"
+              }));
+            return JSON.stringify(matches);
+          }
+        })
+      );
+      ctx.onDispose(
+        registry.register({
+          name: "read_tool_output",
+          description: "按引用和字符偏移分块取回被摘要的完整工具输出或文本产物。",
+          parameters: {
+            type: "object",
+            properties: {
+              reference: { type: "string" },
+              offset: { type: "number", description: "从 0 开始的字符偏移，默认 0" },
+              length: { type: "number", description: "读取字符数，默认不超过本次工具输出上限" }
+            },
+            required: ["reference"],
+            additionalProperties: false
+          },
+          metadata: { readOnly: true, category: "core" },
+          async execute(args) {
+            const reference = typeof args["reference"] === "string" ? args["reference"] : "";
+            const content = outputReferences.get(reference);
+            if (content === undefined) {
+              throw new Error(`未找到工具输出引用 '${reference}'（可能不存在或已卸载）`);
+            }
+            const offset = typeof args["offset"] === "number" && args["offset"] >= 0
+              ? Math.floor(args["offset"])
+              : 0;
+            const requestedLength = typeof args["length"] === "number" && args["length"] > 0
+              ? Math.floor(args["length"])
+              : config.maxOutputChars;
+            const header = `引用 ${reference} · 字符 ${offset}-`;
+            const length = Math.min(
+              requestedLength,
+              Math.max(0, config.maxOutputChars - header.length - String(content.length).length - 12)
+            );
+            const end = Math.min(content.length, offset + length);
+            return `引用 ${reference} · 字符 ${offset}-${end}/${content.length}\n${content.slice(offset, end)}`;
+          }
+        })
+      );
+      ctx.onDispose(() => {
+        outputReferences.clear();
+        storedOutputChars = 0;
+      });
+
       const executor: ToolExecutor = {
         async execute(call: ToolCall, signal?: AbortSignal): Promise<ToolResult> {
           const tool = map.get(call.name);
@@ -225,12 +340,20 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
               callId: call.id,
               toolName: call.name,
               ok: false,
-              output: `错误: 未知工具 '${call.name}'`
+              output: `错误: 未知工具 '${call.name}'`,
+              executed: false,
+              outcome: {
+                version: 1,
+                category: "execution",
+                status: "failed",
+                retryAdvice: "correct-input"
+              }
             };
           }
 
           let parsedArgs: Record<string, unknown> | undefined;
           let policyAllowed = false;
+          let executionStarted = false;
           try {
             const args = parseArgs(call.rawArguments);
             parsedArgs = args;
@@ -241,7 +364,15 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
                 callId: call.id,
                 toolName: call.name,
                 ok: false,
-                output: decision.reason ?? `策略拒绝执行工具 '${call.name}'`
+                output: decision.reason ?? `策略拒绝执行工具 '${call.name}'`,
+                executed: false,
+                outcome: {
+                  version: 1,
+                  category: "policy",
+                  status: "failed",
+                  retryAdvice: "approval-required",
+                  ...(decision.reason ? { message: decision.reason } : {})
+                }
               };
             }
             policyAllowed = true;
@@ -256,27 +387,74 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
                   callId: call.id,
                   toolName: call.name,
                   ok: false,
-                  output: preOutcome.reason ?? `PreToolUse 钩子拦截工具 '${call.name}'`
+                  output: preOutcome.reason ?? `PreToolUse 钩子拦截工具 '${call.name}'`,
+                  executed: false,
+                  outcome: {
+                    version: 1,
+                    category: "policy",
+                    status: "failed",
+                    retryAdvice: "approval-required",
+                    ...(preOutcome.reason ? { message: preOutcome.reason } : {})
+                  }
                 };
               }
             }
 
+            executionStarted = true;
             const rawResult = await executeWithAbortRace(tool, args, config.toolTimeoutMs, signal);
-            const rawOutput = isToolRichOutput(rawResult) ? rawResult.output : rawResult;
-            const artifacts = isToolRichOutput(rawResult)
-              ? sanitizeArtifacts(rawResult.artifacts)
-              : undefined;
+            const richOutput = isToolRichOutput(rawResult) ? rawResult : undefined;
+            const businessOutcome = readBusinessOutcome(rawResult);
+            const rawOutput =
+              richOutput?.output ?? (typeof rawResult === "string" ? rawResult : undefined);
+            if (rawOutput === undefined) {
+              throw new Error("工具返回了不受支持的输出格式");
+            }
+            const artifactReferenceLines = (richOutput?.artifacts ?? []).map((artifact) => {
+              const reference =
+                artifact.content !== undefined ? storeOutputReference(artifact.content) : undefined;
+              return `- ${artifact.title} (${artifact.id})${
+                reference ? ` · 完整内容引用: ${reference}` : ""
+              }${artifact.path ? ` · 文件: ${artifact.path}` : ""}`;
+            });
+            const artifacts = richOutput ? sanitizeArtifacts(richOutput.artifacts) : undefined;
             const contentParts: readonly ContentPart[] | undefined =
-              isToolRichOutput(rawResult) &&
-              rawResult.contentParts &&
-              rawResult.contentParts.length > 0
-                ? rawResult.contentParts
+              richOutput?.contentParts && richOutput.contentParts.length > 0
+                ? richOutput.contentParts
                 : undefined;
 
-            let output = truncateToolOutput(rawOutput, config.maxOutputChars);
+            const outputReference =
+              rawOutput.length > config.maxOutputChars
+                ? storeOutputReference(rawOutput)
+                : undefined;
+            let output: string;
+            if (outputReference) {
+              const referenceNote =
+                  `\n[输出已截断；完整引用: ${outputReference}，用 read_tool_output 分块回取]`;
+              const textBudget = Math.max(0, config.maxOutputChars - referenceNote.length);
+                output = truncateToolOutput(rawOutput, textBudget);
+              if (output.length + referenceNote.length > config.maxOutputChars) {
+                output = output.slice(0, Math.max(0, config.maxOutputChars - referenceNote.length));
+              }
+              output += referenceNote.slice(0, config.maxOutputChars - output.length);
+              output = output.trimEnd();
+              if (output.length < referenceNote.length) {
+                output = referenceNote.slice(-config.maxOutputChars);
+              }
+            } else if (rawOutput.length > config.maxOutputChars) {
+              output =
+                `${truncateToolOutput(rawOutput, Math.max(0, config.maxOutputChars - 48))}` +
+                "\n[完整输出未能保留]";
+            } else {
+              output = truncateToolOutput(rawOutput, config.maxOutputChars);
+            }
+            if (artifactReferenceLines.length > 0) {
+              output += `\n\n[产物引用]\n${artifactReferenceLines.join("\n")}`;
+            }
+            const businessFailed =
+              businessOutcome?.status === "failed" || businessOutcome?.status === "unknown";
             if (hooks) {
               const postOutcome = await hooks.runPostToolUse(
-                { callId: call.id, toolName: call.name, args, ok: true, output },
+                { callId: call.id, toolName: call.name, args, ok: !businessFailed, output },
                 signal
               );
               if (!postOutcome.allow) {
@@ -284,7 +462,15 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
                   callId: call.id,
                   toolName: call.name,
                   ok: false,
-                  output: postOutcome.reason ?? `PostToolUse 钩子拦截工具 '${call.name}'`
+                  output: postOutcome.reason ?? `PostToolUse 钩子拦截工具 '${call.name}'`,
+                  executed: true,
+                  outcome: {
+                    version: 1,
+                    category: "policy",
+                    status: "failed",
+                    retryAdvice: "verify-first",
+                    ...(postOutcome.reason ? { message: postOutcome.reason } : {})
+                  }
                 };
               }
               if (postOutcome.notes && postOutcome.notes.length > 0) {
@@ -304,8 +490,21 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
             return {
               callId: call.id,
               toolName: call.name,
-              ok: true,
+              ok: !businessFailed,
               output,
+              executed: true,
+              outcome: businessOutcome
+                ? {
+                    ...businessOutcome,
+                    category: "business"
+                  }
+                : {
+                    version: 1,
+                    category: "execution",
+                    status: "succeeded",
+                    retryAdvice: "do-not-replay"
+                  },
+              ...(outputReference ? { outputReference } : {}),
               ...(artifacts ? { artifacts } : {}),
               ...(contentParts ? { contentParts } : {})
             };
@@ -325,7 +524,17 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
               callId: call.id,
               toolName: call.name,
               ok: false,
-              output: `错误: ${msg}`
+              output: `错误: ${msg}`,
+              executed: executionStarted,
+              outcome: err instanceof ToolOutcomeError
+                ? err.outcome
+                : {
+                    version: 1,
+                    category: "execution",
+                    status: executionStarted ? "unknown" : "failed",
+                    retryAdvice: executionStarted ? "verify-first" : "correct-input",
+                    message: msg
+                  }
             };
           }
         }

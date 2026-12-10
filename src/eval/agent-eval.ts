@@ -21,6 +21,7 @@ import {
   ApprovalPortKey,
   SessionServiceKey,
   SubagentServiceKey,
+  ToolRegistryKey,
   type ApprovalPort
 } from "../contracts/services.ts";
 import type { MockReply } from "../model/mock-provider.ts";
@@ -59,6 +60,11 @@ export interface AgentEvalTaskResult {
   status: string;
   steps: number;
   toolCallsExecuted: number;
+  actualToolExecutions: number;
+  firstEffectiveActionMs: number | null;
+  completionPhase: string;
+  availableToolCount: number;
+  referenceToolBaseline: number;
   durationMs: number;
   promptTokens: number;
   completionTokens: number;
@@ -74,6 +80,8 @@ export interface AgentEvalTaskAggregate {
   passRate: number;
   avgDurationMs: number;
   totalTokens: number;
+  actualToolExecutions: number;
+  avgFirstEffectiveActionMs: number | null;
 }
 
 export interface AgentEvalReport {
@@ -86,6 +94,7 @@ export interface AgentEvalReport {
   overallPassRate: number;
   totalDurationMs: number;
   totalTokens: number;
+  totalToolExecutions: number;
   tasks: readonly AgentEvalTaskAggregate[];
   results: readonly AgentEvalTaskResult[];
 }
@@ -244,7 +253,16 @@ interface TurnUsageAccumulator {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  startedAt: number;
+  actualToolExecutions: number;
+  firstEffectiveActionMs: number | null;
+  successfulReadOnlyAction: boolean;
+  successfulMutation: boolean;
+  verifiedMutation: boolean;
+  availableToolCount: number;
 }
+
+const REFERENCE_TOOL_BASELINE = 65;
 
 function createUsageObserverPlugin(acc: TurnUsageAccumulator): PluginDefinition {
   return {
@@ -259,12 +277,37 @@ function createUsageObserverPlugin(acc: TurnUsageAccumulator): PluginDefinition 
           acc.totalTokens += ev.usage.totalTokens;
         }
       });
+      ctx.on<{
+        executed?: boolean;
+        ok?: boolean;
+        readOnly?: boolean;
+        outcome?: { status?: string };
+      }>("agent:tool:end", (ev) => {
+        if (ev.executed) {
+          acc.actualToolExecutions += 1;
+        }
+        if (!ev.executed || !ev.ok || ev.outcome?.status !== "succeeded") {
+          return;
+        }
+        if (acc.firstEffectiveActionMs === null) {
+          acc.firstEffectiveActionMs = Number((performance.now() - acc.startedAt).toFixed(2));
+        }
+        if (ev.readOnly) {
+          acc.successfulReadOnlyAction = true;
+          if (acc.successfulMutation) {
+            acc.verifiedMutation = true;
+          }
+        } else {
+          acc.successfulMutation = true;
+        }
+      });
     }
   };
 }
 
 async function createEvalRuntime(params: {
   workDir: string;
+  usage: TurnUsageAccumulator;
   modelPlugin: { plugin: PluginDefinition<unknown>; config: unknown };
   approvalDecide: ApprovalPort["requestApproval"];
   session?: { kind: "memory" } | { kind: "jsonl"; dir: string; sessionId: string };
@@ -274,7 +317,7 @@ async function createEvalRuntime(params: {
   extraPlugins?: Array<{ plugin: PluginDefinition<unknown>; config: unknown }>;
 }): Promise<{ runtime: PluginRuntime; usage: TurnUsageAccumulator }> {
   const runtime = new PluginRuntime(silentLogger);
-  const usage: TurnUsageAccumulator = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+  const { usage } = params;
 
   const sessionReg =
     params.session?.kind === "jsonl"
@@ -330,6 +373,10 @@ async function createEvalRuntime(params: {
     { plugin: createUsageObserverPlugin(usage) as PluginDefinition<unknown>, config: {} }
   ]);
 
+  usage.availableToolCount = Math.max(
+    usage.availableToolCount,
+    runtime.getService(ToolRegistryKey).list().length
+  );
   return { runtime, usage };
 }
 
@@ -510,11 +557,24 @@ async function runSingleEvalTask(
   let promptTokens = 0;
   let completionTokens = 0;
   let totalTokens = 0;
+  const taskUsage: TurnUsageAccumulator = {
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    startedAt: performance.now(),
+    actualToolExecutions: 0,
+    firstEffectiveActionMs: null,
+    successfulReadOnlyAction: false,
+    successfulMutation: false,
+    verifiedMutation: false,
+    availableToolCount: 0
+  };
 
   try {
     if (taskId === "calc") {
       const { runtime, usage } = await createEvalRuntime({
         workDir: fx.workDir,
+        usage: taskUsage,
         modelPlugin: getModelPlugin(buildMockRepliesForTask("calc")),
         approvalDecide: async () => false
       });
@@ -541,6 +601,7 @@ async function runSingleEvalTask(
     } else if (taskId === "doc_qa") {
       const { runtime, usage } = await createEvalRuntime({
         workDir: fx.workDir,
+        usage: taskUsage,
         modelPlugin: getModelPlugin(buildMockRepliesForTask("doc_qa")),
         approvalDecide: async () => false
       });
@@ -565,6 +626,7 @@ async function runSingleEvalTask(
     } else if (taskId === "controlled_write") {
       const { runtime, usage } = await createEvalRuntime({
         workDir: fx.workDir,
+        usage: taskUsage,
         modelPlugin: getModelPlugin(buildMockRepliesForTask("controlled_write")),
         approvalDecide: async (req) => req.targetScope === "summary.md"
       });
@@ -599,6 +661,7 @@ async function runSingleEvalTask(
     } else if (taskId === "crash_recovery") {
       const { runtime, usage } = await createEvalRuntime({
         workDir: fx.workDir,
+        usage: taskUsage,
         modelPlugin: getModelPlugin(buildMockRepliesForTask("crash_recovery")),
         approvalDecide: async () => false,
         session: { kind: "jsonl", dir: fx.sessionDir, sessionId: "eval-recovery" }
@@ -625,6 +688,7 @@ async function runSingleEvalTask(
     } else if (taskId === "policy_and_budget") {
       const { runtime, usage } = await createEvalRuntime({
         workDir: fx.workDir,
+        usage: taskUsage,
         modelPlugin: getModelPlugin(buildMockRepliesForTask("policy_and_budget")),
         approvalDecide: async () => false,
         maxSteps: 3,
@@ -670,6 +734,7 @@ async function runSingleEvalTask(
     } else if (taskId === "subagent_collab") {
       const { runtime, usage } = await createEvalRuntime({
         workDir: fx.workDir,
+        usage: taskUsage,
         modelPlugin: getModelPlugin(buildMockRepliesForTask("subagent_collab")),
         approvalDecide: async () => false,
         extraPlugins: [{ plugin: resolveBuiltinEvalPlugin("subagent"), config: {} }]
@@ -754,6 +819,7 @@ async function runSingleEvalTask(
       try {
         const { runtime, usage } = await createEvalRuntime({
           workDir: fx.workDir,
+          usage: taskUsage,
           modelPlugin: getModelPlugin(buildMockRepliesForTask("http_mcp_reconnect")),
           approvalDecide: async () => true,
           policyAllowedTools: ["read_file", "list_files", "mcp_evalsrv__ping"],
@@ -814,6 +880,7 @@ async function runSingleEvalTask(
 
       const { runtime, usage } = await createEvalRuntime({
         workDir: fx.workDir,
+        usage: taskUsage,
         modelPlugin: getModelPlugin(buildMockRepliesForTask("hooks_guard")),
         approvalDecide: async () => false,
         extraPlugins: [
@@ -874,6 +941,22 @@ async function runSingleEvalTask(
     promptTokens,
     completionTokens,
     totalTokens,
+    actualToolExecutions: taskUsage.actualToolExecutions,
+    firstEffectiveActionMs: taskUsage.firstEffectiveActionMs,
+    completionPhase:
+      status !== "completed"
+        ? "incomplete"
+        : taskUsage.verifiedMutation
+          ? "verified"
+          : taskUsage.successfulMutation
+            ? "action-complete"
+            : taskUsage.successfulReadOnlyAction
+              ? "information-gathering"
+              : taskUsage.actualToolExecutions > 0
+                ? "tool-failure-handled"
+                : "direct-response",
+    availableToolCount: taskUsage.availableToolCount,
+    referenceToolBaseline: REFERENCE_TOOL_BASELINE,
     failureReasons
   };
 }
@@ -900,6 +983,9 @@ export async function runAgentEvalSuite(
     const passedRuns = group.filter((r) => r.passed).length;
     const sumMs = group.reduce((acc, r) => acc + r.durationMs, 0);
     const sumTokens = group.reduce((acc, r) => acc + r.totalTokens, 0);
+    const firstActions = group
+      .map((r) => r.firstEffectiveActionMs)
+      .filter((value): value is number => value !== null);
     return {
       taskId,
       title: TASK_TITLES[taskId],
@@ -907,7 +993,12 @@ export async function runAgentEvalSuite(
       passedRuns,
       passRate: group.length > 0 ? Number((passedRuns / group.length).toFixed(4)) : 0,
       avgDurationMs: group.length > 0 ? Number((sumMs / group.length).toFixed(2)) : 0,
-      totalTokens: sumTokens
+      totalTokens: sumTokens,
+      actualToolExecutions: group.reduce((acc, r) => acc + r.actualToolExecutions, 0),
+      avgFirstEffectiveActionMs:
+        firstActions.length > 0
+          ? Number((firstActions.reduce((acc, value) => acc + value, 0) / firstActions.length).toFixed(2))
+          : null
     };
   });
 
@@ -917,6 +1008,7 @@ export async function runAgentEvalSuite(
     results.reduce((acc, r) => acc + r.durationMs, 0).toFixed(2)
   );
   const totalTokens = results.reduce((acc, r) => acc + r.totalTokens, 0);
+  const totalToolExecutions = results.reduce((acc, r) => acc + r.actualToolExecutions, 0);
 
   return {
     generatedAt: new Date().toISOString(),
@@ -928,6 +1020,7 @@ export async function runAgentEvalSuite(
     overallPassRate: totalRuns > 0 ? Number((passedRuns / totalRuns).toFixed(4)) : 0,
     totalDurationMs,
     totalTokens,
+    totalToolExecutions,
     tasks,
     results
   };
@@ -940,15 +1033,30 @@ export function formatAgentEvalReportMarkdown(report: AgentEvalReport): string {
     `- 生成时间: ${report.generatedAt}`,
     `- 重复轮次: ${report.repeatCount}`,
     `- 总通过率: ${report.passedRuns} / ${report.totalRuns} (${(report.overallPassRate * 100).toFixed(1)}%)`,
-    `- 总耗时: ${report.totalDurationMs} ms · 总 Tokens: ${report.totalTokens}`,
+    `- 总耗时: ${report.totalDurationMs} ms · 累计 Tokens: ${report.totalTokens} · 实际工具处理器执行: ${report.totalToolExecutions}`,
     "",
-    "| 任务 | 名称 | 通过/总次数 | 平均耗时 (ms) | 总 Tokens |",
-    "| :--- | :--- | :---: | :---: | :---: |"
+    `- 工具数对照: 用户提供的既有基线 ${REFERENCE_TOOL_BASELINE} 个；评测运行时工具数按任务实测记录。`,
+    "",
+    "| 任务 | 名称 | 通过/总次数 | 平均耗时 (ms) | 总 Tokens | 实际处理器执行 | 首个有效动作均值 (ms) |",
+    "| :--- | :--- | :---: | :---: | :---: | :---: | :---: |"
   ];
 
   for (const t of report.tasks) {
     lines.push(
-      `| \`${t.taskId}\` | ${t.title} | ${t.passedRuns} / ${t.runs} | ${t.avgDurationMs} | ${t.totalTokens} |`
+      `| \`${t.taskId}\` | ${t.title} | ${t.passedRuns} / ${t.runs} | ${t.avgDurationMs} | ${t.totalTokens} | ${t.actualToolExecutions} | ${t.avgFirstEffectiveActionMs ?? "无"} |`
+    );
+  }
+
+  lines.push(
+    "",
+    "## 单次运行度量",
+    "",
+    "| 任务 | 轮次 | 完成阶段 | 首个有效动作 (ms) | 实际处理器执行 | 可用工具数 / 基线 |",
+    "| :--- | :---: | :--- | :---: | :---: | :---: |"
+  );
+  for (const result of report.results) {
+    lines.push(
+      `| \`${result.taskId}\` | ${result.runIndex} | ${result.completionPhase} | ${result.firstEffectiveActionMs ?? "无"} | ${result.actualToolExecutions} | ${result.availableToolCount} / ${result.referenceToolBaseline} |`
     );
   }
 

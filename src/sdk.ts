@@ -53,13 +53,19 @@ export type {
 export {
   defineRichTool,
   type JsonSchemaObject,
+  type ToolBusinessOutcome,
   type ToolArtifact,
   type ToolArtifactKind,
   type ToolCall,
   type ToolDefinition,
   type ToolMetadata,
+  ToolOutcomeError,
+  type ToolOutcome,
+  type ToolOutcomeCategory,
+  type ToolOutcomeStatus,
   type ToolResult,
-  type ToolRichOutput
+  type ToolRichOutput,
+  type ToolRetryAdvice
 } from "./contracts/tool.ts";
 
 export {

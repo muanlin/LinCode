@@ -52,6 +52,14 @@ test("P6 JSONL 会话持久化与恢复测试", async (t) => {
       toolCallId: "tc-1",
       toolName: "read_file",
       toolStatus: "completed",
+      toolOutcome: {
+        version: 1,
+        category: "business",
+        status: "failed",
+        retryAdvice: "verify-first",
+        message: "布线规则检查失败"
+      },
+      toolOutputReference: "tool-output-1",
       time: { start: 1400, end: 1500 },
       content: "ok"
     });
@@ -67,6 +75,14 @@ test("P6 JSONL 会话持久化与恢复测试", async (t) => {
     const tool = report.messages[1]!;
     assert.equal(tool.toolName, "read_file");
     assert.equal(tool.toolStatus, "completed");
+    assert.deepEqual(tool.toolOutcome, {
+      version: 1,
+      category: "business",
+      status: "failed",
+      retryAdvice: "verify-first",
+      message: "布线规则检查失败"
+    });
+    assert.equal(tool.toolOutputReference, "tool-output-1");
     assert.deepEqual(tool.time, { start: 1400, end: 1500 });
   });
 

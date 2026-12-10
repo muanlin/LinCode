@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：`ModelProvider` 契约适配（Mock、OpenAI 兼容、Anthropic Messages API、DeepSeek、GLM、讯飞星辰）、模型官方上下文窗口与输出上限规格（`model-specs.ts`）、共享 HTTP/SSE 流式传输（含中断期部分工具调用抢救）、`reasoning_content` 解析与 `reasoning_delta` 增量、模型目录（`model-catalog.ts`）以及运行期 `/models` 模型热切换（`ModelSwitcherKey`）。
+- **负责**：`ModelProvider` 契约适配（Mock、OpenAI 兼容、Anthropic Messages API、DeepSeek、GLM、讯飞星辰、阿里云百炼）、模型官方上下文窗口与输出上限规格（`model-specs.ts`）、共享 HTTP/SSE 流式传输（含中断期部分工具调用抢救）、`reasoning_content` 解析与 `reasoning_delta` 增量、模型目录（`model-catalog.ts`）以及运行期 `/models` 模型热切换（`ModelSwitcherKey`）。
 - **不负责**：Agent 多轮循环控制（见 `05-agent-loop-and-context.md`）、会话消息持久化（见 `08-session-and-storage.md`）。
 
 ## 2. 代码与测试白名单
@@ -21,6 +21,7 @@
   - [deepseek-provider.ts](../../src/model/deepseek-provider.ts)
   - [glm-provider.ts](../../src/model/glm-provider.ts)
   - [xfyun-provider.ts](../../src/model/xfyun-provider.ts)
+  - [bailian-provider.ts](../../src/model/bailian-provider.ts)、[user-credentials.ts](../../src/model/user-credentials.ts)
 - **模型插件**：
   - [model-mock.ts](../../src/plugins/model-mock.ts)、[model-openai.ts](../../src/plugins/model-openai.ts)、[model-anthropic.ts](../../src/plugins/model-anthropic.ts)、[model-presets.ts](../../src/plugins/model-presets.ts)
   - [model-switcher.ts](../../src/plugins/model-switcher.ts)（`ModelSwitcherKey` 实现与 `/models` 命令/弹窗）
@@ -46,6 +47,8 @@ OpenAI 兼容流在收到 SSE 数据时刷新空闲期限。连接无数据超�
 支持推理内容的 Provider 将 `reasoning_delta` 与回答文本增量分开发出；Agent Loop 以 `agent:reasoning:delta` 广播推理片段，并将最终完整推理文本存入助手消息，供 TUI/Web 对话与历史记录单独展示。
 
 DeepSeek Flash 和 V4 Pro 支持通过 `/model` 或 `/thinking` 选择默认、关闭、开启、低、高和最高档位。显式档位通过 Chat Completions 的 `thinking` 与 `reasoning_effort` 请求字段发送。
+
+百炼作为独立预设提供商复用 OpenAI 兼容 HTTP/SSE 传输，默认端点为 `https://dashscope.aliyuncs.com/compatible-mode/v1`。`deepseek-v4-pro` 短名及 `bailian/deepseek-v4-pro` 完整 ID 均解析到百炼；凭证优先读取 `DASHSCOPE_API_KEY`，其次读取 `~/.lincode/credentials.json` 中同名字段，也可用 `LINCODE_CREDENTIALS_PATH` 指定本地文件。
 
 ## 5. 局部验证命令
 

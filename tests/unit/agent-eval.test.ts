@@ -23,6 +23,13 @@ describe("P19 Agent 5大任务确定性评测基线", () => {
     assert.equal(report.overallPassRate, 1);
     assert.ok(report.totalTokens > 0);
     assert.ok(report.totalDurationMs >= 0);
+    assert.ok(report.totalToolExecutions > 0);
+    assert.ok(report.results.every((result) =>
+      result.referenceToolBaseline === 65 &&
+      result.availableToolCount > 0 &&
+      result.completionPhase.length > 0
+    ));
+    assert.ok(report.results.some((result) => result.firstEffectiveActionMs !== null));
 
     for (const agg of report.tasks) {
       assert.equal(agg.runs, 3);
@@ -38,6 +45,8 @@ describe("P19 Agent 5大任务确定性评测基线", () => {
     assert.ok(md.includes("`controlled_write`"));
     assert.ok(md.includes("`crash_recovery`"));
     assert.ok(md.includes("`policy_and_budget`"));
+    assert.ok(md.includes("工具数对照: 用户提供的既有基线 65 个"));
+    assert.ok(md.includes("单次运行度量"));
   });
 
   it("失败用例能精准记录 failureReasons 与失败明细而不中断整个评测", async () => {

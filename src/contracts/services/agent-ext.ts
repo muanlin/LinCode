@@ -10,6 +10,7 @@ import type {
   ModelUsage,
   ThinkingLevel
 } from "../model.ts";
+import type { ToolOutcome } from "../tool.ts";
 
 export interface ModelSwitcherService {
   getCurrentModel(): ModelProvider;
@@ -80,6 +81,7 @@ export interface TrajectoryToolEntryView {
   policy?: TrajectoryPolicyDecisionView | undefined;
   ok?: boolean | undefined;
   outputPreview?: string | undefined;
+  outcome?: ToolOutcome | undefined;
 }
 
 export interface TrajectoryStepView {

@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { describe, it } from "node:test";
 import type { ModelStreamEvent } from "../../src/contracts/model.ts";
 import type { PluginDefinition } from "../../src/contracts/plugin.ts";
 import { ModelProviderKey } from "../../src/contracts/services.ts";
+import { BailianProvider, BAILIAN_BASE_URL } from "../../src/model/bailian-provider.ts";
 import { DeepSeekProvider } from "../../src/model/deepseek-provider.ts";
 import { GlmProvider } from "../../src/model/glm-provider.ts";
+import { ModelCatalog } from "../../src/model/model-catalog.ts";
+import { MockModelProvider } from "../../src/model/mock-provider.ts";
 import { XfyunProvider } from "../../src/model/xfyun-provider.ts";
 import {
+  createBailianModelPlugin,
   createDeepSeekModelPlugin,
   createGlmModelPlugin,
   createXfyunModelPlugin
@@ -154,6 +160,140 @@ describe("DeepSeek / GLM / 讯飞星辰官方模型适配器与预设插件", ()
     assert.equal(capturedUrl, "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions");
     assert.equal(capturedBody["model"], "spark-x2.6-4b");
     assert.equal(res.content, "讯飞星辰回答");
+  });
+
+  it("BailianProvider 复用 OpenAI HTTP/SSE 协议的图片、工具续接、思考与流式参数", async () => {
+    let capturedBody: Record<string, unknown> = {};
+    let capturedUrl = "";
+    const provider = new BailianProvider({
+      apiKey: "bailian-test-key",
+      thinking: "enabled",
+      fetchImpl: async (input, init) => {
+        capturedUrl = typeof input === "string" ? input : input.toString();
+        capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            choices: [{
+              message: {
+                content: "",
+                reasoning_content: "已分析图片和工具结果",
+                tool_calls: [{
+                  id: "bailian-call",
+                  type: "function",
+                  function: { name: "inspect_board", arguments: '{"layer":"top"}' }
+                }]
+              },
+              finish_reason: "tool_calls"
+            }]
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+    });
+
+    const result = await provider.complete({
+      maxTokens: 321,
+      messages: [
+        {
+          role: "user",
+          content: "检查图片",
+          parts: [{
+            type: "image",
+            source: { type: "base64", mediaType: "image/png", data: "aGVsbG8=" }
+          }]
+        },
+        {
+          role: "assistant",
+          content: "",
+          reasoningContent: "前一轮推理",
+          toolCalls: [{ id: "prior-call", name: "inspect_board", rawArguments: '{"layer":"top"}' }]
+        },
+        { role: "tool", toolCallId: "prior-call", content: "检查完成" }
+      ],
+      tools: [{
+        name: "inspect_board",
+        description: "检查线路板",
+        parameters: { type: "object", properties: { layer: { type: "string" } } }
+      }]
+    });
+
+    assert.equal(capturedUrl, `${BAILIAN_BASE_URL}/chat/completions`);
+    assert.equal(capturedBody["model"], "deepseek-v4-pro");
+    assert.equal(capturedBody["max_tokens"], 321);
+    assert.equal(capturedBody["stream"], false);
+    assert.deepEqual(capturedBody["thinking"], { type: "enabled" });
+    const messages = capturedBody["messages"] as Array<Record<string, unknown>>;
+    assert.ok(JSON.stringify(messages).includes("image_url"));
+    assert.ok(JSON.stringify(messages).includes("reasoning_content"));
+    assert.ok(JSON.stringify(capturedBody["tools"]).includes("inspect_board"));
+    assert.equal(result.reasoningContent, "已分析图片和工具结果");
+    assert.equal(result.toolCalls?.[0]?.id, "bailian-call");
+
+    const streamProvider = new BailianProvider({
+      apiKey: "bailian-test-key",
+      fetchImpl: async (_input, init) => {
+        capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return new Response(makeSseStream([
+          'data: {"choices":[{"delta":{"reasoning_content":"思考"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"回答"}}]}\n\n',
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"stream-call","function":{"name":"inspect_board","arguments":"{}"}}]}}]}\n\n',
+          'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+          "data: [DONE]\n\n"
+        ]), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+    });
+    const events: ModelStreamEvent[] = [];
+    for await (const event of streamProvider.completeStream({
+      messages: [{ role: "user", content: "检查" }],
+      maxTokens: 777
+    })) {
+      events.push(event);
+    }
+    assert.equal(capturedBody["stream"], true);
+    assert.equal(capturedBody["max_tokens"], 777);
+    assert.ok(events.some((event) => event.type === "reasoning_delta" && event.delta === "思考"));
+    assert.ok(events.some((event) => event.type === "text_delta" && event.delta === "回答"));
+    const done = events.at(-1);
+    assert.equal(done?.type, "done");
+    if (done?.type === "done") {
+      assert.equal(done.response.toolCalls?.[0]?.id, "stream-call");
+    }
+  });
+
+  it("百炼短名与完整 ID 均路由到百炼，插件可读取共享用户凭证", async () => {
+    const catalog = new ModelCatalog(new MockModelProvider(["ok"]), {
+      env: { DASHSCOPE_API_KEY: "shared-bailian-key" },
+      credentialsPath: false
+    });
+    const shortName = catalog.switchModel("deepseek-v4-pro");
+    const fullId = catalog.switchModel("bailian/deepseek-v4-pro");
+    assert.equal(shortName.provider.name, "Bailian:deepseek-v4-pro");
+    assert.equal(fullId.provider.name, "Bailian:deepseek-v4-pro");
+
+    const originalKey = process.env["DASHSCOPE_API_KEY"];
+    const originalPath = process.env["LINCODE_CREDENTIALS_PATH"];
+    const tempDir = await mkdtemp(join(tmpdir(), "lincode-bailian-"));
+    const credentialsPath = join(tempDir, "credentials.json");
+    await writeFile(credentialsPath, JSON.stringify({ DASHSCOPE_API_KEY: "shared-config-key" }), "utf8");
+    delete process.env["DASHSCOPE_API_KEY"];
+    process.env["LINCODE_CREDENTIALS_PATH"] = credentialsPath;
+    try {
+      const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+      try {
+        await runtime.startAll([
+          { plugin: createBailianModelPlugin() as PluginDefinition<unknown>, config: {} }
+        ]);
+        assert.equal(runtime.getService(ModelProviderKey).name, "Bailian:deepseek-v4-pro");
+      } finally {
+        await runtime.shutdown();
+      }
+    } finally {
+      if (originalKey === undefined) delete process.env["DASHSCOPE_API_KEY"];
+      else process.env["DASHSCOPE_API_KEY"] = originalKey;
+      if (originalPath === undefined) delete process.env["LINCODE_CREDENTIALS_PATH"];
+      else process.env["LINCODE_CREDENTIALS_PATH"] = originalPath;
+      await rm(tempDir, { recursive: true, force: true });
+    }
   });
 
   it("model-deepseek / model-glm / model-xfyun 插件及配置装配正常工作", async () => {

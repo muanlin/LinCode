@@ -103,12 +103,33 @@ function validateEvent(raw: unknown, expectedSessionId: string, expectedSeq: num
     throw new Error("事件 message.toolName 必须是字符串");
   }
   if (
+    msg["toolOutputReference"] !== undefined &&
+    typeof msg["toolOutputReference"] !== "string"
+  ) {
+    throw new Error("事件 message.toolOutputReference 必须是字符串");
+  }
+  if (
     msg["toolStatus"] !== undefined &&
     msg["toolStatus"] !== "completed" &&
     msg["toolStatus"] !== "error" &&
     msg["toolStatus"] !== "cancelled"
   ) {
     throw new Error("事件 message.toolStatus 格式非法");
+  }
+  if (msg["toolOutcome"] !== undefined) {
+    const outcome = msg["toolOutcome"];
+    if (
+      !isRecord(outcome) ||
+      outcome["version"] !== 1 ||
+      !["transport", "policy", "execution", "business"].includes(String(outcome["category"])) ||
+      !["succeeded", "failed", "unknown"].includes(String(outcome["status"])) ||
+      !["safe", "correct-input", "approval-required", "verify-first", "do-not-replay"].includes(
+        String(outcome["retryAdvice"])
+      ) ||
+      (outcome["message"] !== undefined && typeof outcome["message"] !== "string")
+    ) {
+      throw new Error("事件 message.toolOutcome 格式非法");
+    }
   }
   if (msg["time"] !== undefined) {
     const t = msg["time"];

@@ -26,6 +26,13 @@ import {
   XFYUN_BASE_URL,
   XfyunProvider
 } from "../model/xfyun-provider.ts";
+import {
+  BAILIAN_API_KEY_ENV,
+  BAILIAN_BASE_URL,
+  BAILIAN_DEFAULT_MODEL,
+  BailianProvider
+} from "../model/bailian-provider.ts";
+import { resolveUserCredential } from "../model/user-credentials.ts";
 
 export interface PresetModelPluginConfig {
   model: string;
@@ -52,8 +59,8 @@ function resolveApiKey(
 ): { apiKey: string; envName: string } {
   const candidates = [configuredEnv, ...fallbackEnvs.filter((n) => n !== configuredEnv)];
   for (const name of candidates) {
-    const val = process.env[name];
-    if (typeof val === "string" && val.trim() !== "") {
+    const val = resolveUserCredential(name);
+    if (val) {
       return { apiKey: val, envName: name };
     }
   }
@@ -164,6 +171,27 @@ export function createXfyunModelPlugin(): PluginDefinition<PresetModelPluginConf
         baseUrl: config.baseUrl,
         model: config.model,
         thinking: config.thinking === "enabled" || config.thinking === "disabled" ? config.thinking : undefined,
+        temperature: config.temperature,
+        timeoutMs: config.timeoutMs,
+        defaultMaxTokens: config.defaultMaxTokens,
+        maxCalls: config.maxCalls
+      })
+  });
+}
+
+export function createBailianModelPlugin(): PluginDefinition<PresetModelPluginConfig> {
+  return createPresetModelPlugin({
+    id: "model-bailian",
+    defaultModel: BAILIAN_DEFAULT_MODEL,
+    defaultBaseUrl: BAILIAN_BASE_URL,
+    apiKeyEnvNames: [BAILIAN_API_KEY_ENV],
+    createProvider: (apiKey, envName, config) =>
+      new BailianProvider({
+        apiKey,
+        apiKeyEnvName: envName,
+        baseUrl: config.baseUrl,
+        model: config.model,
+        thinking: config.thinking,
         temperature: config.temperature,
         timeoutMs: config.timeoutMs,
         defaultMaxTokens: config.defaultMaxTokens,

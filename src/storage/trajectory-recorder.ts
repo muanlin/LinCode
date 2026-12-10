@@ -138,7 +138,7 @@ export class TrajectoryRecorder {
 
   onToolEnd(
     sessionId: string,
-    payload: { callId: string; ok: boolean; outputPreview: string }
+    payload: { callId: string; ok: boolean; outputPreview: string; outcome?: TrajectoryToolEntry["outcome"] }
   ): void {
     const step = this.getCurrentStep(sessionId);
     if (!step) {
@@ -148,6 +148,9 @@ export class TrajectoryRecorder {
     if (target) {
       target.ok = payload.ok;
       target.outputPreview = payload.outputPreview;
+      if (payload.outcome) {
+        target.outcome = { ...payload.outcome };
+      }
     }
   }
 
@@ -236,8 +239,13 @@ export function buildTrajectoryFromHistory(messages: readonly ChatMessage[]): Tr
       const lastStep = currentTurn.steps[currentTurn.steps.length - 1];
       const target = lastStep?.tools.find((t) => t.callId === msg.toolCallId);
       if (target) {
-        target.ok = !msg.content.startsWith("错误:") && !msg.content.startsWith("策略拒绝");
+        target.ok = msg.toolOutcome
+          ? msg.toolOutcome.status === "succeeded"
+          : !msg.content.startsWith("错误:") && !msg.content.startsWith("策略拒绝");
         target.outputPreview = msg.content.slice(0, 120);
+        if (msg.toolOutcome) {
+          target.outcome = { ...msg.toolOutcome };
+        }
       }
     }
   }

@@ -189,6 +189,13 @@ test("P8 外部插件与 MCP 集成测试", async (t) => {
       });
       assert.equal(errRes.ok, false);
       assert.match(errRes.output, /远程工具执行失败/);
+      assert.deepEqual(errRes.outcome, {
+        version: 1,
+        category: "business",
+        status: "failed",
+        retryAdvice: "verify-first",
+        message: "远程工具执行失败"
+      });
     } finally {
       await runtime.shutdown();
     }

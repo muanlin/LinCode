@@ -131,6 +131,7 @@ lincode [选项]   # 或 node src/bootstrap.ts [选项]
 | :--- | :--- |
 | `XFYUN_API_KEY` / `XFYUN_BASE_URL` / `XFYUN_MODEL` | 讯飞星辰 MaaS 模型接入 |
 | `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` | DeepSeek 模型接入 |
+| `DASHSCOPE_API_KEY` | 阿里云百炼模型接入（默认模型 `deepseek-v4-pro`） |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL` / `ANTHROPIC_MODEL` | Anthropic Claude 模型接入 |
 | `ZHIPU_API_KEY`（兼容 `GLM_API_KEY`） | 智谱 GLM 模型接入 |
 | `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL` | 通用 OpenAI 兼容模型接入 |

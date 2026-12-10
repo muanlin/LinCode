@@ -42,6 +42,42 @@ export interface ToolRichOutput {
   readonly output: string;
   readonly artifacts?: readonly ToolArtifact[] | undefined;
   readonly contentParts?: readonly ContentPart[] | undefined;
+  /** Optional versioned business result, distinct from tool transport/execution success. */
+  readonly outcome?: ToolBusinessOutcome | undefined;
+}
+
+export type ToolOutcomeStatus = "succeeded" | "failed" | "unknown";
+export type ToolOutcomeCategory = "transport" | "policy" | "execution" | "business";
+export type ToolRetryAdvice =
+  | "safe"
+  | "correct-input"
+  | "approval-required"
+  | "verify-first"
+  | "do-not-replay";
+
+export interface ToolOutcome {
+  readonly version: 1;
+  readonly category: ToolOutcomeCategory;
+  readonly status: ToolOutcomeStatus;
+  readonly retryAdvice: ToolRetryAdvice;
+  readonly message?: string | undefined;
+}
+
+export class ToolOutcomeError extends Error {
+  readonly outcome: ToolOutcome;
+
+  constructor(message: string, outcome: ToolOutcome) {
+    super(message);
+    this.name = "ToolOutcomeError";
+    this.outcome = outcome;
+  }
+}
+
+export interface ToolBusinessOutcome {
+  readonly version: 1;
+  readonly status: ToolOutcomeStatus;
+  readonly retryAdvice: ToolRetryAdvice;
+  readonly message?: string | undefined;
 }
 
 export interface ToolResult {
@@ -49,6 +85,10 @@ export interface ToolResult {
   toolName: string;
   ok: boolean;
   output: string;
+  /** Whether the underlying tool handler began, excluding JSON, policy and hook preflight failures. */
+  executed?: boolean | undefined;
+  outcome?: ToolOutcome | undefined;
+  outputReference?: string | undefined;
   artifacts?: readonly ToolArtifact[] | undefined;
   contentParts?: readonly ContentPart[] | undefined;
 }

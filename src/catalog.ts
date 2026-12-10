@@ -10,6 +10,7 @@ import { createMockModelPlugin } from "./plugins/model-mock.ts";
 import { createOpenAIModelPlugin } from "./plugins/model-openai.ts";
 import { createAnthropicModelPlugin } from "./plugins/model-anthropic.ts";
 import {
+  createBailianModelPlugin,
   createDeepSeekModelPlugin,
   createGlmModelPlugin,
   createXfyunModelPlugin
@@ -74,6 +75,7 @@ export function createBuiltinCatalog(
   catalog.set("model-openai", () => createOpenAIModelPlugin() as PluginDefinition<unknown>);
   catalog.set("model-anthropic", () => createAnthropicModelPlugin() as PluginDefinition<unknown>);
   catalog.set("model-deepseek", () => createDeepSeekModelPlugin() as PluginDefinition<unknown>);
+  catalog.set("model-bailian", () => createBailianModelPlugin() as PluginDefinition<unknown>);
   catalog.set("model-glm", () => createGlmModelPlugin() as PluginDefinition<unknown>);
   catalog.set("model-xfyun", () => createXfyunModelPlugin() as PluginDefinition<unknown>);
   catalog.set("policy-readonly", () => createReadOnlyPolicyPlugin() as PluginDefinition<unknown>);

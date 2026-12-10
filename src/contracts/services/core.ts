@@ -210,6 +210,8 @@ export interface ContextBuilder {
 export interface AgentTurnOptions {
   /** 随本轮用户消息附带的多模态图像或文件附件 */
   attachments?: readonly ContentPart[] | undefined;
+  /** 可选的按任务工具投影；工具发现入口仍保持可用 */
+  toolNames?: readonly string[] | undefined;
 }
 
 export interface AgentRunner {
