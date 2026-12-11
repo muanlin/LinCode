@@ -568,6 +568,20 @@ describe("cli-tui 插件与渲染器", () => {
       dismissAutocomplete: () => calls.push("dismiss")
     };
 
+    renderer.onReasoningDelta("先理解任务", 1);
+    const reasoning = findHit("transcript_reasoning");
+    assert.ok(reasoning);
+    buf = "";
+    press(reasoning.x, reasoning.y);
+    assert.match(stripAnsi(buf), /▸ 思考过程/);
+    buf = "";
+    renderer.onReasoningDelta("，然后继续分析", 1);
+    assert.doesNotMatch(stripAnsi(buf), /然后继续分析/);
+    const folded = findHit("transcript_reasoning");
+    assert.ok(folded);
+    press(folded.x, folded.y);
+    assert.match(stripAnsi(buf), /先理解任务，然后继续分析/);
+
     // 回合进行中：点击权限徽章可打开弹层并选择档位
     const permBadge = findHit("input_permission");
     assert.ok(permBadge, "应命中权限徽章");
@@ -2218,6 +2232,7 @@ describe("cli-tui 插件与渲染器", () => {
     await new Promise((resolve) => setTimeout(resolve, 260));
     assert.ok(buf.length > 0, "工具执行期间忙碌时钟应持续重绘律动方块");
     assert.match(stripAnsi(buf), /▸ 用时 \d+\.\ds · 1,500 tokens/);
+    assert.doesNotMatch(stripAnsi(buf), /\b0 tokens · .*tools/);
 
     renderer.onToolEnd("t1", "read_file", true, "ok");
     renderer.onTurnEnd({
@@ -2233,7 +2248,44 @@ describe("cli-tui 插件与渲染器", () => {
     renderer.dispose();
   });
 
-  it("向上滚动时显示 Jump to latest ↓ 悬浮提示，工具组异常数与侧边栏上下文占比正确展示", () => {
+  it("浏览历史时推理、正文、工具和回合完成事件保持滚动位置，回到底部后继续跟随", () => {
+    let buf = "";
+    const renderer = new TuiRenderer({
+      isTTY: true, columns: 100, rows: 22, write: (chunk) => { buf += chunk; }
+    }, false);
+    try {
+      renderer.appendUserMessage("历史消息");
+      renderer.beginTurn();
+      renderer.startThinking(1);
+      renderer.onReasoningDelta(Array.from({ length: 30 }, (_, i) => `旧推理行 ${i + 1}`).join("\n"), 1);
+      buf = "";
+      renderer.scrollBy(9);
+      assert.match(stripAnsi(buf), /Jump to latest/);
+      const escape = String.fromCharCode(27);
+      const topCursor = escape + "[2;3H";
+      const top = buf.split(topCursor)[1]?.split(escape)[0];
+      assert.match(top ?? "", /旧推理行/);
+      assert.ok(top);
+      buf = "";
+      renderer.onReasoningDelta("\n新推理标记", 1);
+      renderer.onTextDelta("新正文标记");
+      renderer.onToolStart("later", "new_tool");
+      renderer.onToolEnd("later", "new_tool", true, "新工具标记");
+      renderer.onTurnEnd({ status: "completed", steps: 1, toolCallsExecuted: 1 });
+      assert.doesNotMatch(stripAnsi(buf), /新推理标记|新正文标记|新工具标记/);
+      for (const row of buf.split(topCursor).slice(1)) {
+        assert.equal(row.split(escape)[0], top);
+      }
+      buf = "";
+      renderer.scrollToLatest();
+      assert.match(stripAnsi(buf), /新正文标记/);
+      assert.match(stripAnsi(buf), /新工具标记/);
+    } finally {
+      renderer.dispose();
+    }
+  });
+
+  it("向上滚动时显示 Jump to latest ↓，右栏只显示一次当前回合 Token", () => {
     let buf = "";
     const out: TuiOutput = {
       isTTY: true,
@@ -2251,6 +2303,7 @@ describe("cli-tui 插件与渲染器", () => {
       sessionCount: 0
     });
     renderer.appendUserMessage("测试滚动与占比");
+    renderer.beginTurn();
     // 写入多行内容使对话区可向上滚动
     renderer.onTextDelta(Array.from({ length: 24 }, (_, idx) => `第 ${idx + 1} 行内容`).join("\n"));
     renderer.onTurnEnd({
@@ -2260,8 +2313,8 @@ describe("cli-tui 插件与渲染器", () => {
       usage: { promptTokens: 12000, completionTokens: 800, totalTokens: 12800 }
     });
 
-    // 侧边栏应显示 12800 tokens (10%)
-    assert.ok(buf.includes("12800 tokens (10%)"));
+    assert.match(stripAnsi(buf), /✓ 用时 .* · 12,800 tokens/);
+    assert.ok(buf.split(String.fromCharCode(27)).every((part) => !/12,?800 tokens.* tools/u.test(part)));
 
     buf = "";
     renderer.scrollBy(3);

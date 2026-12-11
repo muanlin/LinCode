@@ -91,6 +91,34 @@ async function startAgentRuntime(options: {
 }
 
 test("插件化 Agent 循环与计算工具测试", async (t) => {
+  await t.test("相同只读结果触发一次 steering 提示并继续执行", async () => {
+    const readTool = (name: string): ToolDefinition => ({
+      name,
+      description: "Read a fixed value",
+      parameters: { type: "object", properties: {} },
+      metadata: { readOnly: true },
+      async execute() { return "unchanged"; }
+    });
+    const calls = (suffix: string) => ["read_a", "read_b"].map((name) => ({
+      id: `${suffix}-${name}`, name, rawArguments: "{}"
+    }));
+    const provider = new MockModelProvider([
+      { content: "", finishReason: "tool_calls", toolCalls: calls("one") },
+      { content: "", finishReason: "tool_calls", toolCalls: calls("two") },
+      { content: "", finishReason: "tool_calls", toolCalls: calls("three") },
+      "done"
+    ]);
+    const runtime = await startAgentRuntime({ provider, tools: [readTool("read_a"), readTool("read_b")] });
+    try {
+      const result = await runtime.getService(AgentRunnerKey).runTurn("inspect");
+      assert.equal(result.status, "completed");
+      assert.equal(result.reply, "done");
+      assert.equal(provider.recordedRequests.length, 4);
+      assert.ok(provider.recordedRequests[2]?.messages.some((message) => message.role === "system" && message.content.includes("相同结果")));
+    } finally {
+      await runtime.shutdown();
+    }
+  });
   await t.test("卸载取消在途模型，并等取消终态写回后再返回", async () => {
     const ready = Promise.withResolvers<void>();
     const runtime = await startAgentRuntime({

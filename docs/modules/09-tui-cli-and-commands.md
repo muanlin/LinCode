@@ -54,7 +54,7 @@
 
 5. **会话命令**。`/sessions` 打开会话列表，可附加 `find`、`switch`、`fork`、`export` 或 `delete` 子命令。`/export` 导出当前会话，`lincode export` 导出已保存的日志。
 6. **回合级忙碌时钟**：`beginTurn()` 启动单一 `BUSY_TICK_MS` 定时器（`unref`），覆盖思考、流式与工具执行全程，驱动底部 opencode 风格往返律动方块（`computePulseLevels`：头部 `■`，尾迹 `▪`/`·` 体积递减）与侧边栏实时用时；仅 `onTurnEnd`/`renderError`/`settleTurn`/清屏/会话切换停止。回合 token 由 `agent:step:end` 累加、`agent:turn:end` 汇总 usage 校正。
-7. **推理与回答分开展示**：`agent:reasoning:delta` 将模型提供的推理片段独立加入对话流；最终答案仍由 `agent:text:delta` 展示。加载历史时从助手消息的 `reasoningContent` 还原推理段。
+7. **推理与回答分开展示**：`agent:reasoning:delta` 将模型提供的推理片段独立加入对话流；最终答案仍由 `agent:text:delta` 展示。加载历史时从助手消息的 `reasoningContent` 还原推理段。点击思考段标题可折叠或展开。向上滚动后固定当前阅读位置，滚回底部或点击 `Jump to latest ↓` 恢复跟随。
 
 ## 5. 局部验证命令
 

@@ -223,6 +223,8 @@ test("4. 下游部分框架衍生项目：自动嗅探子集、仅下载变更�
     await writeText(tmpDir, "src/runtime/plugin-runtime.ts", "export const runtimeV = '1.4.0';\n");
     await writeText(tmpDir, "src/plugins/agent-loop.ts", "export const loopV = '1.4.0';\n");
     await writeText(tmpDir, "src/biz/custom-domain.ts", "export const biz = 'do-not-touch';\n");
+    const outputFile = "output/Example/sessions/notes.md";
+    await writeText(tmpDir, outputFile, "user output\n");
 
     const v140Files = {
       "src/sdk.ts": { module: "kernel", content: "export const sdkV = '1.4.0';\n" },
@@ -312,6 +314,7 @@ test("4. 下游部分框架衍生项目：自动嗅探子集、仅下载变更�
       "内容未变化的受管文件不应重复下载"
     );
     assert.equal(updateRes.manifestResult?.downloadedFileCount, 3);
+    assert.equal(await readFile(resolve(tmpDir, outputFile), "utf8"), "user output\n");
 
     // 验证文件内容：快进生效、新增生效、本地自定义修改受保护、上游侧车文件已写出、业务代码不动
     assert.equal(await readFile(resolve(tmpDir, "src/runtime/plugin-runtime.ts"), "utf-8"), "export const runtimeV = '1.5.0';\n");

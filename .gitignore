@@ -19,6 +19,7 @@ coverage/
 .LinCode/
 .lincode/
 data/
+/output/
 logs/
 *.log
 tmp/

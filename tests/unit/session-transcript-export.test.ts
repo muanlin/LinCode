@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import type { ChatMessage } from "../../src/contracts/model.ts";
 import { JsonlSessionStore, type SessionEvent } from "../../src/storage/jsonl-store.ts";
 import { buildSessionTranscript } from "../../src/storage/session-transcript.ts";
+import { formatAsMarkdown } from "../../src/storage/session-markdown.ts";
 
 const start = 1789456132507;
 const opts = { sessionId: "ses_demo", directory: "workspace" };
@@ -100,6 +101,23 @@ test("结构化会话导出、工具配对和旧记录回退", () => {
   assert.equal(empty.info.parentID, "ses_parent");
   assert.equal(empty.info.title, "空会话");
   assert.equal(empty.info.agent, "plan");
+  const terminated = buildSessionTranscript([
+    ...eventsFor([{ role: "assistant", content: "部分回答", modelId: "provider:model", finishReason: "length" }]),
+    {
+      formatVersion: 1, sessionId: opts.sessionId, seq: 2,
+      timestamp: new Date(timestamp(2)).toISOString(), type: "turn_end",
+      modelId: "provider:model", status: "budget_exhausted", endReason: "步数上限",
+      time: { start, end: start + 99 }, usage: usage(1, 2)
+    }
+  ], opts);
+  assert.equal(terminated.messages[0]?.["turnStatus"], "budget_exhausted");
+  assert.equal(terminated.messages[0]?.["turnEndReason"], "步数上限");
+  assert.match(formatAsMarkdown(opts.sessionId, [], [{
+    formatVersion: 1, sessionId: opts.sessionId, seq: 1,
+    timestamp: new Date(timestamp(1)).toISOString(), type: "turn_end",
+    modelId: "provider:model", status: "budget_exhausted", endReason: "步数上限",
+    time: { start, end: start + 99 }, usage: usage(1, 2)
+  }]), /turn_end.*budget_exhausted/);
 });
 
 test("CLI 从自定义日志目录导出最近会话并保留未完成调用，不改写源日志", async () => {

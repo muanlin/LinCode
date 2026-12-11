@@ -1,6 +1,7 @@
 import type { ChatMessage } from "../contracts/model.ts";
+import type { SessionTurnEndEvent } from "../contracts/services/core.ts";
 
-export function formatAsMarkdown(sessionId: string, messages: readonly ChatMessage[]): string {
+export function formatAsMarkdown(sessionId: string, messages: readonly ChatMessage[], turns: readonly SessionTurnEndEvent[] = []): string {
   const lines: string[] = [
     `# LinCode 会话导出: ${sessionId}`,
     "",
@@ -8,6 +9,16 @@ export function formatAsMarkdown(sessionId: string, messages: readonly ChatMessa
     `- 消息数: ${messages.length}`,
     ""
   ];
+
+  for (const turn of turns) {
+    lines.push(`## [turn_end] ${turn.status}`);
+    lines.push("");
+    lines.push(`- 模型: ${turn.modelId}`);
+    lines.push(`- 耗时: ${Math.max(0, turn.time.end - turn.time.start)}ms`);
+    if (turn.endReason) lines.push(`- 结束原因: ${turn.endReason}`);
+    if (turn.usage) lines.push(`- Token: ${turn.usage.totalTokens} (输入 ${turn.usage.promptTokens} / 输出 ${turn.usage.completionTokens})`);
+    lines.push("");
+  }
 
   for (const msg of messages) {
     lines.push(`## [${msg.role}]`);

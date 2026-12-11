@@ -129,6 +129,9 @@ export interface ApplyPackageManagerUpdateResult {
 
 function assertContainedPath(projectRoot: string, relPath: string): string {
   const safeRel = assertSafeRelativePath(relPath, "目标文件路径");
+  if (/^output(?:\/|$)/iu.test(safeRel)) {
+    throw new Error(`安全校验拒绝: 目标路径 '${relPath}' 属于工作区输出目录`);
+  }
   const absRoot = resolve(projectRoot);
   const absTarget = resolve(absRoot, safeRel);
   const relBack = relative(absRoot, absTarget);

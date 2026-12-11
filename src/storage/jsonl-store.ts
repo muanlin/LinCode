@@ -13,7 +13,7 @@
 import { appendFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { ChatMessage } from "../contracts/model.ts";
-import type { SessionEvent } from "../contracts/services/core.ts";
+import type { SessionEvent, SessionTimelineEvent, SessionTurnEndEvent } from "../contracts/services/core.ts";
 import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
 
 export type { SessionEvent } from "../contracts/services/core.ts";
@@ -35,7 +35,7 @@ function isNodeError(err: unknown): err is NodeJS.ErrnoException {
   return err instanceof Error && "code" in err;
 }
 
-function validateEvent(raw: unknown, expectedSessionId: string, expectedSeq: number): SessionEvent {
+function validateEvent(raw: unknown, expectedSessionId: string, expectedSeq: number): SessionTimelineEvent {
   if (!isRecord(raw)) {
     throw new Error("事件格式非法: 不是对象");
   }
@@ -63,6 +63,17 @@ function validateEvent(raw: unknown, expectedSessionId: string, expectedSeq: num
   }
 
   const type = raw["type"];
+  if (type === "turn_end") {
+    if (
+      typeof raw["modelId"] !== "string" ||
+      !["completed", "budget_exhausted", "cancelled", "error"].includes(String(raw["status"])) ||
+      (raw["endReason"] !== undefined && typeof raw["endReason"] !== "string") ||
+      !isRecord(raw["time"]) || typeof raw["time"]["start"] !== "number" || typeof raw["time"]["end"] !== "number"
+    ) {
+      throw new Error("事件 turn_end 负载格式非法");
+    }
+    return raw as unknown as SessionTimelineEvent;
+  }
   if (type !== "message" || !isRecord(raw["message"])) {
     throw new Error(`事件类型或负载异常: type=${String(type)}`);
   }
@@ -138,7 +149,7 @@ function validateEvent(raw: unknown, expectedSessionId: string, expectedSeq: num
     }
   }
 
-  return raw as unknown as SessionEvent;
+  return raw as unknown as SessionTimelineEvent;
 }
 
 /**
@@ -226,7 +237,7 @@ export class JsonlSessionStore {
       lines.pop();
     }
 
-    const events: SessionEvent[] = [];
+    const events: SessionTimelineEvent[] = [];
     const validLines: string[] = [];
     let truncatedTail = false;
 
@@ -266,12 +277,16 @@ export class JsonlSessionStore {
   }
 
   async readEvents(): Promise<SessionEvent[] | undefined> {
+    return (await this.readTimelineEvents())?.filter((event) => event.type === "message");
+  }
+
+  async readTimelineEvents(): Promise<SessionTimelineEvent[] | undefined> {
     return (await this.readLog(true))?.events;
   }
 
   async recover(): Promise<RecoveryReport> {
     const log = await this.readLog();
-    const messages = log?.events.map((event) => event.message) ?? [];
+    const messages = log?.events.flatMap((event) => event.type === "message" ? [event.message] : []) ?? [];
     const truncatedTail = log?.truncatedTail ?? false;
     this.lastSeq = log?.events.length ?? 0;
     this.needsNewline = !truncatedTail && (log?.endsWithoutNewline ?? false);
@@ -291,6 +306,17 @@ export class JsonlSessionStore {
   }
 
   appendMessage(message: ChatMessage): Promise<void> {
+    return this.appendEvent({ type: "message", message });
+  }
+
+  appendTurnEnd(event: Omit<SessionTurnEndEvent, "formatVersion" | "sessionId" | "seq" | "timestamp">): Promise<void> {
+    return this.appendEvent(event);
+  }
+
+  private appendEvent(payload:
+    | { type: "message"; message: ChatMessage }
+    | Omit<SessionTurnEndEvent, "formatVersion" | "sessionId" | "seq" | "timestamp">
+  ): Promise<void> {
     // 序号与事件在写入队列内分配，确保失败时不会留下空洞。
     const write = this.writeChain.then(async () => {
       await mkdir(dirname(this.filePath), { recursive: true });
@@ -299,13 +325,12 @@ export class JsonlSessionStore {
         this.pendingTruncateContent = undefined;
       }
       const nextSeq = this.lastSeq + 1;
-      const event: SessionEvent = {
+      const event: SessionTimelineEvent = {
         formatVersion: SESSION_FORMAT_VERSION,
         sessionId: this.sessionId,
         seq: nextSeq,
         timestamp: new Date().toISOString(),
-        type: "message",
-        message
+        ...payload
       };
       const separator = this.needsNewline ? "\n" : "";
       await appendFile(this.filePath, `${separator}${JSON.stringify(event)}\n`, "utf-8");

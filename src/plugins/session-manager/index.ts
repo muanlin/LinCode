@@ -81,7 +81,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
       const exportDir =
         typeof r["exportDir"] === "string" && r["exportDir"].trim() !== ""
           ? resolve(rootDir, r["exportDir"])
-          : resolve(rootDir, workspaceStateDir, "exports");
+          : resolve(rootDir, "output", "sessions");
       const registerTools =
         typeof r["registerTools"] === "boolean" ? r["registerTools"] : true;
       const registerCommands =
@@ -383,11 +383,11 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           let content: string;
           if (format === "transcript") {
             const directory = config.rootDir;
-            let events = await session.readSessionEvents?.(targetId);
+            let events = await session.readSessionTimeline?.(targetId) ?? await session.readSessionEvents?.(targetId);
             const active = targetId === manager.getCurrentSessionId();
             const memory = events ? undefined : active ? session.getHistory() : await session.getSessionMessages?.(targetId);
             if (!events && !memory?.length && !active) {
-              events = await new JsonlSessionStore(sessionDir, targetId).readEvents();
+              events = await new JsonlSessionStore(sessionDir, targetId).readTimelineEvents();
               if (!events) throw new Error(`会话 '${targetId}' 不存在`);
             }
             const snapshot = events ?? (memory ?? []).map((message, index) => ({
@@ -402,7 +402,8 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           } else {
             const messages = await loadSessionMessages(targetId);
             if (format === "md") {
-              content = formatAsMarkdown(targetId, messages);
+              const events = await session.readSessionTimeline?.(targetId) ?? await session.readSessionEvents?.(targetId);
+              content = formatAsMarkdown(targetId, messages, events?.filter((event) => event.type === "turn_end") ?? []);
             } else if (format === "json") {
               content = JSON.stringify(
                 {
@@ -415,7 +416,10 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                 2
               );
             } else if (format === "jsonl") {
-              content = formatAsJsonl(targetId, messages);
+              const events = await session.readSessionTimeline?.(targetId) ?? await session.readSessionEvents?.(targetId);
+              content = events
+                ? events.map((event) => JSON.stringify(event)).join("\n") + (events.length > 0 ? "\n" : "")
+                : formatAsJsonl(targetId, messages);
             } else {
               throw new Error(`不支持的导出格式 '${String(format)}'，仅支持 md / json / jsonl / transcript`);
             }

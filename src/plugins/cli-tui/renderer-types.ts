@@ -202,6 +202,7 @@ export type HitTestResult =
   | { target: "sidebar_box" }
   | { target: "input_permission" }
   | { target: "input_thinking" }
+  | { target: "transcript_reasoning"; entryIndex: number }
   | { target: "transcript_tool"; callId: string }
   | { target: "transcript_tool_group"; groupId: string }
   | { target: "jump_latest" }
@@ -209,6 +210,13 @@ export type HitTestResult =
   | { target: "prompt_dock_box" }
   | { target: "input"; cursorIndex: number }
   | { target: "outside" };
+
+export interface TranscriptReasoningHitbox {
+  entryIndex: number;
+  row: number;
+  left: number;
+  right: number;
+}
 
 export interface TranscriptToolHitbox {
   callId: string;
@@ -295,7 +303,7 @@ export interface SidebarHitbox {
 export type TranscriptEntry =
   | { kind: "user"; text: string }
   | { kind: "thinking"; step: number }
-  | { kind: "reasoning"; step: number; text: string }
+  | { kind: "reasoning"; step: number; text: string; collapsed?: boolean | undefined }
   | { kind: "assistant"; text: string }
   | {
       kind: "tool";

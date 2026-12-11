@@ -58,6 +58,7 @@ import {
   type PromptDockState,
   type SidebarHitbox,
   type TranscriptEntry,
+  type TranscriptReasoningHitbox,
   type TranscriptToolGroupHitbox,
   type TranscriptToolHitbox,
   type TuiBrand,
@@ -100,7 +101,10 @@ export class TuiRenderer {
   private bannerInfo: BannerInfo | undefined;
   private sessionTitle = "";
   private readonly entries: TranscriptEntry[] = [];
-  private scrollOffset = 0; // 0 = 紧贴底部；>0 = 向上滚动的行数
+  // 用户向上滚动后固定窗口顶部行号，追加流式内容时仍停在原位置。
+  private transcriptTop: number | undefined;
+  private lastTranscriptStart = 0;
+  private lastTranscriptMaxStart = 0;
   private inputText = "";
   private inputCursor = 0; // 字符索引 (code units)
   private isBusy = false;
@@ -131,6 +135,7 @@ export class TuiRenderer {
   private fileChanges: readonly FileChangeDiffRecord[] = [];
   private selectedFileIndex = 0;
   private lastSidebarHitbox: SidebarHitbox | undefined;
+  private lastTranscriptReasoningHitboxes: TranscriptReasoningHitbox[] = [];
   private lastTranscriptToolHitboxes: TranscriptToolHitbox[] = [];
   private lastTranscriptToolGroupHitboxes: TranscriptToolGroupHitbox[] = [];
   private lastJumpLatestHitbox: { row: number; left: number; right: number } | undefined;
@@ -425,7 +430,7 @@ export class TuiRenderer {
     this.stopSpinner();
     this.welcomeNotice = undefined;
     this.entries.length = 0;
-    this.scrollOffset = 0;
+    this.transcriptTop = undefined;
     const computedTokens =
       restoredTokens > 0
         ? restoredTokens
@@ -654,6 +659,12 @@ export class TuiRenderer {
       return { target: "sidebar_box" };
     }
 
+    for (const header of this.lastTranscriptReasoningHitboxes) {
+      if (y === header.row && x >= header.left && x <= header.right) {
+        return { target: "transcript_reasoning", entryIndex: header.entryIndex };
+      }
+    }
+
     for (const groupHit of this.lastTranscriptToolGroupHitboxes) {
       if (
         y === groupHit.row &&
@@ -691,15 +702,24 @@ export class TuiRenderer {
     if (!this.out.isTTY) {
       return;
     }
-    this.scrollOffset = Math.max(0, this.scrollOffset + deltaLines);
+    const start = Math.max(0, this.lastTranscriptStart - deltaLines);
+    this.transcriptTop = start < this.lastTranscriptMaxStart ? start : undefined;
     this.renderViewport();
   }
 
   scrollToLatest(): void {
-    if (!this.out.isTTY || this.scrollOffset === 0) {
+    if (!this.out.isTTY || this.transcriptTop === undefined) {
       return;
     }
-    this.scrollOffset = 0;
+    this.transcriptTop = undefined;
+    this.renderViewport();
+  }
+
+  toggleReasoning(entryIndex: number): void {
+    const entry = this.entries[entryIndex];
+    if (entry?.kind !== "reasoning") return;
+    if (entry.collapsed) this.transcriptTop = this.lastTranscriptStart;
+    entry.collapsed = !entry.collapsed;
     this.renderViewport();
   }
 
@@ -711,7 +731,7 @@ export class TuiRenderer {
       }
     }
     this.entries.push({ kind: "user", text });
-    this.scrollOffset = 0;
+    this.transcriptTop = undefined;
     if (!this.out.isTTY) {
       this.out.write(`${this.style.accent("❯")} ${text}\n`);
       return;
@@ -741,7 +761,7 @@ export class TuiRenderer {
     this.welcomeNotice = undefined;
     this.hasStreamedTextInSegment = false;
     this.toolStarts.clear();
-    this.scrollOffset = 0;
+    this.transcriptTop = undefined;
     if (this.out.isTTY) {
       this.renderViewport();
       this.startBusyTicker();
@@ -871,7 +891,6 @@ export class TuiRenderer {
     } else {
       this.entries.push({ kind: "assistant", text: delta });
     }
-    this.scrollOffset = 0;
     this.renderViewport();
   }
 
@@ -901,7 +920,6 @@ export class TuiRenderer {
     } else {
       this.entries.push({ kind: "reasoning", step, text: delta });
     }
-    this.scrollOffset = 0;
     this.renderViewport();
   }
 
@@ -935,7 +953,6 @@ export class TuiRenderer {
       rawArguments,
       status: "running"
     });
-    this.scrollOffset = 0;
     this.renderViewport();
   }
 
@@ -991,7 +1008,6 @@ export class TuiRenderer {
         elapsedMs
       });
     }
-    this.scrollOffset = 0;
     this.renderViewport();
   }
 
@@ -1118,7 +1134,6 @@ export class TuiRenderer {
 
     this.hasStreamedTextInSegment = false;
     this.entries.push({ kind: "turn_summary", summary: frozenSummary, elapsedSec });
-    this.scrollOffset = 0;
     this.renderViewport();
   }
 
@@ -1133,7 +1148,6 @@ export class TuiRenderer {
       return;
     }
     this.entries.push({ kind: "info", text: message });
-    this.scrollOffset = 0;
     this.renderViewport();
   }
 
@@ -1151,7 +1165,6 @@ export class TuiRenderer {
       return;
     }
     this.entries.push({ kind: "raw", text: line });
-    this.scrollOffset = 0;
     this.renderViewport();
   }
 
@@ -1166,7 +1179,6 @@ export class TuiRenderer {
       return;
     }
     this.entries.push({ kind: "warning", text: message });
-    this.scrollOffset = 0;
     this.renderViewport();
   }
 
@@ -1194,7 +1206,6 @@ export class TuiRenderer {
       return;
     }
     this.entries.push({ kind: "error", text: message });
-    this.scrollOffset = 0;
     this.renderViewport();
   }
 
@@ -1204,7 +1215,7 @@ export class TuiRenderer {
     this.welcomeNotice = undefined;
     this.entries.length = 0;
     this.sessionTitle = "";
-    this.scrollOffset = 0;
+    this.transcriptTop = undefined;
     this.lastTokens = 0;
     this.turnStats = undefined;
     this.toolStarts.clear();
@@ -1251,8 +1262,11 @@ export class TuiRenderer {
       this.fullClearPending = false;
       this.prevRowContents = [];
     }
+    this.lastTranscriptReasoningHitboxes = [];
     this.lastTranscriptToolHitboxes = [];
     this.lastTranscriptToolGroupHitboxes = [];
+    this.lastTranscriptStart = 0;
+    this.lastTranscriptMaxStart = 0;
     this.lastJumpLatestHitbox = undefined;
     this.lastPromptDockHitbox = undefined;
 
@@ -1382,21 +1396,32 @@ export class TuiRenderer {
     const footerRows = dockHeight + 3; // topGap(1) + dock/card(dockHeight) + bottomGap(1) + status(1)
     const bodyHeight = Math.max(4, rows - headerRows - footerRows);
 
-    const { lines: rawRenderedLines, toolRanges, toolGroupRanges } =
+    const { lines: rawRenderedLines, toolRanges, toolGroupRanges, reasoningHeaders } =
       this.buildTranscriptLinesWithMeta(mainCols - 4);
     // 底部预留 3 行弹性留白，防止长内容最后几行紧贴输入框难以阅读
     const renderedLines =
       rawRenderedLines.length > 0 ? [...rawRenderedLines, "", "", ""] : rawRenderedLines;
     const maxScroll = Math.max(0, renderedLines.length - bodyHeight);
-    if (this.scrollOffset > maxScroll) {
-      this.scrollOffset = maxScroll;
-    }
-    const endIdx = renderedLines.length - this.scrollOffset;
-    const startIdx = Math.max(0, endIdx - bodyHeight);
+    const startIdx = Math.min(this.transcriptTop ?? maxScroll, maxScroll);
+    this.lastTranscriptStart = startIdx;
+    this.lastTranscriptMaxStart = maxScroll;
+    if (this.transcriptTop !== undefined) this.transcriptTop = startIdx;
+    const endIdx = Math.min(renderedLines.length, startIdx + bodyHeight);
+    const scrollOffset = maxScroll - startIdx;
     const visible = renderedLines.slice(startIdx, endIdx);
 
     for (let i = 0; i < visible.length; i++) {
       frameParts.push(moveTo(headerRows + 1 + i, 3) + visible[i]!);
+    }
+    for (const header of reasoningHeaders) {
+      if (header.line >= startIdx && header.line < endIdx) {
+        this.lastTranscriptReasoningHitboxes.push({
+          entryIndex: header.entryIndex,
+          row: headerRows + 1 + header.line - startIdx,
+          left: 3,
+          right: Math.max(3, mainCols - 2)
+        });
+      }
     }
     for (const grp of toolGroupRanges) {
       if (grp.line >= startIdx && grp.line < endIdx) {
@@ -1481,7 +1506,7 @@ export class TuiRenderer {
     const pulseBar = this.isBusy ? `${this.buildBusyPulseBar()} ` : "";
     const statusLeft = pulseBar + s.dim(truncatePlain(cwd, Math.max(14, cols - 48)));
     const scrollHint =
-      this.scrollOffset > 0 ? `${s.yellow(`↑${this.scrollOffset}`)} · ` : "";
+      scrollOffset > 0 ? `${s.yellow(`↑${scrollOffset}`)} · ` : "";
     const tokenText =
       !showSidebar && this.lastTokens > 0 ? `${this.lastTokens} tokens · ` : "";
     const statusRight = this.isBusy
@@ -1528,7 +1553,7 @@ export class TuiRenderer {
       activeParts.push(moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR);
       output += activeParts.join("");
     } else {
-      if (this.scrollOffset > 0 && cardTop - 1 > headerRows) {
+      if (scrollOffset > 0 && cardTop - 1 > headerRows) {
         const label = "Jump to latest ↓";
         const pill = s.enabled ? `\x1b[48;5;236;38;5;252m ${label} \x1b[0m` : `[${label}]`;
         const pillW = displayWidth(pill);
@@ -1857,6 +1882,7 @@ export class TuiRenderer {
     lines: string[];
     toolRanges: Array<{ callId: string; startLine: number; endLine: number }>;
     toolGroupRanges: Array<{ groupId: string; line: number }>;
+    reasoningHeaders: Array<{ entryIndex: number; line: number }>;
   } {
     return buildTranscriptLinesWithMeta({
       style: this.style,

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { resolveBootstrapAppConfig, startFromAppConfig, type AppConfig } from "../../src/host.ts";
 import {
-  AgentInstructionRegistryKey, AgentRunnerKey, ModeServiceKey, PluginManagerKey,
+  AgentInstructionRegistryKey, AgentRunnerKey, CommandRegistryKey, ModeServiceKey, PluginManagerKey,
   SessionManagerKey, SessionServiceKey, ToolExecutorKey, defineServiceKey
 } from "../../src/sdk.ts";
 import type { ModelRequest } from "../../src/contracts/model.ts";
@@ -183,6 +183,9 @@ test("宿主隔离应用与工作区的 npm 根、会话、规则和指令贡献
     await manager.reloadPlugin("app-writer");
     await runner.runTurn("third");
     assert.ok(prompts(captured).includes("APP-RULE:build:existing:third"));
+    const commandOutput = { info() {}, raw() {}, warn() {}, error() {} };
+    assert.equal(await runtime.getService(CommandRegistryKey).execute("/export md", workspaceDir, commandOutput), true);
+    assert.match(await readFile(join(workspaceDir, "output", "sessions", "existing.md"), "utf8"), /old history/);
     const exported = await runtime.getService(SessionManagerKey).exportSession({ format: "transcript", outputPath: ".lineda/exports/example.json" });
     assert.match(exported.content, /old history/);
     assert.doesNotMatch(exported.content, /APP-RULE|WORKSPACE-RULE/);

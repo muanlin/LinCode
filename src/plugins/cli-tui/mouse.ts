@@ -48,6 +48,10 @@ export function handleTuiLeftPress(ev: SgrMouseEvent, deps: TuiMouseDeps): void 
     deps.togglePermissionPopover();
     return;
   }
+  if (hit.target === "transcript_reasoning") {
+    deps.renderer.toggleReasoning(hit.entryIndex);
+    return;
+  }
   if (hit.target === "transcript_tool_group") {
     deps.renderer.toggleToolGroupById(hit.groupId);
     return;

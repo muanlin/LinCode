@@ -123,6 +123,13 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
             });
           }
         },
+        recordTurnEnd(event) {
+          const activeStore = store;
+          void activeStore.appendTurnEnd({ ...event, type: "turn_end" }).catch((err: unknown) => {
+            const errMsg = err instanceof Error ? err.message : String(err);
+            ctx.logger.error(`JSONL 回合诊断写入失败: ${errMsg}`);
+          });
+        },
         clear() {
           activity.assertCanMutate();
           messages.length = 0;
@@ -146,6 +153,13 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
             : new JsonlSessionStore(config.dir, targetSessionId);
           await targetStore.flush();
           return targetStore.readEvents();
+        },
+        async readSessionTimeline(targetSessionId) {
+          const targetStore = targetSessionId === currentSessionId
+            ? store
+            : new JsonlSessionStore(config.dir, targetSessionId);
+          await targetStore.flush();
+          return targetStore.readTimelineEvents();
         },
         async listSessionIds() {
           try {

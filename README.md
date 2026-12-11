@@ -6,7 +6,7 @@
 
 LinCode 是一个面向本地工作区的 TypeScript AI Agent 框架，无第三方运行时依赖。微内核管理插件的依赖、生命周期和热重载，模型、工具、权限、存储与交互界面均可通过配置替换。
 
-当前版本 [v1.4.8](https://github.com/muanlin/LinCode/releases/tag/v1.4.8)，需要 Node.js 24 或更高版本。
+当前版本 [v1.4.10](https://github.com/muanlin/LinCode/releases/tag/v1.4.10)，需要 Node.js 24 或更高版本。
 
 ## 快速开始
 
@@ -46,6 +46,10 @@ lincode --version
 ```
 
 `lincode` 和 `lin` 默认加载需要 `XFYUN_API_KEY` 的讯飞 TUI 配置。在其他工作区启动时，可通过 `--config` 指定配置文件的绝对路径，或在工作区配置 `.lincode/config.yaml`。
+
+TUI 中点击「思考过程」可以折叠或展开模型返回的内容。向上滚动可以在生成期间继续浏览历史，滚回底部或点击 `Jump to latest ↓` 恢复跟随。右侧任务规划显示当前或最近回合的用时和 Token。
+
+工作区交付物默认写入 `output/`，交互式 `/export` 和会话菜单默认写入 `output/sessions/`。支持显式指定导出位置。命令行 `lincode export` 默认输出到标准输出，可用 `--out` 写入文件。`output/` 由 Git 忽略且不随框架发布。
 
 ## 功能
 

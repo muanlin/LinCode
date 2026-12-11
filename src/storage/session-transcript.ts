@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ChatMessage } from "../contracts/model.ts";
-import type { SessionEvent } from "../contracts/services/core.ts";
+import type { SessionTimelineEvent } from "../contracts/services/core.ts";
 
 function formatModel(modelId?: string) {
   const separator = modelId?.indexOf(":") ?? -1;
@@ -32,7 +32,7 @@ function parseToolInput(rawArguments: string): Record<string, unknown> {
   return { raw: rawArguments };
 }
 
-function eventTime(event?: SessionEvent): number {
+function eventTime(event?: SessionTimelineEvent): number {
   const timestamp = Date.parse(event?.timestamp ?? "");
   return Number.isFinite(timestamp) ? timestamp : 0;
 }
@@ -62,7 +62,7 @@ type AssistantPart = ToolPart
   | { type: "text"; text: string };
 
 export function buildSessionTranscript(
-  events: readonly SessionEvent[],
+  events: readonly SessionTimelineEvent[],
   opts: { sessionId: string; directory: string; title?: string; agent?: string; parentID?: string }
 ): { info: Record<string, unknown>; messages: Record<string, unknown>[] } {
   const messages: Record<string, unknown>[] = [];
@@ -73,7 +73,16 @@ export function buildSessionTranscript(
   let model = formatModel();
 
   for (const event of events) {
-    if (event.type !== "message") continue;
+    if (event.type === "turn_end") {
+      const lastAssistant = [...messages].reverse().find((message) => message["type"] === "assistant");
+      if (lastAssistant) {
+        lastAssistant["turnStatus"] = event.status;
+        lastAssistant["turnEndReason"] = event.endReason;
+        lastAssistant["model"] = formatModel(event.modelId);
+        lastAssistant["time"] = { created: event.time.start, completed: event.time.end };
+      }
+      continue;
+    }
     const message = event.message;
     const timestamp = eventTime(event);
     const id = `msg_${opts.sessionId}_${event.seq}`;

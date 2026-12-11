@@ -86,6 +86,24 @@ test("P6 JSONL 会话持久化与恢复测试", async (t) => {
     assert.deepEqual(tool.time, { start: 1400, end: 1500 });
   });
 
+  await t.test("1d. turn_end 诊断事件持久化且不混入对话历史", async () => {
+    const store = new JsonlSessionStore(dir, "s-turn-end");
+    await store.appendMessage({ role: "assistant", content: "部分回答", modelId: "provider:model", finishReason: "length", time: { start: 10, end: 20 } });
+    await store.appendTurnEnd({
+      type: "turn_end", modelId: "provider:model", status: "budget_exhausted",
+      endReason: "达到步数上限", time: { start: 1, end: 21 },
+      usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 }
+    });
+    const report = await new JsonlSessionStore(dir, "s-turn-end").recover();
+    assert.equal(report.messages.length, 1);
+    const events = await new JsonlSessionStore(dir, "s-turn-end").readTimelineEvents();
+    assert.equal(events?.[1]?.type, "turn_end");
+    if (events?.[1]?.type === "turn_end") {
+      assert.equal(events[1].status, "budget_exhausted");
+      assert.equal(events[1].modelId, "provider:model");
+    }
+  });
+
   await t.test("1c. 非法元数据（toolStatus/time）拒绝加载", async () => {
     const badPath = join(dir, "s-badmeta.jsonl");
     const base = {

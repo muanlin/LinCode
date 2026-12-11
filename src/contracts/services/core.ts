@@ -135,9 +135,26 @@ export interface SessionEvent {
   message: ChatMessage;
 }
 
+export interface SessionTurnEndEvent {
+  formatVersion: number;
+  sessionId: string;
+  seq: number;
+  timestamp: string;
+  type: "turn_end";
+  modelId: string;
+  status: "completed" | "budget_exhausted" | "cancelled" | "error";
+  endReason?: string | undefined;
+  time: { readonly start: number; readonly end: number };
+  usage?: ModelUsage | undefined;
+}
+
+export type SessionTimelineEvent = SessionEvent | SessionTurnEndEvent;
+
 export interface SessionService {
   getHistory(): ChatMessage[];
   append(message: ChatMessage): void;
+  /** Persist turn diagnostics separately from conversational history when supported. */
+  recordTurnEnd?(event: Omit<SessionTurnEndEvent, "formatVersion" | "sessionId" | "seq" | "timestamp" | "type">): void;
   clear(): void;
   getSessionId?(): string;
   getStorageDir?(): string | undefined;
@@ -151,6 +168,8 @@ export interface SessionService {
   getSessionMessages?(sessionId: string): Promise<ChatMessage[] | undefined> | ChatMessage[] | undefined;
   /** 读取原始已保存事件，保留时间与序号，且不注入恢复消息。 */
   readSessionEvents?(sessionId: string): Promise<SessionEvent[] | undefined>;
+  /** Read message and turn-end records without injecting them into conversation history. */
+  readSessionTimeline?(sessionId: string): Promise<SessionTimelineEvent[] | undefined>;
   deleteSession?(sessionId: string): Promise<boolean> | boolean;
 }
 

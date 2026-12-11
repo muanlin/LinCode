@@ -58,7 +58,7 @@ export function applyBuiltinWorkspace(
       ...config,
       rootDir,
       workspaceStateDir: stateName,
-      exportDir: configuredPath(config["exportDir"], rootDir, resolve(stateDir, "exports")),
+      exportDir: configuredPath(config["exportDir"], rootDir, resolve(rootDir, "output", "sessions")),
       ...(typeof config["dir"] === "string" && config["dir"].trim() !== "" ? { dir: resolve(rootDir, config["dir"]) } : {})
     };
   }

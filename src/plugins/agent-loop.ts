@@ -201,6 +201,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       const BUILD_MODE_SYSTEM_PROMPT =
         "当前处于 LinCode Build 模式：允许修改工作区代码、新建/修改本地插件、更新 configs/*.json、" +
         "修改客户端代码以及使用本轮实际提供的受控终端能力。" +
+        "新增交付物默认归档到工作区的 output/，优先遵循用户指定路径或项目已有目录约定。" +
         "重要事实核验原则：严禁仅凭历史对话记忆直接断言文件是否存在或内容是什么；回答文件状态或目录内容前，先使用本轮可用工具实时核对磁盘。" +
         "删除工作区文件或中间产物时，使用本轮提供的结构化删除能力指定明确路径；禁止拼接 cd/未展开变量/通配符执行递归删除，且严禁在未经用户明确授权下尝试提权。" +
         "构建或修改插件（Creator Mode）时必须严格遵守 LinCode 插件契约（参考 docs/PLUGIN_BUILDING_GUIDE.md 与 src/sdk.ts，" +
@@ -333,6 +334,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           await ctx.emit("agent:turn:start", { userInput: effectiveUserContent });
 
           let steps = 0;
+          const turnStartedAt = Date.now();
           let toolCallsExecuted = 0;
           let totalPromptTokens = 0;
           let totalCompletionTokens = 0;
@@ -372,6 +374,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let stepStreamedText = "";
           let emptyReplyHint: string | undefined;
           let steeringHint: string | undefined;
+          const recentReadonlyResults = new Map<string, { output: string; step: number }>();
+          const steeredReadonlyTools = new Set<string>();
 
           const rescuePartialWriteCalls = async (
             calls: readonly ToolCall[] | undefined,
@@ -436,6 +440,13 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             result: AgentTurnResult,
             endReason?: string
           ): Promise<AgentTurnResult> => {
+            session.recordTurnEnd?.({
+              modelId: model.name,
+              status: result.status,
+              ...(endReason !== undefined ? { endReason } : {}),
+              time: { start: turnStartedAt, end: Date.now() },
+              ...(buildUsage() ? { usage: buildUsage() } : {})
+            });
             const usage = await emitTurnEnd({ ...result, endReason });
             return usage ? { ...result, usage } : result;
           };
@@ -939,6 +950,18 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                     ? "(工具执行成功，无输出内容)"
                     : "错误: 工具执行失败且未返回具体信息"
                   : result.output;
+              const isReadOnly = definition?.metadata?.readOnly === true && definition.interactive !== true;
+              if (isReadOnly && result.ok && outcome.retryAdvice !== "safe") {
+                const prior = recentReadonlyResults.get(call.name);
+                if (prior && prior.step < steps && prior.output === normalizedOutput && !steeredReadonlyTools.has(call.name)) {
+                  steeringHint = `[系统提示] 只读工具 ${call.name} 再次返回了相同结果。请先使用现有信息推进，或调整查询以核对可能变化的状态。`;
+                  steeredReadonlyTools.add(call.name);
+                }
+                recentReadonlyResults.set(call.name, { output: normalizedOutput, step: steps });
+              } else if (isReadOnly) {
+                recentReadonlyResults.delete(call.name);
+                steeredReadonlyTools.delete(call.name);
+              }
               if (
                 repeatable &&
                 outcome.category !== "policy" &&
@@ -1135,6 +1158,13 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               return savePartialAndCancel(getAttachedPartialToolCalls(err));
             }
             const errMsg = err instanceof Error ? err.message : String(err);
+            session.recordTurnEnd?.({
+              modelId: model.name,
+              status: "error",
+              endReason: errMsg,
+              time: { start: turnStartedAt, end: Date.now() },
+              ...(buildUsage() ? { usage: buildUsage() } : {})
+            });
             await emitTurnEnd({
               status: "error",
               steps,

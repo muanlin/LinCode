@@ -50,7 +50,7 @@ export async function runSessionExport(
   if (!sessionId) {
     throw new Error("未找到已保存的会话");
   }
-  const events = await new JsonlSessionStore(sessionDir, sessionId).readEvents();
+  const events = await new JsonlSessionStore(sessionDir, sessionId).readTimelineEvents();
   if (!events) {
     throw new Error(`会话 '${sessionId}' 不存在`);
   }
@@ -64,7 +64,11 @@ export async function runSessionExport(
       content = events.map((event) => JSON.stringify(event) + "\n").join("");
       break;
     case "md":
-      content = formatAsMarkdown(sessionId, events.map((event) => event.message));
+      content = formatAsMarkdown(
+        sessionId,
+        events.flatMap((event) => event.type === "message" ? [event.message] : []),
+        events.filter((event) => event.type === "turn_end")
+      );
       break;
   }
   if (options.outputPath === undefined) {

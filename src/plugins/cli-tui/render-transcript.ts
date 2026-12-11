@@ -411,11 +411,13 @@ export function buildTranscriptLinesWithMeta(params: {
   lines: string[];
   toolRanges: TranscriptToolRange[];
   toolGroupRanges: TranscriptToolGroupRange[];
+  reasoningHeaders: Array<{ entryIndex: number; line: number }>;
 } {
   const s = params.style;
   const lines: string[] = [];
   const toolRanges: TranscriptToolRange[] = [];
   const toolGroupRanges: TranscriptToolGroupRange[] = [];
+  const reasoningHeaders: Array<{ entryIndex: number; line: number }> = [];
 
   const appendToolEntry = (entry: ToolEntry): void => {
     const startLine = lines.length;
@@ -615,10 +617,14 @@ export function buildTranscriptLinesWithMeta(params: {
           lines.push("");
         }
         const stepLabel = entry.step > 0 ? ` · Step ${entry.step}` : "";
-        lines.push(`  ${s.muted(`◇ 思考过程${stepLabel}`)}`);
-        const rendered = renderMarkdownLines(entry.text, s, params.maxWidth - 5);
-        for (const line of rendered) {
-          lines.push(`  ${s.muted("│")} ${line}`);
+        reasoningHeaders.push({ entryIndex: i, line: lines.length });
+        const label = entry.collapsed ? "▸ 思考过程" : "▾ 思考过程";
+        const hint = entry.collapsed ? "[点击展开]" : "[点击收起]";
+        lines.push(truncateByDisplayWidth(`  ${s.muted(`${label}${stepLabel}`)} ${s.gray(hint)}`, params.maxWidth));
+        if (!entry.collapsed) {
+          for (const line of renderMarkdownLines(entry.text, s, params.maxWidth - 5)) {
+            lines.push(`  ${s.muted("│")} ${line}`);
+          }
         }
         lines.push("");
         break;
@@ -674,7 +680,7 @@ export function buildTranscriptLinesWithMeta(params: {
     }
   }
 
-  return { lines, toolRanges, toolGroupRanges };
+  return { lines, toolRanges, toolGroupRanges, reasoningHeaders };
 }
 
 export function buildBoxBannerText(
