@@ -232,6 +232,29 @@ describe("cli-tui 插件与渲染器", () => {
     assert.ok(buf.includes("\x1b[?1049l"));
   });
 
+  it("具备备用屏幕的渲染器只在备用屏幕内写入更新界面", () => {
+    const writes: string[] = [];
+    const renderer = new TuiRenderer({
+      isTTY: true,
+      columns: 80,
+      rows: 24,
+      write: (chunk) => { writes.push(chunk); }
+    }, false, {}, undefined, true);
+    renderer.renderBanner({ modelName: "mock", cwd: "workspace", toolNames: [], sessionCount: 0 });
+    renderer.renderInfo("准备更新");
+    assert.deepEqual(writes, []);
+
+    renderer.enterAltScreen();
+    renderer.renderViewport();
+    assert.match(writes.join(""), /\x1b\[\?1049h[\s\S]*准备更新/u);
+
+    renderer.dispose();
+    const finalWrite = writes.length;
+    renderer.renderInfo("更新已结束");
+    assert.match(writes.at(-1) ?? "", /\x1b\[\?1049l$/u);
+    assert.equal(writes.length, finalWrite);
+  });
+
   it("启用颜色时卡片内嵌套样式不会导致背景色断层", () => {
     let buf = "";
     const ttyOut: TuiOutput = {

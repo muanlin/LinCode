@@ -152,12 +152,14 @@ export class TuiRenderer {
   private readonly customLogoLines: readonly string[] | undefined;
 
   private readonly renderLogo: ((useColor: boolean) => readonly string[] | undefined) | undefined;
+  private readonly useAltScreen: boolean;
 
   constructor(
     out: TuiOutput,
     useColor?: boolean,
     brand: TuiBrand = {},
-    renderLogo?: (useColor: boolean) => readonly string[] | undefined
+    renderLogo?: (useColor: boolean) => readonly string[] | undefined,
+    useAltScreen = false
   ) {
     this.out = out;
     const colorEnabled = useColor ?? (out.isTTY && process.env["NO_COLOR"] === undefined);
@@ -166,6 +168,7 @@ export class TuiRenderer {
     this.productVersion = brand.productVersion ?? APP_VERSION;
     this.customLogoLines = brand.logoLines;
     this.renderLogo = renderLogo;
+    this.useAltScreen = useAltScreen;
   }
 
   private getCols(): number {
@@ -1226,7 +1229,8 @@ export class TuiRenderer {
    * 完整视口渲染（仅 TTY 模式）。
    */
   renderViewport(diffOnly = false): void {
-    if (!this.out.isTTY) {
+    // 启动前和退出后的服务事件可以更新状态，但界面只能写入备用屏幕。
+    if (!this.out.isTTY || (this.useAltScreen && !this.altScreenActive)) {
       return;
     }
 

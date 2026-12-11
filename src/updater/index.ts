@@ -188,6 +188,7 @@ export interface RunUpdateOptions extends UpdaterOptions {
   readonly lockOptions?: UpdateLockOptions | undefined;
   readonly gitRunner?: GitCommandRunner | undefined;
   readonly packageManagerRunner?: PackageManagerRunner | undefined;
+  readonly onProgress?: ((phase: string) => void) | undefined;
 }
 
 export interface RunUpdateResult {
@@ -527,12 +528,14 @@ function resolveEffectiveMode(
  * 支持 `--target` 定点版本、`--method` 覆盖与跨进程文件锁防并发竞态）。
  */
 export async function runUpdate(options: RunUpdateOptions = {}): Promise<RunUpdateResult> {
+  options.onProgress?.("定位当前 LinCode 安装");
   const projectRoot = await resolveTargetRootAsync(options.projectRoot);
   if (options.dryRun) {
     return runUpdateAtRoot(projectRoot, options);
   }
 
   try {
+    options.onProgress?.("获取更新锁");
     return await withUpdateLock(projectRoot, "update", async () => {
       const recovered = await recoverInterruptedUpdates(projectRoot);
       const result = await runUpdateAtRoot(projectRoot, options);
@@ -572,6 +575,7 @@ export async function runUpdate(options: RunUpdateOptions = {}): Promise<RunUpda
 }
 
 async function runUpdateAtRoot(projectRoot: string, options: RunUpdateOptions): Promise<RunUpdateResult> {
+  options.onProgress?.("检查目标版本和安装形态");
   const state = await detectProjectState(projectRoot);
   const { installMode: effectiveMode, packageManager: effectivePm } = resolveEffectiveMode(
     state,
@@ -689,6 +693,7 @@ async function runUpdateAtRoot(projectRoot: string, options: RunUpdateOptions): 
 
     if (effectiveMode === "npm") {
       if (options.executePackageManager) {
+        options.onProgress?.("运行包管理器并核对安装版本");
         const pmRes = await applyPackageManagerUpdate({
           projectRoot,
           fromVersion: check.currentVersion,
@@ -740,7 +745,8 @@ async function runUpdateAtRoot(projectRoot: string, options: RunUpdateOptions): 
         channel: options.channel,
         dryRun: options.dryRun,
         timeoutMs: options.timeoutMs,
-        gitRunner: options.gitRunner
+        gitRunner: options.gitRunner,
+        onProgress: options.onProgress
       });
       return {
         ok: gitResult.applied || Boolean(options.dryRun),
@@ -755,6 +761,7 @@ async function runUpdateAtRoot(projectRoot: string, options: RunUpdateOptions): 
     }
 
     // full 或 subset 模式：拉取目标版本框架清单并执行按需差量同步
+    options.onProgress?.("读取上游框架清单");
     const mirrorBaseUrl = options.mirrorBaseUrl ?? state.lock?.upstream.mirrorBaseUrl;
     const manifest = await fetchRemoteManifest({
       repo: check.repo,
@@ -820,6 +827,7 @@ async function runUpdateAtRoot(projectRoot: string, options: RunUpdateOptions): 
       );
     }
 
+    options.onProgress?.("比较受管文件并计算变更");
     const plan = await planManifestUpdate({
       projectRoot,
       lock,
@@ -827,6 +835,7 @@ async function runUpdateAtRoot(projectRoot: string, options: RunUpdateOptions): 
       targetTag: check.targetTag!
     });
 
+    if (!options.dryRun) options.onProgress?.("同步受管文件并保存回滚快照");
     const manifestResult = await applyManifestPlan({
       projectRoot,
       lock,
@@ -837,7 +846,8 @@ async function runUpdateAtRoot(projectRoot: string, options: RunUpdateOptions): 
       autoRollbackOnVerifyFailure: options.autoRollbackOnVerifyFailure,
       token: options.token,
       timeoutMs: options.timeoutMs,
-      fetchImpl: options.fetchImpl
+      fetchImpl: options.fetchImpl,
+      onProgress: options.onProgress
     });
 
     warnings.push(...manifestResult.warnings);

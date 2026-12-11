@@ -9,11 +9,13 @@
  * - `/update rollback [backupId]`：一键回滚最近一次更新快照
  */
 
+import { stripVTControlCharacters } from "node:util";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
   DialogServiceKey,
   UpdaterServiceKey,
+  type DialogService,
   type UpdaterConflictStrategy,
   type UpdaterMethodOverride,
   type UpdaterService
@@ -28,6 +30,7 @@ import {
   rollbackUpdate,
   runUpdate
 } from "../updater/index.ts";
+import { runInteractiveUpdate } from "../updater/tui-worker.ts";
 
 export interface UpdaterPluginConfig {
   projectRoot?: string | undefined;
@@ -56,6 +59,59 @@ const VALID_METHODS = new Set<UpdaterMethodOverride>([
   "full",
   "subset"
 ]);
+
+const UPDATE_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+const isInteractiveTui = () => Boolean(process.stdin.isTTY && process.stdout.isTTY);
+
+function safeUpdateLines(lines: readonly string[]): string[] {
+  return lines.flatMap((line) => stripVTControlCharacters(line).split(/[\r\n\u2028\u2029]+/u)).map((line) => {
+    const text = line.replace(/[\x00-\x1f\x7f-\x9f]/gu, "").slice(0, 500);
+    const commandFailure = text.indexOf("Command failed:");
+    return commandFailure === -1 ? text : `${text.slice(0, commandFailure)}更新子进程执行失败`;
+  });
+}
+
+async function withUpdateProgress<T>(
+  dialog: DialogService | undefined,
+  title: string,
+  initialPhase: string,
+  signal: AbortSignal,
+  run: (report: (phase: string) => void) => Promise<T>
+): Promise<T> {
+  if (!dialog || !isInteractiveTui() || dialog.isModalOpen() || signal.aborted) return await run(() => {});
+
+  let phase = initialPhase;
+  let frame = 0;
+  let visible = true;
+  let timer: NodeJS.Timeout | undefined;
+  const lines = () => [`${UPDATE_FRAMES[frame]} ${phase}`];
+  const ownsModal = () => visible && dialog.isModalOpen() &&
+    (!dialog.getRenderState || dialog.getRenderState()?.title === title);
+  const stop = () => { clearInterval(timer); visible = false; };
+  const close = () => {
+    if (ownsModal()) dialog.closeModal();
+    stop();
+  };
+  dialog.openModal({ title, size: "compact", lines: lines(), footerHint: "Esc 隐藏进度，更新继续", onClose: stop });
+  if (visible) {
+    timer = setInterval(() => {
+      if (!ownsModal()) { stop(); return; }
+      frame = (frame + 1) % UPDATE_FRAMES.length;
+      dialog.updateModal({ lines: lines() });
+    }, 100).unref();
+  }
+  signal.addEventListener("abort", close, { once: true });
+  try {
+    return await run((next) => {
+      phase = next;
+      if (ownsModal()) dialog.updateModal({ lines: lines() });
+    });
+  } finally {
+    signal.removeEventListener("abort", close);
+    close();
+  }
+}
 
 export function createUpdaterPlugin(): PluginDefinition<UpdaterPluginConfig> {
   return {
@@ -232,17 +288,19 @@ export function createUpdaterPlugin(): PluginDefinition<UpdaterPluginConfig> {
             execute: async ({ args, cwd, io }) => {
               const sub = (args[0] ?? "check").toLowerCase();
               const showLines = (title: string, subtitle: string, lines: string[]): void => {
-                if (dialog) {
+                if (ctx.signal.aborted) return;
+                const display = isInteractiveTui() ? safeUpdateLines(lines) : lines;
+                if (dialog && !dialog.isModalOpen()) {
                   dialog.openModal({
                     title,
-                    subtitle,
+                    subtitle: isInteractiveTui() ? safeUpdateLines([subtitle])[0] : subtitle,
                     size: "medium",
-                    lines,
+                    lines: display,
                     footerHint: "↑/↓ 滚动 · Esc 关闭"
                   });
                   return;
                 }
-                for (const line of lines) {
+                for (const line of display) {
                   io.raw(line);
                 }
               };
@@ -315,7 +373,7 @@ export function createUpdaterPlugin(): PluginDefinition<UpdaterPluginConfig> {
                     ? (rawMethod as UpdaterMethodOverride)
                     : undefined;
 
-                const res = await runUpdate({
+                const updateOptions = {
                   ...baseOpts,
                   targetVersion,
                   method,
@@ -323,7 +381,19 @@ export function createUpdaterPlugin(): PluginDefinition<UpdaterPluginConfig> {
                   allowMajor,
                   conflictStrategy,
                   verifyTypecheck: true
-                });
+                };
+                let res: Awaited<ReturnType<typeof runUpdate>>;
+                try {
+                  res = await withUpdateProgress(dialog, "更新 LinCode", "准备更新", ctx.signal, (report) =>
+                    isInteractiveTui() ? runInteractiveUpdate(updateOptions, report) : runUpdate(updateOptions));
+                } catch (error) {
+                  if (!ctx.signal.aborted) {
+                    const message = error instanceof Error ? error.message : String(error);
+                    io.error(`更新未完成：${isInteractiveTui() ? safeUpdateLines([message])[0] : message}`);
+                  }
+                  return;
+                }
+                if (ctx.signal.aborted) return;
                 if (res.updated && res.check.latestVersion) {
                   sessionInstalledVersion = res.check.latestVersion;
                   ctx.emit("updater:updated", {
@@ -345,7 +415,9 @@ export function createUpdaterPlugin(): PluginDefinition<UpdaterPluginConfig> {
                 return;
               }
 
-              const check = await checkForUpdates({ ...baseOpts, forceCheck: true });
+              const check = await withUpdateProgress(dialog, "检查 LinCode 更新", "查询上游版本", ctx.signal,
+                () => checkForUpdates({ ...baseOpts, forceCheck: true }));
+              if (ctx.signal.aborted) return;
               const lines = formatUpdateCheckLines(check);
               if (sessionInstalledVersion && check.latestVersion === sessionInstalledVersion) {
                 lines.push(`已就绪: 本次会话已安装 v${sessionInstalledVersion}，请重启 LinCode 使新版本生效。`);

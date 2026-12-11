@@ -138,8 +138,10 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       const externalDialog = ctx.getOptional(DialogServiceKey);
       const ownDialog = externalDialog ? undefined : new DialogSelectorController();
       const dialogService: DialogService = externalDialog ?? ownDialog!;
-      const renderer = new TuiRenderer(tuiOut, options.useColor, config, (useColor) =>
-        ctx.getOptional(TuiLogoKey)?.renderLines(useColor)
+      const useAltScreen = tuiOut.isTTY && tuiIn.isTTY && (Boolean(options.input) || !options.output);
+      const renderer = new TuiRenderer(
+        tuiOut, options.useColor, config, (useColor) => ctx.getOptional(TuiLogoKey)?.renderLines(useColor),
+        useAltScreen
       );
 
       const syncDialogViewport = (): void => {
@@ -1090,7 +1092,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         running = true;
 
         // 真实 TTY 模式：进入独立 Alternate Screen Buffer + Raw Mode
-        if (tuiOut.isTTY && tuiIn.isTTY && (Boolean(options.input) || !options.output)) {
+        if (useAltScreen) {
           renderer.enterAltScreen();
           const initialHistory = session.getHistory();
           const initialNonSystem = initialHistory.filter((m) => m.role !== "system");

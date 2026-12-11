@@ -188,6 +188,7 @@ export async function applyManifestPlan(options: {
   readonly conflictStrategy?: UpdateConflictStrategy | undefined;
   readonly dryRun?: boolean | undefined;
   readonly verifyTypecheck?: boolean | undefined;
+  readonly onProgress?: ((phase: string) => void) | undefined;
   readonly autoRollbackOnVerifyFailure?: boolean | undefined;
   readonly token?: string | undefined;
   readonly timeoutMs?: number | undefined;
@@ -455,6 +456,7 @@ export async function applyManifestPlan(options: {
     await writeFrameworkLock(absRoot, nextLock);
 
     if (options.verifyTypecheck) {
+      options.onProgress?.("验证更新后的 TypeScript 工程");
       const check = runProjectTypecheck(absRoot);
       typecheckPassed = check.ok;
       if (!check.ok) {
@@ -659,11 +661,13 @@ export function applyGitUpdate(options: {
   readonly rebuildDist?: boolean | undefined;
   readonly timeoutMs?: number | undefined;
   readonly gitRunner?: GitCommandRunner | undefined;
+  readonly onProgress?: ((phase: string) => void) | undefined;
 }): ApplyGitUpdateResult {
   const absRoot = resolve(options.projectRoot);
   const runGit = options.gitRunner ?? defaultGitRunner;
   const timeoutMs = options.timeoutMs ?? 20000;
 
+  options.onProgress?.("检查 Git 工作树");
   const statusRes = runGit(["status", "--porcelain"], absRoot, 5000);
   if (statusRes.status !== 0) {
     return {
@@ -699,6 +703,7 @@ export function applyGitUpdate(options: {
     };
   }
 
+  options.onProgress?.("拉取 Git 标签");
   const fetchRes = runGit(["fetch", "--tags", "origin"], absRoot, timeoutMs);
   if (fetchRes.status !== 0) {
     const detail = conciseOutputDetail(fetchRes.stderr) ?? conciseOutputDetail(fetchRes.stdout) ?? "git fetch 退出码非零";
@@ -718,6 +723,7 @@ export function applyGitUpdate(options: {
     };
   }
 
+  options.onProgress?.("应用 Git 更新");
   let strategy: ApplyGitUpdateResult["strategy"] = "ff-merge";
   if (options.channel === "main") {
     strategy = "pull-ff";
@@ -770,6 +776,7 @@ export function applyGitUpdate(options: {
   const distDir = resolve(absRoot, "dist");
   const buildScript = resolve(absRoot, "scripts", "build.mjs");
   if (options.rebuildDist !== false && existsSync(distDir) && existsSync(buildScript)) {
+    options.onProgress?.("重新构建 LinCode");
     const buildRes = spawnSync(process.execPath, [buildScript], {
       cwd: absRoot,
       encoding: "utf-8",

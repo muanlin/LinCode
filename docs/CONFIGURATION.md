@@ -119,6 +119,8 @@ lincode [选项]   # 或 node src/bootstrap.ts [选项]
 | `--no-local-config` | 忽略当前目录 `.lincode/config.*` 局部配置 |
 | `-v, --version` / `-h, --help` | 打印版本号或帮助信息 |
 
+TUI 中的 `/update` 和 `/update apply` 会在弹窗中显示运行阶段。按 `Esc` 可隐藏弹窗，检查或安装会继续。更新结果会提示是否需要重启，安装子进程的输出由更新器接收。
+
 > **默认配置入口差异**：`npm start`（`node src/bootstrap.ts`）默认加载 `configs/mock-readonly.json`；全局命令 `lincode` / `lin` 默认加载 `configs/xfyun-tui.json`。
 
 ---

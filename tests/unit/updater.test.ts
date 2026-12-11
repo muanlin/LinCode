@@ -56,6 +56,7 @@ import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
 import { CommandRegistryKey, UpdaterServiceKey } from "../../src/contracts/services.ts";
 import { createCommandsPlugin } from "../../src/plugins/commands.ts";
 import { createUpdaterPlugin } from "../../src/plugins/updater.ts";
+import { runInteractiveUpdate } from "../../src/updater/tui-worker.ts";
 
 function makeRemoteManifest(
   version: string,
@@ -596,12 +597,14 @@ test("6. Git 模式脏工作树保护、洁净快进以及 CLI/工作区安全�
   assert.match(dirtyRes.message, /未提交的 Git 修改/);
 
   const calls: string[] = [];
+  const phases: string[] = [];
   const cleanRes = applyGitUpdate({
     projectRoot: process.cwd(),
     fromVersion: "1.4.1",
     toVersion: "1.5.0",
     targetTag: "v1.5.0",
     rebuildDist: false,
+    onProgress: (phase) => phases.push(phase),
     gitRunner: (args) => {
       calls.push(args.join(" "));
       return { status: 0, stdout: "", stderr: "" };
@@ -610,6 +613,7 @@ test("6. Git 模式脏工作树保护、洁净快进以及 CLI/工作区安全�
   assert.equal(cleanRes.applied, true);
   assert.equal(cleanRes.strategy, "ff-merge");
   assert.deepEqual(calls, ["status --porcelain", "fetch --tags origin", "merge --ff-only v1.5.0"]);
+  assert.deepEqual(phases, ["检查 Git 工作树", "拉取 Git 标签", "应用 Git 更新"]);
 
   // CLI 参数校验
   const parsed = parseBootstrapCliArgs([
@@ -672,6 +676,18 @@ test("6. Git 模式脏工作树保护、洁净快进以及 CLI/工作区安全�
   const status = await updaterSvc.getStatus();
   assert.equal(status.installMode, "git");
   await runtime.shutdown();
+});
+
+test("交互更新在后台返回阶段事件和更新预览", async (t) => {
+  const projectRoot = await mkdtemp(join(tmpdir(), "lincode-update-worker-"));
+  t.after(() => rm(projectRoot, { recursive: true, force: true }));
+  await writeFile(join(projectRoot, "package.json"), '{"name":"lincode","version":"1.4.1"}');
+  const phases: string[] = [];
+  const res = await runInteractiveUpdate({ projectRoot, targetVersion: "1.4.2", method: "npm", dryRun: true },
+    (phase) => phases.push(phase));
+  assert.deepEqual(phases, ["定位当前 LinCode 安装", "检查目标版本和安装形态"]);
+  assert.equal(res.updated, false);
+  assert.match(res.npmCommand ?? "", /lincode@1\.4\.2/u);
 });
 
 test("更新策略、诊断输出、跨进程文件锁、包管理器与 --target/--method", async () => {

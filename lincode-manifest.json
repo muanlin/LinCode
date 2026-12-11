@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "version": "1.4.8",
-  "generatedAt": "2026-12-10T15:18:46.548Z",
+  "generatedAt": "2026-12-11T03:42:09.366Z",
   "minNodeVersion": "24.0.0",
   "pluginApiVersion": "1.0",
   "repo": "muanlin/LinCode",
@@ -763,7 +763,8 @@
         "src/updater/lockfile.ts",
         "src/updater/manifest.ts",
         "src/updater/planner.ts",
-        "src/updater/policy.ts"
+        "src/updater/policy.ts",
+        "src/updater/tui-worker.ts"
       ]
     },
     "web": {
@@ -1069,8 +1070,8 @@
     },
     "src/plugins/cli-tui/index.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "2781ec505454f8f7b397edb1e9bb5a940515fb88225ddec70cf4d5625708285c",
-      "size": 53230
+      "sha256": "239b0d2fa7915dda7d5d14178068ebb587828e19e81fcfd6f7d384ccccc85f7c",
+      "size": 53294
     },
     "src/plugins/cli-tui/input.ts": {
       "module": "plugin:cli-tui",
@@ -1109,8 +1110,8 @@
     },
     "src/plugins/cli-tui/renderer.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "c675704720c600e78a4dea6c8efb1ae3b950dd5bdd8524d2995f6ccd7d541906",
-      "size": 61781
+      "sha256": "4e48e610d50c9ddcd36502471410af6a2d994525a53f1ff82fee02faadf2125f",
+      "size": 62036
     },
     "src/plugins/cli.ts": {
       "module": "plugin:cli",
@@ -1334,8 +1335,8 @@
     },
     "src/plugins/updater.ts": {
       "module": "plugin:updater",
-      "sha256": "8a83443373f53fd8c7751fcebd7829fe7f3176f19516de8eeee03c1bf407bca9",
-      "size": 14909
+      "sha256": "8c4d339c98ae7ff4a60ac5be020d2c573460974125a9282675c9c3c4358f0ca6",
+      "size": 18131
     },
     "src/plugins/web-ui.ts": {
       "module": "plugin:web-ui",
@@ -1569,8 +1570,8 @@
     },
     "src/updater/applier.ts": {
       "module": "updater",
-      "sha256": "225e604f5eeb51a763ac1c16ac5abb4dcbc4918e539a8aeec596791e69cd18da",
-      "size": 34930
+      "sha256": "0cbc10ca6897041511b0a932cc64469a6733a8714ca1aa519a92fef485740d91",
+      "size": 35312
     },
     "src/updater/atomic-file.ts": {
       "module": "updater",
@@ -1589,8 +1590,8 @@
     },
     "src/updater/index.ts": {
       "module": "updater",
-      "sha256": "52b89111ce143fcf11d1f616c5b23ed93d5c67b04ba0f056978f750fd3591c22",
-      "size": 39344
+      "sha256": "d08ae61ac82d383854442891cc92c577ece2d21cd0fffff33cbb9ceb813dafd9",
+      "size": 39926
     },
     "src/updater/lockfile.ts": {
       "module": "updater",
@@ -1611,6 +1612,11 @@
       "module": "updater",
       "sha256": "d5b444977e27fd01600f6dcf78dd3972639f50adb2c0ec8cf49357292ff0e659",
       "size": 4874
+    },
+    "src/updater/tui-worker.ts": {
+      "module": "updater",
+      "sha256": "583d432e4c6daba21b8016ed371271cf2bebdcc9d68841cbaba99449465921f1",
+      "size": 1455
     },
     "src/version.ts": {
       "module": "kernel",
