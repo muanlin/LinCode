@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.4.10",
-  "generatedAt": "2026-12-11T07:33:22.265Z",
+  "version": "1.4.11",
+  "generatedAt": "2026-12-12T19:17:46.978Z",
   "minNodeVersion": "24.0.0",
   "pluginApiVersion": "1.0",
   "repo": "muanlin/LinCode",
@@ -1040,8 +1040,8 @@
     },
     "src/plugins/agent-loop.ts": {
       "module": "plugin:agent-loop",
-      "sha256": "c1d430c32830104431d54a83ce1c50b84592677931329e7c86da470bf7f73ff9",
-      "size": 51201
+      "sha256": "f67164ca70cc8795d97d3b5bcca33a78a99fa0a535a2d2610a27e29411df2daa",
+      "size": 54384
     },
     "src/plugins/approval-deny.ts": {
       "module": "plugin:approval-deny",
@@ -1070,8 +1070,8 @@
     },
     "src/plugins/cli-tui/index.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "239b0d2fa7915dda7d5d14178068ebb587828e19e81fcfd6f7d384ccccc85f7c",
-      "size": 53294
+      "sha256": "5a8918132c778ec677cdddd5986a2d84aa307b741670df354b22a66b71060e90",
+      "size": 53304
     },
     "src/plugins/cli-tui/input.ts": {
       "module": "plugin:cli-tui",
@@ -1100,18 +1100,18 @@
     },
     "src/plugins/cli-tui/render-transcript.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "2bfc7a480bae52d9281f526481879fd96ad7e50bcbe201200ee72e36e535616b",
-      "size": 26583
+      "sha256": "7cbe9040768e768302609b77e2779431d8f65986d5fc221065ccbeb0339eb5d6",
+      "size": 26684
     },
     "src/plugins/cli-tui/renderer-types.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "23edb7478fc6bda4fd221cb973796f701c5a106296f394e5dfe7588d5ded6d05",
-      "size": 13779
+      "sha256": "6dc6d8bfa6bd9eede972aefb124d4d2a906bc4c7d5663b422ee1297eaa0ee719",
+      "size": 13918
     },
     "src/plugins/cli-tui/renderer.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "9df1c09846e86b989affe8209b98f56be7f35a5bc1b98f05b3ecf90f44e2e05c",
-      "size": 63376
+      "sha256": "1400d8d8ed6ef684e9d12ccdfc14e9846dcf8bcb96dcbd73aeeecb4400cccb37",
+      "size": 63434
     },
     "src/plugins/cli.ts": {
       "module": "plugin:cli",

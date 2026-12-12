@@ -212,7 +212,9 @@ export function formatTurnSummaryLine(
       ? modeBadge
       : summary.status === "cancelled"
         ? s.yellow("⚠ cancelled")
-        : s.yellow("⚠ budget exhausted");
+        : summary.status === "error" || summary.status === "failed"
+          ? s.red("⚠ error")
+          : s.yellow("⚠ budget exhausted");
 
   const parts = [
     statusBadge,

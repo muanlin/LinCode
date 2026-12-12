@@ -330,6 +330,59 @@ test("插件化 Agent 循环与计算工具测试", async (t) => {
     }
   });
 
+  await t.test("工具额度用尽：拒绝后续调用并让模型输出一次收尾总结，终态仍为 budget_exhausted", async () => {
+    const toolCall = (id: string) => ({ id, name: "calculator", rawArguments: '{"op":"add","a":1,"b":1}' });
+    const provider = new MockModelProvider([
+      { content: "", finishReason: "tool_calls", toolCalls: [toolCall("c-1"), toolCall("c-2")] },
+      { content: "", finishReason: "tool_calls", toolCalls: [toolCall("c-3"), toolCall("c-4")] },
+      { content: "已完成：工程已创建；未完成：布线。", finishReason: "stop" }
+    ]);
+
+    const runtime = await startAgentRuntime({ provider, tools: [calculatorTool], maxToolCalls: 2 });
+    try {
+      const runner = runtime.getService(AgentRunnerKey);
+      const session = runtime.getService(SessionServiceKey);
+      const res = await runner.runTurn("一直算下去直到额度用完");
+
+      assert.equal(res.status, "budget_exhausted");
+      assert.equal(res.steps, 3);
+      assert.equal(res.toolCallsExecuted, 2);
+      assert.match(res.reply, /已完成：工程已创建/);
+
+      // 超额调用成对回填错误结果；收尾请求带有不再调用工具的系统提示
+      const rejected = session.getHistory().filter((m) => m.role === "tool" && m.toolCallId === "c-3");
+      assert.match(rejected[0]?.content ?? "", /已超出单轮最大工具调用次数/);
+      assert.ok(
+        provider.recordedRequests[2]?.messages.some(
+          (message) => message.role === "system" && message.content.includes("工具额度收尾")
+        )
+      );
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  await t.test("预算收尾提醒：剩余工具额度降至阈值时注入一次系统提醒", async () => {
+    const toolCall = { id: "runway-1", name: "calculator", rawArguments: '{"op":"add","a":1,"b":1}' };
+    const provider = new MockModelProvider([
+      { content: "", finishReason: "tool_calls", toolCalls: [toolCall] },
+      { content: "完成。", finishReason: "stop" }
+    ]);
+
+    const runtime = await startAgentRuntime({ provider, tools: [calculatorTool], maxToolCalls: 16 });
+    try {
+      const res = await runtime.getService(AgentRunnerKey).runTurn("算一次");
+      assert.equal(res.status, "completed");
+      assert.ok(
+        provider.recordedRequests[1]?.messages.some(
+          (message) => message.role === "system" && message.content.includes("剩余约 6 步推理 / 15 次工具调用")
+        )
+      );
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
   await t.test("取消信号：请求前取消应返回 cancelled", async () => {
     const provider = new MockModelProvider(["不会到达"]);
     const controller = new AbortController();

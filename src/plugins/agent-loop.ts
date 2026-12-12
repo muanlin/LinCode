@@ -48,12 +48,18 @@ import { extractPartialWriteCall, saveInterruptedWriteDraft } from "../tools/ato
 export interface AgentLoopPluginConfig {
   maxSteps: number;
   maxToolCalls: number;
+  /** 剩余推理步数不低于该值前注入一次预算收尾提醒 */
+  budgetRunwaySteps: number;
+  /** 剩余工具调用次数不低于该值前注入一次预算收尾提醒 */
+  budgetRunwayTools: number;
   rootDir: string;
   workspaceStateDir: string;
 }
 
 const DEFAULT_MAX_STEPS = 80;
 const DEFAULT_MAX_TOOL_CALLS = 200;
+const DEFAULT_BUDGET_RUNWAY_STEPS = 3;
+const DEFAULT_BUDGET_RUNWAY_TOOLS = 15;
 const MAX_PARALLEL_READONLY_TOOLS = 6;
 
 function isTransientModelError(msg: string): boolean {
@@ -162,6 +168,14 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
         typeof r["maxToolCalls"] === "number" && r["maxToolCalls"] > 0
           ? r["maxToolCalls"]
           : DEFAULT_MAX_TOOL_CALLS;
+      const budgetRunwaySteps =
+        typeof r["budgetRunwaySteps"] === "number" && r["budgetRunwaySteps"] > 0
+          ? r["budgetRunwaySteps"]
+          : DEFAULT_BUDGET_RUNWAY_STEPS;
+      const budgetRunwayTools =
+        typeof r["budgetRunwayTools"] === "number" && r["budgetRunwayTools"] > 0
+          ? r["budgetRunwayTools"]
+          : DEFAULT_BUDGET_RUNWAY_TOOLS;
       const rootDir =
         typeof r["rootDir"] === "string" && r["rootDir"].trim() !== ""
           ? r["rootDir"]
@@ -169,7 +183,14 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       const workspaceStateDir = normalizeWorkspaceStateDir(
         typeof r["workspaceStateDir"] === "string" ? r["workspaceStateDir"] : undefined
       );
-      return { maxSteps, maxToolCalls, rootDir, workspaceStateDir };
+      return {
+        maxSteps,
+        maxToolCalls,
+        budgetRunwaySteps,
+        budgetRunwayTools,
+        rootDir,
+        workspaceStateDir
+      };
     },
 
     activate(ctx, config) {
@@ -374,6 +395,10 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let stepStreamedText = "";
           let emptyReplyHint: string | undefined;
           let steeringHint: string | undefined;
+          // 工具额度用尽后只允许一次不执行工具的收尾总结，避免整轮以固定提示戛然而止
+          let budgetWrapupHint: string | undefined;
+          let budgetWrapupDone = false;
+          let toolBudgetEndReason: string | undefined;
           const recentReadonlyResults = new Map<string, { output: string; step: number }>();
           const steeredReadonlyTools = new Set<string>();
 
@@ -538,13 +563,13 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             const remainingTools = config.maxToolCalls - toolCallsExecuted;
             if (
               !budgetWarningInjected &&
-              ((config.maxSteps >= 6 && remainingSteps <= 2) ||
-                (config.maxToolCalls >= 10 && remainingTools <= 5))
+              ((config.maxSteps >= 6 && remainingSteps <= config.budgetRunwaySteps) ||
+                (config.maxToolCalls >= 10 && remainingTools <= config.budgetRunwayTools))
             ) {
               budgetWarningInjected = true;
               budgetRunwayHint =
                 `[预算收尾提醒] 当前本轮剩余约 ${remainingSteps} 步推理 / ${remainingTools} 次工具调用。` +
-                "请优先收口当前关键文件修改与验证；若仍有后续步骤，请清晰列出已完成项与下一步计划，方便用户直接回复「继续」无缝接力。";
+                "请优先收口当前关键文件修改与验证，停止探索性查阅；若仍有后续步骤，请清晰列出已完成项与下一步计划，方便用户直接回复「继续」无缝接力。";
             }
 
             const transientSystems = [
@@ -574,12 +599,14 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               workspaceDeltaHint,
               emptyReplyHint,
               steeringHint,
-              budgetRunwayHint
+              budgetRunwayHint,
+              budgetWrapupHint
             ]
               .filter((text): text is string => typeof text === "string" && text.length > 0)
               .map((content) => ({ role: "system" as const, content }));
             emptyReplyHint = undefined;
             steeringHint = undefined;
+            budgetWrapupHint = undefined;
             const messages = [...transientSystems, ...baseMessages];
             if (instructionRegistry) {
               const available = model.contextWindow === undefined
@@ -723,6 +750,18 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             });
 
             if (toolCalls.length === 0) {
+              // 工具额度已用尽：本次回复是收尾总结，终态仍为预算耗尽而非“已完成”
+              if (toolBudgetEndReason !== undefined) {
+                return finishTurn(
+                  {
+                    status: "budget_exhausted",
+                    reply: (accumulatedReply + response.content).trim() || toolBudgetEndReason,
+                    steps,
+                    toolCallsExecuted
+                  },
+                  toolBudgetEndReason
+                );
+              }
               if (
                 response.finishReason === "length" &&
                 response.content.trim() !== "" &&
@@ -1066,12 +1105,13 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
               if (toolCallsExecuted >= config.maxToolCalls) {
                 hitBudget = true;
+                toolBudgetEndReason = `已达到单轮工具调用上限 (${config.maxToolCalls} 次)`;
                 append({
                   role: "tool",
                   toolCallId: call.id,
                   toolName: call.name,
                   toolStatus: "error",
-                  content: `错误: 已超出单轮最大工具调用次数 (${config.maxToolCalls})`
+                  content: `错误: 已超出单轮最大工具调用次数 (${config.maxToolCalls})，本轮不会再执行工具调用`
                 });
                 callIndex += 1;
                 continue;
@@ -1132,14 +1172,29 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               return savePartialAndCancel();
             }
             if (hitBudget) {
+              // 额度用尽后给模型一次机会输出交接摘要；此后任何工具调用都不会执行
+              if (
+                !budgetWrapupDone &&
+                steps < config.maxSteps &&
+                !signal?.aborted &&
+                !ctx.signal.aborted
+              ) {
+                budgetWrapupDone = true;
+                budgetWrapupHint =
+                  `[工具额度收尾] 本轮工具调用额度（${config.maxToolCalls} 次）已用完，之后的工具调用都不会执行。` +
+                  "请不要再调用工具，直接用一段简短文字回复用户：已完成的内容、工程目录与关键文件路径、尚未完成的事项、建议的下一步。";
+                continue;
+              }
               return finishTurn(
                 {
                   status: "budget_exhausted",
-                  reply: `已达到单轮工具调用上限 (${config.maxToolCalls} 次)，停止继续执行。`,
+                  reply:
+                    (accumulatedReply + response.content).trim() ||
+                    `${toolBudgetEndReason ?? "已达到单轮工具调用上限"}，停止继续执行。`,
                   steps,
                   toolCallsExecuted
                 },
-                `已达到单轮工具调用上限 (${config.maxToolCalls} 次)`
+                toolBudgetEndReason
               );
             }
           }
@@ -1158,6 +1213,18 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               return savePartialAndCancel(getAttachedPartialToolCalls(err));
             }
             const errMsg = err instanceof Error ? err.message : String(err);
+            // 收尾总结这一步即使失败，终态仍是如实的服务上限，不升级为整轮报错
+            if (toolBudgetEndReason !== undefined) {
+              return finishTurn(
+                {
+                  status: "budget_exhausted",
+                  reply: `${toolBudgetEndReason}，停止继续执行。`,
+                  steps,
+                  toolCallsExecuted
+                },
+                `${toolBudgetEndReason}；收尾总结未能生成 (${errMsg})`
+              );
+            }
             session.recordTurnEnd?.({
               modelId: model.name,
               status: "error",

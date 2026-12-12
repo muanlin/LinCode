@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：`AgentRunner` 多轮 turn 执行（高上限默认预算 `maxSteps=80`/`maxToolCalls=200`、只读工具并发执行、Doom-Loop 防死循环纠偏、预算收尾软提醒、上下文溢出自动强制压缩重试、`length` 截断写入拦截与草稿抢救）、随当前模型 `contextWindow` 动态缩放的上下文窗口与自动压缩（`ContextBuilderKey` / `CompactionServiceKey`）、结构化任务拆解与文件 Diff 追踪（`TaskPlanServiceKey`、`update_plan`）以及执行轨迹采集与回放（`TrajectoryServiceKey`、`/trajectory`）。
+- **负责**：`AgentRunner` 多轮 turn 执行（高上限默认预算 `maxSteps=80`/`maxToolCalls=200`、只读工具并发执行、Doom-Loop 防死循环纠偏、预算收尾软提醒（`budgetRunwaySteps` 默认 `3` / `budgetRunwayTools` 默认 `15` 时触发一次）、工具额度用尽后的一次收尾总结、上下文溢出自动强制压缩重试、`length` 截断写入拦截与草稿抢救）、随当前模型 `contextWindow` 动态缩放的上下文窗口与自动压缩（`ContextBuilderKey` / `CompactionServiceKey`）、结构化任务拆解与文件 Diff 追踪（`TaskPlanServiceKey`、`update_plan`）以及执行轨迹采集与回放（`TrajectoryServiceKey`、`/trajectory`）。
 - **不负责**：具体模型 HTTP 协议（见 `04-models.md`）、工具校验与权限审批细节（见 `06-tools-and-sandbox.md` 与 `07-policy-and-approval.md`）。
 
 ## 2. 代码与测试白名单
@@ -44,7 +44,7 @@
 ## 4. 核心机制与不变量
 
 1. **工具调用与结果严格配对**：`ContextBuilder` 裁剪历史或 `AgentLoop` 遇到取消/异常时，绝不能留下孤立的 `toolCalls` 而无对应的 `tool` 结果消息，否则模型 API 会报格式错误。
-2. **终态幂等与预算保护**：每次 turn 最多进入一次终态；达到 `maxSteps` 必须显式返回 `budget_exhausted` 并停止派发。
+2. **终态幂等与预算保护**：每次 turn 最多进入一次终态；达到 `maxSteps` 必须显式返回 `budget_exhausted` 并停止派发。达到 `maxToolCalls` 时，被拒绝的调用以错误结果回填，随后在剩余步数内给模型一次不执行任何工具的收尾机会（系统提示 `[工具额度收尾]`）；模型给出的交接摘要作为回复返回，终态仍为 `budget_exhausted`。
 3. **事件驱动可观测性**：`agent:prompt:built`、`agent:step:end`、`agent:reasoning:delta`、`policy:decision` 由运行时事件总线广播，`TrajectoryRecorder` 仅被动订阅，不侵入循环主路径。Provider 提供的推理增量走独立事件，不混入回答文本流。
 4. **回合归属与停机**。内置存储在回合开始时保护活跃会话。模型请求、工具和压缩共用调用方与插件生命周期的组合信号。Agent 在运行时停机时等待在途回合收尾，等待时限由运行时管理。
 5. **上下文投影**。预算选择从最新消息组向前扫描，只投影预算内的组和用于判断边界的候选组。完整工具调用组保留原始消息顺序。

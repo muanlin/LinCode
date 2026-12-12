@@ -147,7 +147,13 @@ export const PERMISSION_MENU_OPTIONS: readonly PermissionMenuOption[] = [
 ];
 
 export interface TurnSummary {
-  status: "completed" | "budget_exhausted" | "cancelled";
+  status:
+    | "completed"
+    | "budget_exhausted"
+    | "cancelled"
+    // agent:turn:end 在模型请求失败时以 error 结束，需与预算耗尽区分展示
+    | "error"
+    | "failed";
   steps: number;
   toolCallsExecuted: number;
   usage?: ModelUsage | undefined;

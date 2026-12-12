@@ -969,7 +969,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       });
 
       ctx.on<{
-        status: "completed" | "budget_exhausted" | "cancelled";
+        status: "completed" | "budget_exhausted" | "cancelled" | "error";
         steps: number;
         toolCallsExecuted: number;
         usage?: ModelUsage;
