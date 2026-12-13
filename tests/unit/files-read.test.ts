@@ -44,10 +44,53 @@ test("只读文件工具与路径越界防御测试", async (t) => {
     assert.match(out, /hello\.txt/);
   });
 
-  await t.test("read_file 正常读取并在超出 maxReadBytes 时截断", async () => {
+  await t.test("read_file 正常读取并带行号；首行超出 maxBytes 时仍完整返回该行且不提示截断", async () => {
     const small = await readTool.execute({ path: "hello.txt", maxBytes: 10 });
-    assert.match(small, /^Hello LinC/);
-    assert.match(small, /已截断/);
+    assert.equal(small, "1\tHello LinCode!");
+
+    const multi = createReadFileTool({ rootDir: workDir, maxReadBytes: 16 });
+    await writeFile(join(workDir, "multi.txt"), "aaaa\nbbbb\ncccc", "utf-8");
+    const cut = await multi.execute({ path: "multi.txt" });
+    assert.match(cut, /^1\taaaa\n2\tbbbb\n/);
+    assert.match(cut, /已截断：显示第 1-2 行，文件共 3 行/);
+    assert.match(cut, /offset=3/);
+  });
+
+  await t.test("read_file 按行分页：offset/limit 读取指定行段，越界与参数非法时给出明确提示", async () => {
+    const pagedTool = createReadFileTool({ rootDir: workDir, maxLines: 3, maxReadBytes: 4096 });
+    await writeFile(join(workDir, "lines.txt"), "l1\nl2\nl3\nl4\nl5\n", "utf-8");
+
+    const firstPage = await pagedTool.execute({ path: "lines.txt" });
+    assert.match(firstPage, /^1\tl1\n2\tl2\n3\tl3\n/);
+    assert.match(firstPage, /显示第 1-3 行，文件共 5 行/);
+    assert.match(firstPage, /offset=4/);
+
+    const tail = await pagedTool.execute({ path: "lines.txt", offset: 4 });
+    assert.equal(tail, "4\tl4\n5\tl5");
+
+    const middle = await pagedTool.execute({ path: "lines.txt", offset: 2, limit: 1 });
+    assert.equal(middle, "2\tl2");
+
+    assert.match(
+      await pagedTool.execute({ path: "lines.txt", offset: 99 }),
+      /起始行 99 超出文件范围：文件共 5 行/
+    );
+    await assert.rejects(() => pagedTool.execute({ path: "lines.txt", offset: 0 }), /offset/);
+    await assert.rejects(() => pagedTool.execute({ path: "lines.txt", limit: 0 }), /limit/);
+    await assert.rejects(() => pagedTool.execute({ path: "lines.txt", lines: 5 }), /未知字段/);
+  });
+
+  await t.test("read_file 兼容 CRLF 与超长行，拒绝二进制文件", async () => {
+    await writeFile(join(workDir, "crlf.txt"), "a\r\nb\r\n", "utf-8");
+    assert.equal(await readTool.execute({ path: "crlf.txt" }), "1\ta\n2\tb");
+
+    await writeFile(join(workDir, "long.txt"), `${"x".repeat(2500)}\nend`, "utf-8");
+    const longOut = await createReadFileTool({ rootDir: workDir }).execute({ path: "long.txt" });
+    assert.match(longOut, /该行共 2500 个字符，已截断/);
+    assert.match(longOut, /2\tend/);
+
+    await writeFile(join(workDir, "blob.bin"), Buffer.from([0x50, 0x4b, 0x00, 0x01]));
+    await assert.rejects(() => readTool.execute({ path: "blob.bin" }), /二进制内容/);
   });
 
   await t.test("安全防御：拒绝 ../ 越界、绝对路径越界与读取 .env", async () => {

@@ -26,7 +26,7 @@ flowchart TD
     Libs["src/model/* · src/tools/* · src/storage/* · src/context/*<br/>src/subagent/* · src/rag/* · src/ui/* · src/web/*"]
   end
 
-  subgraph Plugins["可插拔业务插件层（46 个内置插件 + 外部/npm 插件）"]
+  subgraph Plugins["可插拔业务插件层（53 个内置插件 + 外部/npm 插件）"]
     Builtins["src/plugins/*<br/>(严格零跨插件直接导入)"]
   end
 

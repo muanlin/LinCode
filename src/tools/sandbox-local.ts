@@ -5,6 +5,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import type {
+  SandboxBackgroundJob,
   SandboxExecRequest,
   SandboxExecResult,
   SandboxInfo,
@@ -305,11 +306,106 @@ export async function runSpawnInSandbox(
   });
 }
 
+/** 后台命令被主动终止时 result 以该错误拒绝 */
+export class BackgroundJobTerminatedError extends Error {
+  constructor() {
+    super("后台命令已被终止");
+    this.name = "BackgroundJobTerminatedError";
+  }
+}
+
+/**
+ * 启动不受超时约束的后台命令，输出保留到 maxOutputBytes * 4 为止。
+ */
+export function startSpawnInSandbox(options: Omit<SpawnSandboxOptions, "timeoutMs">): SandboxBackgroundJob {
+  const stdoutChunks: Buffer[] = [];
+  const stderrChunks: Buffer[] = [];
+  const cap = options.maxOutputBytes * 4;
+  let stdoutBytes = 0;
+  let stderrBytes = 0;
+  let dropped = false;
+
+  const child = spawn(options.command, [...(options.args ?? [])], {
+    cwd: options.cwd,
+    shell: options.shell,
+    env: options.env,
+    detached: process.platform !== "win32",
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  const capture = (target: Buffer[], isStdout: boolean) => (chunk: Buffer | string) => {
+    const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+    const used = isStdout ? stdoutBytes : stderrBytes;
+    if (used >= cap) {
+      dropped = true;
+      return;
+    }
+    const accepted = buf.subarray(0, cap - used);
+    target.push(accepted);
+    if (isStdout) {
+      stdoutBytes += accepted.length;
+    } else {
+      stderrBytes += accepted.length;
+    }
+    if (accepted.length < buf.length) {
+      dropped = true;
+    }
+  };
+  child.stdout?.on("data", capture(stdoutChunks, true));
+  child.stderr?.on("data", capture(stderrChunks, false));
+
+  let terminated = false;
+  const result = new Promise<SandboxExecResult>((resolve, reject) => {
+    child.on("error", (err: Error) => {
+      reject(new Error(`命令启动失败: ${err.message}`));
+    });
+    child.on("close", (code: number | null) => {
+      if (terminated) {
+        reject(new BackgroundJobTerminatedError());
+        return;
+      }
+      const rawStdout = decodeProcessOutput(stdoutChunks);
+      const rawStderr = decodeProcessOutput(stderrChunks);
+      const outTrunc = truncateUtf8(rawStdout, options.maxOutputBytes);
+      const errTrunc = truncateUtf8(rawStderr, options.maxOutputBytes);
+      resolve({
+        exitCode: code ?? -1,
+        stdout: outTrunc.text,
+        stderr: errTrunc.text,
+        // 进程被信号终止（如 OOM）时 exitCode 为 null，按 -1 处理
+        truncated: outTrunc.truncated || errTrunc.truncated || dropped,
+        sandboxKind: options.sandboxKind
+      });
+    });
+  });
+
+  return {
+    result,
+    readOutput: () => ({
+      stdout: decodeProcessOutput(stdoutChunks),
+      stderr: decodeProcessOutput(stderrChunks)
+    }),
+    terminate() {
+      if (terminated) {
+        return;
+      }
+      terminated = true;
+      killProcessTree(child);
+    }
+  };
+}
+
 /**
  * 创建 L1 本地隔离沙箱服务实例。
  */
 export function createLocalSandboxService(options: LocalSandboxOptions): SandboxService {
   const networkEnabled = options.networkEnabled ?? true;
+
+  const prepare = async (request: SandboxExecRequest) => ({
+    cwd: await resolveSafeExistingPath(options.rootDir, request.cwd || "."),
+    env: sanitizeSandboxEnv(process.env, options.extraEnvKeys, request.env, "local")
+  });
 
   return {
     getInfo(): SandboxInfo {
@@ -322,8 +418,7 @@ export function createLocalSandboxService(options: LocalSandboxOptions): Sandbox
     },
 
     async execute(request: SandboxExecRequest, signal?: AbortSignal): Promise<SandboxExecResult> {
-      const execCwd = await resolveSafeExistingPath(options.rootDir, request.cwd || ".");
-      const env = sanitizeSandboxEnv(process.env, options.extraEnvKeys, request.env, "local");
+      const { cwd: execCwd, env } = await prepare(request);
       return runSpawnInSandbox(
         {
           command: request.command,
@@ -336,6 +431,18 @@ export function createLocalSandboxService(options: LocalSandboxOptions): Sandbox
         },
         signal
       );
+    },
+
+    async start(request: SandboxExecRequest): Promise<SandboxBackgroundJob> {
+      const { cwd: execCwd, env } = await prepare(request);
+      return startSpawnInSandbox({
+        command: request.command,
+        shell: true,
+        cwd: execCwd,
+        env,
+        maxOutputBytes: request.maxOutputBytes,
+        sandboxKind: "local"
+      });
     }
   };
 }

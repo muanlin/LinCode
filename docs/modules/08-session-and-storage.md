@@ -27,9 +27,9 @@
 ## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
-  - `SessionServiceKey`（L488），接口 `SessionService`（L80–L91）：`getHistory`、`append`、`clear`、`switchSession`、`forkSession`、`listSessionIds`、`getSessionMessages`、`deleteSession`。
+  - `SessionServiceKey`、接口 `SessionService`（`services/core.ts`）：`getHistory`、`append`、`clear`、`switchSession`、`forkSession`、`listSessionIds`、`getSessionMessages`、`deleteSession`。
   - 第三方存储可实现 `withTurn`、`deferSessionChange` 和 `forkSession` 的 `activate: false` 选项，以支持回合结束后再切换会话。实现 `readSessionEvents` 可为导出提供原始事件时间和序号。
-  - `SessionManagerKey`（L489），接口 `SessionManager`（L165–L184）：会话列表摘要、搜索、导出（`md`/`json`/`jsonl`/`transcript`）、分叉与删除。
+  - `SessionManagerKey`、接口 `SessionManager`（`services/core.ts`）：会话列表摘要、搜索、导出（`md`/`json`/`jsonl`/`transcript`）、分叉与删除。
 - **消费**：`CommandRegistryKey`、`DialogServiceKey`（可选，`/sessions` 与 `/fork` 弹窗）、`ToolRegistryKey`（注册 `session_fork` 工具）。
 
 ## 4. 核心机制与不变量

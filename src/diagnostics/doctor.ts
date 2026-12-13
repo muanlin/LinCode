@@ -15,6 +15,7 @@ import {
   normalizeWorkspaceStateDir,
   validateWorkspaceStoragePaths
 } from "../config/workspace-config.ts";
+import { isSupportedNodeVersion, MIN_NODE_MAJOR } from "./node-version.ts";
 import { APP_VERSION } from "../version.ts";
 
 export interface DoctorCheckItem {
@@ -51,17 +52,15 @@ export async function runDoctorDiagnostics(options: {
   const stateName = normalizeWorkspaceStateDir(options.workspaceStateDir);
   const checks: DoctorCheckItem[] = [];
 
-  // 1. Node.js 版本检查 (>= 24)
-  const majorStr = process.versions.node.split(".")[0] ?? "0";
-  const major = Number.parseInt(majorStr, 10);
+  // 1. Node.js 版本检查（下限来自 package.json engines.node）
+  const nodeSupported = isSupportedNodeVersion();
   checks.push({
     id: "node-version",
     label: "Node.js 运行环境",
-    status: Number.isFinite(major) && major >= 24 ? "ok" : "fail",
-    detail:
-      Number.isFinite(major) && major >= 24
-        ? `v${process.versions.node}（满足 >= 24.0.0）`
-        : `v${process.versions.node}（要求 >= 24.0.0）`
+    status: nodeSupported ? "ok" : "fail",
+    detail: nodeSupported
+      ? `v${process.versions.node}（满足 >= ${MIN_NODE_MAJOR}.0.0）`
+      : `v${process.versions.node}（要求 >= ${MIN_NODE_MAJOR}.0.0）`
   });
 
   // 2. API Key 环境变量就绪检查（仅检查是否存在非空值，绝不回传任何片段）

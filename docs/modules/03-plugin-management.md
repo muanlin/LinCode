@@ -25,7 +25,7 @@
 ## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
-  - `PluginManagerKey`（L483），接口 `PluginManagerService`（L463–L478）：`listPlugins`、`enablePlugin`、`disablePlugin`、`reloadPlugin`、`rescanLocalPlugins`、`mountExternalPlugin`。
+  - `PluginManagerKey`、接口 `PluginManagerService`（`services/runtime-ext.ts`）：`listPlugins`、`enablePlugin`、`disablePlugin`、`reloadPlugin`、`rescanLocalPlugins`、`mountExternalPlugin`。
   - `plugin-builder` 向 `ToolRegistryKey` 注册工具：`scaffold_plugin`、`validate_plugin`、`mount_plugin`。
 - **消费**：`CommandRegistryKey`（注册 `/plugins`）、`DialogServiceKey`（可选，弹窗 UI）、`ToolRegistryKey`、`TaskPlanServiceKey`（可选，新建路径/Diff 追踪）。
 

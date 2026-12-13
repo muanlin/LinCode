@@ -52,6 +52,14 @@ export interface LinCodeEventMap {
     sessionId?: string | undefined;
     artifacts: readonly ToolArtifact[];
   };
+  /** 每次工具调用的终态（策略放行后才会派发），供循环守卫、上下文提示等插件观察 */
+  "agent:tool:result": {
+    callId: string;
+    toolName: string;
+    args: Record<string, unknown>;
+    ok: boolean;
+    executed: boolean;
+  };
 
   // 会话与压缩事件
   "session:cleared": { sessionId?: string | undefined };

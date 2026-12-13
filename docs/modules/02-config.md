@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：JSON / YAML（`.json` / `.yaml` / `.yml`）应用配置加载、零依赖 YAML 子集解析、配置结构校验（`plugins`、`autoDiscover`、`disabled`）、工作区 `.lincode/config.{yaml,yml,json}` 安全合并发现（`workspace-config.ts`）以及 `configs/` 预设配置清单。
+- **负责**：JSON / YAML（`.json` / `.yaml` / `.yml`）应用配置加载、零依赖 YAML 子集解析、配置结构校验（`plugins`、`autoDiscover`、`disabled`）、工作区 `.lincode/config.{yaml,yml,json}` 安全合并发现（`workspace-config.ts`）、工作区首次信任确认（`workspace-trust.ts`）以及 `configs/` 预设配置清单。
 - **不负责**：插件运行时生命周期执行（见 `01-runtime.md`）、本地 `.lincode/plugins` 扫描或 npm 包加载实现（见 `03-plugin-management.md`）。
 
 ## 2. 代码与测试白名单
@@ -34,6 +34,7 @@
 3. **入口默认配置差异**：全局入口 [lincode.ts](../../bin/lincode.ts) 默认加载 `configs/xfyun-tui.json`，而 `npm.cmd start`（[bootstrap.ts](../../src/bootstrap.ts)）默认加载 `configs/mock-readonly.json`。
 4. **严禁提交真实密钥**：`configs/` 下所有示例配置仅保留环境变量名或占位符，不写入真实 API Key。
 5. **工作区配置安全边界**：全局入口启动时若工作区存在 `.lincode/config.{yaml,yml,json}`，仅允许安全收紧与常规插件参数合并；严禁放宽 `mode-manager` 默认模式/权限档位、`registry.maxPermissionTier`、`registry.allowedPackages`、`autoDiscover.enabled` 或修改/禁用安全/审批/沙箱/钩子/Shell/删除插件（支持 `--no-local-config` 显式关闭）。
+6. **工作区首次信任确认**：本地插件会在启动时直接执行，因此全局入口在加载 `.lincode/plugins/*` 与 `.lincode/config.*` 之前，先确认工作区是否已被信任（记录保存在 `~/.lincode/trusted-workspaces.json`，不放在工作区内）。未信任时两者都被跳过；无头单轮、`--web` 与管道输入无法交互确认，一律按未信任处理，可用 `--trust-workspace` 显式信任。`startFromAppConfig()` 默认信任，宿主可传入 `workspaceTrusted: false`。
 
 ## 5. 局部验证命令
 

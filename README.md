@@ -6,7 +6,7 @@
 
 LinCode 是一个面向本地工作区的 TypeScript AI Agent 框架，无第三方运行时依赖。微内核管理插件的依赖、生命周期和热重载，模型、工具、权限、存储与交互界面均可通过配置替换。
 
-当前版本 [v1.4.11](https://github.com/muanlin/LinCode/releases/tag/v1.4.11)，需要 Node.js 24 或更高版本。
+当前版本 [v1.5.0](https://github.com/muanlin/LinCode/releases/tag/v1.5.0)，需要 Node.js 24 或更高版本。
 
 ## 快速开始
 
@@ -22,6 +22,7 @@ npm run dev:tui
 | 入口 | 命令 |
 | --- | --- |
 | 本地 Web 工作台 | `npm run dev:web`，打开终端输出的访问链接 |
+| 完整能力终端（含联网工具、子代理、检索、钩子） | `npm run dev:full` |
 | 只读行式 CLI | `npm start` |
 | 单轮执行并输出 JSON | `npm start -- -p "计算 12 * 34" --json` |
 | 环境诊断 | `npm start -- --doctor` |

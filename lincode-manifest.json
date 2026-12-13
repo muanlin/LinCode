@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.4.11",
-  "generatedAt": "2026-12-12T19:17:46.978Z",
+  "version": "1.5.0",
+  "generatedAt": "2026-12-13T03:04:52.820Z",
   "minNodeVersion": "24.0.0",
   "pluginApiVersion": "1.0",
   "repo": "muanlin/LinCode",
@@ -22,8 +22,10 @@
         "plugin:commands",
         "plugin:compaction-basic",
         "plugin:context-basic",
+        "plugin:context-nested-rules",
         "plugin:dialog-selector",
         "plugin:hooks",
+        "plugin:loop-guard",
         "plugin:mcp-client",
         "plugin:mode-manager",
         "plugin:model-anthropic",
@@ -56,6 +58,7 @@
         "plugin:tool-native-c",
         "plugin:tool-question",
         "plugin:tool-shell",
+        "plugin:tool-web",
         "plugin:tools",
         "plugin:trajectory",
         "plugin:updater",
@@ -81,6 +84,7 @@
         "src/config/cli-args.ts",
         "src/config/host-workspace.ts",
         "src/config/workspace-config.ts",
+        "src/config/workspace-trust.ts",
         "src/config/yaml-parser.ts"
       ]
     },
@@ -105,7 +109,8 @@
         "kernel"
       ],
       "files": [
-        "src/diagnostics/doctor.ts"
+        "src/diagnostics/doctor.ts",
+        "src/diagnostics/node-version.ts"
       ]
     },
     "eval": {
@@ -134,6 +139,7 @@
         "src/contracts/services/runtime-ext.ts",
         "src/contracts/services/ui.ts",
         "src/contracts/tool.ts",
+        "src/core/shared/glob-match.ts",
         "src/core/shared/npm-name.ts",
         "src/core/shared/ooxml.ts",
         "src/core/shared/package-root.ts",
@@ -284,6 +290,15 @@
         "src/plugins/context-basic.ts"
       ]
     },
+    "plugin:context-nested-rules": {
+      "description": "内置插件 context-nested-rules",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/plugins/context-nested-rules.ts"
+      ]
+    },
     "plugin:dialog-selector": {
       "description": "内置插件 dialog-selector",
       "requires": [
@@ -301,6 +316,15 @@
       ],
       "files": [
         "src/plugins/hooks.ts"
+      ]
+    },
+    "plugin:loop-guard": {
+      "description": "内置插件 loop-guard",
+      "requires": [
+        "kernel"
+      ],
+      "files": [
+        "src/plugins/loop-guard.ts"
       ]
     },
     "plugin:mcp-client": {
@@ -629,6 +653,16 @@
         "src/plugins/tool-shell.ts"
       ]
     },
+    "plugin:tool-web": {
+      "description": "内置插件 tool-web",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/tool-web.ts"
+      ]
+    },
     "plugin:tools": {
       "description": "内置插件 tools",
       "requires": [
@@ -692,6 +726,7 @@
         "src/storage/jsonl-store.ts",
         "src/storage/session-activity.ts",
         "src/storage/session-markdown.ts",
+        "src/storage/session-migrations.ts",
         "src/storage/session-transcript.ts",
         "src/storage/trajectory-recorder.ts"
       ]
@@ -716,6 +751,7 @@
       ],
       "files": [
         "src/tools/approval-hash.ts",
+        "src/tools/arg-repair.ts",
         "src/tools/atomic-write.ts",
         "src/tools/calculator.ts",
         "src/tools/code-search.ts",
@@ -724,16 +760,23 @@
         "src/tools/document-office-com.ts",
         "src/tools/document-pdf.ts",
         "src/tools/document.ts",
+        "src/tools/file-observation.ts",
         "src/tools/files-delete.ts",
         "src/tools/files-edit.ts",
         "src/tools/files-read.ts",
         "src/tools/files-write.ts",
+        "src/tools/html-text.ts",
         "src/tools/mcp-transport.ts",
         "src/tools/native-bridge.ts",
         "src/tools/path-guard.ts",
+        "src/tools/path-suggest.ts",
         "src/tools/sandbox-local.ts",
         "src/tools/schema-validator.ts",
-        "src/tools/shell-exec.ts"
+        "src/tools/secret-redact.ts",
+        "src/tools/shell-exec.ts",
+        "src/tools/shell-jobs.ts",
+        "src/tools/web-fetch.ts",
+        "src/tools/web-search.ts"
       ]
     },
     "ui": {
@@ -800,13 +843,13 @@
     },
     "src/bootstrap.ts": {
       "module": "app",
-      "sha256": "e2cb45b8dfc3e46e591b0f8d716ee69890280a831df7a1cfa1e976ba3d7d50ec",
-      "size": 23054
+      "sha256": "7fa2b88f80e250da18b4183283459624e19026eae7bc9f0b1f161703a24221e8",
+      "size": 27636
     },
     "src/catalog.ts": {
       "module": "app",
-      "sha256": "9f31efc1121c4894031583fda0c6093ef0536041cf1a3bb15471a26692411aeb",
-      "size": 8846
+      "sha256": "6cebd3817d8aff3165b0f168ac8951db0c9ccc046476411e2e5b300792f0d8ee",
+      "size": 9349
     },
     "src/cli/headless.ts": {
       "module": "ui",
@@ -825,8 +868,8 @@
     },
     "src/config/cli-args.ts": {
       "module": "config",
-      "sha256": "5a5197a6ee25f81fa063bb9b8d894bb4df2cc48348253cf450828a0efea49b74",
-      "size": 13722
+      "sha256": "f38d3d39dfa0f4088065e9ea0a8a84339bb91577443b25962b2af97cd92531cf",
+      "size": 15515
     },
     "src/config/host-workspace.ts": {
       "module": "config",
@@ -835,8 +878,13 @@
     },
     "src/config/workspace-config.ts": {
       "module": "config",
-      "sha256": "326b0da824dd0ab0c39cc01e460972208880eb27b8aae3637523ba1ab67df2f7",
-      "size": 16972
+      "sha256": "8a220f6bcf922dfb206ffa11a68784557df6e79be4f8290a6b0bd938413633c2",
+      "size": 17559
+    },
+    "src/config/workspace-trust.ts": {
+      "module": "config",
+      "sha256": "e0242c2abdaa2962a061dd2ce649a2467042c3d3111176295a3686f32e0e49ba",
+      "size": 7555
     },
     "src/config/yaml-parser.ts": {
       "module": "config",
@@ -875,8 +923,8 @@
     },
     "src/contracts/events.ts": {
       "module": "kernel",
-      "sha256": "bbd5e03f44eb126abd2133bfc7c5414e6ab004ecd442fd42e926cbfc812f2b67",
-      "size": 3586
+      "sha256": "d770b9cf7cc05be2647a24edc72f57bd9717c9069eed0bb1bdeea13ef39ec5e7",
+      "size": 3854
     },
     "src/contracts/model.ts": {
       "module": "kernel",
@@ -905,8 +953,8 @@
     },
     "src/contracts/services/runtime-ext.ts": {
       "module": "kernel",
-      "sha256": "292ad22f0d02cca1c83f8787db3a8b4bc07c5a281689acafa980aa8d25f172d9",
-      "size": 7830
+      "sha256": "620a8da1c1ecb479bcb1f5528f9e1077d3c278d04a42cc29a22ab9764d3a2c34",
+      "size": 8407
     },
     "src/contracts/services/ui.ts": {
       "module": "kernel",
@@ -917,6 +965,11 @@
       "module": "kernel",
       "sha256": "15858bdb70abfa8504b9ead7902072d97dd54e868cd1156ab5c419b2c9f16cf5",
       "size": 4818
+    },
+    "src/core/shared/glob-match.ts": {
+      "module": "kernel",
+      "sha256": "aa2a7a310f0dd5ce4fa7754c157a4ef7e4ac670ab18a72df5417f08450d2495e",
+      "size": 1701
     },
     "src/core/shared/npm-name.ts": {
       "module": "kernel",
@@ -960,8 +1013,13 @@
     },
     "src/diagnostics/doctor.ts": {
       "module": "diagnostics",
-      "sha256": "94ace9f26a75888817e39120ec42c4600558e0c3fb58c1c669ce062a0a2bc284",
-      "size": 4891
+      "sha256": "78231cf4a37db32a1128d726a5830d2a3382c75445bc51a05ed7c7ad8c1157bf",
+      "size": 4915
+    },
+    "src/diagnostics/node-version.ts": {
+      "module": "diagnostics",
+      "sha256": "1e9c600b7956e2df18a203492a6c4ad591180bf2ce0e3171bac7ac85b66fc30f",
+      "size": 2395
     },
     "src/documents.ts": {
       "module": "kernel",
@@ -1065,8 +1123,8 @@
     },
     "src/plugins/cli-tui/commands.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "56b14431b5da5b5634437f4a5f8d677586c084be4e045903e7310a31c0099b9e",
-      "size": 34345
+      "sha256": "3829135c883d5bf713a231d276e4e5539acb597b96f7b169c8d93b46292ac91c",
+      "size": 34413
     },
     "src/plugins/cli-tui/index.ts": {
       "module": "plugin:cli-tui",
@@ -1133,6 +1191,11 @@
       "sha256": "428e5df3e702205cc90f7e301764ee623a68bc8d638b04148ec6bcf6c4170ced",
       "size": 7502
     },
+    "src/plugins/context-nested-rules.ts": {
+      "module": "plugin:context-nested-rules",
+      "sha256": "70a809334b82c1b92b293a525f2adc68963313382b754ad33f6986344ec07905",
+      "size": 5552
+    },
     "src/plugins/dialog-selector.ts": {
       "module": "plugin:dialog-selector",
       "sha256": "f2b65654f917b6611126ca49d325057d2972d57bc92cf408cee113e3ee8e6257",
@@ -1142,6 +1205,11 @@
       "module": "plugin:hooks",
       "sha256": "fb321c6c71877d38aa49286c05e783e68c34fec672c0c0dd238d711fd3a17d73",
       "size": 18234
+    },
+    "src/plugins/loop-guard.ts": {
+      "module": "plugin:loop-guard",
+      "sha256": "63de47b0bb70fd22ee99ab0eb70e5ac8b2aabf79653fffe1cd48f1fda18f7e1f",
+      "size": 6520
     },
     "src/plugins/mcp-client.ts": {
       "module": "plugin:mcp-client",
@@ -1195,13 +1263,13 @@
     },
     "src/plugins/policy-local.ts": {
       "module": "plugin:policy-local",
-      "sha256": "e765e8778c107dbd8ca6b536aea1c4db4e947d1c99a6595d39a2aeb6194661d3",
-      "size": 4056
+      "sha256": "08997d9ae76f07157750624c6022ca76b53d2d9327b2cdba1f13666a2ce98791",
+      "size": 4104
     },
     "src/plugins/policy-mode.ts": {
       "module": "plugin:policy-mode",
-      "sha256": "e36e9d847648a5b85ee07a5382f30df87f12d8fb2845c707ba079fc2987392e9",
-      "size": 26057
+      "sha256": "ccadbaab8e41f5b57726db8df2fa91e92970177cfaeb1abc5b4f7207f94f2bc7",
+      "size": 35652
     },
     "src/plugins/policy-readonly.ts": {
       "module": "plugin:policy-readonly",
@@ -1300,8 +1368,8 @@
     },
     "src/plugins/tool-files-read.ts": {
       "module": "plugin:tool-files-read",
-      "sha256": "a1a624409169ec752bdd0bfdbc8a7e076d61f162e471a37d9b4bd1e5bf8daf3d",
-      "size": 1200
+      "sha256": "c4e5131286855ffe8bd11afe845a0c47b83ddfa62b6df26b3fe134adc2b09014",
+      "size": 2328
     },
     "src/plugins/tool-files-write.ts": {
       "module": "plugin:tool-files-write",
@@ -1320,13 +1388,18 @@
     },
     "src/plugins/tool-shell.ts": {
       "module": "plugin:tool-shell",
-      "sha256": "2afb28291801d85324abfd6eef38ad8844d7d9dfe06e0068f9f8ddbae2a9e76d",
-      "size": 2052
+      "sha256": "7176663eb472b131137c96823b788e0c103e4d6532859e4bee81730df789c77d",
+      "size": 5851
+    },
+    "src/plugins/tool-web.ts": {
+      "module": "plugin:tool-web",
+      "sha256": "b3c461c40982ac5d6f9e99016e4081626522a3b7fe84f4f223451c6b4a4f7193",
+      "size": 3568
     },
     "src/plugins/tools.ts": {
       "module": "plugin:tools",
-      "sha256": "52419fd121dc478275a30ad9d7592fdadba9b828da42110061e4c92187cf47fd",
-      "size": 20518
+      "sha256": "170f99206e4199c02d6868f2a4261721d24b26973f81110bb0efe09ea1f4ff1b",
+      "size": 23699
     },
     "src/plugins/trajectory.ts": {
       "module": "plugin:trajectory",
@@ -1425,8 +1498,8 @@
     },
     "src/storage/jsonl-store.ts": {
       "module": "storage",
-      "sha256": "6f5f52e97bcfc05d9ee5946185751b247f2e818e34db4512af35708c25ff7caf",
-      "size": 13868
+      "sha256": "6356410c35f78319708dd8a54a4957942a4cef7a1ab76cd97f65cfcc392709f1",
+      "size": 14283
     },
     "src/storage/session-activity.ts": {
       "module": "storage",
@@ -1437,6 +1510,11 @@
       "module": "storage",
       "sha256": "0ff9d33e48dddd98c1843855e555d8aff88fd6bae27c3b4460a3e9670b4103cb",
       "size": 1990
+    },
+    "src/storage/session-migrations.ts": {
+      "module": "storage",
+      "sha256": "86dc1943d7ae121d4b9497d9010c02d124b28a3918d4b827f39391f93b43e0b6",
+      "size": 2158
     },
     "src/storage/session-transcript.ts": {
       "module": "storage",
@@ -1467,6 +1545,11 @@
       "module": "tools",
       "sha256": "2725660f975a702f9ad6466a3280c16f5d782b1601b2afeb7b66c9d99cd410df",
       "size": 423
+    },
+    "src/tools/arg-repair.ts": {
+      "module": "tools",
+      "sha256": "5857ef4d761e5e15484834e459a4c1df2fc2a5f13e9c2c6825d4b440cc06a642",
+      "size": 5756
     },
     "src/tools/atomic-write.ts": {
       "module": "tools",
@@ -1508,6 +1591,11 @@
       "sha256": "e7b8ddf731fbb86f81b2621d4f26d17eb352e139078d3cd19e328394f1c89b2e",
       "size": 28380
     },
+    "src/tools/file-observation.ts": {
+      "module": "tools",
+      "sha256": "eb69bcdaf072027c636069cc97445d984b835614f41c77909ea292b561393b57",
+      "size": 3721
+    },
     "src/tools/files-delete.ts": {
       "module": "tools",
       "sha256": "92730c1922d8ebdb0783c0e8317862426f5033ddfd6235335f64c7872547e920",
@@ -1520,13 +1608,18 @@
     },
     "src/tools/files-read.ts": {
       "module": "tools",
-      "sha256": "51a3c05b18d7230342c322342b570a0c5207266b45ecb8efd102e344a3eca036",
-      "size": 5094
+      "sha256": "4d32f9a618cd60dbd7248c649037f119885c5a8900bf14e1cf6abc6537e098ff",
+      "size": 9638
     },
     "src/tools/files-write.ts": {
       "module": "tools",
       "sha256": "68f434492c2d439166010c0f1a3e8bcc88bd77aec7190ab30d946d6f4badc957",
       "size": 4561
+    },
+    "src/tools/html-text.ts": {
+      "module": "tools",
+      "sha256": "3500fb7e146e647f8bf6d99c2befeb85725677b08d0ea2f9ebd61ac1f07ea379",
+      "size": 6576
     },
     "src/tools/mcp-transport.ts": {
       "module": "tools",
@@ -1543,20 +1636,45 @@
       "sha256": "3550f57d82e4e59d44087623e7c7971f9e2a4904d81fd1293bf67cf82198d028",
       "size": 240
     },
+    "src/tools/path-suggest.ts": {
+      "module": "tools",
+      "sha256": "92508ffd73742aba7e7ce5f15e2fb1d0565235fc86b574cd8d6e528c18a411bd",
+      "size": 2917
+    },
     "src/tools/sandbox-local.ts": {
       "module": "tools",
-      "sha256": "c9ed9b1fa558535cdafc2f167c5ae252c15ea4f39821a257b5459ce6b4c8e547",
-      "size": 9129
+      "sha256": "5845853e53a2220a9379fc644956e5ad4f0a4c89f18ed299f7467c7eb927b7b1",
+      "size": 12398
     },
     "src/tools/schema-validator.ts": {
       "module": "tools",
       "sha256": "b72f941eef3dbe12bd8c9825b3ef2980362c5eb244b785a5f2ee8532b38acd57",
       "size": 3901
     },
+    "src/tools/secret-redact.ts": {
+      "module": "tools",
+      "sha256": "06932f10963d662f0d4429f55ffd70ae8628ce866437492ef9fe5f0fc4f1770d",
+      "size": 1943
+    },
     "src/tools/shell-exec.ts": {
       "module": "tools",
-      "sha256": "88cfe84cbab69335c05df449d29c2cfd9f5fea9f08deb5331a09215d85e00bb5",
-      "size": 3978
+      "sha256": "9a1c6e0e3e69c4422f3500ab66db45dbf1a48851c389abbc755de88beaeab46a",
+      "size": 14362
+    },
+    "src/tools/shell-jobs.ts": {
+      "module": "tools",
+      "sha256": "543339544fe6b74c13b089a8a4372a2aa44ef6a87e6b73a0353b1b4a7e2ccb49",
+      "size": 7044
+    },
+    "src/tools/web-fetch.ts": {
+      "module": "tools",
+      "sha256": "b808a295a5181c404389e4e289853416d36dec626ba0ac86c077fa28414d44d2",
+      "size": 13443
+    },
+    "src/tools/web-search.ts": {
+      "module": "tools",
+      "sha256": "46a9dd7a99a9b752ac669405e4640eeb8a69ba06e9a6ac65c0bc7dc0661c58a3",
+      "size": 10234
     },
     "src/ui/dialog-controller.ts": {
       "module": "ui",

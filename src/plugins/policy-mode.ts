@@ -23,10 +23,30 @@ import {
   type PolicyDecision,
   type ToolRegistry
 } from "../contracts/services.ts";
+import { matchGlob } from "../core/shared/glob-match.ts";
 import { computeArgsHash } from "../tools/approval-hash.ts";
 import { inspectShellCommand, evaluateDeleteTargets, type DeleteEvaluationResult } from "../tools/command-guard.ts";
 import { buildDeleteDiffPreview, buildFileDiffPreview } from "../tools/diff.ts";
+import { FileObservationTracker } from "../tools/file-observation.ts";
 import { buildEditDiffPreview } from "../tools/files-edit.ts";
+
+/**
+ * 声明式权限规则：按工具名（可含通配符）与可选的资源范围决定放行、必须确认或拒绝。
+ * - deny：匹配即拒绝，优先级最高；
+ * - ask：即使用户选择了「全部放行」也必须逐次确认；
+ * - allow：免于审批提示，但不解除 Plan 只读模式、严格拦截档位，以及删除与提权命令的明确确认。
+ */
+export interface PermissionRuleConfig {
+  /** 工具名，支持通配符，如 "mcp_*" */
+  tool: string;
+  effect: "allow" | "ask" | "deny";
+  /** 仅匹配这些工作区相对路径（write_file / edit_file / delete_path 等），支持通配符 */
+  path?: string | undefined;
+  /** 仅匹配以该前缀开头的命令（run_command） */
+  command?: string | undefined;
+  /** 仅匹配以该前缀开头的地址（web_fetch） */
+  url?: string | undefined;
+}
 
 export interface ModePolicyConfig {
   rootDir: string;
@@ -35,6 +55,9 @@ export interface ModePolicyConfig {
   requireApprovalInBuild: boolean;
   allowExternalToolsInBuild: boolean;
   protectedSourceDirs: string[];
+  /** 修改已有文件前必须先读取（默认开启） */
+  requireReadBeforeEdit: boolean;
+  permissionRules: PermissionRuleConfig[];
 }
 
 const DEFAULT_READ_ONLY_TOOLS = [
@@ -55,6 +78,7 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "cancel_subagent",
   "rag_search",
   "rag_reindex",
+  "web_search",
   "mcp_list_resources",
   "mcp_read_resource",
   "mcp_get_prompt"
@@ -80,19 +104,54 @@ const DANGEROUS_COMMAND_PATTERNS: readonly RegExp[] = [
   /(^|\s)rd\s+\/s\s+\/q\s+[a-z]:\\/i
 ];
 
-const SAFE_COMMAND_PATTERNS: readonly RegExp[] = [
-  /^git\s+(status|diff|log|branch|show)(\s|$)/i,
-  /^npm\s+(run\s+typecheck|test)(\s|$)/i,
-  /^node\s+--test(\s|$)/i,
-  /^(ls|dir|pwd|whoami)(\s|$)/i
-];
+/** 自动放行的 git 子命令：均为不改动仓库状态的查询类命令 */
+const SAFE_GIT_SUBCOMMANDS = new Set(["status", "diff", "log", "show", "rev-parse", "describe"]);
+/** git branch 仅允许列出类选项；创建、删除、重命名分支都不在自动放行范围 */
+const SAFE_GIT_BRANCH_FLAGS = new Set(["--list", "--show-current"]);
 
-function isSafeAutoCommand(cmd: string): boolean {
+function isSafeGitCommand(tokens: readonly string[]): boolean {
+  const subcommand = tokens[1]?.toLowerCase();
+  if (!subcommand) {
+    return false;
+  }
+  const rest = tokens.slice(2);
+  // `--output=<file>` / `-o<file>` 会把结果写入文件，不属于只读查询
+  if (rest.some((token) => /^(-o|--output)/i.test(token))) {
+    return false;
+  }
+  if (subcommand === "branch") {
+    const listIndex = rest.indexOf("--list");
+    const beforeList = listIndex === -1 ? rest : rest.slice(0, listIndex);
+    return beforeList.every(
+      (token) => /^-{1,2}[arv]+$/i.test(token) || SAFE_GIT_BRANCH_FLAGS.has(token.toLowerCase())
+    );
+  }
+  return SAFE_GIT_SUBCOMMANDS.has(subcommand);
+}
+
+/**
+ * auto-safe 档位下无需确认即可执行的只读命令。
+ * 仅按空白切分词元（含引号、变量或管道的命令已在前置检查中排除）。
+ */
+export function isSafeAutoCommand(cmd: string): boolean {
   const trimmed = cmd.trim();
   if (trimmed === "" || /[;&|><`$]/.test(trimmed)) {
     return false;
   }
-  return SAFE_COMMAND_PATTERNS.some((re) => re.test(trimmed));
+  const [rawHead, ...rest] = trimmed.split(/\s+/);
+  const binary = (rawHead ?? "").toLowerCase().replace(/\.exe$/, "").replace(/\.cmd$/, "");
+
+  if (binary === "git") {
+    return isSafeGitCommand([binary, ...rest]);
+  }
+  if (binary === "npm" || binary === "pnpm" || binary === "yarn") {
+    const script = rest.join(" ");
+    return script === "test" || script === "typecheck" || /^run (test|typecheck)$/.test(script);
+  }
+  if (binary === "node") {
+    return rest[0] === "--test";
+  }
+  return ["ls", "dir", "pwd", "whoami"].includes(binary);
 }
 
 function parseStringList(raw: unknown, fallback: string[]): string[] {
@@ -100,6 +159,68 @@ function parseStringList(raw: unknown, fallback: string[]): string[] {
     return [...raw];
   }
   return [...fallback];
+}
+
+function parsePermissionRules(raw: unknown): PermissionRuleConfig[] {
+  if (raw === undefined) {
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    throw new Error("配置格式非法: permissionRules 必须是数组");
+  }
+  return raw.map((item, index) => {
+    if (typeof item !== "object" || item === null) {
+      throw new Error(`配置格式非法: permissionRules[${index}] 必须是对象`);
+    }
+    const rule = item as Record<string, unknown>;
+    if (typeof rule["tool"] !== "string" || rule["tool"].trim() === "") {
+      throw new Error(`配置格式非法: permissionRules[${index}].tool 必须是非空字符串`);
+    }
+    if (rule["effect"] !== "allow" && rule["effect"] !== "ask" && rule["effect"] !== "deny") {
+      throw new Error(`配置格式非法: permissionRules[${index}].effect 必须是 allow | ask | deny`);
+    }
+    for (const field of ["path", "command", "url"] as const) {
+      const value = rule[field];
+      if (value !== undefined && (typeof value !== "string" || value.trim() === "")) {
+        throw new Error(`配置格式非法: permissionRules[${index}].${field} 必须是非空字符串`);
+      }
+    }
+    return {
+      tool: rule["tool"].trim(),
+      effect: rule["effect"],
+      path: typeof rule["path"] === "string" ? rule["path"].trim() : undefined,
+      command: typeof rule["command"] === "string" ? rule["command"].trim() : undefined,
+      url: typeof rule["url"] === "string" ? rule["url"].trim() : undefined
+    };
+  });
+}
+
+/** 判断一条规则是否覆盖本次调用：声明的范围条件必须全部满足 */
+export function ruleMatchesCall(rule: PermissionRuleConfig, toolName: string, args: Record<string, unknown>): boolean {
+  if (!matchGlob(rule.tool, toolName)) {
+    return false;
+  }
+  const rulePath = rule.path;
+  if (rulePath !== undefined) {
+    const paths = [args["path"], args["outputPath"], args["targetPath"], ...(Array.isArray(args["paths"]) ? args["paths"] : [])]
+      .filter((path): path is string => typeof path === "string" && path.trim() !== "");
+    if (paths.length === 0 || !paths.every((path) => matchGlob(rulePath, path))) {
+      return false;
+    }
+  }
+  if (rule.command !== undefined) {
+    const command = typeof args["command"] === "string" ? args["command"].trim() : "";
+    if (!command.startsWith(rule.command)) {
+      return false;
+    }
+  }
+  if (rule.url !== undefined) {
+    const url = typeof args["url"] === "string" ? args["url"].trim() : "";
+    if (!url.startsWith(rule.url)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } = {}): PluginDefinition<ModePolicyConfig> {
@@ -127,7 +248,9 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
         buildTools: [...parseStringList(r["buildTools"], DEFAULT_BUILD_TOOLS), ...parseStringList(r["additionalBuildTools"], [])],
         requireApprovalInBuild: r["requireApprovalInBuild"] === true,
         allowExternalToolsInBuild: r["allowExternalToolsInBuild"] !== false,
-        protectedSourceDirs: parseStringList(r["protectedSourceDirs"], []).map((path) => path.trim()).filter(Boolean)
+        protectedSourceDirs: parseStringList(r["protectedSourceDirs"], []).map((path) => path.trim()).filter(Boolean),
+        requireReadBeforeEdit: r["requireReadBeforeEdit"] !== false,
+        permissionRules: parsePermissionRules(r["permissionRules"])
       };
     },
 
@@ -136,6 +259,15 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
       const approval = ctx.getOptional(ApprovalPortKey);
       const permissionService = ctx.getOptional(PermissionServiceKey);
       const pluginManager = ctx.getOptional(PluginManagerKey);
+      const fileObservations = new FileObservationTracker();
+      ctx.on<{ toolName: string; args: Record<string, unknown>; ok: boolean }>("agent:tool:result", (ev) => {
+        if (!ev.ok || (ev.toolName !== "write_file" && ev.toolName !== "edit_file")) {
+          return;
+        }
+        const path = ev.args["path"];
+        // 返回 Promise 使事件总线等待记录完成，保证紧接着的下一次修改能看到最新状态
+        return typeof path === "string" ? fileObservations.recordWrite(config.rootDir, path) : undefined;
+      });
       let toolRegistry: ToolRegistry | undefined;
       if (options.trustToolMetadata !== false) {
         ctx.inject([ToolRegistryKey], (subCtx) => {
@@ -191,12 +323,15 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
       });
       ctx.on("session:switched", () => {
         sessionCreatedPaths.clear();
+        fileObservations.clear();
       });
       ctx.on("session:cleared", () => {
         sessionCreatedPaths.clear();
+        fileObservations.clear();
       });
       ctx.on("session:active-deleted", () => {
         sessionCreatedPaths.clear();
+        fileObservations.clear();
       });
 
       const requestExplicitApproval = async (params: {
@@ -281,9 +416,12 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
         });
       };
 
-      const resolveEffectivePermMode = (): PermissionPolicyMode =>
-        permissionService?.getPermissionMode() ??
-        (config.requireApprovalInBuild ? "ask" : "allow-all");
+      const resolveEffectivePermMode = (ruleAllowed = false): PermissionPolicyMode => {
+        const base = permissionService?.getPermissionMode() ??
+          (config.requireApprovalInBuild ? "ask" : "allow-all");
+        // 显式的 allow 规则只免除审批提示，不解除「严格拦截」档位
+        return ruleAllowed && base !== "deny-all" ? "allow-all" : base;
+      };
 
       const evaluateInner = async (
         toolName: string,
@@ -297,9 +435,56 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
             const protection = await checkProtectedPaths(paths, toolName === "delete_path");
             if (protection) return protection;
           }
+
+          // 1) 声明式权限规则：拒绝优先；ask 强制确认；allow 免除审批提示
+          const matchedRuleIndex = config.permissionRules.findIndex((rule) => ruleMatchesCall(rule, toolName, args));
+          const matchedRule = matchedRuleIndex === -1 ? undefined : config.permissionRules[matchedRuleIndex];
+          if (matchedRule?.effect === "deny") {
+            return {
+              decision: "deny",
+              reason: `权限规则拒绝: permissionRules[${matchedRuleIndex}] 禁止执行 '${toolName}'`
+            };
+          }
+          const ruleAsk = matchedRule?.effect === "ask";
+          const ruleAllowed = matchedRule?.effect === "allow";
+
+          // 2) 先读后改：已有文件必须先读取，且读取后未被改动
+          if (config.requireReadBeforeEdit) {
+            const editTargets =
+              toolName === "write_file" || toolName === "edit_file"
+                ? [args["path"]]
+                : toolName === "delete_path" && Array.isArray(args["paths"])
+                  ? args["paths"]
+                  : [];
+            for (const rawTarget of editTargets) {
+              if (typeof rawTarget !== "string") {
+                continue;
+              }
+              const observation = await fileObservations.check(config.rootDir, rawTarget);
+              if (!observation.ok) {
+                return { decision: "deny", reason: observation.reason };
+              }
+            }
+          }
+
           const isTrustedReadOnly = toolRegistry?.get(toolName)?.metadata?.readOnly === true &&
             !pluginManager?.listPlugins().some((plugin) => plugin.source !== "builtin" && plugin.tools?.includes(toolName));
           if (readOnlySet.has(toolName) || isTrustedReadOnly) {
+            if (toolName === "read_file" && typeof args["path"] === "string") {
+              await fileObservations.recordRead(config.rootDir, args["path"]);
+            }
+            if (ruleAsk) {
+              return requestExplicitApproval({
+                approval,
+                toolName,
+                args,
+                targetScope: typeof args["path"] === "string" ? args["path"] : toolName,
+                summary: `权限规则要求确认后执行 '${toolName}'`,
+                kind: "standard",
+                requireExplicitConfirm: false,
+                signal
+              });
+            }
             return { decision: "allow" };
           }
 
@@ -326,7 +511,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
             const hasExternalBackend = backendIds.some((b) => b !== "builtin");
             if (!hasExternalBackend) {
               // 内置子代理在 Plan 模式下会强制收窄为只读工具集，因此 Plan/Build 均可安全调度
-              const permMode = resolveEffectivePermMode();
+              const permMode = resolveEffectivePermMode(ruleAllowed);
               if (permMode === "deny-all") {
                 return {
                   decision: "deny",
@@ -348,14 +533,14 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
               };
             }
 
-            const permMode = resolveEffectivePermMode();
+            const permMode = resolveEffectivePermMode(ruleAllowed);
             if (permMode === "deny-all") {
               return {
                 decision: "deny",
                 reason: `权限拦截: 当前权限档位为「严格拦截 (deny-all)」，禁止执行 '${toolName}'`
               };
             }
-            if (permMode === "ask" || permMode === "auto-safe") {
+            if (ruleAsk || permMode === "ask" || permMode === "auto-safe") {
               const taskPreview =
                 typeof args["task"] === "string"
                   ? args["task"].slice(0, 120)
@@ -369,6 +554,32 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                 summary: `调用外部编码代理 [${externalBackends.join(", ")}] (cwd=${cwdText}): ${taskPreview}`,
                 kind: "escalation",
                 requireExplicitConfirm: true,
+                signal
+              });
+            }
+            return { decision: "allow" };
+          }
+
+          // 联网抓取会向外部服务器发起请求（地址本身可能携带工作区信息），且在 Plan / Build 模式下都可用；
+          // 除「全部放行」档位外都需要用户确认，与 OpenCode 的 webfetch 默认「ask」保持一致
+          if (toolName === "web_fetch") {
+            const permMode = resolveEffectivePermMode(ruleAllowed);
+            if (permMode === "deny-all") {
+              return {
+                decision: "deny",
+                reason: `权限拦截: 当前权限档位为「严格拦截 (deny-all)」，禁止执行 '${toolName}'`
+              };
+            }
+            if (ruleAsk || permMode === "ask" || permMode === "auto-safe") {
+              const targetUrl = typeof args["url"] === "string" ? args["url"].slice(0, 200) : "(未提供地址)";
+              return requestExplicitApproval({
+                approval,
+                toolName,
+                args,
+                targetScope: targetUrl,
+                summary: `访问外部网页: ${targetUrl}`,
+                kind: "standard",
+                requireExplicitConfirm: false,
                 signal
               });
             }
@@ -394,9 +605,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
               }
             }
 
-            const permMode: PermissionPolicyMode =
-              permissionService?.getPermissionMode() ??
-              (config.requireApprovalInBuild ? "ask" : "allow-all");
+            const permMode: PermissionPolicyMode = resolveEffectivePermMode(ruleAllowed);
 
             if (permMode === "deny-all") {
               return {
@@ -468,6 +677,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
             }
 
             const needsApproval =
+              ruleAsk ||
               permMode === "ask" ||
               (permMode === "auto-safe" &&
                 toolName === "run_command" &&
@@ -536,14 +746,14 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                 reason: `策略拒绝: 当前处于 Plan 只读模式，禁止执行自定义插件工具 '${toolName}'（请先按 Tab 切换到 Build 模式）`
               };
             }
-            const permMode = resolveEffectivePermMode();
+            const permMode = resolveEffectivePermMode(ruleAllowed);
             if (permMode === "deny-all") {
               return {
                 decision: "deny",
                 reason: `权限拦截: 当前权限档位为「严格拦截 (deny-all)」，禁止执行 '${toolName}'`
               };
             }
-            if (permMode === "ask") {
+            if (ruleAsk || permMode === "ask") {
               return requestExplicitApproval({
                 approval,
                 toolName,
@@ -569,7 +779,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
 
           if (packagePluginRecord) {
             const tier = packagePluginRecord.permissionTier ?? "workspace-write";
-            const permMode = resolveEffectivePermMode();
+            const permMode = resolveEffectivePermMode(ruleAllowed);
             if (permMode === "deny-all") {
               return {
                 decision: "deny",
@@ -586,6 +796,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
               };
             }
             const needsApproval =
+              ruleAsk ||
               permMode === "ask" ||
               (permMode === "auto-safe" && (tier === "exec" || tier === "network" || tier === "full"));
             if (needsApproval) {
@@ -623,14 +834,14 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                 reason: `策略拒绝: 当前处于 Plan 只读模式，禁止执行外部/MCP 工具 '${toolName}'（请先按 Tab 切换到 Build 模式）`
               };
             }
-            const permMode = resolveEffectivePermMode();
+            const permMode = resolveEffectivePermMode(ruleAllowed);
             if (permMode === "deny-all") {
               return {
                 decision: "deny",
                 reason: `权限拦截: 当前权限档位为「严格拦截 (deny-all)」，禁止执行 '${toolName}'`
               };
             }
-            if (permMode === "ask" || permMode === "auto-safe") {
+            if (ruleAsk || permMode === "ask" || permMode === "auto-safe") {
               return requestExplicitApproval({
                 approval,
                 toolName,

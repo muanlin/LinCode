@@ -1,0 +1,52 @@
+{
+  "plugins": [
+    { "id": "model-mock" },
+    { "id": "commands" },
+    { "id": "mode-manager", "config": { "defaultMode": "build", "defaultPermission": "ask" } },
+    { "id": "task-plan" },
+    { "id": "approval-tui" },
+    { "id": "policy-mode" },
+    { "id": "tools" },
+    { "id": "tool-calculator" },
+    { "id": "tool-files-read" },
+    { "id": "tool-files-edit" },
+    { "id": "tool-files-write" },
+    { "id": "tool-files-delete" },
+    { "id": "tool-code-search" },
+    { "id": "tool-web", "config": { "searchProvider": "auto" } },
+    { "id": "sandbox-local" },
+    { "id": "tool-shell" },
+    { "id": "tool-question" },
+    { "id": "tool-document" },
+    { "id": "plugin-builder" },
+    { "id": "compaction-basic" },
+    { "id": "rag-basic" },
+    {
+      "id": "mcp-client",
+      "enabled": false,
+      "config": {
+        "servers": [
+          {
+            "serverName": "example",
+            "transport": "stdio",
+            "command": "npx",
+            "args": ["-y", "@modelcontextprotocol/server-everything"],
+            "timeoutMs": 20000
+          }
+        ]
+      }
+    },
+    { "id": "hooks", "config": { "hooks": [] } },
+    { "id": "subagent" },
+    { "id": "storage-jsonl" },
+    { "id": "session-manager" },
+    { "id": "context-basic" },
+    { "id": "context-nested-rules" },
+    { "id": "loop-guard" },
+    { "id": "agent-loop" },
+    { "id": "dialog-selector" },
+    { "id": "trajectory" },
+    { "id": "plugin-manager" },
+    { "id": "cli-tui" }
+  ]
+}

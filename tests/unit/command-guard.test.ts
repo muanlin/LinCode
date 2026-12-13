@@ -160,7 +160,17 @@ test("allow-all 模式下自动放行本会话新建文件与中间产物删除�
     assert.equal(existsSync(path.join(rootDir, "dist")), false);
     assert.equal(approvalCalls.length, 0);
 
-    // 3. 覆盖写已有文件 src/existing.ts (kind="write" 而非 "create") 后尝试删除 -> 仍须弹窗确认
+    // 3. 先读后改：未读取过的既有文件不允许直接覆盖；读取后才允许覆盖写 (kind="write")
+    const policy = runtime.getService(PolicyServiceKey);
+    const blindOverwrite = await executor.execute({
+      id: "call-3b",
+      name: "write_file",
+      rawArguments: JSON.stringify({ path: "src/existing.ts", content: "export const keep = false;\n" })
+    });
+    assert.equal(blindOverwrite.ok, false);
+    assert.match(blindOverwrite.output, /read_file/);
+    assert.equal((await policy.evaluate("read_file", { path: "src/existing.ts" })).decision, "allow");
+
     const overwriteExisting = await executor.execute({
       id: "call-4",
       name: "write_file",

@@ -5,7 +5,7 @@
  * 与开关持久化状态，通过 PluginRuntime 拓扑装配并启动整个系统。
  */
 
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   loadAppConfigFile,
@@ -19,11 +19,13 @@ import {
   findWorkspaceConfigFile,
   isWorkspacePluginEntry,
   loadWorkspaceConfigFile,
+  applyConfigPatchFile,
   mergeWorkspaceAppConfig,
   normalizeWorkspaceStateDir,
   validateWorkspaceStoragePaths
 } from "./config/workspace-config.ts";
 import { applyBuiltinWorkspace, constrainBuiltinWorkspace, resolveSessionDir, resolveWorkspaceStateDir } from "./config/host-workspace.ts";
+import { resolveWorkspaceTrust, type WorkspaceTrustMode } from "./config/workspace-trust.ts";
 import { resolveSafeExistingPath, resolveSafeWritePath } from "./core/shared/path-guard.ts";
 import {
   applyCliConfigOverrides,
@@ -35,6 +37,7 @@ import { parseSessionExportArgs, runSessionExport, SESSION_EXPORT_USAGE } from "
 import { resolveLinCodePackageRoot } from "./core/shared/package-root.ts";
 import { createPathAttachments } from "./context/attachments.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "./diagnostics/doctor.ts";
+import { assertSupportedNodeVersion } from "./diagnostics/node-version.ts";
 import {
   checkForUpdates,
   formatUpdateCheckLines,
@@ -81,6 +84,11 @@ export interface StartAppOptions {
   applicationRootDir?: string | undefined;
   workspaceStateDir?: string | undefined;
   persistPluginState?: boolean | undefined;
+  /**
+   * 是否信任当前工作区。为 false 时不自动发现工作区内的本地插件。
+   * 直接调用本函数的宿主默认信任（由宿主自行管理信任），CLI 启动入口会先完成首次信任确认。
+   */
+  workspaceTrusted?: boolean | undefined;
 }
 
 export interface ApplicationHostOptions {
@@ -89,6 +97,8 @@ export interface ApplicationHostOptions {
   workspaceStateDir?: string | undefined;
   defaultConfigPath?: string | undefined;
   argv?: readonly string[] | undefined;
+  /** 首次进入含本地插件/配置的工作区时的处理方式，默认 prompt（仅在交互式终端弹出确认） */
+  workspaceTrust?: WorkspaceTrustMode | undefined;
 }
 
 export interface ResolveBootstrapAppConfigOptions extends Pick<ApplicationHostOptions, "workspaceDir" | "workspaceStateDir"> {
@@ -100,6 +110,8 @@ export async function startFromAppConfig(
   appConfig: AppConfig,
   options: StartAppOptions = {}
 ): Promise<PluginRuntime> {
+  // 装配任何插件之前先确认运行时版本受支持，避免在不满足要求的 Node.js 上出现难排查的半失效状态
+  assertSupportedNodeVersion();
   const rootDir = resolve(options.rootDir ?? process.cwd());
   const applicationRootDir = resolve(options.applicationRootDir ?? rootDir);
   const stateName = normalizeWorkspaceStateDir(options.workspaceStateDir);
@@ -119,7 +131,9 @@ export async function startFromAppConfig(
     ? await loadDisabledPluginIds(stateFilePath)
     : new Set<string>();
 
-  const autoDiscoverEnabled = appConfig.autoDiscover?.enabled !== false;
+  // 未信任的工作区不加载本地插件（工作区配置此时也不会被合并）
+  const autoDiscoverEnabled =
+    options.workspaceTrusted !== false && appConfig.autoDiscover?.enabled !== false;
   const autoDiscoverDirs =
     appConfig.autoDiscover?.dirs && appConfig.autoDiscover.dirs.length > 0
       ? appConfig.autoDiscover.dirs
@@ -451,6 +465,10 @@ export function runBootstrap(options: ApplicationHostOptions): Promise<void>;
 export async function runBootstrap(input: string | ApplicationHostOptions = {}): Promise<void> {
   const host = typeof input === "string" ? { defaultConfigPath: input } : input;
   const argv = host.argv ?? process.argv.slice(2);
+  // 仅信息类命令（版本 / 帮助 / 自检）允许在不受支持的 Node.js 上执行；/doctor 会自行报告版本问题
+  if (!argv.some((arg) => VERSION_CHECK_EXEMPT_FLAGS.has(arg))) {
+    assertSupportedNodeVersion();
+  }
   const workspaceDir = resolve(host.workspaceDir ?? process.cwd());
   const applicationRootDir = host.applicationRootDir ? resolve(host.applicationRootDir) : undefined;
   const defaultConfigPath = host.defaultConfigPath === undefined
@@ -560,12 +578,71 @@ export async function runBootstrap(input: string | ApplicationHostOptions = {}):
     return;
   }
 
-  const resolved = await resolveBootstrapAppConfig({
+  // 工作区首次信任确认：仅在本地存在插件或工作区配置时介入，交互式终端下询问一次并记录
+  const baseOnly = await resolveBootstrapAppConfig({
     configPath,
     workspaceDir,
     workspaceStateDir,
-    disableLocalConfig: cli.disableLocalConfig
+    disableLocalConfig: true
   });
+  const trustItems = await detectWorkspaceLocalContent({
+    workspaceDir,
+    workspaceStateDir,
+    baseConfig: baseOnly.appConfig,
+    baseConfigPath: configPath
+  });
+  const trustMode: WorkspaceTrustMode =
+    host.workspaceTrust ??
+    (cli.trustWorkspace ? "trust" : cli.noTrustWorkspace ? "never" : "prompt");
+  const canPrompt =
+    trustMode === "prompt" &&
+    !cli.print &&
+    !cli.web &&
+    process.stdin.isTTY === true &&
+    process.stdout.isTTY === true;
+  const trust = await resolveWorkspaceTrust({
+    workspaceDir,
+    mode: trustMode,
+    items: trustItems,
+    interactive: canPrompt
+  });
+  const workspaceTrusted = trust.trusted;
+  const resolved = workspaceTrusted
+    ? await resolveBootstrapAppConfig({
+        configPath,
+        workspaceDir,
+        workspaceStateDir,
+        disableLocalConfig: cli.disableLocalConfig
+      })
+    : baseOnly;
+  if (!workspaceTrusted && !cli.print) {
+    console.error(
+      `[工作区信任] 当前工作区未被信任，已跳过 ${trustItems.length} 项本地配置/插件。` +
+        "确认来源可信后，可在交互式终端重新启动并选择信任，或使用 --trust-workspace。"
+    );
+  }
+
+  // `--patch` 由用户在命令行显式提供，视为可信配置，叠加在工作区配置之上
+  if (cli.patchPath) {
+    resolved.appConfig = await applyConfigPatchFile(resolved.appConfig, resolve(workspaceDir, cli.patchPath));
+  }
+  if (cli.dumpConfig) {
+    console.log(
+      JSON.stringify(
+        {
+          version: APP_VERSION,
+          workspaceDir,
+          workspaceTrusted,
+          workspaceConfigPath: resolved.workspaceConfigPath ?? null,
+          patchPath: cli.patchPath ? resolve(workspaceDir, cli.patchPath) : null,
+          appConfig: resolved.appConfig
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
 
   // 默认启动期自动从 GitHub 探测新版本并更新（无头 --print、CI 与 --no-update-check 自动跳过）
   const startupUpdate = await runStartupAutoUpdate({
@@ -609,7 +686,8 @@ export async function runBootstrap(input: string | ApplicationHostOptions = {}):
     const runtime = await startFromAppConfig(appConfig, {
       includeCli: false,
       silentLogger: true,
-      ...hostStart
+      ...hostStart,
+      workspaceTrusted
     });
     const execution = await runHeadlessPrintTurn({
       runtime,
@@ -626,7 +704,8 @@ export async function runBootstrap(input: string | ApplicationHostOptions = {}):
 
   const runtime = await startFromAppConfig(appConfig, {
     includeCli: !cli.web,
-    ...hostStart
+    ...hostStart,
+    workspaceTrusted
   });
 
   const hasCliTui =
@@ -636,6 +715,39 @@ export async function runBootstrap(input: string | ApplicationHostOptions = {}):
       void runtime.shutdown();
     });
   }
+}
+
+/** 无需校验 Node.js 版本即可执行的命令行参数 */
+const VERSION_CHECK_EXEMPT_FLAGS = new Set(["--version", "-v", "--help", "-h", "--doctor", "--dump-config"]);
+
+/**
+ * 列出工作区内会被自动加载的本地内容（本地插件文件、工作区配置），用于首次信任确认。
+ * `--config` 显式指定的配置视为用户主动提供，不计入待确认项。
+ */
+async function detectWorkspaceLocalContent(options: {
+  workspaceDir: string;
+  workspaceStateDir: string;
+  baseConfig: AppConfig;
+  baseConfigPath: string;
+}): Promise<string[]> {
+  const items: string[] = [];
+  if (options.baseConfig.autoDiscover?.enabled !== false) {
+    const dirs =
+      options.baseConfig.autoDiscover?.dirs && options.baseConfig.autoDiscover.dirs.length > 0
+        ? options.baseConfig.autoDiscover.dirs
+        : [`${options.workspaceStateDir}/plugins`];
+    const { candidates } = await scanLocalPluginFiles({ rootDir: options.workspaceDir, dirs });
+    items.push(...candidates.map((candidate) => candidate.relPath));
+  }
+
+  const workspaceConfigPath = await findWorkspaceConfigFile(
+    options.workspaceDir,
+    options.workspaceStateDir
+  );
+  if (workspaceConfigPath && resolve(workspaceConfigPath) !== resolve(options.baseConfigPath)) {
+    items.push(relative(options.workspaceDir, workspaceConfigPath).replace(/\\/g, "/"));
+  }
+  return items;
 }
 
 const isDirectRun =

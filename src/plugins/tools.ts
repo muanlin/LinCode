@@ -25,10 +25,16 @@ import type {
 } from "../contracts/tool.ts";
 import { ToolOutcomeError } from "../contracts/tool.ts";
 import { validateToolArguments } from "../tools/schema-validator.ts";
+import { parseToolArgumentText, repairToolCall, TOOL_NAME_ALIASES } from "../tools/arg-repair.ts";
+import { createSecretRedactor } from "../tools/secret-redact.ts";
 
 export interface ToolsPluginConfig {
   toolTimeoutMs: number;
   maxOutputChars: number;
+  /** 是否把工具输出中出现的密钥值替换为占位符（默认开启） */
+  redactSecrets: boolean;
+  /** 是否修复工具别名与轻微的参数格式错误（默认开启） */
+  repairArguments: boolean;
 }
 
 const DEFAULT_TOOL_TIMEOUT_MS = 60_000;
@@ -160,7 +166,7 @@ async function executeWithAbortRace(
 function parseArgs(raw: string): Record<string, unknown> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseToolArgumentText(raw);
   } catch (err: unknown) {
     const trimmed = raw.trim();
     const looksTruncated =
@@ -199,7 +205,15 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
           maxOutputChars = Math.floor(r["maxOutputChars"]);
         }
       }
-      return { toolTimeoutMs, maxOutputChars };
+      const redactSecrets =
+        typeof raw === "object" && raw !== null && (raw as Record<string, unknown>)["redactSecrets"] === false
+          ? false
+          : true;
+      const repairArguments =
+        typeof raw === "object" && raw !== null && (raw as Record<string, unknown>)["repairArguments"] === false
+          ? false
+          : true;
+      return { toolTimeoutMs, maxOutputChars, redactSecrets, repairArguments };
     },
 
     activate(ctx, config) {
@@ -207,8 +221,20 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
       const hooks = ctx.getOptional(HookServiceKey);
       const map = new Map<string, ToolDefinition>();
       const outputReferences = new Map<string, string>();
+      const redactor = config.redactSecrets ? createSecretRedactor(process.env) : undefined;
       let outputReferenceSequence = 0;
       let storedOutputChars = 0;
+
+      const notifyToolResult = (payload: {
+        callId: string;
+        toolName: string;
+        args: Record<string, unknown>;
+        ok: boolean;
+        executed: boolean;
+      }): Promise<void> =>
+        ctx.emit("agent:tool:result", payload).catch((emitErr: unknown) => {
+          ctx.logger.warn(`派发 agent:tool:result 事件失败: ${emitErr instanceof Error ? emitErr.message : String(emitErr)}`);
+        });
 
       const storeOutputReference = (content: string): string | undefined => {
         if (
@@ -334,7 +360,14 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
 
       const executor: ToolExecutor = {
         async execute(call: ToolCall, signal?: AbortSignal): Promise<ToolResult> {
-          const tool = map.get(call.name);
+          let tool = map.get(call.name);
+          if (!tool && config.repairArguments) {
+            // 模型沿用了其他 Agent 的工具名：在原名未注册时按别名解析
+            const alias = TOOL_NAME_ALIASES.get(call.name);
+            if (alias !== undefined && map.has(alias)) {
+              tool = map.get(alias);
+            }
+          }
           if (!tool) {
             return {
               callId: call.id,
@@ -354,11 +387,28 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
           let parsedArgs: Record<string, unknown> | undefined;
           let policyAllowed = false;
           let executionStarted = false;
+          let repairNotes: readonly string[] = [];
+          let effectiveToolName = call.name;
           try {
-            const args = parseArgs(call.rawArguments);
+            let args = parseArgs(call.rawArguments);
             parsedArgs = args;
+            if (config.repairArguments) {
+              const repaired = repairToolCall(
+                call.name,
+                args,
+                (name) => map.has(name),
+                (name) => map.get(name)?.parameters
+              );
+              args = repaired.args;
+              parsedArgs = args;
+              repairNotes = repaired.notes;
+              effectiveToolName = repaired.toolName;
+              if (repaired.toolName !== call.name) {
+                tool = map.get(repaired.toolName) ?? tool;
+              }
+            }
             validateToolArguments(tool.parameters, args);
-            const decision = await policy.evaluate(call.name, args, signal);
+            const decision = await policy.evaluate(effectiveToolName, args, signal);
             if (decision.decision === "deny") {
               return {
                 callId: call.id,
@@ -404,11 +454,12 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
             const rawResult = await executeWithAbortRace(tool, args, config.toolTimeoutMs, signal);
             const richOutput = isToolRichOutput(rawResult) ? rawResult : undefined;
             const businessOutcome = readBusinessOutcome(rawResult);
-            const rawOutput =
+            let rawOutput =
               richOutput?.output ?? (typeof rawResult === "string" ? rawResult : undefined);
             if (rawOutput === undefined) {
               throw new Error("工具返回了不受支持的输出格式");
             }
+            rawOutput = redactor ? redactor(rawOutput) : rawOutput;
             const artifactReferenceLines = (richOutput?.artifacts ?? []).map((artifact) => {
               const reference =
                 artifact.content !== undefined ? storeOutputReference(artifact.content) : undefined;
@@ -487,6 +538,19 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
                 artifacts
               });
             }
+            if (repairNotes.length > 0) {
+              output = truncateToolOutput(
+                `${output}\n\n[调用纠正]\n${repairNotes.join("\n")}`,
+                config.maxOutputChars
+              );
+            }
+            await notifyToolResult({
+              callId: call.id,
+              toolName: effectiveToolName,
+              args,
+              ok: !businessFailed,
+              executed: true
+            });
             return {
               callId: call.id,
               toolName: call.name,
@@ -509,16 +573,26 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
               ...(contentParts ? { contentParts } : {})
             };
           } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : String(err);
+            const rawMsg = err instanceof Error ? err.message : String(err);
+            const msg = redactor ? redactor(rawMsg) : rawMsg;
             if (hooks && policyAllowed && parsedArgs !== undefined) {
               try {
                 await hooks.runPostToolUse(
-                  { callId: call.id, toolName: call.name, args: parsedArgs, ok: false, output: msg },
+                  { callId: call.id, toolName: effectiveToolName, args: parsedArgs, ok: false, output: msg },
                   signal
                 );
               } catch {
                 // 工具已失败时忽略非致命 PostToolUse 通知异常
               }
+            }
+            if (policyAllowed && parsedArgs !== undefined) {
+              await notifyToolResult({
+                callId: call.id,
+                toolName: effectiveToolName,
+                args: parsedArgs,
+                ok: false,
+                executed: executionStarted
+              });
             }
             return {
               callId: call.id,

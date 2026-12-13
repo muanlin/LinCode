@@ -87,7 +87,7 @@ test("工具参数在策略评估前完成轻量结构校验", async () => {
 
     const invalidCases: Array<[string, Record<string, unknown>, RegExp]> = [
       ["缺少必填", { count: 1 }, /缺少必填字段 'mode'/],
-      ["类型错误", { mode: "fast", count: "1" }, /'参数\.count' 必须是 number/],
+      ["类型错误", { mode: "fast", count: "abc" }, /'参数\.count' 必须是 number/],
       ["枚举错误", { mode: "turbo" }, /不在允许范围内/],
       ["未知字段", { mode: "fast", extra: true }, /未知字段 'extra'/],
       ["嵌套缺失", { mode: "fast", items: [{ label: 1 }] }, /'参数\.items\[0\]\.label' 必须是 string/]

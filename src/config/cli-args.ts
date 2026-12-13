@@ -2,7 +2,7 @@
  * LinCode - P25/P26 CLI 启动参数解析与运行模式覆盖装配
  *
  * 支持 `--help` / `-h`、`--version` / `-v`、`--config <path>`、`--web`、
- * `--port <1024-65535>`、`--doctor`、`--no-local-config`、
+ * `--port <1024-65535>`、`--doctor`、`--no-local-config`、`--trust-workspace` / `--no-trust-workspace`、
  * `-p` / `--print [prompt]`、`--json` 与 `--session` / `--resume <id>`。
  */
 
@@ -52,7 +52,15 @@ export interface BootstrapCliArgs {
   sessionId?: string | undefined;
   continueSession: boolean;
   disableLocalConfig: boolean;
+  /** 本次启动直接信任当前工作区（首次可免除终端确认） */
+  trustWorkspace: boolean;
+  /** 本次启动不信任当前工作区：跳过本地插件与工作区配置，且不弹出确认 */
+  noTrustWorkspace: boolean;
   configPath?: string | undefined;
+  /** 打印最终生效的配置（含工作区配置与补丁叠加结果）后退出 */
+  dumpConfig: boolean;
+  /** 叠加在最终配置之上的补丁配置文件路径 */
+  patchPath?: string | undefined;
   images: string[];
   files: string[];
 }
@@ -105,7 +113,11 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
   let sessionId: string | undefined;
   let continueSession = false;
   let disableLocalConfig = false;
+  let trustWorkspace = false;
+  let noTrustWorkspace = false;
   let configPath: string | undefined;
+  let dumpConfig = false;
+  let patchPath: string | undefined;
   const images: string[] = [];
   const files: string[] = [];
   const positional: string[] = [];
@@ -167,6 +179,12 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
       initFrameworkLock = true;
     } else if (arg === "--rollback-update") {
       rollbackUpdate = true;
+    } else if (arg === "--dump-config") {
+      dumpConfig = true;
+    } else if (arg === "--patch" || arg.startsWith("--patch=")) {
+      const { value, nextIdx } = readFlagValue(argv, i, "--patch", "CLI 参数 --patch 缺少补丁配置文件路径");
+      i = nextIdx;
+      patchPath = value;
     } else if (arg === "--no-update-check") {
       noUpdateCheck = true;
     } else if (arg === "--web") {
@@ -175,6 +193,10 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
       continueSession = true;
     } else if (arg === "--no-local-config") {
       disableLocalConfig = true;
+    } else if (arg === "--trust-workspace") {
+      trustWorkspace = true;
+    } else if (arg === "--no-trust-workspace") {
+      noTrustWorkspace = true;
     } else if (arg === "--json") {
       json = true;
     } else if (arg === "--output-format" || arg.startsWith("--output-format=")) {
@@ -271,6 +293,9 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
   if (continueSession && sessionId !== undefined) {
     throw new Error("CLI 参数 --continue (-c) 与 --session / --resume 不能同时使用");
   }
+  if (trustWorkspace && noTrustWorkspace) {
+    throw new Error("CLI 参数 --trust-workspace 与 --no-trust-workspace 不能同时使用");
+  }
 
   return {
     help,
@@ -294,7 +319,11 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
     sessionId,
     continueSession,
     disableLocalConfig,
+    trustWorkspace,
+    noTrustWorkspace,
     configPath,
+    dumpConfig,
+    patchPath,
     images,
     files
   };
@@ -332,6 +361,10 @@ export function formatCliHelpText(version: string): string {
     "  --rollback-update    回滚最近一次框架更新快照并退出",
     "  --no-update-check    本次启动跳过自动检查与自动更新",
     "  --no-local-config    忽略当前目录 `.lincode/config.*` 局部配置覆盖",
+    "  --trust-workspace    信任当前工作区：加载 `.lincode/plugins` 本地插件与工作区配置，不再弹出确认",
+    "  --no-trust-workspace 本次启动不信任当前工作区：跳过本地插件与工作区配置",
+    "  --patch <file>       叠加一份补丁配置（与工作区配置相同的合并规则），可用来临时调整插件与参数",
+    "  --dump-config        打印最终生效的配置 JSON（含工作区配置与补丁叠加结果）后退出",
     "  -v, --version        打印当前版本号并退出",
     "  -h, --help           显示此帮助信息并退出"
   ].join("\n");

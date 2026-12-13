@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：`Plan` / `Build` 运行模式管理（默认 `build` 模式，`ModeServiceKey`）、四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`，`PermissionServiceKey`）、工具调用决策评估（`PolicyServiceKey`）以及审批端口实现（`ApprovalPortKey`：默认拒绝或 TUI 交互审批弹窗 + 会话级审批记忆）。
+- **负责**：`Plan` / `Build` 运行模式管理（默认 `build` 模式，`ModeServiceKey`）、四档权限策略（`ask` / `auto-safe` / `allow-all` / `deny-all`，`PermissionServiceKey`；`auto-safe` 仅自动放行查询类 git 命令、测试命令等无副作用的只读命令）、工具调用决策评估（`PolicyServiceKey`；`web_fetch` 除 `allow-all` 外均需审批）以及审批端口实现（`ApprovalPortKey`：默认拒绝或 TUI 交互审批弹窗 + 会话级审批记忆）。
 - **不负责**：工具本身的参数校验与具体执行（见 `06-tools-and-sandbox.md`）、TUI 浮层渲染细节（见 `09-tui-cli-and-commands.md`）。
 
 ## 2. 代码与测试白名单
@@ -24,10 +24,10 @@
 ## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
-  - `ModeServiceKey`（L495），接口 `ModeService`（L332–L338）
-  - `PermissionServiceKey`（L496），接口 `PermissionService`（L340–L346）
-  - `PolicyServiceKey`（L485），接口 `PolicyService`（L23–L25）
-  - `ApprovalPortKey`（L484），接口 `ApprovalPort`（L39–L41）、`ApprovalRequest`（L29–L37）、`ApprovalUiEvent`（L43–L47）
+  - `ModeServiceKey`、接口 `ModeService`（`services/runtime-ext.ts`）
+  - `PermissionServiceKey`、接口 `PermissionService`（`services/runtime-ext.ts`）
+  - `PolicyServiceKey`、接口 `PolicyService`（`services/core.ts`）
+  - `ApprovalPortKey`、接口 `ApprovalPort` / `ApprovalRequest` / `ApprovalUiEvent`（`services/core.ts`）
 - **消费**：`PluginManagerKey`（可选，查询动态插件工具归属）、`CommandRegistryKey`（注册 `/mode`、`/perm` 等命令）。
 
 ## 4. 核心机制与不变量
@@ -37,6 +37,9 @@
 3. **提权与删除强制确认**：`ApprovalKind` 为 `"escalation"` 或 `"delete"`（且 `requireExplicitConfirm: true`）时，即使已缓存过普通审批记忆也必须强制弹窗确认。
 
 应用的可信基础配置可通过 `policy-mode.additionalReadOnlyTools`、`additionalBuildTools` 扩充工具名单。原有 `readOnlyTools` 和 `buildTools` 可覆盖默认名单。只读权限由可信名单授予。Build 工具根据当前权限档位执行或申请审批。`protectedSourceDirs` 可保护源码目录及配置文件，文件工具修改受保护路径或删除其父目录时会被拒绝。
+
+4. **声明式权限规则**：`permissionRules` 按「工具名通配 + 可选的路径 / 命令前缀 / 地址前缀」匹配，`deny` 优先，`ask` 强制逐次确认，`allow` 免除审批提示但不解除 Plan 模式、严格拦截档位与删除 / 提权的明确确认（配置示例见 [CONFIGURATION.md 第 5 节](../CONFIGURATION.md#5-声明式权限规则与先读后改)）。
+5. **先读后改**：`requireReadBeforeEdit`（默认开启）要求覆盖、编辑、删除已有文件前必须先用 `read_file` 读取过它；文件在读取后被外部改动时拒绝修改并提示重新读取。读取与工具写入成功的结果记录在内存中（[file-observation.ts](../../src/tools/file-observation.ts)），切换会话后清空。
 
 ## 5. 局部验证命令
 

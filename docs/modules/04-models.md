@@ -32,8 +32,8 @@
 ## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
-  - `ModelProviderKey`（L480）：注册当前活跃的模型提供商实例。
-  - `ModelSwitcherKey`（L481），接口 `ModelSwitcherService`（L348–L353）：支持运行期切换提供商/模型并刷新服务。
+  - `ModelProviderKey`（`services/core.ts`）：注册当前活跃的模型提供商实例。
+  - `ModelSwitcherKey`、接口 `ModelSwitcherService`（`services/agent-ext.ts`）：支持运行期切换提供商/模型并刷新服务。
 - **消费**：`CommandRegistryKey`（注册 `/models`）、`DialogServiceKey`（可选，模型选择弹窗）。
 
 ## 4. 核心机制与不变量

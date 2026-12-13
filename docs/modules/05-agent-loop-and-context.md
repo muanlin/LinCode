@@ -34,11 +34,11 @@
 ## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
-  - `AgentRunnerKey`（L494），接口 `AgentRunner`（L256–L258）
-  - `ContextBuilderKey`（L493），接口 `ContextBuilder`（L252–L254）
-  - `CompactionServiceKey`（L705），接口 `CompactionService`（L695–L703）
-  - `TaskPlanServiceKey`（L497），接口 `TaskPlanService`（L288–L300）
-  - `TrajectoryServiceKey`（L482），接口 `TrajectoryService`（L394–L397）
+  - `AgentRunnerKey`、接口 `AgentRunner`（`services/core.ts`）
+  - `ContextBuilderKey`、接口 `ContextBuilder`（`services/core.ts`）
+  - `CompactionServiceKey`、接口 `CompactionService`（`services/agent-ext.ts`）
+  - `TaskPlanServiceKey`、接口 `TaskPlanService`（`services/agent-ext.ts`）
+  - `TrajectoryServiceKey`、接口 `TrajectoryService`（`services/agent-ext.ts`）
 - **消费**：`ModelProviderKey`、`ToolRegistryKey`、`ToolExecutorKey`、`SessionServiceKey`、`ModeServiceKey`（可选，注入 Plan/Build 提示词）。
 
 ## 4. 核心机制与不变量

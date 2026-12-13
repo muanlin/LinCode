@@ -15,6 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import type { ChatMessage } from "../contracts/model.ts";
 import type { SessionEvent, SessionTimelineEvent, SessionTurnEndEvent } from "../contracts/services/core.ts";
 import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
+import { builtinSessionEventMigrator } from "./session-migrations.ts";
 
 export type { SessionEvent } from "../contracts/services/core.ts";
 
@@ -35,17 +36,22 @@ function isNodeError(err: unknown): err is NodeJS.ErrnoException {
   return err instanceof Error && "code" in err;
 }
 
-function validateEvent(raw: unknown, expectedSessionId: string, expectedSeq: number): SessionTimelineEvent {
-  if (!isRecord(raw)) {
+function validateEvent(rawInput: unknown, expectedSessionId: string, expectedSeq: number): SessionTimelineEvent {
+  if (!isRecord(rawInput)) {
     throw new Error("事件格式非法: 不是对象");
   }
 
+  // 旧版本事件先按迁移链升级，再按当前版本的结构校验
+  let raw = rawInput;
+
   const formatVersion = raw["formatVersion"];
-  if (typeof formatVersion !== "number" || formatVersion !== SESSION_FORMAT_VERSION) {
-    throw new Error(
-      `不支持或未知的事件格式版本: ${String(formatVersion)}（当前支持 v${SESSION_FORMAT_VERSION}）`
-    );
+  if (typeof formatVersion !== "number" || !Number.isInteger(formatVersion) || formatVersion < 1) {
+    throw new Error(`不支持或未知的事件格式版本: ${String(formatVersion)}（当前支持 v${SESSION_FORMAT_VERSION}）`);
   }
+  // 旧版本事件按迁移链逐版升级后再校验；更高版本无法读取
+  raw = formatVersion === SESSION_FORMAT_VERSION
+    ? raw
+    : builtinSessionEventMigrator.migrateTo(raw, formatVersion, SESSION_FORMAT_VERSION);
 
   const sessionId = raw["sessionId"];
   if (sessionId !== expectedSessionId) {

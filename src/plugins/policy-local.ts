@@ -18,7 +18,16 @@ import { buildEditDiffPreview } from "../tools/files-edit.ts";
 
 export { computeArgsHash };
 
-const READ_ONLY_TOOLS = new Set(["calculator", "list_files", "read_file", "glob", "grep", "update_plan"]);
+const READ_ONLY_TOOLS = new Set([
+  "calculator",
+  "list_files",
+  "read_file",
+  "glob",
+  "grep",
+  "update_plan",
+  "job_output",
+  "wait_for_job"
+]);
 
 export function createLocalPolicyPlugin(rootDir = process.cwd()): PluginDefinition {
   return {

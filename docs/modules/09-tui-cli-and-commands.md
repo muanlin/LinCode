@@ -41,8 +41,8 @@
 ## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
-  - `CommandRegistryKey` / `CommandManagerKey`（L490–L491），接口 `CommandRegistry`（L125–L139）
-  - `DialogServiceKey`（L492），接口 `DialogService`（L236–L250）
+  - `CommandRegistryKey` / `CommandManagerKey`、接口 `CommandRegistry`（`services/ui.ts`）
+  - `DialogServiceKey`、接口 `DialogService`（`services/ui.ts`）
 - **消费**：`AgentRunnerKey`、`SessionServiceKey`、`ModeServiceKey`、`PermissionServiceKey`、`TaskPlanServiceKey`、`PluginManagerKey`（可选，状态栏展示）。
 
 ## 4. 核心机制与不变量

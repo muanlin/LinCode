@@ -203,6 +203,16 @@ describe("P11-2 edit_file 与 grep / glob 开发者工具", () => {
       );
 
       mode.setMode("build");
+      // 先读后改：未读取过的既有文件不允许直接修改
+      const blindEdit = await policy.evaluate("edit_file", {
+        path: "demo.ts",
+        target: "const v = 1;",
+        replacement: "const v = 2;"
+      });
+      assert.equal(blindEdit.decision, "deny");
+      assert.match(blindEdit.reason ?? "", /read_file/);
+      assert.equal((await policy.evaluate("read_file", { path: "demo.ts" })).decision, "allow");
+
       const buildEval = await policy.evaluate("edit_file", {
         path: "demo.ts",
         target: "const v = 1;",

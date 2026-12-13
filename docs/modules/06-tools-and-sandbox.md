@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：`ToolRegistry` 注册表与 `ToolExecutor` 统一执行流水线（JSON Schema 校验 → 权限评估/审批 → `PreToolUse` / `PostToolUse` 钩子 → 执行 → 输出裁剪）、内置文件/代码搜索/计算器/Shell/交互提问工具（`tool-question`）、混合检索（`rag-basic`：BM25 + 向量相似度 + RRF 融合）、L1/L2/L3 执行沙箱（`sandbox-local` / `sandbox-docker` / `sandbox-remote`）、C 扩展桥接（`tool-native-c`）、声明式生命周期钩子（`hooks` + `/hooks`）、路径与命令安全守卫以及 MCP 客户端适配（Stdio / Streamable HTTP·SSE 传输、自动重连、Tools / Resources / Prompts 与 `/mcp`（含 `ping` 探活））。
+- **负责**：`ToolRegistry` 注册表与 `ToolExecutor` 统一执行流水线（工具别名与入参修复 → JSON Schema 校验 → 权限评估/审批 → `PreToolUse` / `PostToolUse` 钩子 → 执行 → 输出裁剪与密钥脱敏 → 派发 `agent:tool:result`）、内置文件/代码搜索/计算器/Shell/交互提问工具（`tool-question`）、联网工具（`tool-web`：`web_search` 搜索与 `web_fetch` 网页抓取，支持文本 / Markdown / HTML 三种格式，抓取默认需审批，并拒绝本机、内网、云元数据地址与带账号密码的地址）、后台命令任务（`run_command` 超时转后台，`job_output` / `wait_for_job` 查询与等待，完整输出写入 `.lincode/jobs/`）、循环守卫（`loop-guard`：相同参数连续重复调用时提醒模型）与就近指令提示（`context-nested-rules`：读写子目录文件时提示该目录的 `AGENTS.md`）、混合检索（`rag-basic`：BM25 + 向量相似度 + RRF 融合）、L1/L2/L3 执行沙箱（`sandbox-local` / `sandbox-docker` / `sandbox-remote`）、C 扩展桥接（`tool-native-c`）、声明式生命周期钩子（`hooks` + `/hooks`）、路径与命令安全守卫以及 MCP 客户端适配（Stdio / Streamable HTTP·SSE 传输、自动重连、Tools / Resources / Prompts 与 `/mcp`（含 `ping` 探活））。
 - **不负责**：权限策略判定规则与用户交互审批 UI（见 `07-policy-and-approval.md`）。
 
 ## 2. 代码与测试白名单
@@ -31,9 +31,10 @@
 ## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
 - **提供**：
-  - `ToolRegistryKey`（L486），接口 `ToolRegistry`（L49–L54）
-  - `ToolExecutorKey`（L487），接口 `ToolExecutor`（L56–L58）
-  - `SandboxServiceKey`（L498），接口 `SandboxService`（L327–L330）
+  - `ToolRegistryKey`、接口 `ToolRegistry`（`services/core.ts`）
+  - `ToolExecutorKey`、接口 `ToolExecutor`（`services/core.ts`）
+  - `read_file` 按行分页：`offset`（起始行，从 1 开始）/ `limit`（行数，默认上限 2000）/ `maxBytes`（单页字节上限，默认 50 KiB），输出带行号，超长行截断显示，二进制与非 UTF-8 文件拒绝读取
+  - `SandboxServiceKey`、接口 `SandboxService`（`services/runtime-ext.ts`）
 - **消费**：`PolicyServiceKey`（执行前策略复核）、`ApprovalPortKey`（需审批时请求人类确认）、`HookServiceKey`（可选，在策略放行后执行声明式 `PreToolUse` / `PostToolUse` 钩子）、`TaskPlanServiceKey`（可选，写入/编辑后记录 Diff）。
 
 ## 4. 核心机制与不变量

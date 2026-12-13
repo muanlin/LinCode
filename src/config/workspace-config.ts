@@ -335,7 +335,21 @@ function mergeUpdateConfig(
   };
 }
 
-export function mergeWorkspaceAppConfig(base: AppConfig, workspace: AppConfig): AppConfig {
+/**
+ * 读取补丁配置文件并叠加到已有配置上（`--patch`）。
+ * 补丁由用户在命令行显式提供，因此允许调整受保护插件的参数；
+ * 仍禁止通过 modulePath 加载本地脚本，模式与权限档位也只能收紧。
+ */
+export async function applyConfigPatchFile(base: AppConfig, filePath: string): Promise<AppConfig> {
+  const patch = await loadWorkspaceConfigFile(filePath);
+  return mergeWorkspaceAppConfig(base, patch, { allowLockedPlugins: true });
+}
+
+export function mergeWorkspaceAppConfig(
+  base: AppConfig,
+  workspace: AppConfig,
+  options: { allowLockedPlugins?: boolean } = {}
+): AppConfig {
   const registry = mergeRegistryConfig(base.registry, workspace.registry);
   const autoDiscover = mergeAutoDiscoverConfig(base.autoDiscover, workspace.autoDiscover);
   const update = mergeUpdateConfig(base.update, workspace.update);
@@ -349,7 +363,7 @@ export function mergeWorkspaceAppConfig(base: AppConfig, workspace: AppConfig): 
   const allowedPackageSet = registry?.allowedPackages ? new Set(registry.allowedPackages) : undefined;
 
   for (const wsPlugin of workspace.plugins) {
-    if (isSecurityLockedPluginId(wsPlugin.id)) {
+    if (!options.allowLockedPlugins && isSecurityLockedPluginId(wsPlugin.id)) {
       throw new Error(
         `安全策略拒绝: 项目配置禁止修改、禁用、新增或替换受保护插件 '${wsPlugin.id}'`
       );

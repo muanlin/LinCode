@@ -52,6 +52,20 @@ export interface SandboxInfo {
 export interface SandboxService {
   getInfo(): SandboxInfo;
   execute(request: SandboxExecRequest, signal?: AbortSignal): Promise<SandboxExecResult>;
+  /**
+   * 可选：启动不受超时约束的后台命令。未实现该方法的沙箱（容器、远程）不支持后台运行。
+   */
+  start?(request: SandboxExecRequest): Promise<SandboxBackgroundJob>;
+}
+
+/** 由沙箱启动的后台命令句柄 */
+export interface SandboxBackgroundJob {
+  /** 进程结束后兑现；被终止时以错误拒绝 */
+  readonly result: Promise<SandboxExecResult>;
+  /** 读取目前捕获到的输出（不保证完整） */
+  readOutput(): { stdout: string; stderr: string };
+  /** 终止进程及其进程树 */
+  terminate(): void;
 }
 
 export type PluginPermissionTier =

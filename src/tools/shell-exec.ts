@@ -1,16 +1,19 @@
 /**
- * LinCode - 受控终端命令执行工具 (run_command)
+ * LinCode - 受控终端命令执行工具 (run_command / job_output / wait_for_job)
  *
  * 必须配合 policy-mode (Build 模式) 使用：
  * 1. 工作目录限制在 rootDir 内部（通过 path-guard 校验，拒绝越界与敏感路径）；
  * 2. 通过 SandboxService（L1 本地隔离 / L2 Docker 容器）执行命令，支持超时与 AbortSignal 协同取消；
- * 3. 限制 stdout/stderr 返回字节数，防止超长输出撑爆上下文。
+ * 3. 限制 stdout/stderr 返回字节数，防止超长输出撑爆上下文；
+ * 4. 命令超过 timeoutMs 仍未结束时，可转为后台任务继续运行（需要沙箱支持），之后用
+ *    wait_for_job 等待、job_output 查看输出，避免长时间构建、测试被直接杀掉。
  */
 
 import type { SandboxService } from "../contracts/services.ts";
 import type { ToolDefinition } from "../contracts/tool.ts";
 import { resolveSafeExistingPath } from "./path-guard.ts";
-import { createLocalSandboxService } from "./sandbox-local.ts";
+import { createLocalSandboxService, truncateUtf8 } from "./sandbox-local.ts";
+import type { ShellJob, ShellJobRegistry } from "./shell-jobs.ts";
 
 export interface ShellExecOptions {
   rootDir: string;
@@ -18,22 +21,88 @@ export interface ShellExecOptions {
   maxTimeoutMs?: number | undefined;
   maxOutputBytes?: number | undefined;
   sandbox?: SandboxService | undefined;
+  /** 后台任务登记表；提供后 run_command 才支持后台运行 */
+  jobs?: ShellJobRegistry | undefined;
+  /** 命令超过 timeoutMs 时的处理方式：background 转为后台任务（默认），kill 终止命令 */
+  timeoutBehavior?: "background" | "kill" | undefined;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 32_768;
+const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
+/** 转为后台任务时随结果返回的输出尾部字符数 */
+const BACKGROUND_TAIL_CHARS = 2000;
+
+function tail(text: string, chars: number): string {
+  return text.length > chars ? `…${text.slice(-chars)}` : text;
+}
+
+/** 按字节上限截取文本尾部，不截断半个多字节字符 */
+export function tailUtf8(text: string, maxBytes: number): { text: string; truncated: boolean } {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) {
+    return { text, truncated: false };
+  }
+  let start = buf.length - maxBytes;
+  while (start < buf.length && (buf[start]! & 0b1100_0000) === 0b1000_0000) {
+    start += 1;
+  }
+  return { text: buf.subarray(start).toString("utf8"), truncated: true };
+}
+
+function unknownField(args: Record<string, unknown>, allowed: readonly string[]): void {
+  for (const key of Object.keys(args)) {
+    if (!allowed.includes(key)) {
+      throw new Error(`参数校验失败: 存在未知字段 '${key}'`);
+    }
+  }
+}
+
+function describeJob(job: ShellJob, includeOutput: boolean, maxOutputBytes: number): string {
+  const payload: Record<string, unknown> = {
+    jobId: job.id,
+    command: job.command,
+    status: job.status,
+    startedAt: new Date(job.startedAt).toISOString()
+  };
+  if (job.exitCode !== undefined) {
+    payload["exitCode"] = job.exitCode;
+  }
+  if (job.error !== undefined) {
+    payload["error"] = job.error;
+  }
+  if (job.logPath !== undefined) {
+    payload["logPath"] = job.logPath;
+  }
+  if (includeOutput) {
+    const output = job.readOutput();
+    const out = tailUtf8(output.stdout, maxOutputBytes);
+    const err = tailUtf8(output.stderr, maxOutputBytes);
+    payload["stdout"] = out.text;
+    payload["stderr"] = err.text;
+    payload["truncated"] = out.truncated || err.truncated;
+    if (job.status === "running") {
+      payload["note"] = "任务仍在运行，以上是目前产生的输出；结束后可用 job_output 查看完整结果。";
+    }
+  }
+  return JSON.stringify(payload, null, 2);
+}
 
 export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
   const defaultTimeout = options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxTimeout = options.maxTimeoutMs ?? DEFAULT_MAX_TIMEOUT_MS;
   const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const sandbox = options.sandbox ?? createLocalSandboxService({ rootDir: options.rootDir });
+  const jobs = options.jobs;
 
   return {
     name: "run_command",
     description:
-      "在工作目录内通过执行沙箱运行受控终端命令并返回 exitCode、stdout、stderr 与 sandbox（仅 Build 模式可用）。",
+      "在工作目录内通过执行沙箱运行受控终端命令，返回 exitCode、stdout、stderr 与 sandbox（仅 Build 模式可用）。" +
+      "命令超过 timeoutMs 仍未结束时不会被打断，而是转为后台任务并返回 jobId；之后用 wait_for_job 等待结束、用 job_output 查看输出。" +
+      "构建、测试等耗时命令可直接设置 background=true 立即转入后台。",
+    metadata: { readOnly: false, category: "tool", shortDescription: "运行终端命令" },
     parameters: {
       type: "object",
       properties: {
@@ -41,7 +110,11 @@ export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
         cwd: { type: "string", description: "可选：相对于工作目录的执行子目录" },
         timeoutMs: {
           type: "number",
-          description: `可选：超时时间（毫秒，上限 ${maxTimeout}）`
+          description: `可选：等待命令结束的时间（毫秒，上限 ${maxTimeout}）；超过后转为后台任务`
+        },
+        background: {
+          type: "boolean",
+          description: "可选：为 true 时不等待命令结束，直接作为后台任务启动"
         }
       },
       required: ["command"],
@@ -49,11 +122,7 @@ export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
     },
 
     async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
-      for (const key of Object.keys(args)) {
-        if (key !== "command" && key !== "cwd" && key !== "timeoutMs") {
-          throw new Error(`参数校验失败: 存在未知字段 '${key}'`);
-        }
-      }
+      unknownField(args, ["command", "cwd", "timeoutMs", "background"]);
 
       const rawCommand = args["command"];
       if (typeof rawCommand !== "string" || rawCommand.trim() === "") {
@@ -61,6 +130,9 @@ export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
       }
       if (rawCommand.includes("\0")) {
         throw new Error("参数校验失败: command 包含非法空字节");
+      }
+      if (args["background"] !== undefined && typeof args["background"] !== "boolean") {
+        throw new Error("参数校验失败: background 必须是布尔值");
       }
 
       let execCwd = await resolveSafeExistingPath(options.rootDir, ".");
@@ -83,23 +155,197 @@ export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
         throw new Error("命令执行已取消");
       }
 
-      const result = await sandbox.execute(
-        {
-          command: rawCommand,
-          cwd: execCwd,
-          timeoutMs,
-          maxOutputBytes
-        },
-        signal
-      );
+      const request = { command: rawCommand, cwd: execCwd, timeoutMs, maxOutputBytes };
+      const backgroundRequested = args["background"] === true;
+      const canRunInBackground =
+        jobs !== undefined && typeof sandbox.start === "function" &&
+        (backgroundRequested || options.timeoutBehavior !== "kill");
 
-      const payload = {
-        exitCode: result.exitCode,
-        stdout: result.stdout,
-        stderr: result.stderr,
-        truncated: result.truncated,
-        sandbox: result.sandboxKind
+      if (canRunInBackground) {
+        jobs!.assertCapacity();
+        const job = jobs!.register(rawCommand, await sandbox.start!(request));
+        if (backgroundRequested) {
+          return JSON.stringify(
+            {
+              background: true,
+              jobId: job.id,
+              status: job.status,
+              message: "命令已在后台启动，不会被等待。可用 wait_for_job 等待它结束，或用 job_output 查看输出。"
+            },
+            null,
+            2
+          );
+        }
+        return await waitForJobOrHandoff(job, timeoutMs, signal);
+      }
+
+      const result = await sandbox.execute(request, signal);
+      return formatResult(result.exitCode, result.stdout, result.stderr, result.truncated, result.sandboxKind);
+    }
+  };
+
+  async function waitForJobOrHandoff(job: ShellJob, waitMs: number, signal?: AbortSignal): Promise<string> {
+    const registry = jobs!;
+    const onAbort = (): void => {
+      registry.terminate(job.id);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timedOut = await Promise.race([
+        job.finished.then(() => false),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(true), waitMs);
+        })
+      ]);
+      if (signal?.aborted) {
+        throw new Error("命令执行已取消");
+      }
+      if (timedOut) {
+        const output = job.readOutput();
+        return JSON.stringify(
+          {
+            background: true,
+            jobId: job.id,
+            status: job.status,
+            message: `命令在 ${waitMs} 毫秒内没有结束，已转为后台任务继续运行。可用 wait_for_job 等待它结束，或用 job_output 查看输出。`,
+            stdout: tail(output.stdout, BACKGROUND_TAIL_CHARS),
+            stderr: tail(output.stderr, BACKGROUND_TAIL_CHARS)
+          },
+          null,
+          2
+        );
+      }
+      if (job.status !== "completed") {
+        throw new Error(job.error ?? "后台命令异常结束");
+      }
+      const output = job.readOutput();
+      return formatResult(job.exitCode ?? -1, output.stdout, output.stderr, false, sandbox.getInfo().kind, maxOutputBytes);
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
+function formatResult(
+  exitCode: number,
+  stdout: string,
+  stderr: string,
+  truncated: boolean,
+  sandboxKind: string,
+  maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES
+): string {
+  const out = truncateUtf8(stdout, maxOutputBytes);
+  const err = truncateUtf8(stderr, maxOutputBytes);
+  return JSON.stringify(
+    {
+      exitCode,
+      stdout: out.text,
+      stderr: err.text,
+      truncated: truncated || out.truncated || err.truncated,
+      sandbox: sandboxKind
+    },
+    null,
+    2
+  );
+}
+
+/** 创建查询后台任务输出的工具 (`job_output`) */
+export function createJobOutputTool(options: { jobs: ShellJobRegistry; maxOutputBytes?: number | undefined }): ToolDefinition {
+  const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+  return {
+    name: "job_output",
+    description:
+      "查看后台命令任务的当前状态与输出。waitMs 大于 0 时先等待任务结束（最多该毫秒数）再返回；" +
+      "任务仍在运行时返回目前已产生的输出，结束后返回完整输出及其日志文件路径。",
+    metadata: { readOnly: true, category: "tool", shortDescription: "查看后台命令输出" },
+    parameters: {
+      type: "object",
+      properties: {
+        jobId: { type: "string", description: "run_command 返回的 jobId" },
+        waitMs: {
+          type: "number",
+          description: `可选：最多等待任务结束的毫秒数（默认 0，上限 ${DEFAULT_MAX_TIMEOUT_MS}）`
+        }
+      },
+      required: ["jobId"],
+      additionalProperties: false
+    },
+    async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
+      unknownField(args, ["jobId", "waitMs"]);
+      const jobId = args["jobId"];
+      if (typeof jobId !== "string" || jobId.trim() === "") {
+        throw new Error("参数校验失败: jobId 必须是非空字符串");
+      }
+      let waitMs = 0;
+      if (args["waitMs"] !== undefined) {
+        if (typeof args["waitMs"] !== "number" || !Number.isFinite(args["waitMs"]) || args["waitMs"] < 0) {
+          throw new Error("参数校验失败: waitMs 必须是不小于 0 的数字");
+        }
+        waitMs = Math.min(Math.floor(args["waitMs"]), DEFAULT_MAX_TIMEOUT_MS);
+      }
+      const job = options.jobs.get(jobId);
+      if (!job) {
+        throw new Error(`后台任务不存在: ${jobId}`);
+      }
+      const current = waitMs > 0 ? await options.jobs.wait(jobId, waitMs, signal) : job;
+      return describeJob(current, true, maxOutputBytes);
+    }
+  };
+}
+
+/** 创建等待后台任务结束的工具 (`wait_for_job`) */
+export function createWaitForJobTool(options: { jobs: ShellJobRegistry }): ToolDefinition {
+  return {
+    name: "wait_for_job",
+    description:
+      "等待后台命令任务结束，返回它的最终状态；超过 timeoutMs 仍未结束时返回当前状态，任务不会被终止。" +
+      "任务结束后可用 job_output 查看输出。",
+    metadata: { readOnly: true, category: "tool", shortDescription: "等待后台命令结束" },
+    parameters: {
+      type: "object",
+      properties: {
+        jobId: { type: "string", description: "run_command 返回的 jobId" },
+        timeoutMs: {
+          type: "number",
+          description: `可选：最多等待的毫秒数（默认 ${DEFAULT_WAIT_TIMEOUT_MS}，上限 ${DEFAULT_MAX_TIMEOUT_MS}）`
+        }
+      },
+      required: ["jobId"],
+      additionalProperties: false
+    },
+    async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
+      unknownField(args, ["jobId", "timeoutMs"]);
+      const jobId = args["jobId"];
+      if (typeof jobId !== "string" || jobId.trim() === "") {
+        throw new Error("参数校验失败: jobId 必须是非空字符串");
+      }
+      let timeoutMs = DEFAULT_WAIT_TIMEOUT_MS;
+      if (args["timeoutMs"] !== undefined) {
+        if (typeof args["timeoutMs"] !== "number" || !Number.isFinite(args["timeoutMs"]) || args["timeoutMs"] <= 0) {
+          throw new Error("参数校验失败: timeoutMs 必须是正数");
+        }
+        timeoutMs = Math.min(Math.floor(args["timeoutMs"]), DEFAULT_MAX_TIMEOUT_MS);
+      }
+      const job = await options.jobs.wait(jobId, timeoutMs, signal);
+      const payload: Record<string, unknown> = {
+        jobId: job.id,
+        command: job.command,
+        status: job.status
       };
+      if (job.exitCode !== undefined) {
+        payload["exitCode"] = job.exitCode;
+      }
+      if (job.error !== undefined) {
+        payload["error"] = job.error;
+      }
+      payload["hint"] =
+        job.status === "running"
+          ? "任务仍在运行，可稍后再次等待，或先用 job_output 查看已有输出。"
+          : "任务已结束，可用 job_output 查看输出。";
       return JSON.stringify(payload, null, 2);
     }
   };

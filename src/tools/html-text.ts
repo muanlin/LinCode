@@ -1,0 +1,162 @@
+/**
+ * LinCode - HTML 转纯文本 (html-text)
+ *
+ * 为 web_fetch / web_search 提供零依赖的 HTML 文本提取：
+ * 1. 去掉 script / style / noscript / template 等非可见内容；
+ * 2. 将块级与换行标签转换为换行，保留基本的标题、列表与链接结构；
+ * 3. 解码常见 HTML 实体。
+ *
+ * 输出仅供模型阅读，不做 HTML 净化用途的保证。
+ */
+
+const BLOCK_CLOSE_TAGS =
+  /^(p|div|section|article|header|footer|nav|aside|main|h[1-6]|ul|ol|li|table|thead|tbody|tr|blockquote|pre|figure|figcaption|dl|dt|dd|address|form|fieldset|hr|details|summary)$/i;
+
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  copy: "©",
+  reg: "®",
+  hellip: "…",
+  mdash: "—",
+  ndash: "–",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”"
+};
+
+/** 解码 HTML 实体：命名实体、十进制与十六进制数字实体 */
+export function decodeHtmlEntities(input: string): string {
+  return input.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
+    const lower = entity.toLowerCase();
+    if (lower.startsWith("#x")) {
+      const code = Number.parseInt(lower.slice(2), 16);
+      return Number.isFinite(code) && code > 0 ? safeFromCodePoint(code) : match;
+    }
+    if (lower.startsWith("#")) {
+      const code = Number.parseInt(lower.slice(1), 10);
+      return Number.isFinite(code) && code > 0 ? safeFromCodePoint(code) : match;
+    }
+    return NAMED_ENTITIES[lower] ?? match;
+  });
+}
+
+function safeFromCodePoint(code: number): string {
+  try {
+    return String.fromCodePoint(code);
+  } catch {
+    return "";
+  }
+}
+
+/** 提取 <title> 文本（已解码，折叠空白）；无标题时返回 undefined */
+export function extractHtmlTitle(html: string): string | undefined {
+  const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  if (!match?.[1]) {
+    return undefined;
+  }
+  const title = decodeHtmlEntities(match[1].replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
+  return title === "" ? undefined : title;
+}
+
+/**
+ * 将 HTML 转为适合模型阅读的纯文本。
+ * 链接文本与目标地址不一致时追加地址（绝对地址），便于模型引用来源。
+ */
+export function htmlToText(html: string): string {
+  let text = html
+    // 非可见内容整体移除
+    .replace(/<(script|style|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    // 文档头（样式、元信息、内联脚本）不含可见正文
+    .replace(/<head\b[^>]*>[\s\S]*?<\/head\s*>/gi, "")
+    // 换行类标签
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|section|article|header|footer|nav|aside|main|h[1-6]|ul|ol|table|blockquote|pre|figure|figcaption|dl|address|form|details|tr)\s*>/gi, "\n")
+    .replace(/<li\b[^>]*>/gi, "- ")
+    // 链接保留目标地址
+    .replace(/<a\b[^>]*\bhref\s*=\s*["']([^"']*)["'][^>]*>([\s\S]*?)<\/a\s*>/gi, (_match, href: string, body: string) => {
+      const label = body.replace(/<[^>]*>/g, "").trim();
+      const isAbsolute = /^https?:\/\//i.test(href);
+      if (!isAbsolute || label === "" || label === href || label.includes(href)) {
+        return body;
+      }
+      return `${body} (${href})`;
+    });
+
+  // 其余标签全部移除；块级闭合标签统一转为换行
+  text = text.replace(/<\/([a-z][a-z0-9]*)\s*>/gi, (match, tag: string) =>
+    BLOCK_CLOSE_TAGS.test(tag) ? `\n${match}` : match
+  );
+  text = text.replace(/<[^>]*>/g, "");
+
+  return decodeHtmlEntities(text)
+    .replace(/[ \t\f\v]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * 将 HTML 转为 Markdown：保留标题层级、列表、链接地址、图片、引用、代码块与粗体/斜体。
+ * 表格按「单元格 | 单元格」逐行输出，不保证还原对齐；输出仅供模型阅读。
+ */
+export function htmlToMarkdown(html: string): string {
+  const codeBlocks: string[] = [];
+  let text = html
+    .replace(/<(script|style|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<head\b[^>]*>[\s\S]*?<\/head\s*>/gi, "");
+
+  // 代码块先行占位，避免其中的空白在后续的空白折叠中被破坏
+  text = text.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre\s*>/gi, (_match, body: string) => {
+    const code = decodeHtmlEntities(body.replace(/<[^>]*>/g, "")).replace(/^\n+|\n+$/g, "");
+    const fence = code.includes("```") ? "````" : "```";
+    codeBlocks.push(`${fence}\n${code}\n${fence}\n`);
+    return `\n\x00${codeBlocks.length - 1}\x00\n`;
+  });
+
+  text = text
+    .replace(/<h([1-6])\b[^>]*>/gi, (_match, level: string) => `\n\n${"#".repeat(Number(level))} `)
+    .replace(/<\/h[1-6]\s*>/gi, "\n\n")
+    .replace(/<hr\b[^>]*>/gi, "\n\n---\n\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<blockquote\b[^>]*>/gi, "\n\n> ")
+    .replace(/<\/blockquote\s*>/gi, "\n\n")
+    .replace(/<(p|div|section|article|header|footer|nav|aside|main|ul|ol|table|figure|figcaption|dl|address|form|details)\b[^>]*>/gi, "\n\n")
+    .replace(/<\/(p|div|section|article|header|footer|nav|aside|main|ul|ol|table|figure|figcaption|dl|address|form|details|tr)\s*>/gi, "\n\n")
+    .replace(/<\/(td|th)\s*>/gi, " | ")
+    .replace(/<(td|th)\b[^>]*>/gi, "")
+    .replace(/<li\b[^>]*>/gi, "- ")
+    .replace(/<\/li\s*>/gi, "\n")
+    .replace(/<img\b[^>]*>/gi, (tag: string) => {
+      const attribute = (name: string): string | undefined =>
+        new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, "i").exec(tag)?.[1];
+      const src = attribute("src");
+      return src ? `![${attribute("alt") ?? ""}](${src})` : "";
+    })
+    .replace(/<a\b[^>]*\bhref\s*=\s*["']([^"']*)["'][^>]*>([\s\S]*?)<\/a\s*>/gi, (_match, href: string, body: string) => {
+      const label = body.replace(/<[^>]*>/g, "").trim();
+      return label === "" ? "" : `[${label}](${href})`;
+    })
+    .replace(/<(strong|b)\b[^>]*>/gi, "**")
+    .replace(/<\/(strong|b)\s*>/gi, "**")
+    .replace(/<(em|i)\b[^>]*>/gi, "*")
+    .replace(/<\/(em|i)\s*>/gi, "*")
+    .replace(/<code\b[^>]*>([\s\S]*?)<\/code\s*>/gi, (_match, code: string) => `\`${code.replace(/<[^>]*>/g, "").trim()}\``);
+
+  text = decodeHtmlEntities(text.replace(/<[^>]*>/g, ""));
+  const normalized = text
+    .split("\n")
+    .map((line) => line.replace(/[ \t\f\v]+/g, " ").trimEnd())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n");
+  return normalized
+    .replace(/\n?\x00(\d+)\x00\n?/g, (_match, index: string) => codeBlocks[Number(index)] ?? "")
+    .trim();
+}

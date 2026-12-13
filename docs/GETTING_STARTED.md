@@ -47,6 +47,12 @@ npm run dev:web
 
 启动后控制台会输出本地访问地址与一次性认证令牌（默认绑定 `127.0.0.1:3847`）。
 
+### 2.2.1 完整能力终端
+
+`npm run dev:tui` 使用的是精简装配。`npm run dev:full`（`configs/full-tui.json`）在 Mock 模型基础上额外装配联网工具（`tool-web`）、子代理（`subagent`）、混合检索（`rag-basic`）、生命周期钩子（`hooks`）、上下文压缩（`compaction-basic`）与会话持久化，并以停用状态预留了一个 MCP 服务示例，按需把 `mcp-client` 的 `enabled` 改为 `true` 并填写自己的服务即可。
+
+> **工作区信任**：如果当前目录的 `.lincode/plugins/` 下有本地插件，或存在 `.lincode/config.*`，首次启动会列出这些文件并询问是否信任。本地插件会以你的账号权限直接运行，请确认来源可信后再选择信任；信任记录保存在 `~/.lincode/trusted-workspaces.json`。
+
 ### 2.3 无头单轮执行（Headless / CI 管道）
 
 ```bash
