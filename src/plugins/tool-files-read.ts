@@ -4,7 +4,7 @@
 
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import { ToolRegistryKey } from "../contracts/services.ts";
-import { createListFilesTool, createReadFileTool } from "../tools/files-read.ts";
+import { createCompareFilesTool, createFileInfoTool, createListFilesTool, createReadFileTool } from "../tools/files-read.ts";
 
 export interface FilesReadPluginConfig {
   rootDir: string;
@@ -51,16 +51,9 @@ export function createFilesReadToolPlugin(): PluginDefinition<FilesReadPluginCon
 
     activate(ctx, config) {
       const registry = ctx.get(ToolRegistryKey);
-      ctx.onDispose(registry.register(createListFilesTool({ rootDir: config.rootDir })));
-      ctx.onDispose(
-        registry.register(
-          createReadFileTool({
-            rootDir: config.rootDir,
-            maxReadBytes: config.maxReadBytes,
-            maxLines: config.maxLines
-          })
-        )
-      );
+      for (const createTool of [createListFilesTool, createFileInfoTool, createCompareFilesTool, createReadFileTool]) {
+        ctx.onDispose(registry.register(createTool(config)));
+      }
     }
   };
 }

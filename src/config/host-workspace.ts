@@ -68,7 +68,7 @@ export function applyBuiltinWorkspace(
 export async function constrainBuiltinWorkspace(rootDir: string, config: unknown): Promise<unknown> {
   if (typeof config !== "object" || config === null || Array.isArray(config)) return config;
   const normalized = asConfig(config);
-  for (const field of ["rootDir", "cwd", "workspaceDir"]) {
+  for (const field of ["rootDir", "cwd", "workspaceDir", "exportDir"]) {
     const value = normalized[field];
     if (typeof value === "string" && value.trim() !== "") {
       normalized[field] = await resolveSafeWritePath(rootDir, value);

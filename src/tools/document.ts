@@ -36,7 +36,7 @@ import {
   convertWithExcelCom,
   convertWithWordCom
 } from "./document-office-com.ts";
-import { resolveSafeExistingPath, resolveSafeWritePath } from "./path-guard.ts";
+import { resolveSafeExistingPath, resolveSafeWritePath } from "../core/shared/path-guard.ts";
 
 export interface DocumentToolsOptions {
   rootDir: string;

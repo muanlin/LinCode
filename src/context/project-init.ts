@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { resolveSafeExistingPath, resolveSafeWritePath } from "../tools/path-guard.ts";
+import { resolveSafeExistingPath, resolveSafeWritePath } from "../core/shared/path-guard.ts";
 
 interface PackageSummary {
   name?: string;

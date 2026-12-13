@@ -27,6 +27,8 @@ import {
 import { parseSgrMouseEvent, RawTuiInput, type SgrMouseEvent } from "../../src/plugins/cli-tui/input.ts";
 import type { DialogService, ModalSpec } from "../../src/contracts/services.ts";
 import { EventEmitter } from "node:events";
+import { createInterface } from "node:readline";
+import { PassThrough } from "node:stream";
 import { MockModelProvider } from "../../src/model/mock-provider.ts";
 import {
   ApprovalPortKey,
@@ -452,7 +454,104 @@ describe("cli-tui 插件与渲染器", () => {
     colorRenderer.dispose();
   });
 
-  it("RawTuiInput 在弹窗打开时支持上下键导航、Tab 补全、Esc 关闭与鼠标事件分发", () => {
+
+  it("readline 关闭后，标准输入上的旧解码器不会重复键盘输入或泄漏鼠标报告", () => {
+    const stream = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} });
+    const previous = createInterface({ input: stream, output: new PassThrough(), terminal: true });
+    previous.close();
+    const changes: string[] = [];
+    const submitted: string[] = [];
+    const mouse: SgrMouseEvent[] = [];
+    const input = new RawTuiInput(stream as unknown as NodeJS.ReadStream, {
+      isBusy: () => false,
+      onChange: (text) => changes.push(text),
+      onSubmit: (text) => submitted.push(text),
+      onInterrupt: () => assert.fail(),
+      onScroll: () => assert.fail(),
+      onClear: () => assert.fail(),
+      onMouse: (event) => mouse.push(event)
+    });
+    input.start();
+    try {
+      stream.write("a");
+      stream.write("\x1b[<0;25;30M\x1b[<0;25;30m");
+      stream.write("\x1b[<64;8;");
+      stream.write("10M");
+      stream.write("b\r");
+      assert.deepEqual(changes, ["a", "ab", ""]);
+      assert.deepEqual(submitted, ["ab"]);
+      assert.deepEqual(mouse, [
+        { kind: "press", button: "left", x: 25, y: 30 },
+        { kind: "release", button: "left", x: 25, y: 30 },
+        { kind: "wheel", button: "wheelUp", x: 8, y: 10 }
+      ]);
+    } finally {
+      input.stop();
+      stream.destroy();
+    }
+  });
+
+  it("多行粘贴跨 UTF-8 与标记分片，保留空行且不会触发提交、鼠标或快捷键", () => {
+    const stdin = Object.assign(new EventEmitter(), {
+      isTTY: true, setRawMode() {}, resume() {}, pause() {}
+    }) as unknown as NodeJS.ReadStream;
+    const sent: string[] = [];
+    let draft = "";
+    const input = new RawTuiInput(stdin, {
+      isBusy: () => false, onChange: (text) => { draft = text; }, onSubmit: (text) => sent.push(text),
+      onInterrupt: () => assert.fail(), onScroll: () => assert.fail(), onClear: () => assert.fail()
+    });
+    input.start();
+    try {
+      const paste = "中文🚀\r\n\r\n\t/exit\r末行\x03";
+      for (const byte of Buffer.from("\x1b[200~" + paste + "\x1b[201~")) stdin.emit("data", Buffer.from([byte]));
+      assert.equal(draft, "中文🚀\n\n\t/exit\n末行");
+      assert.equal(sent.length, 0);
+      stdin.emit("data", "\r");
+      assert.deepEqual(sent, ["中文🚀\n\n\t/exit\n末行"]);
+      stdin.emit("data", "一\r\n二");
+      assert.equal(draft, "一\n二");
+      stdin.emit("data", "\n");
+      stdin.emit("data", "三");
+      stdin.emit("data", "\x1b[A");
+      stdin.emit("data", "!");
+      stdin.emit("data", "\r");
+      assert.equal(sent[1], "一\n二!\n三");
+      stdin.emit("data", "\x0e");
+      for (const part of ["甲", "\r", "乙", "\r"]) stdin.emit("data", part);
+      assert.equal(input.isMultiline, true);
+      assert.equal(sent.length, 2);
+      stdin.emit("data", "\x0e");
+      stdin.emit("data", "\r");
+      assert.equal(sent[2], "甲\n乙\n");
+    } finally {
+      input.stop();
+    }
+  });
+
+  it("多行输入框随光标滚动，中文鼠标定位按可见行起点计算", () => {
+    let buf = "";
+    const renderer = new TuiRenderer({
+      isTTY: true, columns: 90, rows: 28, write(chunk) { buf += chunk; }
+    }, false);
+    renderer.enterAltScreen();
+    try {
+      renderer.appendUserMessage("已有会话");
+      const text = "首行\n2\n3\n4\n5\n6\n末行";
+      renderer.setInputState(text, text.length, true);
+      assert.ok(buf.includes("多行 · Ctrl+N 退出"));
+      assert.ok(buf.includes("末行") && !buf.includes("首行"));
+      assert.deepEqual(renderer.hitTest(8, 23), { target: "input", cursorIndex: text.length - 1 });
+      buf = "";
+      renderer.setInputState(text, 0);
+      assert.ok(buf.includes("首行"));
+    } finally {
+      renderer.dispose();
+    }
+    assert.ok(buf.includes("\x1b[?2004l"));
+  });
+
+  it("RawTuiInput 在弹窗打开时支持上下键导航、Tab 补全、Esc 关闭与鼠标事件分发", { timeout: 1000 }, async () => {
     const fakeStdin = Object.assign(new EventEmitter(), {
       isTTY: true,
       setRawMode: () => {},
@@ -463,6 +562,7 @@ describe("cli-tui 插件与渲染器", () => {
     const events: string[] = [];
     const mouseEvents: SgrMouseEvent[] = [];
     let popupOpen = true;
+    const dismissed = Promise.withResolvers<void>();
 
     const input = new RawTuiInput(fakeStdin, {
       isBusy: () => false,
@@ -480,17 +580,22 @@ describe("cli-tui 插件与渲染器", () => {
       onPopupDismiss: () => {
         popupOpen = false;
         events.push("dismiss");
+        dismissed.resolve();
       },
       onMouse: (ev) => mouseEvents.push(ev)
     });
 
     input.start();
-    fakeStdin.emit("keypress", undefined, { name: "down" });
-    fakeStdin.emit("keypress", undefined, { name: "up" });
-    fakeStdin.emit("keypress", undefined, { name: "tab" });
-    fakeStdin.emit("keypress", undefined, { name: "escape" });
-    fakeStdin.emit("keypress", undefined, { sequence: "\x1b[<0;10;12M" });
-    input.stop();
+    try {
+      fakeStdin.emit("data", "\x1b[B");
+      fakeStdin.emit("data", "\x1b[A");
+      fakeStdin.emit("data", "\t");
+      fakeStdin.emit("data", "\x1b");
+      await dismissed.promise;
+      fakeStdin.emit("data", "\x1b[<0;10;12M");
+    } finally {
+      input.stop();
+    }
 
     assert.deepEqual(events, ["nav:1", "nav:-1", "confirm:tab", "dismiss"]);
     assert.deepEqual(mouseEvents, [{ kind: "press", button: "left", x: 10, y: 12 }]);
@@ -1386,8 +1491,8 @@ describe("cli-tui 插件与渲染器", () => {
     });
 
     input.start();
-    fakeStdin.emit("keypress", undefined, { name: "p", ctrl: true });
-    fakeStdin.emit("keypress", undefined, { name: "tab", shift: true });
+    fakeStdin.emit("data", "\x10");
+    fakeStdin.emit("data", "\x1b[Z");
     input.stop();
 
     assert.equal(pickerOpened, 1);
@@ -1491,9 +1596,9 @@ describe("cli-tui 插件与渲染器", () => {
       }
     });
     input.start();
-    fakeStdin.emit("keypress", undefined, { name: "b", ctrl: true });
+    fakeStdin.emit("data", "\x02");
     busy = true;
-    fakeStdin.emit("keypress", undefined, { name: "b", ctrl: true });
+    fakeStdin.emit("data", "\x02");
     input.stop();
     assert.equal(toggled, 2);
 
@@ -1622,7 +1727,7 @@ describe("cli-tui 插件与渲染器", () => {
       }
     });
     input.start();
-    fakeStdin.emit("keypress", undefined, { name: "g", ctrl: true });
+    fakeStdin.emit("data", "\x07");
     input.stop();
     assert.equal(openedDiff, 1);
 
@@ -2523,24 +2628,24 @@ describe("cli-tui 插件与渲染器", () => {
     await new Promise((r) => setTimeout(r, 10));
 
     // 第 1 题（多选）：按 "1" 勾选 TypeScript，不提交；再按 ↓×2 选中 Type your own answer，按 Enter 进入输入
-    fakeStdin.emit("keypress", "1", { name: "1" });
-    fakeStdin.emit("keypress", undefined, { name: "down" });
-    fakeStdin.emit("keypress", undefined, { name: "down" });
-    fakeStdin.emit("keypress", undefined, { name: "return" });
+    fakeStdin.emit("data", "1");
+    fakeStdin.emit("data", "\x1b[B");
+    fakeStdin.emit("data", "\x1b[B");
+    fakeStdin.emit("data", "\r");
     // 模拟中文输入法一次上屏多字 + 左移光标插入
-    fakeStdin.emit("keypress", "和Go", {});
-    fakeStdin.emit("keypress", undefined, { name: "left" });
-    fakeStdin.emit("keypress", undefined, { name: "left" });
-    fakeStdin.emit("keypress", " ", {});
+    fakeStdin.emit("data", "和Go");
+    fakeStdin.emit("data", "\x1b[D");
+    fakeStdin.emit("data", "\x1b[D");
+    fakeStdin.emit("data", " ");
     // Enter 提交第 1 题（合并已选 TypeScript + "和 Go"），自动跳至第 2 题
-    fakeStdin.emit("keypress", undefined, { name: "return" });
+    fakeStdin.emit("data", "\r");
     assert.ok(buf.includes("确认方案？"));
 
     // 在第 2 题按 ← 返回第 1 题检查草稿仍在，再按 → 回到第 2 题提交
-    fakeStdin.emit("keypress", undefined, { name: "left" });
+    fakeStdin.emit("data", "\x1b[D");
     assert.ok(buf.includes("选择语言（多选）"));
-    fakeStdin.emit("keypress", undefined, { name: "right" });
-    fakeStdin.emit("keypress", undefined, { name: "return" });
+    fakeStdin.emit("data", "\x1b[C");
+    fakeStdin.emit("data", "\r");
 
     await reqPromise;
     assert.deepEqual(resolvedAnswers, [["TypeScript", "和 Go"], ["确认"]]);

@@ -1172,8 +1172,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           rawInput = new RawTuiInput(tuiIn, {
             isBusy: () => activeTurnController !== undefined,
             onChange: (text, cursor) => {
-              renderer.setInputState(text, cursor);
-              syncPopup(text, cursor);
+              renderer.setInputState(text, cursor, rawInput?.isMultiline);
+              if (rawInput?.isMultiline || text.includes("\n")) closePopup();
+              else syncPopup(text, cursor);
             },
             onScroll: (deltaLines) => {
               renderer.scrollBy(deltaLines);

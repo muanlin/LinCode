@@ -2,7 +2,7 @@
  * LinCode - P26 工作区项目记忆 (`LINCODE.md` / `AGENTS.md` / `.lincode/rules/*.md`)
  * 与 `@path/to/file` 瞬态上下文引用解析
  *
- * 复用 `src/tools/path-guard.ts` 路径守卫，严格拦截越界、符号链接逃逸、UNC 与敏感文件。
+ * 复用 `src/core/shared/path-guard.ts` 路径守卫，严格拦截越界、符号链接逃逸、UNC 与敏感文件。
  */
 
 import { open, readdir, readFile, realpath, stat } from "node:fs/promises";
@@ -16,7 +16,7 @@ import {
   isInsideRoot,
   isSensitivePath,
   resolveSafeExistingPath
-} from "../tools/path-guard.ts";
+} from "../core/shared/path-guard.ts";
 import { inferMimeTypeFromFilename, isImageMediaType } from "./attachments.ts";
 
 const DEFAULT_MAX_INSTRUCTIONS_CHARS = 6_000;

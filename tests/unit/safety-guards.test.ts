@@ -12,6 +12,7 @@ import { PLUGIN_API_VERSION, type PluginDefinition } from "../../src/contracts/p
 import {
   AgentInstructionRegistryKey,
   ApprovalPortKey,
+  ModeServiceKey,
   PolicyServiceKey,
   ToolExecutorKey,
   ToolRegistryKey,
@@ -30,6 +31,7 @@ import { createLocalSandboxService } from "../../src/tools/sandbox-local.ts";
 import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
+import { createFilesWriteToolPlugin } from "../../src/plugins/tool-files-write.ts";
 import { createFilesReadToolPlugin } from "../../src/plugins/tool-files-read.ts";
 import { createFilesEditToolPlugin } from "../../src/plugins/tool-files-edit.ts";
 import { createLoopGuardPlugin } from "../../src/plugins/loop-guard.ts";
@@ -411,7 +413,8 @@ describe("后台命令", () => {
       await assert.rejects(legacy.execute({ command: hang }), /超时|timeout/i);
     } finally {
       await jobs.dispose();
-      await rm(rootDir, { recursive: true, force: true });
+      // Windows 的 taskkill 可能在超时返回后才释放子进程的工作目录。
+      await rm(rootDir, { recursive: true, force: true, maxRetries: 5 });
     }
   });
 });
@@ -498,6 +501,102 @@ describe("就近指令提示", () => {
       });
       await new Promise((resolve) => setTimeout(resolve, 100));
       assert.equal((await instructions.collect({ sessionId: "s1", mode: "build", input: "x" }, 4000)).length, 0);
+    } finally {
+      await runtime.shutdown();
+      await rm(rootDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("工作区文件管理", () => {
+  it("复制二进制、按哈希比对、递归建目录，拒绝越界和覆盖", async () => {
+    const rootDir = await mkdtemp(join(tmpdir(), "lincode-copy-"));
+    const runtime = new PluginRuntime(silent);
+    try {
+      const bytes = Buffer.from([0, 255, 128, 7]);
+      await writeFile(join(rootDir, "a.bin"), bytes);
+      await runtime.startAll([
+        { plugin: approvalPlugin([]) },
+        { plugin: createModeManagerPlugin(), config: buildMode },
+        { plugin: createModePolicyPlugin(), config: { rootDir, protectedSourceDirs: ["locked"] } },
+        { plugin: createToolsPlugin() },
+        { plugin: createFilesReadToolPlugin(), config: { rootDir } },
+        { plugin: createFilesWriteToolPlugin(), config: { rootDir } }
+      ]);
+      const executor = runtime.getService(ToolExecutorKey);
+      const call = (name: string, args: Record<string, unknown>) =>
+        executor.execute({ id: name, name, rawArguments: JSON.stringify(args) });
+      const path = "a.bin";
+      const targetPath = "output/副本.bin";
+      for (const invalid of ["../escape.bin", ".env", ".git/config", "locked/a", path]) {
+        assert.equal((await call("copy_file", { path, targetPath: invalid })).ok, false, invalid);
+      }
+      assert.equal((await call("copy_file", { path, targetPath })).ok, true);
+      assert.deepEqual(await readFile(join(rootDir, targetPath)), bytes);
+      assert.equal(JSON.parse((await call("compare_files", { path, targetPath })).output).identical, true);
+      await writeFile(join(rootDir, path), "1234");
+      assert.equal(JSON.parse((await call("compare_files", { path, targetPath })).output).identical, false);
+      assert.equal((await call("copy_file", { path, targetPath })).ok, false);
+      assert.deepEqual(await readFile(join(rootDir, targetPath)), bytes);
+      assert.equal((await call("read_file", { path: targetPath })).ok, false);
+      assert.match((await call("move_file", { path: targetPath, targetPath: "b" })).output, /read_file/);
+      assert.equal((await call("file_info", { path: targetPath, sha256: true })).ok, true);
+      assert.match((await call("write_file", { path: targetPath, content: "x" })).output, /read_file/);
+      assert.equal((await call("move_file", { path: targetPath, targetPath: "b" })).ok, true);
+      assert.deepEqual(await readFile(join(rootDir, "b")), bytes);
+      const dir = { path: "nested/empty" };
+      assert.equal((await call("create_directory", dir)).ok, true);
+      assert.equal((await call("create_directory", dir)).ok, true);
+      runtime.getService(ModeServiceKey).setMode("plan");
+      assert.equal(JSON.parse((await call("file_info", dir)).output).type, "directory");
+      const info = JSON.parse((await call("file_info", { path, sha256: true })).output);
+      assert.equal(info.sizeBytes, 4);
+      assert.match(info.sha256, /^03ac6742[0-9a-f]{56}$/);
+      assert.equal((await call("copy_file", { path, targetPath: "other" })).ok, false);
+      assert.equal((await call("create_directory", { path: "other" })).ok, false);
+    } finally {
+      await runtime.shutdown();
+      await rm(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it("双路径按最严格的规则审批，移动既有文件须先读并明确确认", async () => {
+    const rootDir = await mkdtemp(join(tmpdir(), "lincode-move-"));
+    const runtime = new PluginRuntime(silent);
+    const requests: ApprovalRequest[] = [];
+    try {
+      await writeFile(join(rootDir, "a.txt"), "hello");
+      await runtime.startAll([
+        { plugin: createModeManagerPlugin(), config: buildMode },
+        { plugin: approvalPlugin(requests) },
+        { plugin: createModePolicyPlugin(), config: { rootDir, permissionRules: [
+          { tool: "*", effect: "allow" },
+          { tool: "copy_file", path: "review/**", effect: "ask" },
+          { tool: "*", path: "secret/**", effect: "deny" }
+        ] } },
+        { plugin: createToolsPlugin() },
+        { plugin: createFilesReadToolPlugin(), config: { rootDir } },
+        { plugin: createFilesWriteToolPlugin(), config: { rootDir } }
+      ]);
+      const executor = runtime.getService(ToolExecutorKey);
+      const call = (name: string, path: string, targetPath?: string) =>
+        executor.execute({ id: name, name, rawArguments: JSON.stringify({ path, targetPath }) });
+      assert.match((await call("copy_file", "a.txt", "x/../secret/a")).output, /permissionRules/);
+      assert.match((await call("copy_file", "secret/a", "review/a")).output, /permissionRules/);
+      assert.equal(requests.length, 0);
+      assert.equal((await call("copy_file", "a.txt", "review/a")).ok, true);
+      assert.equal(requests[0]?.targetScope, "a.txt → review/a");
+      assert.equal(requests[0]?.requireExplicitConfirm, true);
+      assert.match((await call("move_file", "a.txt", "b.txt")).output, /read_file/);
+      assert.equal((await call("read_file", "a.txt")).ok, true);
+      assert.equal((await call("move_file", "a.txt", "review/a")).ok, false);
+      assert.equal(await readFile(join(rootDir, "a.txt"), "utf8"), "hello");
+      const moved = await call("rename_file", "a.txt", "b.txt");
+      assert.equal(moved.ok, true, moved.output);
+      assert.equal(requests.at(-1)?.targetScope, "a.txt → b.txt");
+      assert.equal(requests.at(-1)?.requireExplicitConfirm, true);
+      assert.equal(await readFile(join(rootDir, "b.txt"), "utf8"), "hello");
+      await assert.rejects(readFile(join(rootDir, "a.txt")), { code: "ENOENT" });
     } finally {
       await runtime.shutdown();
       await rm(rootDir, { recursive: true, force: true });

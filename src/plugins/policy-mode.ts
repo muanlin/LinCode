@@ -63,6 +63,8 @@ export interface ModePolicyConfig {
 const DEFAULT_READ_ONLY_TOOLS = [
   "calculator",
   "list_files",
+  "file_info",
+  "compare_files",
   "read_file",
   "read_document",
   "glob",
@@ -88,6 +90,9 @@ const DEFAULT_BUILD_TOOLS = [
   "write_file",
   "edit_file",
   "delete_path",
+  "create_directory",
+  "copy_file",
+  "move_file",
   "export_document",
   "convert_document",
   "scaffold_plugin",
@@ -195,6 +200,11 @@ function parsePermissionRules(raw: unknown): PermissionRuleConfig[] {
   });
 }
 
+function callPaths(args: Record<string, unknown>): string[] {
+  return [args["path"], args["outputPath"], args["targetPath"], ...(Array.isArray(args["paths"]) ? args["paths"] : [])]
+    .filter((path): path is string => typeof path === "string" && path.trim() !== "");
+}
+
 /** 判断一条规则是否覆盖本次调用：声明的范围条件必须全部满足 */
 export function ruleMatchesCall(rule: PermissionRuleConfig, toolName: string, args: Record<string, unknown>): boolean {
   if (!matchGlob(rule.tool, toolName)) {
@@ -202,9 +212,11 @@ export function ruleMatchesCall(rule: PermissionRuleConfig, toolName: string, ar
   }
   const rulePath = rule.path;
   if (rulePath !== undefined) {
-    const paths = [args["path"], args["outputPath"], args["targetPath"], ...(Array.isArray(args["paths"]) ? args["paths"] : [])]
-      .filter((path): path is string => typeof path === "string" && path.trim() !== "");
-    if (paths.length === 0 || !paths.every((path) => matchGlob(rulePath, path))) {
+    const paths = callPaths(args);
+    const matches = (path: string) => process.platform === "win32"
+      ? matchGlob(rulePath.toLowerCase(), path.toLowerCase())
+      : matchGlob(rulePath, path);
+    if (paths.length === 0 || (rule.effect === "allow" ? !paths.every(matches) : !paths.some(matches))) {
       return false;
     }
   }
@@ -260,11 +272,18 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
       const permissionService = ctx.getOptional(PermissionServiceKey);
       const pluginManager = ctx.getOptional(PluginManagerKey);
       const fileObservations = new FileObservationTracker();
+      // 哈希检查只允许移动，不能用来代替覆盖、编辑或删除之前的文本读取。
+      const moveObservations = new FileObservationTracker();
       ctx.on<{ toolName: string; args: Record<string, unknown>; ok: boolean }>("agent:tool:result", (ev) => {
-        if (!ev.ok || (ev.toolName !== "write_file" && ev.toolName !== "edit_file")) {
-          return;
-        }
+        if (!ev.ok) return;
         const path = ev.args["path"];
+        if (ev.toolName === "file_info" && ev.args.sha256 === true && typeof path === "string") {
+          return moveObservations.recordRead(config.rootDir, path);
+        }
+        if (ev.toolName === "read_file" && typeof path === "string") {
+          return fileObservations.recordRead(config.rootDir, path);
+        }
+        if (ev.toolName !== "write_file" && ev.toolName !== "edit_file") return;
         // 返回 Promise 使事件总线等待记录完成，保证紧接着的下一次修改能看到最新状态
         return typeof path === "string" ? fileObservations.recordWrite(config.rootDir, path) : undefined;
       });
@@ -321,18 +340,14 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           sessionCreatedPaths.add(p);
         }
       });
-      ctx.on("session:switched", () => {
+      const clearFileState = () => {
         sessionCreatedPaths.clear();
         fileObservations.clear();
-      });
-      ctx.on("session:cleared", () => {
-        sessionCreatedPaths.clear();
-        fileObservations.clear();
-      });
-      ctx.on("session:active-deleted", () => {
-        sessionCreatedPaths.clear();
-        fileObservations.clear();
-      });
+        moveObservations.clear();
+      };
+      ctx.on("session:switched", clearFileState);
+      ctx.on("session:cleared", clearFileState);
+      ctx.on("session:active-deleted", clearFileState);
 
       const requestExplicitApproval = async (params: {
         approval: ApprovalPort | undefined;
@@ -428,30 +443,47 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
         args: Record<string, unknown>,
         signal?: AbortSignal
       ): Promise<PolicyDecision> => {
-          if (toolName === "delete_path" || toolName === "write_file" || toolName === "edit_file" ||
+          const transfer = toolName === "copy_file" || toolName === "move_file";
+          const paths = callPaths(args);
+          if (transfer || toolName === "create_directory" || toolName === "delete_path" ||
+              toolName === "write_file" || toolName === "edit_file" ||
               toolName === "export_document" || toolName === "convert_document") {
-            const paths = [args["path"], args["outputPath"], args["targetPath"], ...(Array.isArray(args["paths"]) ? args["paths"] : [])]
-              .filter((path): path is string => typeof path === "string" && path.trim() !== "");
             const protection = await checkProtectedPaths(paths, toolName === "delete_path");
             if (protection) return protection;
           }
 
           // 1) 声明式权限规则：拒绝优先；ask 强制确认；allow 免除审批提示
-          const matchedRuleIndex = config.permissionRules.findIndex((rule) => ruleMatchesCall(rule, toolName, args));
-          const matchedRule = matchedRuleIndex === -1 ? undefined : config.permissionRules[matchedRuleIndex];
-          if (matchedRule?.effect === "deny") {
-            return {
-              decision: "deny",
-              reason: `权限规则拒绝: permissionRules[${matchedRuleIndex}] 禁止执行 '${toolName}'`
-            };
+          // 路径规则同时检查调用路径和实际路径，避免通过 .. 或目录链接绕开限制。
+          let ruleArgs = args;
+          if (paths.length && config.permissionRules.some((rule) => rule.path && matchGlob(rule.tool, toolName))) {
+            const normalized: string[] = [];
+            try {
+              const root = await resolveSafeWritePath(config.rootDir, ".");
+              for (const path of paths) {
+                const actual = await resolveSafeWritePath(config.rootDir, path);
+                normalized.push(relative(config.rootDir, resolve(config.rootDir, path)), relative(root, actual));
+              }
+            } catch (err: unknown) {
+              return { decision: "deny", reason: err instanceof Error ? err.message : String(err) };
+            }
+            ruleArgs = { ...args, paths: [...paths, ...normalized] };
           }
-          const ruleAsk = matchedRule?.effect === "ask";
-          const ruleAllowed = matchedRule?.effect === "allow";
+          let ruleAsk = false;
+          let ruleAllowed = false;
+          for (const [index, rule] of config.permissionRules.entries()) {
+            if (!ruleMatchesCall(rule, toolName, ruleArgs)) continue;
+            if (rule.effect === "deny") {
+              return { decision: "deny", reason: `权限规则拒绝: permissionRules[${index}] 禁止执行 '${toolName}'` };
+            }
+            if (rule.effect === "ask") ruleAsk = true;
+            if (rule.effect === "allow") ruleAllowed = true;
+          }
+          if (ruleAsk) ruleAllowed = false;
 
           // 2) 先读后改：已有文件必须先读取，且读取后未被改动
           if (config.requireReadBeforeEdit) {
             const editTargets =
-              toolName === "write_file" || toolName === "edit_file"
+              toolName === "write_file" || toolName === "edit_file" || toolName === "move_file"
                 ? [args["path"]]
                 : toolName === "delete_path" && Array.isArray(args["paths"])
                   ? args["paths"]
@@ -462,6 +494,11 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
               }
               const observation = await fileObservations.check(config.rootDir, rawTarget);
               if (!observation.ok) {
+                if (toolName === "move_file") {
+                  const checked = await moveObservations.check(config.rootDir, rawTarget);
+                  if (checked.ok) continue;
+                  return { decision: "deny", reason: observation.reason + " 移动文件也可先用 file_info 设置 sha256=true 校验。" };
+                }
                 return { decision: "deny", reason: observation.reason };
               }
             }
@@ -470,18 +507,15 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           const isTrustedReadOnly = toolRegistry?.get(toolName)?.metadata?.readOnly === true &&
             !pluginManager?.listPlugins().some((plugin) => plugin.source !== "builtin" && plugin.tools?.includes(toolName));
           if (readOnlySet.has(toolName) || isTrustedReadOnly) {
-            if (toolName === "read_file" && typeof args["path"] === "string") {
-              await fileObservations.recordRead(config.rootDir, args["path"]);
-            }
             if (ruleAsk) {
               return requestExplicitApproval({
                 approval,
                 toolName,
                 args,
-                targetScope: typeof args["path"] === "string" ? args["path"] : toolName,
+                targetScope: paths.join(" → ") || toolName,
                 summary: `权限规则要求确认后执行 '${toolName}'`,
                 kind: "standard",
-                requireExplicitConfirm: false,
+                requireExplicitConfirm: ruleAsk,
                 signal
               });
             }
@@ -579,7 +613,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                 targetScope: targetUrl,
                 summary: `访问外部网页: ${targetUrl}`,
                 kind: "standard",
-                requireExplicitConfirm: false,
+                requireExplicitConfirm: ruleAsk,
                 signal
               });
             }
@@ -616,6 +650,20 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
 
             const createdPaths = new Set(sessionCreatedPaths);
 
+            if (toolName === "move_file") {
+              const evaluation = await evaluateDeleteTargets({
+                rootDir: config.rootDir, rawPaths: [String(args.path)], recursive: false, createdPaths
+              });
+              if (evaluation.status === "hard-deny") return { decision: "deny", reason: evaluation.reason };
+              if (evaluation.status === "requires-approval") {
+                const targetScope = paths.join(" → ");
+                return requestExplicitApproval({
+                  approval, toolName, args, targetScope, summary: `移动文件 ${targetScope}，原路径将移除`,
+                  kind: "delete", requireExplicitConfirm: true, signal
+                });
+              }
+            }
+
             if (toolName === "delete_path") {
               if (args["paths"] === undefined && typeof args["path"] === "string") {
                 return {
@@ -640,7 +688,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                 recursive: args["recursive"] === true,
                 createdPaths
               });
-              return evaluateDeletePolicy({ toolName, args, evaluation, permMode, signal });
+              return evaluateDeletePolicy({ toolName, args, evaluation, permMode: ruleAsk ? "ask" : permMode, signal });
             }
 
             if (toolName === "run_command") {
@@ -670,7 +718,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                   toolName,
                   args,
                   evaluation: inspected.evaluation,
-                  permMode,
+                  permMode: ruleAsk ? "ask" : permMode,
                   signal
                 });
               }
@@ -684,14 +732,8 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                 !isSafeAutoCommand(typeof args["command"] === "string" ? args["command"] : ""));
 
             if (needsApproval) {
-              const target =
-                typeof args["path"] === "string"
-                  ? args["path"]
-                  : typeof args["targetPath"] === "string"
-                    ? args["targetPath"]
-                    : typeof args["command"] === "string"
-                      ? args["command"]
-                      : "(build-target)";
+              const target = paths.join(" → ") ||
+                (typeof args["command"] === "string" ? args["command"] : "(build-target)");
               let diffLines: string[] | undefined;
               if (
                 toolName === "write_file" &&
@@ -720,7 +762,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                 targetScope: target,
                 summary: `Build 模式执行 '${toolName}' -> '${target}'`,
                 kind: "standard",
-                requireExplicitConfirm: false,
+                requireExplicitConfirm: ruleAsk,
                 diffLines,
                 signal
               });
@@ -761,7 +803,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                 targetScope: toolName,
                 summary: `Build 模式执行本地自定义插件工具 '${toolName}'`,
                 kind: "standard",
-                requireExplicitConfirm: false,
+                requireExplicitConfirm: ruleAsk,
                 signal
               });
             }
@@ -807,7 +849,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                 targetScope: `${packagePluginRecord.packageName ?? packagePluginRecord.id}:${toolName}`,
                 summary: `Build 模式执行 npm 包插件工具 '${toolName}' (tier=${tier})`,
                 kind: tier === "exec" || tier === "full" ? "escalation" : "standard",
-                requireExplicitConfirm: tier === "exec" || tier === "full",
+                requireExplicitConfirm: ruleAsk || tier === "exec" || tier === "full",
                 signal
               });
             }
@@ -849,7 +891,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                 targetScope: toolName,
                 summary: `Build 模式执行外部/MCP 工具 '${toolName}'`,
                 kind: "standard",
-                requireExplicitConfirm: false,
+                requireExplicitConfirm: ruleAsk,
                 signal
               });
             }

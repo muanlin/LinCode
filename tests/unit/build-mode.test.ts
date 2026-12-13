@@ -373,10 +373,10 @@ describe("Plan / Build 模式、终端命令与插件构建功能", () => {
     });
 
     rawInput.start();
-    fakeStdin.emit("keypress", undefined, { name: "tab" });
-    fakeStdin.emit("keypress", "a", { name: "a" });
+    fakeStdin.emit("data", "\t");
+    fakeStdin.emit("data", "a");
     busy = true;
-    fakeStdin.emit("keypress", undefined, { name: "tab" });
+    fakeStdin.emit("data", "\t");
     rawInput.stop();
 
     assert.equal(toggled, 2);

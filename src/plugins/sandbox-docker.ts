@@ -12,7 +12,7 @@ import {
   type SandboxInfo,
   type SandboxService
 } from "../contracts/services.ts";
-import { resolveSafeExistingPath } from "../tools/path-guard.ts";
+import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
 import {
   runSpawnInSandbox,
   sanitizeSandboxEnv,

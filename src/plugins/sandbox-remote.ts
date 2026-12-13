@@ -17,7 +17,7 @@ import {
   type SandboxExecResult,
   type SandboxService
 } from "../contracts/services.ts";
-import { resolveSafeExistingPath } from "../tools/path-guard.ts";
+import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
 import { sanitizeSandboxEnv, truncateUtf8 } from "../tools/sandbox-local.ts";
 
 export interface RemoteSandboxPluginConfig {

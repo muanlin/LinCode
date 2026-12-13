@@ -8,7 +8,7 @@
  */
 
 import { readdir, readFile, stat } from "node:fs/promises";
-import { resolveSafeExistingPath } from "../tools/path-guard.ts";
+import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
 
 const VALID_CMD_NAME = /^[a-z0-9][a-z0-9_-]*$/i;
 const MAX_CUSTOM_CMD_BYTES = 64 * 1024;

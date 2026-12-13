@@ -10,7 +10,7 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
 import type { RagIndexStats, RagSearchHit, RagSearchOptions } from "../contracts/services.ts";
-import { isInsideRoot, isSensitivePath } from "../tools/path-guard.ts";
+import { isInsideRoot, isSensitivePath } from "../core/shared/path-guard.ts";
 
 export interface RagChunk {
   id: number;

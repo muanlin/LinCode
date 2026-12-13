@@ -16,6 +16,7 @@ import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
 import { createTaskPlanPlugin } from "../../src/plugins/task-plan.ts";
 import { createFilesDeleteToolPlugin } from "../../src/plugins/tool-files-delete.ts";
+import { createFilesReadToolPlugin } from "../../src/plugins/tool-files-read.ts";
 import { createFilesWriteToolPlugin } from "../../src/plugins/tool-files-write.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
@@ -124,6 +125,7 @@ test("allow-all 模式下自动放行本会话新建文件与中间产物删除�
     { plugin: createTaskPlanPlugin() },
     { plugin: createModePolicyPlugin(), config: { rootDir } },
     { plugin: createToolsPlugin() },
+    { plugin: createFilesReadToolPlugin(), config: { rootDir } },
     { plugin: createFilesWriteToolPlugin(), config: { rootDir } },
     { plugin: createFilesDeleteToolPlugin(), config: { rootDir } }
   ]);
@@ -161,7 +163,6 @@ test("allow-all 模式下自动放行本会话新建文件与中间产物删除�
     assert.equal(approvalCalls.length, 0);
 
     // 3. 先读后改：未读取过的既有文件不允许直接覆盖；读取后才允许覆盖写 (kind="write")
-    const policy = runtime.getService(PolicyServiceKey);
     const blindOverwrite = await executor.execute({
       id: "call-3b",
       name: "write_file",
@@ -169,7 +170,9 @@ test("allow-all 模式下自动放行本会话新建文件与中间产物删除�
     });
     assert.equal(blindOverwrite.ok, false);
     assert.match(blindOverwrite.output, /read_file/);
-    assert.equal((await policy.evaluate("read_file", { path: "src/existing.ts" })).decision, "allow");
+    assert.equal((await executor.execute({
+      id: "read", name: "read_file", rawArguments: '{"path":"src/existing.ts"}'
+    })).ok, true);
 
     const overwriteExisting = await executor.execute({
       id: "call-4",

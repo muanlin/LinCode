@@ -148,7 +148,7 @@ test("只读文件工具与路径越界防御测试", async (t) => {
           }
         }
       },
-      { plugin: createToolsPlugin() as PluginDefinition<unknown>, config: { timeoutMs: 30 } },
+      { plugin: createToolsPlugin() as PluginDefinition<unknown>, config: { toolTimeoutMs: 30 } },
       {
         plugin: {
           id: "test-slow-tool",

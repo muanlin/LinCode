@@ -11,7 +11,6 @@ import {
   SPINNER_FRAMES,
   formatModelDisplayName,
   formatThinkingLevelLabel,
-  sliceTailByWidth,
   truncateByDisplayWidth,
   truncateStyled,
   type BannerInfo,
@@ -113,6 +112,8 @@ export function buildInputCardLines(params: {
   isBusy: boolean;
   inputText: string;
   inputCursor: number;
+  maxInputRows?: number;
+  multiline?: boolean;
   isBuildMode: boolean;
   themeBarCode: string;
   themeText: (text: string) => string;
@@ -122,6 +123,8 @@ export function buildInputCardLines(params: {
 }): {
   cardLines: string[];
   cursorColOffset: number;
+  cursorRowOffset: number;
+  inputRows: { start: number; text: string }[];
   permOffset?: number | undefined;
   permWidth: number;
   thinkingOffset?: number | undefined;
@@ -130,36 +133,42 @@ export function buildInputCardLines(params: {
   const s = params.style;
   const innerWidth = Math.max(20, params.cardWidth - 3);
 
-  let row2Content = "";
+  const inputRows: { start: number; text: string }[] = [];
+  const content: string[] = [];
   let cursorColOffset = 3;
-
-  if (params.isBusy) {
-    row2Content = ` ${s.dim("生成中... 按 Ctrl+C 取消")}`;
-  } else if (params.inputText.length === 0) {
-    row2Content = ` ${s.dim(params.placeholderText)}`;
+  let cursorRowOffset = 1;
+  if (params.isBusy || !params.inputText) {
+    content.push(" " + s.dim(params.isBusy ? "生成中... 按 Ctrl+C 取消" : params.placeholderText));
   } else {
-    const maxInputWidth = Math.max(10, innerWidth - 2);
-    const beforeCursor = params.inputText.slice(0, params.inputCursor);
-    const afterCursor = params.inputText.slice(params.inputCursor);
-    let displayInput = params.inputText;
-    let displayBefore = beforeCursor;
-
-    if (displayWidth(displayInput) > maxInputWidth) {
-      const tail = afterCursor.slice(0, 8);
-      displayBefore = sliceTailByWidth(
-        beforeCursor,
-        Math.max(4, maxInputWidth - displayWidth(tail))
-      );
-      displayInput = displayBefore + tail;
+    // 显示折行不改变原文，保留每行起点供鼠标定位。
+    const rows = [{ start: 0, text: "" }];
+    const width = innerWidth - 2;
+    let pos = 0;
+    let col = 0;
+    for (const ch of params.inputText) {
+      const size = ch === "\t" ? 2 : displayWidth(ch);
+      if (ch === "\n" || col + size > width) {
+        rows.push({ start: pos + (ch === "\n" ? 1 : 0), text: "" });
+        col = 0;
+      }
+      if (ch !== "\n") {
+        rows[rows.length - 1]!.text += ch;
+        col += size;
+      }
+      pos += ch.length;
     }
-
-    row2Content = ` ${s.brightWhite(displayInput)}`;
-    cursorColOffset = 3 + displayWidth(displayBefore);
+    const current = Math.max(0, rows.findLastIndex((r) => r.start <= params.inputCursor));
+    const limit = Math.max(1, params.maxInputRows ?? 6);
+    const first = Math.max(0, Math.min(current - Math.floor(limit / 2), rows.length - limit));
+    inputRows.push(...rows.slice(first, first + limit));
+    for (const row of inputRows) content.push(" " + s.brightWhite(row.text.replaceAll("\t", "  ")));
+    cursorRowOffset += current - first;
+    cursorColOffset += displayWidth(params.inputText.slice(rows[current]!.start, params.inputCursor).replaceAll("\t", "  "));
   }
 
   const modelName = formatModelDisplayName(params.info?.modelName ?? "LinCode");
   const barColor = params.themeBarCode;
-  const modeLabel = params.themeText(params.isBuildMode ? "Build" : "Plan");
+  const modeLabel = params.themeText(params.multiline ? "多行 · Ctrl+N 退出" : params.isBuildMode ? "Build" : "Plan");
   const thinking = formatThinkingLevelLabel(params.info?.thinkingLevel);
   const thinkingBadge = thinking.isDefault ? s.muted(thinking.text) : s.accent(thinking.text);
   const leftPrefix = ` ${modeLabel} ${s.gray("·")} ${s.brightWhite(modelName)} ${s.gray("·")} `;
@@ -187,12 +196,12 @@ export function buildInputCardLines(params: {
   return {
     cardLines: [
       s.cardHalfTop(innerWidth, barColor),
-      s.cardRow(barColor, row2Content, innerWidth),
+      ...content.map((line) => s.cardRow(barColor, line, innerWidth)),
       s.cardRow(barColor, "", innerWidth),
       s.cardRow(barColor, metaContent, innerWidth),
       s.cardHalfBottom(innerWidth, barColor)
     ],
-    cursorColOffset,
+    cursorColOffset, cursorRowOffset, inputRows,
     permOffset,
     permWidth,
     thinkingOffset,

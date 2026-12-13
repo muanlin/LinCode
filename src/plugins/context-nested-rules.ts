@@ -25,7 +25,7 @@ export interface NestedRulesConfig {
 const DEFAULT_FILE_NAMES = ["AGENTS.md"];
 const DEFAULT_MAX_CHARS = 4000;
 const DEFAULT_MAX_FILES = 20;
-const WATCHED_TOOLS = new Set(["read_file", "edit_file", "write_file"]);
+const WATCHED_TOOLS = new Set(["read_file", "edit_file", "write_file", "copy_file", "move_file"]);
 
 export function createNestedRulesPlugin(workspaceDir = process.cwd()): PluginDefinition<NestedRulesConfig> {
   return {
@@ -72,7 +72,7 @@ export function createNestedRulesPlugin(workspaceDir = process.cwd()): PluginDef
             if (!ev.ok || !WATCHED_TOOLS.has(ev.toolName)) {
               return;
             }
-            const path = ev.args["path"];
+            const path = ev.args["targetPath"] ?? ev.args["path"];
             if (typeof path !== "string" || injectedCount >= config.maxFilesPerSession) {
               return;
             }

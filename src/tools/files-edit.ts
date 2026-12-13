@@ -10,7 +10,7 @@ import type { FileChangeDiffRecord } from "../contracts/services.ts";
 import type { ToolDefinition } from "../contracts/tool.ts";
 import { atomicWriteTextFile } from "./atomic-write.ts";
 import { countDiffStats, formatUnifiedDiff } from "./diff.ts";
-import { resolveSafeExistingPath } from "./path-guard.ts";
+import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
 
 export interface FilesEditOptions {
   rootDir: string;

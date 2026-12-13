@@ -476,7 +476,7 @@ test("更新锁跨进程互斥，持锁进程退出后多个等待者依次进�
   }
 });
 
-test("5. 下游项目支持 vendor/lincode/ 目录映射与启动期 auto 自动更新 + 重启防护", async () => {
+test("5. 下游项目支持 vendor/lincode/ 目录映射与启动期 auto 自动更新 + 重启防护", async (t) => {
   const tmpDir = await mkdtemp(join(tmpdir(), "lincode-vendor-auto-"));
   try {
     await writeText(tmpDir, "package.json", JSON.stringify({ name: "vendor-host-app", version: "1.0.0" }));
@@ -509,6 +509,18 @@ test("5. 下游项目支持 vendor/lincode/ 目录映射与启动期 auto 自动
       fileContents: v141Content,
       requestedUrls
     });
+
+    // 先验证 CI 跳过逻辑，再模拟正常交互环境，避免继承运行器的 CI 标记。
+    const previousCI = process.env["CI"];
+    t.after(() => {
+      if (previousCI === undefined) delete process.env["CI"];
+      else process.env["CI"] = previousCI;
+    });
+    process.env["CI"] = "true";
+    const skippedCI = await runStartupAutoUpdate({ projectRoot: tmpDir, mode: "auto", fetchImpl: mockFetch });
+    assert.equal(skippedCI.action, "skipped");
+    assert.equal(requestedUrls.length, 0);
+    delete process.env["CI"];
 
     // 无头模式应跳过自动更新
     const skippedHeadless = await runStartupAutoUpdate({

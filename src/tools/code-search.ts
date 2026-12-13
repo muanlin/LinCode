@@ -9,7 +9,7 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { ToolDefinition } from "../contracts/tool.ts";
-import { isInsideRoot, isSensitivePath, resolveSafeExistingPath } from "./path-guard.ts";
+import { isInsideRoot, isSensitivePath, resolveSafeExistingPath } from "../core/shared/path-guard.ts";
 
 export interface CodeSearchOptions {
   rootDir: string;

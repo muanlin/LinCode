@@ -11,7 +11,7 @@
 
 import type { SandboxService } from "../contracts/services.ts";
 import type { ToolDefinition } from "../contracts/tool.ts";
-import { resolveSafeExistingPath } from "./path-guard.ts";
+import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
 import { createLocalSandboxService, truncateUtf8 } from "./sandbox-local.ts";
 import type { ShellJob, ShellJobRegistry } from "./shell-jobs.ts";
 

@@ -46,6 +46,8 @@ export interface SubagentPluginConfig {
 const DEFAULT_READ_ONLY_TOOLS = [
   "calculator",
   "list_files",
+  "file_info",
+  "compare_files",
   "read_file",
   "glob",
   "grep",

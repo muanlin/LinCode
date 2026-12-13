@@ -106,6 +106,7 @@ export class TuiRenderer {
   private lastTranscriptStart = 0;
   private lastTranscriptMaxStart = 0;
   private inputText = "";
+  private multiline = false;
   private inputCursor = 0; // 字符索引 (code units)
   private isBusy = false;
   private busyLabel = "";
@@ -191,7 +192,7 @@ export class TuiRenderer {
     this.altScreenActive = true;
     this.fullClearPending = true;
     this.prevRowContents = [];
-    this.out.write(ANSI_ENTER_ALT_SCREEN + ANSI_ENABLE_MOUSE + setTerminalTitle(this.productName));
+    this.out.write(ANSI_ENTER_ALT_SCREEN + "\x1b[?2004h" + ANSI_ENABLE_MOUSE + setTerminalTitle(this.productName));
   }
 
   exitAltScreen(): void {
@@ -200,7 +201,7 @@ export class TuiRenderer {
       return;
     }
     this.altScreenActive = false;
-    this.out.write(ANSI_DISABLE_MOUSE + ANSI_SHOW_CURSOR + setTerminalTitle("") + ANSI_EXIT_ALT_SCREEN);
+    this.out.write("\x1b[?2004l" + ANSI_DISABLE_MOUSE + ANSI_SHOW_CURSOR + setTerminalTitle("") + ANSI_EXIT_ALT_SCREEN);
   }
 
   renderBanner(info: BannerInfo): void {
@@ -356,7 +357,8 @@ export class TuiRenderer {
     return this.isBuildMode() ? this.style.purple(text) : this.style.blue(text);
   }
 
-  setInputState(text: string, cursor: number): void {
+  setInputState(text: string, cursor: number, multiline = false): void {
+    this.multiline = multiline;
     this.inputText = text;
     this.inputCursor = Math.max(0, Math.min(text.length, cursor));
     if (this.out.isTTY) {
@@ -624,9 +626,10 @@ export class TuiRenderer {
       }
       const targetCol = Math.max(0, x - input.textStartCol);
       let widthAcc = 0;
-      let cursorIndex = 0;
-      for (const ch of this.inputText) {
-        const cw = displayWidth(ch);
+      const row = input.inputRows[Math.max(0, Math.min(y - input.top - 1, input.inputRows.length - 1))];
+      let cursorIndex = row?.start ?? 0;
+      for (const ch of row?.text ?? "") {
+        const cw = ch === "\t" ? 2 : displayWidth(ch);
         if (widthAcc + cw / 2 > targetCol) {
           break;
         }
@@ -1280,8 +1283,9 @@ export class TuiRenderer {
       const logoLines = this.buildBigLogoLines();
       const subtitle = `${this.themeText("/help")} ${s.dim(`for commands · v${this.productVersion}`)}`;
 
-      // 总高度：logo(n) + gap(1) + subtitle(1) + gap(2) + card(5) + gap(1) + hint(1) = n + 11 行
-      const totalH = logoLines.length + 11;
+      const { cardLines, cursorColOffset, cursorRowOffset, inputRows, permOffset, permWidth, thinkingOffset, thinkingWidth } =
+        this.buildInputCardLines(cardW, this.bannerInfo, 'Ask anything... "帮我计算 2+3"', rows - logoLines.length - 13);
+      const totalH = logoLines.length + 6 + cardLines.length;
       const startRow = Math.max(2, Math.floor((rows - 2 - totalH) / 2));
 
       for (let i = 0; i < logoLines.length; i++) {
@@ -1294,7 +1298,7 @@ export class TuiRenderer {
       frameParts.push(moveTo(startRow + logoLines.length + 1, subPad) + subtitle);
 
       const cardTop = startRow + logoLines.length + 4;
-      const hintRow = cardTop + 6;
+      const hintRow = cardTop + cardLines.length + 1;
       const cwdText = s.dim(truncatePlain(this.bannerInfo.cwd, Math.max(14, cardW - 30)));
       const keysText = `${s.brightWhite("tab")} ${s.dim("mode")}  ${s.brightWhite("/")} ${s.dim("commands")}  ${s.brightWhite("ctrl+c")} ${s.dim("exit")}`;
       const hintGap = Math.max(1, cardW - displayWidth(cwdText) - displayWidth(keysText));
@@ -1324,21 +1328,20 @@ export class TuiRenderer {
       const footerGap = Math.max(1, cols - displayWidth(footerLeft) - displayWidth(footerRight) - 6);
       frameParts.push(moveTo(footerRow, 4) + footerLeft + " ".repeat(footerGap) + footerRight);
 
-      const { cardLines, cursorColOffset, permOffset, permWidth, thinkingOffset, thinkingWidth } =
-        this.buildInputCardLines(cardW, this.bannerInfo, 'Ask anything... "帮我计算 2+3"');
       this.lastInputHitbox = {
         left: cardLeft,
         top: cardTop,
         width: cardW,
         height: cardLines.length,
         textStartCol: cardLeft + 3,
+        inputRows,
         permLeft: permOffset !== undefined ? cardLeft + permOffset : undefined,
         permRight: permOffset !== undefined ? cardLeft + permOffset + permWidth - 1 : undefined,
-        permRow: permOffset !== undefined ? cardTop + 3 : undefined,
+        permRow: permOffset !== undefined ? cardTop + cardLines.length - 2 : undefined,
         thinkingLeft: thinkingOffset !== undefined ? cardLeft + thinkingOffset : undefined,
         thinkingRight:
           thinkingOffset !== undefined ? cardLeft + thinkingOffset + thinkingWidth - 1 : undefined,
-        thinkingRow: thinkingOffset !== undefined ? cardTop + 3 : undefined
+        thinkingRow: thinkingOffset !== undefined ? cardTop + cardLines.length - 2 : undefined
       };
 
       const renderCardTo = (parts: string[]): void => {
@@ -1368,7 +1371,7 @@ export class TuiRenderer {
         const activeParts: string[] = [];
         renderCardTo(activeParts);
         this.appendSlashPopup(activeParts, cardTop, cardLeft, cardW, rows, cardLines.length);
-        activeParts.push(moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR);
+        activeParts.push(moveTo(cardTop + cursorRowOffset, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR);
         output += activeParts.join("");
       } else {
         renderCardTo(frameParts);
@@ -1376,7 +1379,7 @@ export class TuiRenderer {
         this.appendPermissionPopup(frameParts, cardTop, cardLeft, cardW, rows, cardLines.length);
         output = this.composeDiffFrame(rows, frameParts, true);
         if (!this.isBusy && !this.permPopupOpen) {
-          output += moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR;
+          output += moveTo(cardTop + cursorRowOffset, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR;
         }
       }
 
@@ -1393,7 +1396,9 @@ export class TuiRenderer {
 
     const activeDock = this.promptDockState;
     const dockBuilt = activeDock ? this.buildPromptDockLines(cardW, activeDock, rows) : undefined;
-    const dockHeight = dockBuilt ? dockBuilt.lines.length : 5;
+    const builtCard = this.buildInputCardLines(cardW, this.bannerInfo, "Ask anything... (/help 查看命令)", rows - 12);
+    const cursorRowOffset = builtCard.cursorRowOffset;
+    const dockHeight = dockBuilt ? dockBuilt.lines.length : builtCard.cardLines.length;
 
     const headerRows = 1;
     const footerRows = dockHeight + 3; // topGap(1) + dock/card(dockHeight) + bottomGap(1) + status(1)
@@ -1468,11 +1473,6 @@ export class TuiRenderer {
         }))
       };
     } else {
-      const builtCard = this.buildInputCardLines(
-        cardW,
-        this.bannerInfo,
-        "Ask anything... (/help 查看命令)"
-      );
       cardLines = builtCard.cardLines;
       cursorColOffset = builtCard.cursorColOffset;
       this.lastInputHitbox = {
@@ -1481,19 +1481,20 @@ export class TuiRenderer {
         width: cardW,
         height: cardLines.length,
         textStartCol: cardLeft + 3,
+        inputRows: builtCard.inputRows,
         permLeft: builtCard.permOffset !== undefined ? cardLeft + builtCard.permOffset : undefined,
         permRight:
           builtCard.permOffset !== undefined
             ? cardLeft + builtCard.permOffset + builtCard.permWidth - 1
             : undefined,
-        permRow: builtCard.permOffset !== undefined ? cardTop + 3 : undefined,
+        permRow: builtCard.permOffset !== undefined ? cardTop + cardLines.length - 2 : undefined,
         thinkingLeft:
           builtCard.thinkingOffset !== undefined ? cardLeft + builtCard.thinkingOffset : undefined,
         thinkingRight:
           builtCard.thinkingOffset !== undefined
             ? cardLeft + builtCard.thinkingOffset + builtCard.thinkingWidth - 1
             : undefined,
-        thinkingRow: builtCard.thinkingOffset !== undefined ? cardTop + 3 : undefined
+        thinkingRow: builtCard.thinkingOffset !== undefined ? cardTop + cardLines.length - 2 : undefined
       };
     }
 
@@ -1553,7 +1554,7 @@ export class TuiRenderer {
       const activeParts: string[] = [];
       renderCardTo(activeParts);
       this.appendSlashPopup(activeParts, cardTop, cardLeft, cardW, rows, cardLines.length);
-      activeParts.push(moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR);
+      activeParts.push(moveTo(cardTop + cursorRowOffset, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR);
       output += activeParts.join("");
     } else {
       if (scrollOffset > 0 && cardTop - 1 > headerRows) {
@@ -1579,7 +1580,7 @@ export class TuiRenderer {
               ANSI_SHOW_CURSOR
             : ""
           : !this.isBusy && !this.permPopupOpen
-            ? moveTo(cardTop + 1, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR
+            ? moveTo(cardTop + cursorRowOffset, cardLeft + cursorColOffset) + ANSI_SHOW_CURSOR
             : "";
       output = this.composeDiffFrame(rows, frameParts, shouldFullClear || !diffOnly) + cursorSuffix;
     }
@@ -1855,16 +1856,12 @@ export class TuiRenderer {
   private buildInputCardLines(
     cardWidth: number,
     info: BannerInfo | undefined,
-    placeholderText: string
-  ): {
-    cardLines: string[];
-    cursorColOffset: number;
-    permOffset?: number | undefined;
-    permWidth: number;
-    thinkingOffset?: number | undefined;
-    thinkingWidth: number;
-  } {
+    placeholderText: string,
+    availableRows: number
+  ) {
     return buildInputCardLines({
+      maxInputRows: Math.min(6, availableRows),
+      multiline: this.multiline,
       style: this.style,
       cardWidth,
       info,

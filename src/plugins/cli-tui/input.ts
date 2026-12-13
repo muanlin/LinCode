@@ -6,6 +6,7 @@
  */
 
 import { emitKeypressEvents, type Key } from "node:readline";
+import { StringDecoder } from "node:string_decoder";
 import { PassThrough } from "node:stream";
 
 export interface SgrMouseEvent {
@@ -17,7 +18,9 @@ export interface SgrMouseEvent {
 
 const SGR_MOUSE_RE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/;
 const SGR_MOUSE_GLOBAL_RE = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
-const PARTIAL_SGR_SUFFIX_RE = /\x1b(?:\[(?:<[\d;]*)?)?$/;
+const PASTE_START = "\x1b[200~";
+const PASTE_END = "\x1b[201~";
+const PARTIAL_SGR_SUFFIX_RE = /\x1b(?:\[(?:<[\d;]*|2(?:00?)?)?)?$/;
 
 /**
  * 解析终端 SGR (1006) 鼠标事件序列，如 `\x1b[<0;12;20M` 或 `\x1b[<64;10;15M`。
@@ -89,12 +92,14 @@ export class RawTuiInput {
   private readonly stdin: NodeJS.ReadStream;
   private readonly cb: RawInputCallbacks;
   private buffer = "";
+  private multiline = false;
   private cursor = 0;
   private readonly history: string[] = [];
   private historyIdx = -1;
   private draftBeforeHistory = "";
   private active = false;
   private keyStream: PassThrough | undefined;
+  private paste: string | undefined;
   private pendingEsc = "";
   private escFlushTimer: ReturnType<typeof setTimeout> | undefined;
   private onDataHandler: ((chunk: Buffer | string) => void) | undefined;
@@ -111,24 +116,25 @@ export class RawTuiInput {
     }
     this.active = true;
 
-    // 通过独立 PassThrough 流剥离 SGR 鼠标转义序列，避免 node:readline 将 \x1b[<0;x;yM 拆成普通字符输入
+    // 只从过滤后的流接收 keypress。stdin 可能残留 readline 的解码器（例如工作区信任提示），
+    // 再监听它会重复输入按键，并把未经处理的 SGR 鼠标序列拆成文本。
     const keyStream = new PassThrough();
     this.keyStream = keyStream;
     emitKeypressEvents(keyStream, { escapeCodeTimeout: 15 } as never);
 
     this.stdin.setRawMode(true);
-    this.stdin.resume();
 
     this.onKeypressHandler = (str: string | undefined, key: Key): void => {
       this.handleKey(str, key);
     };
     keyStream.on("keypress", this.onKeypressHandler);
-    this.stdin.on("keypress", this.onKeypressHandler);
 
+    const decoder = new StringDecoder("utf8");
     this.onDataHandler = (chunk: Buffer | string): void => {
-      this.handleRawData(typeof chunk === "string" ? chunk : chunk.toString("utf-8"));
+      this.handleRawData(typeof chunk === "string" ? chunk : decoder.write(chunk));
     };
     this.stdin.on("data", this.onDataHandler);
+    this.stdin.resume();
   }
 
   stop(): void {
@@ -141,12 +147,13 @@ export class RawTuiInput {
       this.escFlushTimer = undefined;
     }
     this.pendingEsc = "";
+    this.paste = undefined;
+    this.multiline = false;
     if (this.onDataHandler) {
       this.stdin.off("data", this.onDataHandler);
       this.onDataHandler = undefined;
     }
     if (this.onKeypressHandler) {
-      this.stdin.off("keypress", this.onKeypressHandler);
       this.keyStream?.off("keypress", this.onKeypressHandler);
       this.onKeypressHandler = undefined;
     }
@@ -160,6 +167,10 @@ export class RawTuiInput {
       }
     }
     this.stdin.pause();
+  }
+
+  get isMultiline(): boolean {
+    return this.multiline;
   }
 
   private dispatchMouse(mouse: SgrMouseEvent): void {
@@ -181,8 +192,53 @@ export class RawTuiInput {
       this.escFlushTimer = undefined;
     }
 
-    const combined = this.pendingEsc + raw;
+    let combined = this.pendingEsc + raw;
     this.pendingEsc = "";
+    // 粘贴内容不交给 readline，避免换行、鼠标序列或快捷键触发操作。
+    while (combined.length) {
+      if (this.paste !== undefined) {
+        const end = combined.indexOf(PASTE_END);
+        if (end < 0) {
+          let keep = Math.min(combined.length, PASTE_END.length - 1);
+          while (keep && !combined.endsWith(PASTE_END.slice(0, keep))) keep--;
+          this.paste += combined.slice(0, combined.length - keep);
+          this.pendingEsc = combined.slice(combined.length - keep);
+          return;
+        }
+        this.insertPaste(this.paste + combined.slice(0, end));
+        this.paste = undefined;
+        combined = combined.slice(end + PASTE_END.length);
+        continue;
+      }
+      const start = combined.indexOf(PASTE_START);
+      if (start < 0) {
+        // 没有粘贴标记的终端，仅识别同一批内含多行正文的输入。
+        if (!combined.includes("\x1b") && (/[^\r\n][\r\n]+[^\r\n]/.test(combined) ||
+            (this.multiline && combined.length > 1 && !/[\x00-\x08\x0b-\x0c\x0e-\x1f]/.test(combined)))) {
+          this.insertPaste(combined);
+        } else {
+          this.handleKeys(combined);
+        }
+        return;
+      }
+      if (start > 0) this.handleKeys(combined.slice(0, start));
+      this.paste = "";
+      combined = combined.slice(start + PASTE_START.length);
+    }
+  }
+
+  private insertPaste(value: string): void {
+    if (this.cb.isBusy() || this.cb.isModalOpen?.() || this.cb.isPromptDockOpen?.() || this.cb.isPermPopupOpen?.()) return;
+    const text = value.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+    if (text) this.insert(text);
+  }
+
+  private insert(text: string): void {
+    this.setText(this.buffer.slice(0, this.cursor) + text + this.buffer.slice(this.cursor), this.cursor + text.length);
+  }
+
+  private handleKeys(combined: string): void {
+    if (!this.keyStream) return;
 
     let cursor = 0;
     SGR_MOUSE_GLOBAL_RE.lastIndex = 0;
@@ -229,15 +285,19 @@ export class RawTuiInput {
     this.cb.onChange(this.buffer, this.cursor);
   }
 
-  private handleKey(str: string | undefined, key: Key): void {
-    if (key.sequence) {
-      const mouse = parseSgrMouseEvent(key.sequence);
-      if (mouse) {
-        this.dispatchMouse(mouse);
-        return;
-      }
-    }
+  private moveLine(delta: -1 | 1): boolean {
+    const before = this.buffer.slice(0, this.cursor);
+    const start = before.lastIndexOf("\n") + 1;
+    const end = this.buffer.indexOf("\n", this.cursor);
+    if (delta < 0 ? start === 0 : end < 0) return false;
+    const next = delta < 0 ? before.slice(0, start - 1).lastIndexOf("\n") + 1 : end + 1;
+    const line = this.buffer.slice(next).split("\n", 1)[0] ?? "";
+    const column = [...before.slice(start)].length;
+    this.setCursor(next + [...line].slice(0, column).join("").length);
+    return true;
+  }
 
+  private handleKey(str: string | undefined, key: Key): void {
     if (key.ctrl && key.name === "c") {
       this.cb.onInterrupt();
       return;
@@ -328,11 +388,28 @@ export class RawTuiInput {
       return;
     }
 
+    if (key.name === "tab" && this.multiline && !key.shift) {
+      this.insert("\t");
+      return;
+    }
+
     if (key.name === "tab") {
       if (this.cb.isPopupOpen?.() && this.cb.onPopupConfirm?.("tab")) {
         return;
       }
       this.cb.onModeToggle?.();
+      return;
+    }
+
+    if (key.ctrl && key.name === "n") {
+      this.multiline = !this.multiline;
+      this.cb.onChange(this.buffer, this.cursor);
+      return;
+    }
+
+    if (key.sequence === "\n" || (key.ctrl && key.name === "j") ||
+        ((this.multiline || key.shift || key.meta) && (key.name === "return" || key.name === "enter"))) {
+      this.insert("\n");
       return;
     }
 
@@ -412,6 +489,7 @@ export class RawTuiInput {
         this.cb.onPopupNavigate?.(-1);
         return;
       }
+      if (this.moveLine(-1)) return;
       if (this.history.length === 0) {
         return;
       }
@@ -432,6 +510,7 @@ export class RawTuiInput {
         this.cb.onPopupNavigate?.(1);
         return;
       }
+      if (this.moveLine(1)) return;
       if (this.historyIdx === -1) {
         return;
       }
@@ -448,9 +527,7 @@ export class RawTuiInput {
     }
 
     if (!key.ctrl && !key.meta && str && str.length > 0 && str >= " ") {
-      this.buffer = this.buffer.slice(0, this.cursor) + str + this.buffer.slice(this.cursor);
-      this.cursor += str.length;
-      this.cb.onChange(this.buffer, this.cursor);
+      this.insert(str);
     }
   }
 }

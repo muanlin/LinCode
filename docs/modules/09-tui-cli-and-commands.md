@@ -55,6 +55,9 @@
 5. **会话命令**。`/sessions` 打开会话列表，可附加 `find`、`switch`、`fork`、`export` 或 `delete` 子命令。`/export` 导出当前会话，`lincode export` 导出已保存的日志。
 6. **回合级忙碌时钟**：`beginTurn()` 启动单一 `BUSY_TICK_MS` 定时器（`unref`），覆盖思考、流式与工具执行全程，驱动底部 opencode 风格往返律动方块（`computePulseLevels`：头部 `■`，尾迹 `▪`/`·` 体积递减）与侧边栏实时用时；仅 `onTurnEnd`/`renderError`/`settleTurn`/清屏/会话切换停止。回合 token 由 `agent:step:end` 累加、`agent:turn:end` 汇总 usage 校正。
 7. **推理与回答分开展示**：`agent:reasoning:delta` 将模型提供的推理片段独立加入对话流；最终答案仍由 `agent:text:delta` 展示。加载历史时从助手消息的 `reasoningContent` 还原推理段。点击思考段标题可折叠或展开。向上滚动后固定当前阅读位置，滚回底部或点击 `Jump to latest ↓` 恢复跟随。
+8. **多行输入**。主输入框按 `Ctrl+J` 换行，`Enter` 发送。支持终端分隔粘贴，保留空行与缩进。终端无法区分粘贴和逐键输入时，先按 `Ctrl+N` 切到多行模式，粘贴后再按 `Ctrl+N` 退出，确认内容后按 `Enter`。输入框最多显示六行，随光标滚动，自动折行不改变消息。
+
+9. **终端输入只解码一次**。原始字节先分离 SGR 鼠标与分隔粘贴，再把键盘数据交给独立的 readline 流；不要监听原始 stdin 的 keypress，避免工作区信任提示留下的解码器产生重复字符或鼠标坐标。
 
 ## 5. 局部验证命令
 

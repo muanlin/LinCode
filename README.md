@@ -6,7 +6,7 @@
 
 LinCode 是一个面向本地工作区的 TypeScript AI Agent 框架，无第三方运行时依赖。微内核管理插件的依赖、生命周期和热重载，模型、工具、权限、存储与交互界面均可通过配置替换。
 
-当前版本 [v1.5.0](https://github.com/muanlin/LinCode/releases/tag/v1.5.0)，需要 Node.js 24 或更高版本。
+当前版本 [v1.5.1](https://github.com/muanlin/LinCode/releases/tag/v1.5.1)，需要 Node.js 24 或更高版本。
 
 ## 快速开始
 
@@ -28,6 +28,10 @@ npm run dev:tui
 | 环境诊断 | `npm start -- --doctor` |
 
 Windows PowerShell 如限制执行 npm 脚本，可使用 `npm.cmd`。
+
+TUI 中按 `Ctrl+J` 换行，按 `Enter` 发送。粘贴多行内容时可按 `Ctrl+N` 进入多行模式，粘贴后再按一次退出。
+
+在 Build 模式下可以直接要求 Agent “把 assets/logo.png 复制到 output/logo.png，再比对两个文件”。内置文件工具支持新建目录、复制、移动、重命名、查看文件信息和校验内容。复制与移动保留原始字节，遇到同名目标会停止。[文件工具与参数](docs/modules/06-tools-and-sandbox.md#工作区文件管理)
 
 ### 接入模型
 

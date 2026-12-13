@@ -74,7 +74,7 @@ async function startAgentRuntime(options: {
   await runtime.startAll([
     { plugin: modelPlugin },
     { plugin: allowAllPolicy },
-    { plugin: createToolsPlugin() as PluginDefinition<unknown>, config: { timeoutMs: options.toolTimeoutMs } },
+    { plugin: createToolsPlugin() as PluginDefinition<unknown>, config: { toolTimeoutMs: options.toolTimeoutMs } },
     { plugin: extraToolsPlugin },
     { plugin: createMemorySessionPlugin() as PluginDefinition<unknown>, config: { systemPrompt: "" } },
     { plugin: createBasicContextPlugin() as PluginDefinition<unknown>, config: {} },

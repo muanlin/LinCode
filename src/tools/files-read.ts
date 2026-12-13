@@ -1,5 +1,5 @@
 /**
- * LinCode - P3-3 只读文件工具 (list_files / read_file)
+ * LinCode - 只读文件工具
  *
  * 安全边界：
  * 1. 所有路径均先 resolve 再 realpath，使用 path.relative 检查是否仍在工作目录内
@@ -8,9 +8,11 @@
  * 3. 限制最大列举条目数与最大读取字节数，避免撑爆上下文
  */
 
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import type { ToolDefinition } from "../contracts/tool.ts";
-import { resolveSafeExistingPath } from "./path-guard.ts";
+import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
 import { describeMissingPath } from "./path-suggest.ts";
 
 export interface FilesReadOptions {
@@ -245,6 +247,66 @@ export function createReadFileTool(options: FilesReadOptions): ToolDefinition {
         `${result}\n... [已截断：显示第 ${offset}-${lastLineNumber} 行，文件共 ${totalLines} 行 / ${totalBytes} 字节；` +
         `继续读取请设置 offset=${lastLineNumber + 1}]`
       );
+    }
+  };
+}
+
+async function fileDigest(path: string, signal?: AbortSignal): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path, { signal })) {
+    hash.update(chunk);
+  }
+  return hash.digest("hex");
+}
+
+export function createFileInfoTool({ rootDir }: FilesReadOptions): ToolDefinition {
+  return {
+    name: "file_info",
+    description: "查询工作区文件或目录的类型、大小和修改时间。文件可选计算 SHA-256。",
+    metadata: { readOnly: true },
+    parameters: {
+      type: "object",
+      properties: { path: { type: "string" }, sha256: { type: "boolean" } },
+      required: ["path"],
+      additionalProperties: false
+    },
+    async execute({ path, sha256 }, signal) {
+      if (typeof path !== "string" || !path.trim()) throw new Error("path 必须是非空字符串");
+      const file = await resolveSafeExistingPath(rootDir, path);
+      const info = await stat(file);
+      return JSON.stringify({
+        path,
+        type: info.isFile() ? "file" : info.isDirectory() ? "directory" : "other",
+        sizeBytes: info.isFile() ? info.size : undefined,
+        modifiedAt: info.mtime.toISOString(),
+        sha256: sha256 === true && info.isFile() ? await fileDigest(file, signal) : undefined
+      });
+    }
+  };
+}
+
+export function createCompareFilesTool({ rootDir }: FilesReadOptions): ToolDefinition {
+  return {
+    name: "compare_files",
+    description: "按大小与 SHA-256 判断两个文件内容是否一致，支持二进制文件。",
+    metadata: { readOnly: true },
+    parameters: {
+      type: "object",
+      properties: { path: { type: "string" }, targetPath: { type: "string" } },
+      required: ["path", "targetPath"],
+      additionalProperties: false
+    },
+    async execute({ path, targetPath }, signal) {
+      const inspect = async (raw: unknown) => {
+        if (typeof raw !== "string" || !raw.trim()) throw new Error("文件路径必须是非空字符串");
+        const file = await resolveSafeExistingPath(rootDir, raw);
+        const info = await stat(file);
+        if (!info.isFile()) throw new Error("只能比较普通文件");
+        return { file, size: info.size };
+      };
+      const [a, b] = await Promise.all([inspect(path), inspect(targetPath)]);
+      const identical = a.size === b.size && await fileDigest(a.file, signal) === await fileDigest(b.file, signal);
+      return JSON.stringify({ identical, sizeBytes: a.size, targetSizeBytes: b.size });
     }
   };
 }

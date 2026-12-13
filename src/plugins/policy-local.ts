@@ -21,6 +21,8 @@ export { computeArgsHash };
 const READ_ONLY_TOOLS = new Set([
   "calculator",
   "list_files",
+  "file_info",
+  "compare_files",
   "read_file",
   "glob",
   "grep",
@@ -48,6 +50,22 @@ export function createLocalPolicyPlugin(rootDir = process.cwd()): PluginDefiniti
         ): Promise<PolicyDecision> {
           if (READ_ONLY_TOOLS.has(toolName)) {
             return { decision: "allow" };
+          }
+
+          if (toolName === "copy_file" || toolName === "move_file" || toolName === "create_directory") {
+            const move = toolName === "move_file";
+            const targetScope = toolName === "create_directory" ? String(args.path) : `${args.path} → ${args.targetPath}`;
+            const approved = await approval.requestApproval({
+              toolName,
+              targetScope,
+              summary: `${toolName} ${targetScope}`,
+              argsHash: computeArgsHash(toolName, args),
+              kind: move ? "delete" : "standard",
+              requireExplicitConfirm: move
+            }, signal);
+            return approved && !signal?.aborted
+              ? { decision: "allow" }
+              : { decision: "deny", reason: `审批拒绝: ${targetScope}` };
           }
 
           if (toolName === "write_file") {

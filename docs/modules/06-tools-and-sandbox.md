@@ -12,7 +12,7 @@
 - **契约与基础工具库**：
   - [tool.ts](../../src/contracts/tool.ts)（`ToolDefinition`、`ToolCall`、`ToolResult`、`ToolContext`）
   - [schema-validator.ts](../../src/tools/schema-validator.ts)（执行前轻量 JSON Schema 校验）
-  - [path-guard.ts](../../src/tools/path-guard.ts)（工作区边界与路径穿越防护）
+  - [path-guard.ts](../../src/core/shared/path-guard.ts)（工作区边界与路径穿越防护）
   - [command-guard.ts](../../src/tools/command-guard.ts)（命令审计与 `cmd`/`powershell`/`bash`/`env` 等包装器递归解析）
   - [approval-hash.ts](../../src/tools/approval-hash.ts)、[diff.ts](../../src/tools/diff.ts)、[atomic-write.ts](../../src/tools/atomic-write.ts)（原子写盘、覆写前 `.lincode/file-backups/` 滚动备份、残缺/截断内容守卫与 `.lincode/interrupted-writes/` 草稿抢救）
   - [sandbox-local.ts](../../src/tools/sandbox-local.ts)（L1 环境变量白名单、进程树回收）
@@ -36,6 +36,18 @@
   - `read_file` 按行分页：`offset`（起始行，从 1 开始）/ `limit`（行数，默认上限 2000）/ `maxBytes`（单页字节上限，默认 50 KiB），输出带行号，超长行截断显示，二进制与非 UTF-8 文件拒绝读取
   - `SandboxServiceKey`、接口 `SandboxService`（`services/runtime-ext.ts`）
 - **消费**：`PolicyServiceKey`（执行前策略复核）、`ApprovalPortKey`（需审批时请求人类确认）、`HookServiceKey`（可选，在策略放行后执行声明式 `PreToolUse` / `PostToolUse` 钩子）、`TaskPlanServiceKey`（可选，写入/编辑后记录 Diff）。
+
+### 工作区文件管理
+
+| 插件 | 工具 | 参数与行为 |
+| --- | --- | --- |
+| `tool-files-read` | `file_info` | `path` 返回类型、修改时间及文件字节数。设置 `sha256: true` 可流式计算文件摘要。 |
+| `tool-files-read` | `compare_files` | 比较 `path` 与 `targetPath` 的大小和 SHA-256，返回 `identical` 和两个文件各自的大小。 |
+| `tool-files-write` | `create_directory` | 递归创建 `path`。目录已存在时保留其内容。 |
+| `tool-files-write` | `copy_file` | 将普通文件 `path` 复制到 `targetPath`，支持二进制。 |
+| `tool-files-write` | `move_file` | 移动或重命名普通文件。使用同一文件系统上的硬链接创建新名称后移除原名称，拒绝移动符号链接。 |
+
+路径相对于工作区。复制和移动会自动创建父目录，目标须包含完整文件名且不能已存在。例如 `copy_file({"path":"assets/logo.png","targetPath":"output/logo.png"})`。不递归复制或移动目录。启用参数修复时可用别名 `stat_file`、`mkdir`、`rename_file`。移动前的读取及确认要求见[权限策略](07-policy-and-approval.md)。
 
 ## 4. 核心机制与不变量
 

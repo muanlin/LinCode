@@ -5,7 +5,7 @@
 import { normalizeWorkspaceStateDir } from "../config/workspace-config.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import { TaskPlanServiceKey, ToolRegistryKey } from "../contracts/services.ts";
-import { createWriteFileTool } from "../tools/files-write.ts";
+import { createDirectoryTool, createTransferFileTool, createWriteFileTool, type FilesWriteOptions } from "../tools/files-write.ts";
 
 export interface FilesWritePluginConfig {
   rootDir: string;
@@ -34,15 +34,14 @@ export function createFilesWriteToolPlugin(): PluginDefinition<FilesWritePluginC
     activate(ctx, config) {
       const registry = ctx.get(ToolRegistryKey);
       const taskPlan = ctx.getOptional(TaskPlanServiceKey);
-      ctx.onDispose(
-        registry.register(
-          createWriteFileTool({
-            rootDir: config.rootDir,
-            workspaceStateDir: config.workspaceStateDir,
-            onFileWritten: taskPlan ? (change) => taskPlan.recordFileChange(change) : undefined
-          })
-        )
-      );
+      const options: FilesWriteOptions = {
+        ...config,
+        onFileWritten: taskPlan ? (change) => taskPlan.recordFileChange(change) : undefined
+      };
+      ctx.onDispose(registry.register(createWriteFileTool(options)));
+      ctx.onDispose(registry.register(createDirectoryTool(options)));
+      ctx.onDispose(registry.register(createTransferFileTool("copy_file", options)));
+      ctx.onDispose(registry.register(createTransferFileTool("move_file", options)));
     }
   };
 }

@@ -4,7 +4,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolveBootstrapAppConfig } from "../../src/bootstrap.ts";
@@ -60,7 +60,7 @@ test("P21-1 工作区本地配置安全发现与合并", async (t) => {
         workspaceDir: dir
       });
 
-      assert.equal(res.workspaceConfigPath, join(dir, ".lincode/config.yaml"));
+      assert.equal(res.workspaceConfigPath, await realpath(join(dir, ".lincode/config.yaml")));
       assert.equal(res.appConfig.registry?.maxPermissionTier, "readonly");
       assert.ok(res.appConfig.autoDiscover?.disabled?.includes("local-unused"));
 

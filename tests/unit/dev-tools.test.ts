@@ -17,6 +17,7 @@ import {
 } from "../../src/contracts/services.ts";
 import { createCommandsPlugin } from "../../src/plugins/commands.ts";
 import { createFilesEditToolPlugin } from "../../src/plugins/tool-files-edit.ts";
+import { createFilesReadToolPlugin } from "../../src/plugins/tool-files-read.ts";
 import { createFilesWriteToolPlugin } from "../../src/plugins/tool-files-write.ts";
 import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
@@ -186,7 +187,9 @@ describe("P11-2 edit_file 与 grep / glob 开发者工具", () => {
           config: { defaultMode: "plan", defaultPermission: "ask" }
         },
         { plugin: mockApprovalPlugin },
-        { plugin: createModePolicyPlugin() }
+        { plugin: createModePolicyPlugin() },
+        { plugin: createToolsPlugin() },
+        { plugin: createFilesReadToolPlugin(), config: { rootDir: dir } }
       ]);
 
       const mode = runtime.getService(
@@ -211,7 +214,9 @@ describe("P11-2 edit_file 与 grep / glob 开发者工具", () => {
       });
       assert.equal(blindEdit.decision, "deny");
       assert.match(blindEdit.reason ?? "", /read_file/);
-      assert.equal((await policy.evaluate("read_file", { path: "demo.ts" })).decision, "allow");
+      assert.equal((await runtime.getService(ToolExecutorKey).execute({
+        id: "read", name: "read_file", rawArguments: '{"path":"demo.ts"}'
+      })).ok, true);
 
       const buildEval = await policy.evaluate("edit_file", {
         path: "demo.ts",

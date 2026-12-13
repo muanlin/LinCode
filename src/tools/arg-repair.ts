@@ -17,6 +17,9 @@ export const TOOL_NAME_ALIASES: ReadonlyMap<string, string> = new Map([
   ["Edit", "edit_file"],
   ["Grep", "grep"],
   ["Glob", "glob"],
+  ["rename_file", "move_file"],
+  ["mkdir", "create_directory"],
+  ["stat_file", "file_info"],
   ["LS", "list_files"],
   ["WebFetch", "web_fetch"],
   ["WebSearch", "web_search"]

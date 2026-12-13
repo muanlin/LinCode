@@ -288,6 +288,7 @@ export interface InputHitbox {
   width: number;
   height: number;
   textStartCol: number;
+  inputRows: { start: number; text: string }[];
   permLeft?: number | undefined;
   permRight?: number | undefined;
   permRow?: number | undefined;

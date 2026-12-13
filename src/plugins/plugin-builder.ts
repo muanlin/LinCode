@@ -22,7 +22,7 @@ import {
 import { resolveLinCodeSdkPath } from "../core/shared/package-root.ts";
 import { validatePluginFile } from "../runtime/plugin-validator.ts";
 import { buildFileDiffPreview } from "../tools/diff.ts";
-import { resolveSafeWritePath } from "../tools/path-guard.ts";
+import { resolveSafeWritePath } from "../core/shared/path-guard.ts";
 import {
   CONTRACT_SUMMARY,
   renderDshTemplate,
