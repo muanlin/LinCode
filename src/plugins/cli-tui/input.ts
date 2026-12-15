@@ -92,6 +92,9 @@ export interface RawInputCallbacks {
   isModalOpen?(): boolean;
   onModalKey?(str: string | undefined, key: Key): void;
   onModalPaste?(text: string): void;
+  onPasteShortcut?(): void;
+  onPasteText?(text: string): boolean;
+  onBackspaceEmpty?(): boolean;
   isPermPopupOpen?(): boolean;
   onPermPopupKey?(str: string | undefined, key: Key): void;
   isPromptDockOpen?(): boolean;
@@ -255,7 +258,18 @@ export class RawTuiInput {
     }
     if (this.cb.isBusy() || this.cb.isPromptDockOpen?.() || this.cb.isPermPopupOpen?.()) return;
     const text = value.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
-    if (text) this.insert(text);
+    if (!text) return;
+    if (this.cb.onPasteText?.(text)) {
+      return;
+    }
+    this.insert(text);
+  }
+
+  insertText(text: string): void {
+    const cleaned = text.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+    if (cleaned) {
+      this.insert(cleaned);
+    }
   }
 
   private insert(text: string): void {
@@ -435,6 +449,11 @@ export class RawTuiInput {
       return;
     }
 
+    if ((key.ctrl || key.meta) && key.name === "v") {
+      this.cb.onPasteShortcut?.();
+      return;
+    }
+
     if (key.ctrl && key.name === "l") {
       this.cb.onClear();
       return;
@@ -544,6 +563,8 @@ export class RawTuiInput {
         this.buffer = nextBefore + this.buffer.slice(this.cursor);
         this.cursor = nextBefore.length;
         this.cb.onChange(this.buffer, this.cursor);
+      } else if (this.buffer.length === 0) {
+        this.cb.onBackspaceEmpty?.();
       }
       return;
     }

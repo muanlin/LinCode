@@ -2,16 +2,16 @@
  * LinCode Official Plugin (cli-tui) - 内置斜杠命令处理器
  */
 
-import { spawn } from "node:child_process";
 import { mkdir, stat } from "node:fs/promises";
 import os from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { PLUGIN_API_VERSION } from "../../contracts/plugin.ts";
 import type { Disposer } from "../../contracts/plugin.ts";
 import { APP_VERSION } from "../../version.ts";
-import type { ContentPart, ModelProvider } from "../../contracts/model.ts";
+import type { ContentPart, ImageMediaType, ModelProvider } from "../../contracts/model.ts";
 import {
   inferMimeTypeFromFilename,
+  isImageMediaType,
   MAX_ATTACHMENTS_PER_MESSAGE
 } from "../../context/attachments.ts";
 import { resolveSafeExistingPath, resolveSafeWritePath } from "../../core/shared/path-guard.ts";
@@ -29,10 +29,14 @@ import type {
 import type { ToolDefinition } from "../../contracts/tool.ts";
 import type { TuiRenderer } from "./renderer.ts";
 import { displayWidth, padDisplayEnd } from "./ansi.ts";
+import { captureClipboardImage } from "./image-paste.ts";
 
 export interface PendingAttachmentQueue {
   list(): readonly ContentPart[];
   add(part: ContentPart): void;
+  addImageFile?(absPath: string, mimeType: ImageMediaType, label?: string): Promise<void>;
+  remove?(index: number): boolean;
+  preview?(index?: number): boolean;
   clear(): void;
 }
 
@@ -342,6 +346,7 @@ export function buildShortcutsLines(productName = "LinCode"): string[] {
     ["Ctrl+K / F1", "打开快捷键面板"],
     ["Ctrl+L", "清屏并重绘终端界面"],
     ["Ctrl+C / Ctrl+X", "复制 / 剪切选区文字（输入框与会话区支持鼠标拖拽选区）"],
+    ["Ctrl+V / Alt+V", "粘贴剪贴板图片/网页图片链接（或拖入本地图片），点击标签系统看图"],
     ["PgUp / PgDn", "上下滚动对话记录或弹窗预览"],
     ["↑ / ↓", "浏览输入历史或切换弹窗选项"],
     ["/", "打开斜杠命令补全弹窗（Enter 直接执行，Tab 补全参数）"],
@@ -836,55 +841,6 @@ export function registerBuiltinSlashCommands(
     }
   });
 
-function captureWindowsClipboardImage(targetAbsPath: string): Promise<boolean> {
-  if (process.platform !== "win32") {
-    return Promise.reject(new Error("/attach paste 剪贴板贴图目前仅支持 Windows 平台"));
-  }
-  const script = `
-Add-Type -AssemblyName System.Windows.Forms
-$img = [System.Windows.Forms.Clipboard]::GetImage()
-if ($img -eq $null) { exit 2 }
-$img.Save($env:LINCODE_CLIP_OUT, [System.Drawing.Imaging.ImageFormat]::Png)
-$img.Dispose()
-`;
-  const encoded = Buffer.from(script, "utf16le").toString("base64");
-  return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
-      {
-        stdio: ["ignore", "ignore", "pipe"],
-        windowsHide: true,
-        env: { ...process.env, LINCODE_CLIP_OUT: targetAbsPath }
-      }
-    );
-    const errChunks: Buffer[] = [];
-    child.stderr.on("data", (c: Buffer) => errChunks.push(c));
-    const timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {
-        // ignore
-      }
-      rejectPromise(new Error("读取系统剪贴板图片超时"));
-    }, 8_000);
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      rejectPromise(err);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code === 0) {
-        resolvePromise(true);
-      } else if (code === 2) {
-        resolvePromise(false);
-      } else {
-        rejectPromise(new Error(Buffer.concat(errChunks).toString("utf8").trim() || "读取剪贴板失败"));
-      }
-    });
-  });
-}
-
 async function runAttachCommand(rawArgs: string, ctx: SlashCommandContext, io: SlashCommandIo): Promise<void> {
   const queue = ctx.attachments;
   if (!queue) {
@@ -895,7 +851,7 @@ async function runAttachCommand(rawArgs: string, ctx: SlashCommandContext, io: S
   if (trimmed === "" || trimmed.toLowerCase() === "list") {
     const items = queue.list();
     if (items.length === 0) {
-      io.info("当前无待发附件。用法：/attach <工作区相对路径> | /attach paste | /attach clear");
+      io.info("当前无待发附件。可直接 Ctrl+V 粘贴图片、拖入图片文件，或使用 /attach <路径|paste|preview|clear>");
       return;
     }
     io.raw(`待发附件 (${items.length}/${MAX_ATTACHMENTS_PER_MESSAGE})：`);
@@ -908,6 +864,15 @@ async function runAttachCommand(rawArgs: string, ctx: SlashCommandContext, io: S
             : "text";
       io.raw(`  ${idx + 1}. ${label}`);
     });
+    return;
+  }
+
+  if (trimmed.toLowerCase().startsWith("preview")) {
+    const idxArg = trimmed.slice(7).trim();
+    const idx = idxArg ? Math.max(0, Number.parseInt(idxArg, 10) - 1) : 0;
+    if (!queue.preview?.(Number.isFinite(idx) ? idx : 0)) {
+      io.warn("当前没有可预览的待发附件。");
+    }
     return;
   }
 
@@ -926,20 +891,30 @@ async function runAttachCommand(rawArgs: string, ctx: SlashCommandContext, io: S
     const relPath = join(ctx.workspaceStateDir ?? ".lincode", "tmp", `clip-${Date.now()}.png`).replace(/\\/g, "/");
     const absPath = await resolveSafeWritePath(ctx.cwd, relPath);
     await mkdir(dirname(absPath), { recursive: true });
-    const captured = await captureWindowsClipboardImage(absPath);
-    if (!captured) {
+    const result = await captureClipboardImage(absPath);
+    if (result.error) {
+      io.error(`读取剪贴板失败: ${result.error}`);
+      return;
+    }
+    if (!result.captured || !result.absPath) {
       io.warn("系统剪贴板当前没有图片内容。");
       return;
     }
-    const st = await stat(absPath);
-    queue.add({
-      type: "file",
-      filename: basename(relPath),
-      mimeType: "image/png",
-      source: { type: "path", path: relPath },
-      sizeBytes: st.size
-    });
-    io.info(`已从剪贴板附带截图 ${relPath} (${st.size} 字节)，将在下一条消息一并发送。`);
+    const mimeType: ImageMediaType = result.mimeType ?? "image/png";
+    if (queue.addImageFile) {
+      await queue.addImageFile(result.absPath, mimeType);
+    } else {
+      const st = await stat(result.absPath);
+      queue.add({
+        type: "file",
+        filename: basename(result.absPath),
+        mimeType,
+        source: { type: "path", path: relPath },
+        sizeBytes: st.size
+      });
+    }
+    const st = await stat(result.absPath);
+    io.info(`已从剪贴板附带图片 ${basename(result.absPath)} (${st.size} 字节)，点击输入框上方标签可用系统看图器打开。`);
     return;
   }
 
@@ -952,13 +927,17 @@ async function runAttachCommand(rawArgs: string, ctx: SlashCommandContext, io: S
   }
   const filename = basename(safeAbs);
   const mimeType = inferMimeTypeFromFilename(filename);
-  queue.add({
-    type: "file",
-    filename,
-    mimeType,
-    source: { type: "path", path: unquoted },
-    sizeBytes: st.size
-  });
+  if (isImageMediaType(mimeType) && queue.addImageFile) {
+    await queue.addImageFile(safeAbs, mimeType, filename);
+  } else {
+    queue.add({
+      type: "file",
+      filename,
+      mimeType,
+      source: { type: "path", path: unquoted },
+      sizeBytes: st.size
+    });
+  }
   io.info(`已加入待发附件: ${filename} (${mimeType}, ${st.size} 字节)，当前队列 ${queue.list().length} 个。`);
 }
 

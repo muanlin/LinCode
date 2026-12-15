@@ -208,6 +208,8 @@ export type HitTestResult =
   | { target: "sidebar_box" }
   | { target: "input_permission" }
   | { target: "input_thinking" }
+  | { target: "input_attachment_preview"; index: number }
+  | { target: "input_attachment_remove"; index: number }
   | { target: "transcript_reasoning"; entryIndex: number }
   | { target: "transcript_tool"; callId: string }
   | { target: "transcript_tool_group"; groupId: string }
@@ -282,13 +284,24 @@ export interface PermPopupHitbox {
   options: readonly PermissionMenuOption[];
 }
 
+export interface AttachmentChipHitbox {
+  index: number;
+  row: number;
+  left: number;
+  right: number;
+  removeLeft: number;
+  removeRight: number;
+}
+
 export interface InputHitbox {
   left: number;
   top: number;
   width: number;
   height: number;
   textStartCol: number;
+  inputRowStartOffset: number;
   inputRows: { start: number; text: string }[];
+  attachmentChips?: readonly AttachmentChipHitbox[] | undefined;
   permLeft?: number | undefined;
   permRight?: number | undefined;
   permRow?: number | undefined;
@@ -308,7 +321,11 @@ export interface SidebarHitbox {
 }
 
 export type TranscriptEntry =
-  | { kind: "user"; text: string }
+  | {
+      kind: "user";
+      text: string;
+      imageBadges?: readonly string[] | undefined;
+    }
   | { kind: "thinking"; step: number }
   | { kind: "reasoning"; step: number; text: string; collapsed?: boolean | undefined }
   | { kind: "assistant"; text: string }

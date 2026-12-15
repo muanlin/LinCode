@@ -36,6 +36,7 @@ import {
   type AnsiStyle
 } from "./ansi.ts";
 import type { SlashCommandItem } from "./commands.ts";
+import type { StagedAttachmentView } from "./image-paste.ts";
 import {
   BUSY_TICK_MS,
   PERMISSION_MENU_OPTIONS,
@@ -166,6 +167,7 @@ export class TuiRenderer {
   private lastModalHitbox: ModalHitbox | undefined;
   private modalMaxScroll = 0;
   private modalBodyRows = 8;
+  private stagedAttachments: readonly StagedAttachmentView[] = [];
   private welcomeNotice: { kind: "info" | "warn" | "error"; text: string } | undefined;
   readonly productName: string;
   readonly productVersion: string;
@@ -392,13 +394,24 @@ export class TuiRenderer {
     }
   }
 
+  setStagedAttachments(items: readonly StagedAttachmentView[]): void {
+    this.stagedAttachments = items;
+    if (this.out.isTTY) {
+      this.fullClearPending = true;
+      this.renderViewport();
+    }
+  }
+
   hitTestInputCursor(x: number, y: number): number | undefined {
     const input = this.lastInputHitbox;
     if (!input || input.inputRows.length === 0) {
       return undefined;
     }
     const targetCol = Math.max(0, x - input.textStartCol);
-    const row = input.inputRows[Math.max(0, Math.min(y - input.top - 1, input.inputRows.length - 1))];
+    const row =
+      input.inputRows[
+        Math.max(0, Math.min(y - input.top - input.inputRowStartOffset, input.inputRows.length - 1))
+      ];
     let widthAcc = 0;
     let cursorIndex = row?.start ?? 0;
     for (const ch of row?.text ?? "") {
@@ -742,6 +755,16 @@ export class TuiRenderer {
       y >= input.top &&
       y < input.top + input.height
     ) {
+      if (input.attachmentChips) {
+        for (const chip of input.attachmentChips) {
+          if (y === chip.row && x >= chip.left && x <= chip.right) {
+            if (x >= chip.removeLeft && x <= chip.removeRight) {
+              return { target: "input_attachment_remove", index: chip.index };
+            }
+            return { target: "input_attachment_preview", index: chip.index };
+          }
+        }
+      }
       if (
         input.permRow !== undefined &&
         input.permLeft !== undefined &&
@@ -764,7 +787,10 @@ export class TuiRenderer {
       }
       const targetCol = Math.max(0, x - input.textStartCol);
       let widthAcc = 0;
-      const row = input.inputRows[Math.max(0, Math.min(y - input.top - 1, input.inputRows.length - 1))];
+      const row =
+        input.inputRows[
+          Math.max(0, Math.min(y - input.top - input.inputRowStartOffset, input.inputRows.length - 1))
+        ];
       let cursorIndex = row?.start ?? 0;
       for (const ch of row?.text ?? "") {
         const cw = ch === "\t" ? 2 : displayWidth(ch);
@@ -864,17 +890,26 @@ export class TuiRenderer {
     this.renderViewport();
   }
 
-  appendUserMessage(text: string): void {
+  appendUserMessage(
+    text: string,
+    meta?: { imageBadges?: readonly string[] }
+  ): void {
     if (this.sessionTitle === "") {
-      this.sessionTitle = summarizeSessionTitle(text);
+      this.sessionTitle = summarizeSessionTitle(text || meta?.imageBadges?.[0] || "Image");
       if (this.altScreenActive) {
         this.out.write(setTerminalTitle(`${this.productName} · ${this.sessionTitle}`));
       }
     }
-    this.entries.push({ kind: "user", text });
+    this.entries.push({
+      kind: "user",
+      text,
+      imageBadges: meta?.imageBadges
+    });
     this.transcriptTop = undefined;
     if (!this.out.isTTY) {
-      this.out.write(`${this.style.accent("❯")} ${text}\n`);
+      const badgePrefix =
+        meta?.imageBadges && meta.imageBadges.length > 0 ? `[${meta.imageBadges.join(", ")}] ` : "";
+      this.out.write(`${this.style.accent("❯")} ${badgePrefix}${text}\n`);
       return;
     }
     this.renderViewport();
@@ -1428,8 +1463,23 @@ export class TuiRenderer {
       const logoLines = this.buildBigLogoLines();
       const subtitle = `${this.themeText("/help")} ${s.dim(`for commands · v${this.productVersion}`)}`;
 
-      const { cardLines, cursorColOffset, cursorRowOffset, inputRows, permOffset, permWidth, thinkingOffset, thinkingWidth } =
-        this.buildInputCardLines(cardW, this.bannerInfo, 'Ask anything... "帮我计算 2+3"', rows - logoLines.length - 13);
+      const {
+        cardLines,
+        cursorColOffset,
+        cursorRowOffset,
+        inputRowStartOffset,
+        inputRows,
+        attachmentChips,
+        permOffset,
+        permWidth,
+        thinkingOffset,
+        thinkingWidth
+      } = this.buildInputCardLines(
+        cardW,
+        this.bannerInfo,
+        'Ask anything... (Ctrl+V 粘贴图片 / 拖入图片)',
+        rows - logoLines.length - 13
+      );
       const totalH = logoLines.length + 6 + cardLines.length;
       const startRow = Math.max(2, Math.floor((rows - 2 - totalH) / 2));
 
@@ -1479,7 +1529,16 @@ export class TuiRenderer {
         width: cardW,
         height: cardLines.length,
         textStartCol: cardLeft + 3,
+        inputRowStartOffset,
         inputRows,
+        attachmentChips: attachmentChips.map((chip) => ({
+          index: chip.index,
+          row: cardTop + chip.rowOffset,
+          left: cardLeft + chip.leftOffset,
+          right: cardLeft + chip.rightOffset,
+          removeLeft: cardLeft + chip.removeLeftOffset,
+          removeRight: cardLeft + chip.removeRightOffset
+        })),
         permLeft: permOffset !== undefined ? cardLeft + permOffset : undefined,
         permRight: permOffset !== undefined ? cardLeft + permOffset + permWidth - 1 : undefined,
         permRow: permOffset !== undefined ? cardTop + cardLines.length - 2 : undefined,
@@ -1643,7 +1702,16 @@ export class TuiRenderer {
         width: cardW,
         height: cardLines.length,
         textStartCol: cardLeft + 3,
+        inputRowStartOffset: builtCard.inputRowStartOffset,
         inputRows: builtCard.inputRows,
+        attachmentChips: builtCard.attachmentChips.map((chip) => ({
+          index: chip.index,
+          row: cardTop + chip.rowOffset,
+          left: cardLeft + chip.leftOffset,
+          right: cardLeft + chip.rightOffset,
+          removeLeft: cardLeft + chip.removeLeftOffset,
+          removeRight: cardLeft + chip.removeRightOffset
+        })),
         permLeft: builtCard.permOffset !== undefined ? cardLeft + builtCard.permOffset : undefined,
         permRight:
           builtCard.permOffset !== undefined
@@ -2034,6 +2102,7 @@ export class TuiRenderer {
       inputText: this.inputText,
       inputCursor: this.inputCursor,
       inputSelection: this.inputSelection,
+      attachments: this.stagedAttachments,
       isBuildMode: this.isBuildMode(),
       themeBarCode: this.themeBarCode(),
       themeText: (text) => this.themeText(text),

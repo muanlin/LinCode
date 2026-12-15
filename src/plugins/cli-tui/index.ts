@@ -7,11 +7,17 @@
  * - 退出时自动恢复原 PowerShell 终端现场与光标状态
  */
 
+import { mkdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { createInterface, type Interface } from "node:readline/promises";
 import { stdin as defaultInput, stdout as defaultOutput } from "node:process";
-import type { ContentPart, ModelProvider, ModelUsage } from "../../contracts/model.ts";
+import type { ContentPart, ImageMediaType, ModelProvider, ModelUsage } from "../../contracts/model.ts";
 import type { ToolArtifact } from "../../contracts/tool.ts";
-import { formatAttachmentSummary } from "../../context/attachments.ts";
+import {
+  formatAttachmentSummary,
+  MAX_ATTACHMENTS_PER_MESSAGE
+} from "../../context/attachments.ts";
+import { resolveSafeWritePath } from "../../core/shared/path-guard.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../../contracts/plugin.ts";
 import {
   AgentRunnerKey,
@@ -46,6 +52,18 @@ import { TuiAutocompleteController } from "./autocomplete.ts";
 import { listSafeWorkspaceFiles } from "../../context/project-memory.ts";
 import { RawTuiInput, type SgrMouseEvent } from "./input.ts";
 import { copyTextToClipboard } from "./clipboard.ts";
+import {
+  captureClipboardImage,
+  createStagedImageAttachment,
+  downloadImageUrlToWorkspace,
+  extractPastedImagePath,
+  extractPastedImageUrl,
+  formatBytesShort,
+  openImageInSystemViewer,
+  readClipboardText,
+  resolvePastedImageFile,
+  type StagedAttachmentView
+} from "./image-paste.ts";
 import { handleTuiLeftPress } from "./mouse.ts";
 import {
   PERMISSION_MENU_OPTIONS,
@@ -201,14 +219,124 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       let suppressTurnEndUi = false;
       const sessionAlwaysAllowed = new Set<string>();
       const sessionTokenTotals = new Map<string, number>();
-      const stagedAttachments: ContentPart[] = [];
+      const stagedAttachmentViews: StagedAttachmentView[] = [];
+      let nextAttachmentSeq = 0;
+
+      const syncAttachmentsToRenderer = (): void => {
+        // 重新编号 Image #1, #2... 保持连续可读
+        let imgNum = 0;
+        const normalized = stagedAttachmentViews.map((item, idx) => {
+          if (item.isImage) {
+            imgNum += 1;
+            const autoLabel = item.label.startsWith("Image #") ? `Image #${imgNum}` : item.label;
+            return { ...item, index: idx + 1, label: autoLabel };
+          }
+          return { ...item, index: idx + 1 };
+        });
+        stagedAttachmentViews.splice(0, stagedAttachmentViews.length, ...normalized);
+        renderer.setStagedAttachments([...stagedAttachmentViews]);
+      };
+
+      const stageImageFromAbsPath = async (
+        absPath: string,
+        mimeType: ImageMediaType,
+        label?: string
+      ): Promise<void> => {
+        if (stagedAttachmentViews.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+          renderer.showStatusToast(`⚠ 附件已达上限 (${MAX_ATTACHMENTS_PER_MESSAGE})`);
+          return;
+        }
+        nextAttachmentSeq += 1;
+        const imgCount = stagedAttachmentViews.filter((a) => a.isImage).length + 1;
+        const view = await createStagedImageAttachment({
+          id: `att-${nextAttachmentSeq}`,
+          index: stagedAttachmentViews.length + 1,
+          absPath,
+          cwd,
+          workspaceStateDir,
+          mimeType,
+          label: label ?? `Image #${imgCount}`
+        });
+        stagedAttachmentViews.push(view);
+        syncAttachmentsToRenderer();
+        const dimText = view.width && view.height ? ` ${view.width}×${view.height}` : "";
+        const sizeText = formatBytesShort(view.sizeBytes);
+        renderer.showStatusToast(
+          `✓ 已附带 ${view.label}${dimText}${sizeText ? ` · ${sizeText}` : ""}（点击标签查看原图）`
+        );
+      };
+
+      const stageImageFromUrl = async (imageUrl: string): Promise<boolean> => {
+        if (stagedAttachmentViews.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+          renderer.showStatusToast(`⚠ 附件已达上限 (${MAX_ATTACHMENTS_PER_MESSAGE})`);
+          return true;
+        }
+        renderer.showStatusToast("正在缓存网页图片...");
+        try {
+          const downloaded = await downloadImageUrlToWorkspace(imageUrl, cwd, workspaceStateDir);
+          await stageImageFromAbsPath(downloaded.absPath, downloaded.mimeType, downloaded.filename);
+          return true;
+        } catch (err: unknown) {
+          renderer.showStatusToast(
+            `⚠ 网页图片缓存失败: ${err instanceof Error ? err.message : String(err)}`
+          );
+          return false;
+        }
+      };
+
+      const openStagedAttachment = (index: number): boolean => {
+        const item = stagedAttachmentViews[index];
+        if (!item?.absPath) {
+          return false;
+        }
+        if (openImageInSystemViewer(item.absPath)) {
+          renderer.showStatusToast(`已用系统看图器打开 ${item.label}`);
+          return true;
+        }
+        return false;
+      };
+
+      const removeAttachmentAt = (index: number): boolean => {
+        if (index < 0 || index >= stagedAttachmentViews.length) {
+          return false;
+        }
+        const [removed] = stagedAttachmentViews.splice(index, 1);
+        syncAttachmentsToRenderer();
+        if (removed) {
+          renderer.showStatusToast(`已移除附件 ${removed.label}`);
+        }
+        return true;
+      };
+
       const attachmentQueue = {
-        list: (): readonly ContentPart[] => stagedAttachments,
+        list: (): readonly ContentPart[] => stagedAttachmentViews.map((v) => v.part),
         add: (part: ContentPart): void => {
-          stagedAttachments.push(part);
+          nextAttachmentSeq += 1;
+          const label =
+            part.type === "file"
+              ? part.filename
+              : part.type === "image"
+                ? part.alt ?? `Image #${stagedAttachmentViews.length + 1}`
+                : "text";
+          stagedAttachmentViews.push({
+            id: `att-${nextAttachmentSeq}`,
+            index: stagedAttachmentViews.length + 1,
+            label,
+            isImage: part.type === "image",
+            mimeType: part.type === "file" ? part.mimeType : part.type === "image" && part.source.type === "base64" ? part.source.mediaType : undefined,
+            sizeBytes: part.type === "file" ? part.sizeBytes : undefined,
+            part
+          });
+          syncAttachmentsToRenderer();
         },
+        addImageFile: async (absPath: string, mimeType: ImageMediaType, label?: string): Promise<void> => {
+          await stageImageFromAbsPath(absPath, mimeType, label);
+        },
+        remove: removeAttachmentAt,
+        preview: (index = 0): boolean => openStagedAttachment(index),
         clear: (): void => {
-          stagedAttachments.length = 0;
+          stagedAttachmentViews.length = 0;
+          syncAttachmentsToRenderer();
         }
       };
 
@@ -993,7 +1121,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
       const executeUserInput = async (rawLine: string): Promise<"continue" | "exit"> => {
         const trimmed = rawLine.trim();
-        if (trimmed === "") {
+        if (trimmed === "" && stagedAttachmentViews.length === 0) {
           return "continue";
         }
 
@@ -1036,12 +1164,28 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           turnPrompt = customPrompt;
         }
 
-        const outgoingAttachments = stagedAttachments.splice(0, stagedAttachments.length);
+        const outgoingViews = stagedAttachmentViews.splice(0, stagedAttachmentViews.length);
+        if (outgoingViews.length > 0) {
+          syncAttachmentsToRenderer();
+        }
+        const outgoingAttachments = outgoingViews.map((v) => v.part);
+        if (turnPrompt === "" && outgoingAttachments.length > 0) {
+          turnPrompt = "请分析附带的图片内容。";
+        }
+        const imageBadges = outgoingViews.map((v) => {
+          const icon = v.isImage ? "🖼" : "📎";
+          const dim = v.width && v.height ? ` ${v.width}×${v.height}` : "";
+          const sz = formatBytesShort(v.sizeBytes);
+          return `${icon} ${v.label}${dim}${sz ? ` · ${sz}` : ""}`;
+        });
         const displayUserLine =
-          outgoingAttachments.length > 0
+          outgoingAttachments.length > 0 && imageBadges.length === 0
             ? `${trimmed} ${formatAttachmentSummary(outgoingAttachments)}`
-            : trimmed;
-        renderer.appendUserMessage(displayUserLine);
+            : trimmed || "(已发送图片)";
+        renderer.appendUserMessage(
+          displayUserLine,
+          imageBadges.length > 0 ? { imageBadges } : undefined
+        );
 
         const turnController = new AbortController();
         activeTurnController = turnController;
@@ -1316,6 +1460,85 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 closePermPopup();
               }
             },
+            onPasteShortcut: () => {
+              if (activeTurnController !== undefined) {
+                return;
+              }
+              void (async () => {
+                try {
+                  const relPath = join(
+                    workspaceStateDir ?? ".lincode",
+                    "tmp",
+                    `clip-${Date.now()}.png`
+                  ).replace(/\\/g, "/");
+                  const absPath = await resolveSafeWritePath(cwd, relPath);
+                  await mkdir(dirname(absPath), { recursive: true });
+                  const captured = await captureClipboardImage(absPath);
+                  if (captured.captured && captured.absPath) {
+                    await stageImageFromAbsPath(captured.absPath, captured.mimeType ?? "image/png");
+                    return;
+                  }
+                  const clipText = await readClipboardText();
+                  if (clipText) {
+                    const imgUrl = extractPastedImageUrl(clipText);
+                    if (imgUrl) {
+                      const ok = await stageImageFromUrl(imgUrl);
+                      if (ok) return;
+                    }
+                    const resolved = await resolvePastedImageFile(clipText, cwd);
+                    if (resolved) {
+                      await stageImageFromAbsPath(
+                        resolved.absPath,
+                        resolved.mimeType,
+                        basename(resolved.absPath)
+                      );
+                      return;
+                    }
+                    rawInput?.insertText(clipText);
+                    return;
+                  }
+                  renderer.showStatusToast("剪贴板为空（无图片或文本）");
+                } catch (err: unknown) {
+                  renderer.showStatusToast(
+                    `⚠ 粘贴失败: ${err instanceof Error ? err.message : String(err)}`
+                  );
+                }
+              })();
+            },
+            onPasteText: (text: string): boolean => {
+              const imgUrl = extractPastedImageUrl(text);
+              if (imgUrl) {
+                void (async () => {
+                  const ok = await stageImageFromUrl(imgUrl);
+                  if (!ok) {
+                    rawInput?.insertText(text);
+                  }
+                })();
+                return true;
+              }
+              if (!extractPastedImagePath(text)) {
+                return false;
+              }
+              void (async () => {
+                const resolved = await resolvePastedImageFile(text, cwd);
+                if (resolved) {
+                  await stageImageFromAbsPath(
+                    resolved.absPath,
+                    resolved.mimeType,
+                    basename(resolved.absPath)
+                  );
+                } else {
+                  rawInput?.insertText(text);
+                }
+              })();
+              return true;
+            },
+            onBackspaceEmpty: () => {
+              if (stagedAttachmentViews.length > 0) {
+                return removeAttachmentAt(stagedAttachmentViews.length - 1);
+              }
+              return false;
+            },
             isModalOpen: () => dialogService.isModalOpen(),
             onModalKey: (str, key) => {
               syncDialogViewport();
@@ -1461,6 +1684,14 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
               if (ev.kind === "press" && ev.button === "left") {
                 mouseDrag = undefined;
+                if (hit.target === "input_attachment_remove") {
+                  removeAttachmentAt(hit.index);
+                  return;
+                }
+                if (hit.target === "input_attachment_preview") {
+                  openStagedAttachment(hit.index);
+                  return;
+                }
                 if (
                   hit.target === "input" &&
                   !permPopupOpen &&

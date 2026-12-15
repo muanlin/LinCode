@@ -5,6 +5,7 @@
 import type { PermissionPolicyMode } from "../../contracts/services.ts";
 import { APP_VERSION } from "../../version.ts";
 import { displayWidth, padDisplayEnd, wrapDisplayLines, type AnsiStyle } from "./ansi.ts";
+import { formatBytesShort, type StagedAttachmentView } from "./image-paste.ts";
 import { renderMarkdownLines } from "./render-markdown.ts";
 import {
   PERMISSION_MENU_OPTIONS,
@@ -104,6 +105,15 @@ export function formatPermissionBadge(params: {
   }
 }
 
+export interface InputAttachmentChipOffset {
+  index: number;
+  rowOffset: number;
+  leftOffset: number;
+  rightOffset: number;
+  removeLeftOffset: number;
+  removeRightOffset: number;
+}
+
 export function buildInputCardLines(params: {
   style: AnsiStyle;
   cardWidth: number;
@@ -113,6 +123,7 @@ export function buildInputCardLines(params: {
   inputText: string;
   inputCursor: number;
   inputSelection?: { start: number; end: number } | undefined;
+  attachments?: readonly StagedAttachmentView[] | undefined;
   maxInputRows?: number;
   multiline?: boolean;
   isBuildMode: boolean;
@@ -125,7 +136,9 @@ export function buildInputCardLines(params: {
   cardLines: string[];
   cursorColOffset: number;
   cursorRowOffset: number;
+  inputRowStartOffset: number;
   inputRows: { start: number; text: string }[];
+  attachmentChips: InputAttachmentChipOffset[];
   permOffset?: number | undefined;
   permWidth: number;
   thinkingOffset?: number | undefined;
@@ -134,10 +147,73 @@ export function buildInputCardLines(params: {
   const s = params.style;
   const innerWidth = Math.max(20, params.cardWidth - 3);
 
+  const attachmentRows: string[] = [];
+  const attachmentChips: InputAttachmentChipOffset[] = [];
+  const staged = params.attachments ?? [];
+  if (staged.length > 0) {
+    let chipRow = " ";
+    let curCol = 3; // cardLeft + 2 ("┃ ") + 1 (" ")
+    let chipRowIdx = 0;
+    for (let i = 0; i < staged.length; i += 1) {
+      const att = staged[i]!;
+      const icon = att.isImage ? "🖼" : "📎";
+      const metaParts: string[] = [];
+      if (att.width && att.height) {
+        metaParts.push(`${att.width}×${att.height}`);
+      }
+      const sizeStr = formatBytesShort(att.sizeBytes);
+      if (sizeStr) {
+        metaParts.push(sizeStr);
+      }
+      const metaText = metaParts.length > 0 ? ` ${metaParts.join("·")}` : "";
+      const bodyPlain = ` ${icon} ${att.label}${metaText} `;
+      const removePlain = "× ";
+      const chipWidth = displayWidth(bodyPlain) + displayWidth(removePlain);
+      const sepWidth = curCol > 3 ? 1 : 0;
+
+      if (curCol - 2 + sepWidth + chipWidth > innerWidth && curCol > 3) {
+        attachmentRows.push(chipRow);
+        chipRow = " ";
+        curCol = 3;
+        chipRowIdx += 1;
+      }
+
+      if (curCol > 3) {
+        chipRow += " ";
+        curCol += 1;
+      }
+
+      const leftOffset = curCol;
+      const bodyW = displayWidth(bodyPlain);
+      const removeW = displayWidth(removePlain);
+      const styledChip = s.enabled
+        ? `\x1b[48;5;238;38;5;255m${bodyPlain}\x1b[38;5;203m${removePlain}\x1b[0m`
+        : `[${bodyPlain.trim()} ×]`;
+      chipRow += styledChip;
+
+      attachmentChips.push({
+        index: i,
+        rowOffset: 1 + chipRowIdx,
+        leftOffset,
+        rightOffset: leftOffset + chipWidth - 1,
+        removeLeftOffset: leftOffset + bodyW,
+        removeRightOffset: leftOffset + bodyW + removeW - 1
+      });
+      curCol += chipWidth;
+    }
+
+    const hintPlain = " 点击看图 · ×移除";
+    if (curCol - 2 + displayWidth(hintPlain) <= innerWidth) {
+      chipRow += s.gray(hintPlain);
+    }
+    attachmentRows.push(chipRow);
+  }
+
+  const inputRowStartOffset = 1 + attachmentRows.length;
   const inputRows: { start: number; text: string }[] = [];
   const content: string[] = [];
   let cursorColOffset = 3;
-  let cursorRowOffset = 1;
+  let cursorRowOffset = inputRowStartOffset;
   if (params.isBusy || !params.inputText) {
     content.push(" " + s.dim(params.isBusy ? "生成中... 按 Esc 取消" : params.placeholderText));
   } else {
@@ -211,12 +287,17 @@ export function buildInputCardLines(params: {
   return {
     cardLines: [
       s.cardHalfTop(innerWidth, barColor),
+      ...attachmentRows.map((line) => s.cardRow(barColor, line, innerWidth)),
       ...content.map((line) => s.cardRow(barColor, line, innerWidth)),
       s.cardRow(barColor, "", innerWidth),
       s.cardRow(barColor, metaContent, innerWidth),
       s.cardHalfBottom(innerWidth, barColor)
     ],
-    cursorColOffset, cursorRowOffset, inputRows,
+    cursorColOffset,
+    cursorRowOffset,
+    inputRowStartOffset,
+    inputRows,
+    attachmentChips,
     permOffset,
     permWidth,
     thinkingOffset,
@@ -618,9 +699,17 @@ export function buildTranscriptLinesWithMeta(params: {
             expectAnswer = !expectAnswer;
           }
         } else {
-          const wrapped = wrapDisplayLines(entry.text, panelInner - 1);
-          for (const wLine of wrapped) {
-            lines.push(s.cardRow(barColor, ` ${s.brightWhite(wLine)}`, panelInner));
+          if (entry.imageBadges && entry.imageBadges.length > 0) {
+            const badgeLine = entry.imageBadges
+              .map((b) => (s.enabled ? `\x1b[48;5;238;38;5;117m ${b} \x1b[0m` : `[${b}]`))
+              .join(" ");
+            lines.push(s.cardRow(barColor, ` ${badgeLine}`, panelInner));
+          }
+          if (entry.text) {
+            const wrapped = wrapDisplayLines(entry.text, panelInner - 1);
+            for (const wLine of wrapped) {
+              lines.push(s.cardRow(barColor, ` ${s.brightWhite(wLine)}`, panelInner));
+            }
           }
         }
         lines.push(s.cardHalfBottom(panelInner, barColor));

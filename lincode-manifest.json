@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.5.3",
-  "generatedAt": "2026-12-15T15:37:01.030Z",
+  "version": "1.5.4",
+  "generatedAt": "2026-12-15T16:03:07.777Z",
   "minNodeVersion": "24.0.0",
   "pluginApiVersion": "1.0",
   "repo": "muanlin/LinCode",
@@ -239,6 +239,7 @@
         "src/plugins/cli-tui/autocomplete.ts",
         "src/plugins/cli-tui/clipboard.ts",
         "src/plugins/cli-tui/commands.ts",
+        "src/plugins/cli-tui/image-paste.ts",
         "src/plugins/cli-tui/index.ts",
         "src/plugins/cli-tui/input.ts",
         "src/plugins/cli-tui/mouse.ts",
@@ -1082,18 +1083,23 @@
     },
     "src/plugins/cli-tui/commands.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "79fe36a4352d677b784986f992bb4c5b5bada89790d2110ae1cb7fb6c4196720",
-      "size": 34709
+      "sha256": "10184d10d2497d4eec39780d9f5dc1fa49936914963e3fa22ade57bd281f57f9",
+      "size": 34306
+    },
+    "src/plugins/cli-tui/image-paste.ts": {
+      "module": "plugin:cli-tui",
+      "sha256": "b011962e39d86631ce612f918ce4053176d60527228964eba4c27d2979ce011a",
+      "size": 21475
     },
     "src/plugins/cli-tui/index.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "04f155e7df61a2784efb6f4975d6ea67a8e533d605c03aa76290a958f9ee2753",
-      "size": 57904
+      "sha256": "a92cb44c66a38c7c316e71e1026efe7b8bec5876bb2a6c4be1f84359a6ef33e3",
+      "size": 67226
     },
     "src/plugins/cli-tui/input.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "5147c49386b0832800bf8f9e5c3d7846d03063e9bb25696bf8676ff3653c575a",
-      "size": 20094
+      "sha256": "5cbb0a251acb01f2148fc90822594511e19d3b3851abfe980bb7ef30f5ddd286",
+      "size": 20647
     },
     "src/plugins/cli-tui/mouse.ts": {
       "module": "plugin:cli-tui",
@@ -1117,18 +1123,18 @@
     },
     "src/plugins/cli-tui/render-transcript.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "1fb700ac6f5c50fe999d0e7b2db851fb3d925f8f978f8acf74823d69d6707615",
-      "size": 28207
+      "sha256": "45add75336a1001a38d682414db6f05e3e0b03acaf9456e1120f346d86b7e080",
+      "size": 31211
     },
     "src/plugins/cli-tui/renderer-types.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "e02bd43a1ba2c6ad9ba4f56b3e5bac6f212c560991ea22bd3c2383feb86c02b8",
-      "size": 13966
+      "sha256": "e406de4291de4a5ee689f0522c2ab28cca61a6abe9ff0eff60db8e5a536a98b3",
+      "size": 14398
     },
     "src/plugins/cli-tui/renderer.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "f3ca35a0c25dfeb77891c86675702cbfbad794ba604501331ca15bf3858a1f65",
-      "size": 69479
+      "sha256": "ec0c1cab99f29661d0746e8797533ae1619eef34be849814aa0dee9a420d9281",
+      "size": 71629
     },
     "src/plugins/cli.ts": {
       "module": "plugin:cli",

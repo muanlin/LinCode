@@ -26,11 +26,13 @@
     - [render-modal.ts](../../src/plugins/cli-tui/render-modal.ts)（紧凑自适应弹窗与内联输入渲染）
     - [input.ts](../../src/plugins/cli-tui/input.ts)（按键、中文 IME/粘贴、SGR 鼠标与快捷键解析）
     - [mouse.ts](../../src/plugins/cli-tui/mouse.ts)（主视图左键分发：权限弹层/工具分组/跳回最新在回合中可点击，输入类操作空闲门控）
-    - [commands.ts](../../src/plugins/cli-tui/commands.ts)（TUI 内置命令含 `/attach <路径|paste|list|clear>` 与工具目录展示）
+    - [commands.ts](../../src/plugins/cli-tui/commands.ts)（TUI 内置命令含 `/attach <路径|paste|preview|list|clear>` 与工具目录展示）
+    - [image-paste.ts](../../src/plugins/cli-tui/image-paste.ts)（跨平台剪贴板图片抓取、拖拽本地路径与网页图片 URL 自动缓存、路径型附件封装与系统看图器预览）
     - [autocomplete.ts](../../src/plugins/cli-tui/autocomplete.ts)（`/` 斜杠命令与 `@file` 工作区文件实时自动补全控制器）
     - [ansi.ts](../../src/plugins/cli-tui/ansi.ts)（ANSI 宽度计算与安全截断）
 - **测试文件**：
   - [cli-tui.test.ts](../../tests/unit/cli-tui.test.ts)
+  - [tui-image-paste.test.ts](../../tests/unit/tui-image-paste.test.ts)
   - [command-manager.test.ts](../../tests/unit/command-manager.test.ts)
   - [custom-commands.test.ts](../../tests/unit/custom-commands.test.ts)
   - [project-init.test.ts](../../tests/unit/project-init.test.ts)
