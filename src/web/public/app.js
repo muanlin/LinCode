@@ -158,7 +158,7 @@ function renderHeaderAndMeta() {
   const statusRight = $("status-right");
   if (statusRight) {
     statusRight.textContent = state.isRunning
-      ? "esc / ctrl+c cancel"
+      ? "esc cancel"
       : "ctrl+b panel  F1 keys  /help";
   }
 

@@ -45,6 +45,7 @@ import {
 import { TuiAutocompleteController } from "./autocomplete.ts";
 import { listSafeWorkspaceFiles } from "../../context/project-memory.ts";
 import { RawTuiInput, type SgrMouseEvent } from "./input.ts";
+import { copyTextToClipboard } from "./clipboard.ts";
 import { handleTuiLeftPress } from "./mouse.ts";
 import {
   PERMISSION_MENU_OPTIONS,
@@ -1169,13 +1170,40 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             return false;
           };
 
+          let mouseDrag:
+            | { kind: "input"; anchor: number }
+            | { kind: "transcript"; anchor: { line: number; col: number }; moved: boolean; pressEvent: SgrMouseEvent }
+            | undefined;
+
+          const copySelectedText = (text: string): void => {
+            if (!text) return;
+            copyTextToClipboard(text, tuiOut);
+            renderer.showStatusToast(`✓ 已复制 ${[...text].length} 个字符`);
+          };
+
           rawInput = new RawTuiInput(tuiIn, {
             isBusy: () => activeTurnController !== undefined,
-            onChange: (text, cursor) => {
-              renderer.setInputState(text, cursor, rawInput?.isMultiline);
+            onChange: (text, cursor, selection) => {
+              renderer.clearTranscriptSelection();
+              renderer.setInputState(text, cursor, rawInput?.isMultiline, selection);
               if (rawInput?.isMultiline || text.includes("\n")) closePopup();
               else syncPopup(text, cursor);
             },
+            onCopySelection: (text) => {
+              copySelectedText(text);
+            },
+            onCopyTranscriptSelection: () => {
+              if (!renderer.hasTranscriptSelection()) {
+                return false;
+              }
+              const text = renderer.getSelectedTranscriptText();
+              if (text.length > 0) {
+                copySelectedText(text);
+              }
+              renderer.clearTranscriptSelection();
+              return true;
+            },
+            onClearTranscriptSelection: () => renderer.clearTranscriptSelection(),
             onScroll: (deltaLines) => {
               renderer.scrollBy(deltaLines);
             },
@@ -1350,51 +1378,121 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 return;
               }
 
-              handleTuiLeftPress(ev, {
-                renderer,
-                isTurnActive: () => activeTurnController !== undefined,
-                isPermPopupOpen: () => permPopupOpen,
-                closePermPopup,
-                closePopup,
-                togglePermissionPopover,
-                setPermissionMode: (mode) => permissionService?.setPermissionMode(mode),
-                applyPopupSelection: (index) => {
-                  autocomplete.setSelectedIndex(index);
-                  applyPopupSelection("enter");
-                },
-                clickSidebarFile: (index) => {
-                  if (index !== renderer.getSelectedFileIndex()) {
-                    renderer.selectSidebarFile(index);
-                  } else {
+              const dispatchMainLeftPress = (pressEv: SgrMouseEvent): void => {
+                handleTuiLeftPress(pressEv, {
+                  renderer,
+                  isTurnActive: () => activeTurnController !== undefined,
+                  isPermPopupOpen: () => permPopupOpen,
+                  closePermPopup,
+                  closePopup,
+                  togglePermissionPopover,
+                  setPermissionMode: (mode) => permissionService?.setPermissionMode(mode),
+                  applyPopupSelection: (index) => {
+                    autocomplete.setSelectedIndex(index);
+                    applyPopupSelection("enter");
+                  },
+                  clickSidebarFile: (index) => {
+                    if (index !== renderer.getSelectedFileIndex()) {
+                      renderer.selectSidebarFile(index);
+                    } else {
+                      const selected = renderer.getSelectedFileChange();
+                      if (selected) {
+                        openFileDiffDetailModal(dialogService, selected, false);
+                      }
+                    }
+                  },
+                  openSelectedFileDiff: () => {
                     const selected = renderer.getSelectedFileChange();
                     if (selected) {
                       openFileDiffDetailModal(dialogService, selected, false);
                     }
-                  }
-                },
-                openSelectedFileDiff: () => {
-                  const selected = renderer.getSelectedFileChange();
-                  if (selected) {
-                    openFileDiffDetailModal(dialogService, selected, false);
-                  }
-                },
-                cycleThinking: () => {
-                  const supported = modelSwitcher?.getSupportedThinkingLevels?.() ?? [];
-                  if (supported.length > 0 && modelSwitcher?.setThinkingLevel) {
-                    const cycle: Array<typeof model.thinkingLevel> = [undefined, ...supported];
-                    const idx = cycle.indexOf(model.thinkingLevel);
-                    const next = cycle[(idx + 1) % cycle.length];
-                    try {
-                      modelSwitcher.setThinkingLevel(next);
-                    } catch {
-                      // 忽略不可切换模型的点击
+                  },
+                  cycleThinking: () => {
+                    const supported = modelSwitcher?.getSupportedThinkingLevels?.() ?? [];
+                    if (supported.length > 0 && modelSwitcher?.setThinkingLevel) {
+                      const cycle: Array<typeof model.thinkingLevel> = [undefined, ...supported];
+                      const idx = cycle.indexOf(model.thinkingLevel);
+                      const next = cycle[(idx + 1) % cycle.length];
+                      try {
+                        modelSwitcher.setThinkingLevel(next);
+                      } catch {
+                        // 忽略不可切换模型的点击
+                      }
                     }
+                  },
+                  setInputCursor: (cursorIndex) => rawInput?.setCursor(cursorIndex),
+                  isAutocompleteOpen: () => autocomplete.isOpen(),
+                  dismissAutocomplete: () => autocomplete.dismiss()
+                });
+              };
+
+              // 处理拖拽选区（输入框选区复制/删除 & 会话区任意文本选区复制）
+              if (ev.kind === "drag" && ev.button === "left") {
+                if (mouseDrag?.kind === "input" && activeTurnController === undefined) {
+                  const nextCursor = renderer.hitTestInputCursor(ev.x, ev.y);
+                  if (nextCursor !== undefined) {
+                    rawInput?.setSelection(mouseDrag.anchor, nextCursor);
                   }
-                },
-                setInputCursor: (cursorIndex) => rawInput?.setCursor(cursorIndex),
-                isAutocompleteOpen: () => autocomplete.isOpen(),
-                dismissAutocomplete: () => autocomplete.dismiss()
-              });
+                } else if (mouseDrag?.kind === "transcript") {
+                  const pt = renderer.hitTestTranscriptPoint(ev.x, ev.y);
+                  if (pt && (pt.line !== mouseDrag.anchor.line || pt.col !== mouseDrag.anchor.col)) {
+                    mouseDrag.moved = true;
+                    renderer.setTranscriptSelection(mouseDrag.anchor, pt);
+                  }
+                }
+                return;
+              }
+
+              if (ev.kind === "release" && ev.button === "left") {
+                const activeDrag = mouseDrag;
+                mouseDrag = undefined;
+                if (activeDrag?.kind === "transcript") {
+                  if (activeDrag.moved) {
+                    const text = renderer.getSelectedTranscriptText();
+                    if (text.length > 0) {
+                      copySelectedText(text);
+                    }
+                    return;
+                  }
+                  dispatchMainLeftPress(activeDrag.pressEvent);
+                }
+                return;
+              }
+
+              if (ev.kind === "press" && ev.button === "left") {
+                mouseDrag = undefined;
+                if (
+                  hit.target === "input" &&
+                  !permPopupOpen &&
+                  activeTurnController === undefined
+                ) {
+                  renderer.clearTranscriptSelection();
+                  rawInput?.setCursor(hit.cursorIndex);
+                  mouseDrag = { kind: "input", anchor: hit.cursorIndex };
+                  return;
+                }
+                const transcriptPt =
+                  !permPopupOpen &&
+                  hit.target !== "input_permission" &&
+                  hit.target !== "input_thinking" &&
+                  hit.target !== "popup_item" &&
+                  hit.target !== "popup_box" &&
+                  hit.target !== "sidebar_file" &&
+                  hit.target !== "sidebar_diff" &&
+                  hit.target !== "sidebar_box" &&
+                  hit.target !== "jump_latest"
+                    ? renderer.hitTestTranscriptPoint(ev.x, ev.y)
+                    : undefined;
+                if (transcriptPt) {
+                  rawInput?.clearSelection();
+                  renderer.clearTranscriptSelection();
+                  mouseDrag = { kind: "transcript", anchor: transcriptPt, moved: false, pressEvent: ev };
+                  return;
+                }
+                renderer.clearTranscriptSelection();
+              }
+
+              dispatchMainLeftPress(ev);
             }
           });
           rawInput.start();

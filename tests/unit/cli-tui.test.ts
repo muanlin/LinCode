@@ -230,7 +230,7 @@ describe("cli-tui 插件与渲染器", () => {
     assert.ok(buf.includes("\x1b]0;LinCode\x07"));
     assert.ok(buf.includes("█"));
     assert.ok(buf.includes("tab mode"));
-    assert.ok(buf.includes("ctrl+c exit"));
+    assert.ok(buf.includes("esc exit"));
     assert.ok(buf.includes("\x1b[?1049l"));
   });
 
@@ -2928,5 +2928,190 @@ describe("cli-tui 产品品牌配置（TuiBrand）", () => {
     assert.ok(output.includes("正在关闭 LinEDA"));
     assert.ok(output.includes("LinEDA v1.2.0 (LinCode runtime v"));
     assert.ok(!output.includes("LinCode 诊断与帮助"));
+  });
+
+  it("斜杠命令补全按 Enter 直接执行（不再因 usage 含占位符只补空格），按 Tab 保留补全加空格", async () => {
+    const { TuiAutocompleteController } = await import("../../src/plugins/cli-tui/autocomplete.ts");
+    const fakeCommands = {
+      register: () => () => {},
+      list: () => [
+        {
+          name: "/models",
+          description: "管理提供商与模型",
+          usage: "/models [add <id> <baseUrl>]",
+          execute: () => {}
+        }
+      ],
+      search: (q: string) =>
+        "/models".includes(q.toLowerCase())
+          ? [
+              {
+                name: "/models",
+                description: "管理提供商与模型",
+                usage: "/models [add <id> <baseUrl>]",
+                execute: () => {}
+              }
+            ]
+          : [],
+      get: () => undefined,
+      execute: async () => false,
+      executeWithResult: async () => ({ handled: false, action: "none" as const })
+    };
+    const ac = new TuiAutocompleteController({
+      commands: fakeCommands,
+      listWorkspaceFiles: async () => [],
+      onRender: () => {}
+    });
+
+    ac.sync("/mod", 4);
+    assert.equal(ac.isOpen(), true);
+    assert.deepEqual(ac.confirm("enter"), { type: "submit", line: "/models" });
+
+    ac.sync("/mod", 4);
+    assert.deepEqual(ac.confirm("tab"), { type: "replace", text: "/models ", cursor: 8 });
+    ac.dispose();
+  });
+
+  it("parseSgrMouseEvent 支持左键拖拽事件且继续过滤无按键悬停；RawTuiInput 支持选区复制/剪切/删除/替换", () => {
+    assert.deepEqual(parseSgrMouseEvent("\x1b[<32;12;5M"), {
+      kind: "drag",
+      button: "left",
+      x: 12,
+      y: 5
+    });
+    assert.equal(parseSgrMouseEvent("\x1b[<35;12;5M"), undefined);
+
+    const fakeStdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setRawMode: () => {},
+      resume: () => {},
+      pause: () => {}
+    }) as unknown as NodeJS.ReadStream;
+
+    const copied: string[] = [];
+    let interrupted = 0;
+    let latestText = "";
+    const input = new RawTuiInput(fakeStdin, {
+      isBusy: () => false,
+      onChange: (text) => {
+        latestText = text;
+      },
+      onSubmit: () => {},
+      onInterrupt: () => {
+        interrupted += 1;
+      },
+      onScroll: () => {},
+      onClear: () => {},
+      onCopySelection: (text) => copied.push(text)
+    });
+
+    input.start();
+    input.setText("hello world");
+    // 选中 "world"，按 Ctrl+C 应复制而不中断
+    input.setSelection(6, 11);
+    assert.equal(input.getSelectedText(), "world");
+    fakeStdin.emit("data", Buffer.from("\x03")); // Ctrl+C
+    assert.deepEqual(copied, ["world"]);
+    assert.equal(interrupted, 0);
+    assert.equal(input.getSelection(), undefined);
+
+    // 选中 "hello" 并按 Backspace 删除
+    input.setSelection(0, 5);
+    fakeStdin.emit("data", Buffer.from("\x7f")); // Backspace
+    assert.equal(latestText, " world");
+
+    // 选中 "world" 并输入替换文本
+    input.setSelection(1, 6);
+    fakeStdin.emit("data", Buffer.from("LinCode"));
+    assert.equal(latestText, " LinCode");
+
+    // 选中 "Lin" 按 Ctrl+X 剪切
+    input.setSelection(1, 4);
+    fakeStdin.emit("data", Buffer.from("\x18")); // Ctrl+X
+    assert.deepEqual(copied, ["world", "Lin"]);
+    assert.equal(latestText, " Code");
+    input.stop();
+  });
+
+  it("TuiRenderer 支持会话页鼠标跨行选区精确提取纯文本并叠加高亮", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 80,
+      rows: 24,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, true);
+    renderer.renderBanner({
+      modelName: "mock",
+      cwd: "E:\\LinCode",
+      toolNames: [],
+      sessionCount: 0
+    });
+    renderer.appendUserMessage("你好世界");
+    renderer.onTextDelta("模型回答 ABC 123");
+    renderer.onTurnEnd({ steps: 1, toolCallsExecuted: 0, status: "completed", endReason: "已完成" });
+    renderer.renderInfo("提示信息 XYZ");
+
+    const ptStart = renderer.hitTestTranscriptPoint(3, 2);
+    const ptEnd = renderer.hitTestTranscriptPoint(40, 8);
+    assert.ok(ptStart);
+    assert.ok(ptEnd);
+
+    buf = "";
+    renderer.setTranscriptSelection(ptStart!, ptEnd!);
+    assert.equal(renderer.hasTranscriptSelection(), true);
+    assert.ok(buf.includes("\x1b[48;5;25;38;5;255m"), "选区应渲染高亮背景");
+    const selected = renderer.getSelectedTranscriptText();
+    assert.ok(selected.includes("你好世界"), `选区应包含用户输入，实际: ${selected}`);
+    assert.ok(selected.includes("模型回答 ABC 123"), `选区应包含模型回答，实际: ${selected}`);
+    renderer.clearTranscriptSelection();
+    assert.equal(renderer.hasTranscriptSelection(), false);
+    renderer.dispose();
+  });
+
+  it("Esc 在生成中中断回答、在空闲无弹层/选区时退出，Ctrl+C 无选区时不误触发中断", async () => {
+    const fakeStdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setRawMode: () => {},
+      resume: () => {},
+      pause: () => {}
+    }) as unknown as NodeJS.ReadStream;
+
+    let busy = true;
+    let interrupts = 0;
+    const input = new RawTuiInput(fakeStdin, {
+      isBusy: () => busy,
+      onChange: () => {},
+      onSubmit: () => {},
+      onInterrupt: () => {
+        interrupts += 1;
+      },
+      onScroll: () => {},
+      onClear: () => {}
+    });
+
+    input.start();
+    // 生成中：Ctrl+C 无选区不中断；Esc 中断当前生成
+    fakeStdin.emit("data", Buffer.from("\x03"));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(interrupts, 0);
+
+    fakeStdin.emit("data", Buffer.from("\x1b"));
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(interrupts, 1);
+
+    // 空闲无选区无弹窗：Esc 触发退出，Ctrl+C 不触发退出
+    busy = false;
+    fakeStdin.emit("data", Buffer.from("\x03"));
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(interrupts, 1);
+
+    fakeStdin.emit("data", Buffer.from("\x1b"));
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(interrupts, 2);
+    input.stop();
   });
 });

@@ -907,7 +907,15 @@ export function createModelManagerPlugin(): PluginDefinition<ModelManagerConfig>
                     ? "disabled"
                     : arg === "default" || arg === "默认"
                       ? undefined
-                      : (arg as ThinkingLevel);
+                      : arg === "低"
+                        ? "low"
+                        : arg === "中"
+                          ? "medium"
+                          : arg === "高"
+                            ? "high"
+                            : arg === "最高"
+                              ? "max"
+                              : (arg as ThinkingLevel);
               if (
                 arg !== "default" &&
                 arg !== "默认" &&

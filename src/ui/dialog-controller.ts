@@ -369,7 +369,18 @@ export class DialogSelectorController implements DialogService {
     }
 
     if (key.ctrl && key.name === "e") {
-      this.handleAction("export");
+      const hasEditProvider = this.activeModal.actions?.some((a) => a.key === "edit_provider");
+      this.handleAction(hasEditProvider ? "edit_provider" : "export");
+      return true;
+    }
+
+    if (key.ctrl && key.name === "s") {
+      this.handleAction("save");
+      return true;
+    }
+
+    if (key.ctrl && key.name === "a" && !this.activeModal.onSubmitInput) {
+      this.handleAction("select_all");
       return true;
     }
 

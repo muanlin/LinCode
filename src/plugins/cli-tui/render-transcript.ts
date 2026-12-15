@@ -112,6 +112,7 @@ export function buildInputCardLines(params: {
   isBusy: boolean;
   inputText: string;
   inputCursor: number;
+  inputSelection?: { start: number; end: number } | undefined;
   maxInputRows?: number;
   multiline?: boolean;
   isBuildMode: boolean;
@@ -138,7 +139,7 @@ export function buildInputCardLines(params: {
   let cursorColOffset = 3;
   let cursorRowOffset = 1;
   if (params.isBusy || !params.inputText) {
-    content.push(" " + s.dim(params.isBusy ? "生成中... 按 Ctrl+C 取消" : params.placeholderText));
+    content.push(" " + s.dim(params.isBusy ? "生成中... 按 Esc 取消" : params.placeholderText));
   } else {
     // 显示折行不改变原文，保留每行起点供鼠标定位。
     const rows = [{ start: 0, text: "" }];
@@ -161,7 +162,21 @@ export function buildInputCardLines(params: {
     const limit = Math.max(1, params.maxInputRows ?? 6);
     const first = Math.max(0, Math.min(current - Math.floor(limit / 2), rows.length - limit));
     inputRows.push(...rows.slice(first, first + limit));
-    for (const row of inputRows) content.push(" " + s.brightWhite(row.text.replaceAll("\t", "  ")));
+    for (const row of inputRows) {
+      const sel = params.inputSelection;
+      const rowEnd = row.start + row.text.length;
+      if (sel && sel.end > row.start && sel.start < rowEnd) {
+        const relStart = Math.max(0, sel.start - row.start);
+        const relEnd = Math.min(row.text.length, sel.end - row.start);
+        const before = row.text.slice(0, relStart).replaceAll("\t", "  ");
+        const chosen = row.text.slice(relStart, relEnd).replaceAll("\t", "  ");
+        const after = row.text.slice(relEnd).replaceAll("\t", "  ");
+        const highlighted = s.enabled ? `\x1b[48;5;25;38;5;255m${chosen}\x1b[0m` : chosen;
+        content.push(" " + (before ? s.brightWhite(before) : "") + highlighted + (after ? s.brightWhite(after) : ""));
+      } else {
+        content.push(" " + s.brightWhite(row.text.replaceAll("\t", "  ")));
+      }
+    }
     cursorRowOffset += current - first;
     cursorColOffset += displayWidth(params.inputText.slice(rows[current]!.start, params.inputCursor).replaceAll("\t", "  "));
   }
@@ -713,7 +728,7 @@ export function buildBoxBannerText(
     `${s.dim("CWD     ")} ${info.cwd}`,
     `${s.dim("Tools   ")} ${toolsText}`,
     `${s.dim("Session ")} ${info.sessionCount} messages`,
-    `${s.dim("Commands")} ${s.cyan("/help")}  ${s.cyan("/tools")}  ${s.cyan("/clear")}  ${s.cyan("/exit")}  ${s.gray("· Ctrl+C cancel")}`
+    `${s.dim("Commands")} ${s.cyan("/help")}  ${s.cyan("/tools")}  ${s.cyan("/clear")}  ${s.cyan("/exit")}  ${s.gray("· Esc cancel")}`
   ];
 
   const lines = [topBorder];

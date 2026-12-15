@@ -341,11 +341,11 @@ export function buildShortcutsLines(productName = "LinCode"): string[] {
     ["Ctrl+G", "打开本会话文件变更 Diff 详情弹窗"],
     ["Ctrl+K / F1", "打开快捷键面板"],
     ["Ctrl+L", "清屏并重绘终端界面"],
-    ["Ctrl+C", `中断当前生成（空闲时退出 ${productName}）`],
+    ["Ctrl+C / Ctrl+X", "复制 / 剪切选区文字（输入框与会话区支持鼠标拖拽选区）"],
     ["PgUp / PgDn", "上下滚动对话记录或弹窗预览"],
     ["↑ / ↓", "浏览输入历史或切换弹窗选项"],
-    ["/", "打开斜杠命令补全弹窗"],
-    ["Esc", "关闭弹窗 / 返回上级 / 取消补全"],
+    ["/", "打开斜杠命令补全弹窗（Enter 直接执行，Tab 补全参数）"],
+    ["Esc", `关闭弹窗/取消补全；生成中中断回答，空闲时退出 ${productName}`],
     ["Ctrl+E / Ctrl+D", "会话弹窗内：导出会话 / 删除会话"]
   ];
   return rows.map(([key, desc]) => `  ${padDisplayEnd(key, 18)}${desc}`);
@@ -484,7 +484,7 @@ function buildHelpCategories(ctx: SlashCommandContext): Array<{
           "Errors:",
           "  401             API Key 未配置或无效",
           "  429 / 5xx       限流或服务端错误",
-          "  timeout         网络超时或 Ctrl+C 中断",
+          "  timeout         网络超时或 Esc 中断",
           "  budget_exhausted 达到 maxSteps 上限"
         ]);
       }

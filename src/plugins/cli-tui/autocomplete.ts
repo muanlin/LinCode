@@ -183,8 +183,7 @@ export class TuiAutocompleteController {
       return { type: "replace", text: nextText, cursor: nextCursor };
     }
 
-    const needsArg = item.usage?.includes("<") ?? false;
-    if (mode === "tab" || (needsArg && this.currentText.trim() !== item.name)) {
+    if (mode === "tab") {
       this.close();
       return { type: "replace", text: `${item.name} `, cursor: item.name.length + 1 };
     }

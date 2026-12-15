@@ -73,6 +73,10 @@ import {
   renderSlashPopup
 } from "./render-modal.ts";
 import {
+  highlightStyledLineByDisplayCols,
+  slicePlainTextByDisplayCols
+} from "./clipboard.ts";
+import {
   buildBigLogoLines,
   buildBoxBannerText,
   buildInputCardLines,
@@ -108,6 +112,16 @@ export class TuiRenderer {
   private inputText = "";
   private multiline = false;
   private inputCursor = 0; // 字符索引 (code units)
+  private inputSelection: { start: number; end: number } | undefined;
+  private lastRenderedTranscriptLines: string[] = [];
+  private lastTranscriptArea:
+    | { startRow: number; endRow: number; startCol: number; maxCols: number; startIdx: number }
+    | undefined;
+  private transcriptSelection:
+    | { startLine: number; startCol: number; endLine: number; endCol: number }
+    | undefined;
+  private statusToast: string | undefined;
+  private statusToastTimer: ReturnType<typeof setTimeout> | undefined;
   private isBusy = false;
   private busyLabel = "";
   private spinnerTimer: ReturnType<typeof setInterval> | undefined;
@@ -357,10 +371,134 @@ export class TuiRenderer {
     return this.isBuildMode() ? this.style.purple(text) : this.style.blue(text);
   }
 
-  setInputState(text: string, cursor: number, multiline = false): void {
+  setInputState(
+    text: string,
+    cursor: number,
+    multiline = false,
+    selection?: { start: number; end: number }
+  ): void {
     this.multiline = multiline;
     this.inputText = text;
     this.inputCursor = Math.max(0, Math.min(text.length, cursor));
+    this.inputSelection =
+      selection && selection.end > selection.start
+        ? {
+            start: Math.max(0, Math.min(text.length, selection.start)),
+            end: Math.max(0, Math.min(text.length, selection.end))
+          }
+        : undefined;
+    if (this.out.isTTY) {
+      this.renderViewport();
+    }
+  }
+
+  hitTestInputCursor(x: number, y: number): number | undefined {
+    const input = this.lastInputHitbox;
+    if (!input || input.inputRows.length === 0) {
+      return undefined;
+    }
+    const targetCol = Math.max(0, x - input.textStartCol);
+    const row = input.inputRows[Math.max(0, Math.min(y - input.top - 1, input.inputRows.length - 1))];
+    let widthAcc = 0;
+    let cursorIndex = row?.start ?? 0;
+    for (const ch of row?.text ?? "") {
+      const cw = ch === "\t" ? 2 : displayWidth(ch);
+      if (widthAcc + cw / 2 > targetCol) {
+        break;
+      }
+      widthAcc += cw;
+      cursorIndex += ch.length;
+    }
+    return cursorIndex;
+  }
+
+  hitTestTranscriptPoint(x: number, y: number): { line: number; col: number } | undefined {
+    const area = this.lastTranscriptArea;
+    if (!area || this.lastRenderedTranscriptLines.length === 0) {
+      return undefined;
+    }
+    if (y < area.startRow || y > area.endRow || x < 1 || x > area.startCol + area.maxCols) {
+      return undefined;
+    }
+    const absLine = Math.max(
+      0,
+      Math.min(this.lastRenderedTranscriptLines.length - 1, area.startIdx + (y - area.startRow))
+    );
+    const col = Math.max(0, Math.min(area.maxCols, x - area.startCol));
+    return { line: absLine, col };
+  }
+
+  setTranscriptSelection(
+    anchor: { line: number; col: number },
+    focus: { line: number; col: number }
+  ): void {
+    const forward =
+      anchor.line < focus.line || (anchor.line === focus.line && anchor.col <= focus.col);
+    const start = forward ? anchor : focus;
+    const end = forward ? focus : anchor;
+    if (start.line === end.line && start.col === end.col) {
+      this.clearTranscriptSelection();
+      return;
+    }
+    this.transcriptSelection = {
+      startLine: start.line,
+      startCol: start.col,
+      endLine: end.line,
+      endCol: end.col
+    };
+    if (this.out.isTTY) {
+      this.renderViewport();
+    }
+  }
+
+  hasTranscriptSelection(): boolean {
+    return this.transcriptSelection !== undefined;
+  }
+
+  clearTranscriptSelection(): boolean {
+    if (!this.transcriptSelection) {
+      return false;
+    }
+    this.transcriptSelection = undefined;
+    if (this.out.isTTY) {
+      this.renderViewport();
+    }
+    return true;
+  }
+
+  getSelectedTranscriptText(): string {
+    const sel = this.transcriptSelection;
+    if (!sel || this.lastRenderedTranscriptLines.length === 0) {
+      return "";
+    }
+    const parts: string[] = [];
+    const lastIdx = Math.min(sel.endLine, this.lastRenderedTranscriptLines.length - 1);
+    for (let lineIdx = Math.max(0, sel.startLine); lineIdx <= lastIdx; lineIdx++) {
+      const styled = this.lastRenderedTranscriptLines[lineIdx] ?? "";
+      const lineWidth = Math.max(1, displayWidth(styled));
+      const cStart = lineIdx === sel.startLine ? sel.startCol : 0;
+      const cEnd = lineIdx === sel.endLine ? sel.endCol : lineWidth;
+      parts.push(slicePlainTextByDisplayCols(styled, cStart, cEnd).trimEnd());
+    }
+    return parts.join("\n").replace(/\n+$/, "");
+  }
+
+  showStatusToast(message: string, durationMs = 2200): void {
+    this.statusToast = message;
+    if (this.statusToastTimer) {
+      clearTimeout(this.statusToastTimer);
+      this.statusToastTimer = undefined;
+    }
+    if (durationMs > 0) {
+      this.statusToastTimer = setTimeout(() => {
+        this.statusToast = undefined;
+        this.statusToastTimer = undefined;
+        if (this.out.isTTY) {
+          this.renderViewport();
+        }
+      }, durationMs);
+      this.statusToastTimer.unref?.();
+    }
     if (this.out.isTTY) {
       this.renderViewport();
     }
@@ -1220,6 +1358,9 @@ export class TuiRenderer {
     this.welcomeNotice = undefined;
     this.welcomeNotice = undefined;
     this.entries.length = 0;
+    this.lastRenderedTranscriptLines = [];
+    this.lastTranscriptArea = undefined;
+    this.transcriptSelection = undefined;
     this.sessionTitle = "";
     this.transcriptTop = undefined;
     this.lastTokens = 0;
@@ -1239,6 +1380,10 @@ export class TuiRenderer {
 
   dispose(): void {
     this.stopSpinner();
+    if (this.statusToastTimer) {
+      clearTimeout(this.statusToastTimer);
+      this.statusToastTimer = undefined;
+    }
     this.exitAltScreen();
   }
 
@@ -1300,7 +1445,7 @@ export class TuiRenderer {
       const cardTop = startRow + logoLines.length + 4;
       const hintRow = cardTop + cardLines.length + 1;
       const cwdText = s.dim(truncatePlain(this.bannerInfo.cwd, Math.max(14, cardW - 30)));
-      const keysText = `${s.brightWhite("tab")} ${s.dim("mode")}  ${s.brightWhite("/")} ${s.dim("commands")}  ${s.brightWhite("ctrl+c")} ${s.dim("exit")}`;
+      const keysText = `${s.brightWhite("tab")} ${s.dim("mode")}  ${s.brightWhite("/")} ${s.dim("commands")}  ${s.brightWhite("esc")} ${s.dim("exit")}`;
       const hintGap = Math.max(1, cardW - displayWidth(cwdText) - displayWidth(keysText));
       frameParts.push(moveTo(hintRow, cardLeft) + cwdText + " ".repeat(hintGap) + keysText);
 
@@ -1409,6 +1554,7 @@ export class TuiRenderer {
     // 底部预留 3 行弹性留白，防止长内容最后几行紧贴输入框难以阅读
     const renderedLines =
       rawRenderedLines.length > 0 ? [...rawRenderedLines, "", "", ""] : rawRenderedLines;
+    this.lastRenderedTranscriptLines = renderedLines;
     const maxScroll = Math.max(0, renderedLines.length - bodyHeight);
     const startIdx = Math.min(this.transcriptTop ?? maxScroll, maxScroll);
     this.lastTranscriptStart = startIdx;
@@ -1417,9 +1563,25 @@ export class TuiRenderer {
     const endIdx = Math.min(renderedLines.length, startIdx + bodyHeight);
     const scrollOffset = maxScroll - startIdx;
     const visible = renderedLines.slice(startIdx, endIdx);
+    this.lastTranscriptArea = {
+      startRow: headerRows + 1,
+      endRow: headerRows + Math.max(1, visible.length),
+      startCol: 3,
+      maxCols: Math.max(1, mainCols - 4),
+      startIdx
+    };
 
     for (let i = 0; i < visible.length; i++) {
-      frameParts.push(moveTo(headerRows + 1 + i, 3) + visible[i]!);
+      const absLine = startIdx + i;
+      let renderedLine = visible[i]!;
+      const tSel = this.transcriptSelection;
+      if (tSel && absLine >= tSel.startLine && absLine <= tSel.endLine) {
+        const lineW = Math.max(1, displayWidth(renderedLine));
+        const cStart = absLine === tSel.startLine ? tSel.startCol : 0;
+        const cEnd = absLine === tSel.endLine ? tSel.endCol : lineW;
+        renderedLine = highlightStyledLineByDisplayCols(renderedLine, cStart, cEnd, s.enabled);
+      }
+      frameParts.push(moveTo(headerRows + 1 + i, 3) + renderedLine);
     }
     for (const header of reasoningHeaders) {
       if (header.line >= startIdx && header.line < endIdx) {
@@ -1508,16 +1670,18 @@ export class TuiRenderer {
     // 最底行状态栏（上方留 1 行黑色间距，保持单行克制不重复）
     const cwd = this.bannerInfo?.cwd ?? process.cwd();
     const pulseBar = this.isBusy ? `${this.buildBusyPulseBar()} ` : "";
-    const statusLeft = pulseBar + s.dim(truncatePlain(cwd, Math.max(14, cols - 48)));
+    const statusLeft = this.statusToast
+      ? `${pulseBar}${s.green(this.statusToast)}`
+      : pulseBar + s.dim(truncatePlain(cwd, Math.max(14, cols - 48)));
     const scrollHint =
       scrollOffset > 0 ? `${s.yellow(`↑${scrollOffset}`)} · ` : "";
     const tokenText =
       !showSidebar && this.lastTokens > 0 ? `${this.lastTokens} tokens · ` : "";
     const statusRight = this.isBusy
-      ? `${s.dim(`${scrollHint}${tokenText}`)}${s.brightWhite("ctrl+c")} ${s.dim("cancel")}`
+      ? `${s.dim(`${scrollHint}${tokenText}`)}${s.brightWhite("esc")} ${s.dim("cancel")}`
       : cols >= 96
-        ? `${s.dim(`${scrollHint}${tokenText}`)}${s.brightWhite("ctrl+b")} ${s.dim(showSidebar ? "hide" : "panel")}  ${s.brightWhite("ctrl+k")} ${s.dim("keys")}  ${s.brightWhite("ctrl+c")} ${s.dim("exit")}`
-        : `${s.dim(`${scrollHint}${tokenText}`)}${s.brightWhite("tab")} ${s.dim("mode")}  ${s.brightWhite("ctrl+k")} ${s.dim("keys")}  ${s.brightWhite("ctrl+c")} ${s.dim("exit")}`;
+        ? `${s.dim(`${scrollHint}${tokenText}`)}${s.brightWhite("ctrl+b")} ${s.dim(showSidebar ? "hide" : "panel")}  ${s.brightWhite("ctrl+k")} ${s.dim("keys")}  ${s.brightWhite("esc")} ${s.dim("exit")}`
+        : `${s.dim(`${scrollHint}${tokenText}`)}${s.brightWhite("tab")} ${s.dim("mode")}  ${s.brightWhite("ctrl+k")} ${s.dim("keys")}  ${s.brightWhite("esc")} ${s.dim("exit")}`;
     const statusGap = Math.max(1, cols - displayWidth(statusLeft) - displayWidth(statusRight) - 4);
     frameParts.push(moveTo(rows, 3) + statusLeft + " ".repeat(statusGap) + statusRight);
 
@@ -1869,6 +2033,7 @@ export class TuiRenderer {
       isBusy: this.isBusy,
       inputText: this.inputText,
       inputCursor: this.inputCursor,
+      inputSelection: this.inputSelection,
       isBuildMode: this.isBuildMode(),
       themeBarCode: this.themeBarCode(),
       themeText: (text) => this.themeText(text),

@@ -175,4 +175,44 @@ describe("/models 统一模型管理器弹窗交互", () => {
       await runtime.shutdown();
     }
   });
+
+  it("/thinking 支持中文与英文思考档位参数，且自动推导推理模型档位", async () => {
+    const prevKey = process.env["DEEPSEEK_API_KEY"];
+    process.env["DEEPSEEK_API_KEY"] = "sk-deepseek-test-123456";
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    try {
+      await runtime.startAll([
+        { plugin: createCommandsPlugin() },
+        { plugin: createDialogSelectorPlugin() },
+        { plugin: createModelManagerPlugin(), config: { providerId: "deepseek", modelId: "deepseek-flash" } }
+      ]);
+
+      const commands = runtime.getService(CommandRegistryKey);
+      const switcher = runtime.getService(ModelSwitcherKey);
+      const logs: string[] = [];
+      const io: SlashCommandIo = {
+        info: (m) => logs.push(m),
+        warn: (m) => logs.push(m),
+        error: (m) => logs.push(m),
+        raw: (m) => logs.push(m)
+      };
+
+      await commands.execute("/thinking 高", process.cwd(), io);
+      assert.equal(switcher.getCurrentModel().thinkingLevel, "high");
+
+      await commands.execute("/thinking 最高", process.cwd(), io);
+      assert.equal(switcher.getCurrentModel().thinkingLevel, "max");
+
+      await commands.execute("/thinking 默认", process.cwd(), io);
+      assert.equal(switcher.getCurrentModel().thinkingLevel, undefined);
+      assert.ok(logs.some((line) => line.includes("高")));
+    } finally {
+      await runtime.shutdown();
+      if (prevKey === undefined) {
+        delete process.env["DEEPSEEK_API_KEY"];
+      } else {
+        process.env["DEEPSEEK_API_KEY"] = prevKey;
+      }
+    }
+  });
 });

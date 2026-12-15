@@ -13,15 +13,26 @@ import type {
 } from "../contracts/model.ts";
 import { resolveModelContextSpecs } from "./model-specs.ts";
 
-/** 按思考透传风格返回默认支持的档位 */
+/** 按思考透传风格与模型名称推导支持的思考档位 */
 export function resolveThinkingLevels(
   provider: Pick<ModelProviderConfig, "thinkingStyle">,
-  model?: Pick<ProviderModelConfig, "thinkingLevels"> | undefined
+  model?: Pick<ProviderModelConfig, "thinkingLevels"> & { id?: string | undefined } | undefined
 ): readonly ThinkingLevel[] {
   if (model?.thinkingLevels !== undefined) {
     return [...model.thinkingLevels];
   }
-  return defaultThinkingLevelsForStyle(provider.thinkingStyle ?? "none");
+  const byStyle = defaultThinkingLevelsForStyle(provider.thinkingStyle ?? "none");
+  if (byStyle.length > 0) {
+    return byStyle;
+  }
+  const bare = (model?.id ?? "").trim().toLowerCase();
+  if (/^(deepseek-v4|deepseek-flash|deepseek-reasoner|deepseek-r1|o1|o3|o4|gpt-5)/.test(bare)) {
+    return ["disabled", "enabled", "low", "medium", "high", "max"];
+  }
+  if (/^(glm-4\.[67]|glm-5|qwq|qwen3|spark-x2\.6)/.test(bare)) {
+    return ["enabled", "disabled"];
+  }
+  return [];
 }
 
 export function defaultThinkingLevelsForStyle(style: ThinkingWireStyle): readonly ThinkingLevel[] {

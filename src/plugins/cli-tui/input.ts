@@ -10,10 +10,15 @@ import { StringDecoder } from "node:string_decoder";
 import { PassThrough } from "node:stream";
 
 export interface SgrMouseEvent {
-  kind: "press" | "release" | "wheel";
+  kind: "press" | "release" | "drag" | "wheel";
   button: "left" | "middle" | "right" | "wheelUp" | "wheelDown";
   x: number;
   y: number;
+}
+
+export interface InputSelectionRange {
+  start: number;
+  end: number;
 }
 
 const SGR_MOUSE_RE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/;
@@ -44,12 +49,22 @@ export function parseSgrMouseEvent(sequence: string): SgrMouseEvent | undefined 
     };
   }
 
-  // 忽略纯移动/拖拽事件 (bit 32)，避免误触发点击
+  // 移动事件 (bit 32)：忽略无按键的悬停移动 (baseButton === 3)，保留按住拖拽事件
+  const baseButton = code & 0b11;
   if ((code & 32) !== 0) {
-    return undefined;
+    if (baseButton === 3) {
+      return undefined;
+    }
+    const button: SgrMouseEvent["button"] =
+      baseButton === 0 ? "left" : baseButton === 1 ? "middle" : "right";
+    return {
+      kind: "drag",
+      button,
+      x,
+      y
+    };
   }
 
-  const baseButton = code & 0b11;
   const button: SgrMouseEvent["button"] =
     baseButton === 0 ? "left" : baseButton === 1 ? "middle" : "right";
   return {
@@ -61,9 +76,12 @@ export function parseSgrMouseEvent(sequence: string): SgrMouseEvent | undefined 
 }
 
 export interface RawInputCallbacks {
-  onChange(text: string, cursor: number): void;
+  onChange(text: string, cursor: number, selection?: InputSelectionRange): void;
   onSubmit(text: string): void;
   onInterrupt(): void;
+  onCopySelection?(text: string): void;
+  onCopyTranscriptSelection?(): boolean;
+  onClearTranscriptSelection?(): boolean;
   onScroll(deltaLines: number): void;
   onClear(): void;
   isBusy(): boolean;
@@ -95,6 +113,7 @@ export class RawTuiInput {
   private buffer = "";
   private multiline = false;
   private cursor = 0;
+  private selectionAnchor: number | undefined;
   private readonly history: string[] = [];
   private historyIdx = -1;
   private draftBeforeHistory = "";
@@ -240,6 +259,12 @@ export class RawTuiInput {
   }
 
   private insert(text: string): void {
+    const sel = this.getSelection();
+    if (sel) {
+      this.selectionAnchor = undefined;
+      this.setText(this.buffer.slice(0, sel.start) + text + this.buffer.slice(sel.end), sel.start + text.length);
+      return;
+    }
     this.setText(this.buffer.slice(0, this.cursor) + text + this.buffer.slice(this.cursor), this.cursor + text.length);
   }
 
@@ -280,15 +305,59 @@ export class RawTuiInput {
     }
   }
 
+  getSelection(): InputSelectionRange | undefined {
+    if (this.selectionAnchor === undefined || this.selectionAnchor === this.cursor) {
+      return undefined;
+    }
+    return {
+      start: Math.min(this.selectionAnchor, this.cursor),
+      end: Math.max(this.selectionAnchor, this.cursor)
+    };
+  }
+
+  getSelectedText(): string {
+    const sel = this.getSelection();
+    return sel ? this.buffer.slice(sel.start, sel.end) : "";
+  }
+
+  setSelection(anchor: number, focus: number): void {
+    const clampedAnchor = Math.max(0, Math.min(this.buffer.length, anchor));
+    const clampedFocus = Math.max(0, Math.min(this.buffer.length, focus));
+    this.selectionAnchor = clampedAnchor === clampedFocus ? undefined : clampedAnchor;
+    this.cursor = clampedFocus;
+    this.cb.onChange(this.buffer, this.cursor, this.getSelection());
+  }
+
+  clearSelection(): void {
+    if (this.selectionAnchor !== undefined) {
+      this.selectionAnchor = undefined;
+      this.cb.onChange(this.buffer, this.cursor, undefined);
+    }
+  }
+
+  deleteSelectedText(): boolean {
+    const sel = this.getSelection();
+    if (!sel) {
+      return false;
+    }
+    this.selectionAnchor = undefined;
+    this.buffer = this.buffer.slice(0, sel.start) + this.buffer.slice(sel.end);
+    this.cursor = sel.start;
+    this.cb.onChange(this.buffer, this.cursor, undefined);
+    return true;
+  }
+
   setText(text: string, cursor?: number): void {
     this.buffer = text;
+    this.selectionAnchor = undefined;
     this.cursor = cursor !== undefined ? Math.max(0, Math.min(text.length, cursor)) : text.length;
-    this.cb.onChange(this.buffer, this.cursor);
+    this.cb.onChange(this.buffer, this.cursor, undefined);
   }
 
   setCursor(cursor: number): void {
+    this.selectionAnchor = undefined;
     this.cursor = Math.max(0, Math.min(this.buffer.length, cursor));
-    this.cb.onChange(this.buffer, this.cursor);
+    this.cb.onChange(this.buffer, this.cursor, undefined);
   }
 
   private moveLine(delta: -1 | 1): boolean {
@@ -305,7 +374,24 @@ export class RawTuiInput {
 
   private handleKey(str: string | undefined, key: Key): void {
     if (key.ctrl && key.name === "c") {
-      this.cb.onInterrupt();
+      const selectedInput = this.getSelectedText();
+      if (selectedInput.length > 0 && !this.cb.isModalOpen?.()) {
+        this.cb.onCopySelection?.(selectedInput);
+        this.clearSelection();
+        return;
+      }
+      if (!this.cb.isModalOpen?.()) {
+        this.cb.onCopyTranscriptSelection?.();
+      }
+      return;
+    }
+
+    if (key.ctrl && key.name === "x" && !this.cb.isBusy() && !this.cb.isModalOpen?.()) {
+      const selectedInput = this.getSelectedText();
+      if (selectedInput.length > 0) {
+        this.cb.onCopySelection?.(selectedInput);
+        this.deleteSelectedText();
+      }
       return;
     }
 
@@ -333,9 +419,11 @@ export class RawTuiInput {
       return;
     }
 
-    // 生成期间仅允许滚动、Ctrl+C、Ctrl+O 折叠/展开工具输出、Ctrl+B 开关侧边栏与无感模式切换 (Tab)
+    // 生成期间仅允许滚动、Esc 中断回答、Ctrl+O 折叠/展开工具输出、Ctrl+B 开关侧边栏与无感模式切换 (Tab)
     if (this.cb.isBusy()) {
-      if (key.name === "tab") {
+      if (key.name === "escape") {
+        this.cb.onInterrupt();
+      } else if (key.name === "tab") {
         this.cb.onModeToggle?.();
       } else if (key.ctrl && key.name === "o") {
         this.cb.onToggleToolOutputs?.();
@@ -388,9 +476,18 @@ export class RawTuiInput {
     }
 
     if (key.name === "escape") {
+      if (this.selectionAnchor !== undefined) {
+        this.clearSelection();
+        return;
+      }
       if (this.cb.isPopupOpen?.()) {
         this.cb.onPopupDismiss?.();
+        return;
       }
+      if (this.cb.onClearTranscriptSelection?.()) {
+        return;
+      }
+      this.cb.onInterrupt();
       return;
     }
 
@@ -437,6 +534,9 @@ export class RawTuiInput {
     }
 
     if (key.name === "backspace") {
+      if (this.deleteSelectedText()) {
+        return;
+      }
       if (this.cursor > 0) {
         const before = [...this.buffer.slice(0, this.cursor)];
         before.pop();
@@ -449,6 +549,9 @@ export class RawTuiInput {
     }
 
     if (key.name === "delete") {
+      if (this.deleteSelectedText()) {
+        return;
+      }
       if (this.cursor < this.buffer.length) {
         const after = [...this.buffer.slice(this.cursor)];
         after.shift();
@@ -459,6 +562,20 @@ export class RawTuiInput {
     }
 
     if (key.name === "left") {
+      if (key.shift) {
+        const anchor = this.selectionAnchor ?? this.cursor;
+        if (this.cursor > 0) {
+          const before = [...this.buffer.slice(0, this.cursor)];
+          before.pop();
+          this.setSelection(anchor, before.join("").length);
+        }
+        return;
+      }
+      const sel = this.getSelection();
+      if (sel) {
+        this.setCursor(sel.start);
+        return;
+      }
       if (this.cursor > 0) {
         const before = [...this.buffer.slice(0, this.cursor)];
         before.pop();
@@ -469,6 +586,20 @@ export class RawTuiInput {
     }
 
     if (key.name === "right") {
+      if (key.shift) {
+        const anchor = this.selectionAnchor ?? this.cursor;
+        if (this.cursor < this.buffer.length) {
+          const after = [...this.buffer.slice(this.cursor)];
+          const first = after[0] ?? "";
+          this.setSelection(anchor, this.cursor + first.length);
+        }
+        return;
+      }
+      const sel = this.getSelection();
+      if (sel) {
+        this.setCursor(sel.end);
+        return;
+      }
       if (this.cursor < this.buffer.length) {
         const after = [...this.buffer.slice(this.cursor)];
         const first = after[0] ?? "";

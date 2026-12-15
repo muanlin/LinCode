@@ -86,8 +86,12 @@ export async function openModelsModal(pushHistory = false) {
       try {
         await post("/api/models/switch", { presetId: entry.id });
         showToast(`已切换模型为 ${formatModelDisplayName(entry.model)}`);
-        closeModal();
         await hooks.onRefreshModels();
+        if (Array.isArray(entry.thinkingLevels) && entry.thinkingLevels.length > 0) {
+          await openThinkingModal(false);
+          return;
+        }
+        closeModal();
       } catch (err) {
         state.modal.statusMessage = `✗ ${err.message}`;
         renderModal();
