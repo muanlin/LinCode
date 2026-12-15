@@ -4,7 +4,7 @@
 
 import { formatModelDisplayName, formatThinkingLabel } from "./formatters.js";
 import { showToast } from "./markdown.js";
-import { closeModal, openModal, renderModal } from "./modal-engine.js";
+import { closeModal, getFilteredModalItems, openModal, renderModal } from "./modal-engine.js";
 import { api, post, state } from "./state.js";
 
 const hooks = {
@@ -71,6 +71,10 @@ export async function openModelsModal(pushHistory = false) {
       {
         label: "思考强度",
         onClick: () => openThinkingModal(true)
+      },
+      {
+        label: "提供商管理",
+        onClick: () => openProviderManagerModal(true)
       }
     ],
     onSelect: async (item) => {
@@ -101,7 +105,7 @@ export function openApiKeyModal(entry, pushHistory = true) {
     size: "compact",
     inputMode: true,
     maskInput: true,
-    inputHint: `请输入 ${envName}（仅保存于当前服务端运行内存，绝不写入日志）`,
+    inputHint: `请输入 ${envName}：将保存到服务端用户目录的受限权限凭证文件（~/.lincode/credentials.json，仅当前用户可读写），绝不写入日志或工作区配置`,
     inputPlaceholder: "粘贴 API Key…",
     footerHint: "Enter 保存并刷新 · Esc 返回",
     onSubmitInput: async (val) => {
@@ -154,6 +158,309 @@ export async function openThinkingModal(pushHistory = false) {
       }
     }
   }, pushHistory);
+}
+
+function formatTokenCapacity(value) {
+  if (value === undefined || value === null) return "";
+  if (value >= 1000000) return `${Math.round(value / 1000000)}M`;
+  if (value >= 1000) return `${Math.round(value / 1000)}K`;
+  return String(value);
+}
+
+function formatModelCapacity(contextWindow, maxOutputTokens) {
+  return [formatTokenCapacity(contextWindow), formatTokenCapacity(maxOutputTokens)]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function toProviderConfigPayload(provider) {
+  return {
+    id: provider.id,
+    displayName: provider.displayName,
+    api: provider.api,
+    baseUrl: provider.baseUrl,
+    ...(provider.apiKeyEnv ? { apiKeyEnv: provider.apiKeyEnv } : {}),
+    ...(provider.fallbackApiKeyEnvs ? { fallbackApiKeyEnvs: provider.fallbackApiKeyEnvs } : {}),
+    ...(provider.thinkingStyle ? { thinkingStyle: provider.thinkingStyle } : {}),
+    ...(provider.timeoutMs !== undefined ? { timeoutMs: provider.timeoutMs } : {}),
+    ...(provider.temperature !== undefined ? { temperature: provider.temperature } : {}),
+    ...(provider.defaultMaxTokens !== undefined ? { defaultMaxTokens: provider.defaultMaxTokens } : {}),
+    ...(provider.maxCalls !== undefined ? { maxCalls: provider.maxCalls } : {}),
+    ...(provider.extraHeaders ? { extraHeaders: provider.extraHeaders } : {}),
+    models: provider.models ?? []
+  };
+}
+
+export async function openProviderManagerModal(pushHistory = true) {
+  await hooks.onRefreshModels();
+  const providers = state.modelProviders ?? [];
+  openModal({
+    title: "提供商管理 (Providers)",
+    subtitle: `共 ${providers.length} 个提供商 · 当前: ${state.currentModel?.name ?? "未配置模型"}`,
+    size: "large",
+    items: providers.map((p) => ({
+      id: p.id,
+      label: p.displayName,
+      description: `${p.api} · ${p.baseUrl} · ${p.models.length} 个模型 · Key ${
+        p.hasApiKey ? (p.apiKeySource === "stored" ? "已保存" : "环境变量") : "未配置"
+      }`,
+      badge: p.active ? "✓ 当前" : p.builtin ? "内置" : "自定义",
+      badgeWarn: !p.hasApiKey,
+      provider: p
+    })),
+    footerHint: "Enter 编辑 · 下方按钮可添加/发现模型/删除或重置",
+    actions: [
+      {
+        label: "添加提供商",
+        onClick: () => openProviderEditorModal(undefined, true)
+      },
+      {
+        label: "编辑选中",
+        onClick: (item) => {
+          if (item?.provider) openProviderEditorModal(item.provider, true);
+        }
+      },
+      {
+        label: "查找可用模型",
+        onClick: (item) => {
+          const provider =
+            item?.provider ??
+            providers.find((p) => p.id === state.activeProvider?.providerId) ??
+            providers[0];
+          if (!provider) {
+            showToast("没有可探测的提供商");
+            return;
+          }
+          void openDiscoverModal(provider, true);
+        }
+      },
+      {
+        label: "删除/重置",
+        danger: true,
+        onClick: async (item) => {
+          if (!item?.provider) return;
+          if (!window.confirm(`确定删除或重置提供商 '${item.provider.displayName}' 吗？`)) return;
+          try {
+            const res = await api(`/api/models/providers/${encodeURIComponent(item.provider.id)}`, {
+              method: "DELETE"
+            });
+            showToast(
+              res.deleted
+                ? `已删除或重置 ${item.provider.displayName}`
+                : `内置提供商 ${item.provider.displayName} 已是默认配置`
+            );
+            await hooks.onRefreshModels();
+            await openProviderManagerModal(false);
+          } catch (err) {
+            state.modal.statusMessage = `✗ ${err.message}`;
+            renderModal();
+          }
+        }
+      }
+    ],
+    onSelect: (item) => {
+      if (item.provider) openProviderEditorModal(item.provider, true);
+    }
+  }, pushHistory);
+}
+
+export function openProviderEditorModal(provider, pushHistory = true) {
+  const isEdit = Boolean(provider);
+  const fields = [
+    {
+      key: "id",
+      label: "Provider ID",
+      value: provider?.id ?? "",
+      placeholder: "例如 my-gateway（小写字母开头）",
+      readOnly: isEdit
+    },
+    {
+      key: "displayName",
+      label: "显示名称",
+      value: provider?.displayName ?? "",
+      placeholder: "例如 自建中转站"
+    },
+    {
+      key: "api",
+      label: "API 协议",
+      type: "select",
+      value: provider?.api ?? "openai-completions",
+      options: [
+        { value: "openai-completions", label: "OpenAI 兼容 (openai-completions)" },
+        { value: "anthropic-messages", label: "Anthropic Messages (anthropic-messages)" },
+        { value: "google-generative-ai", label: "Gemini API (google-generative-ai)" }
+      ]
+    },
+    {
+      key: "baseUrl",
+      label: "Base URL",
+      value: provider?.baseUrl ?? "",
+      placeholder: "https://gateway.example.com/v1"
+    },
+    {
+      key: "apiKey",
+      label: "API Key",
+      type: "password",
+      value: "",
+      placeholder: provider?.maskedApiKey
+        ? `当前已配置 ${provider.maskedApiKey}，留空保留`
+        : "留空则使用环境变量，或在此粘贴"
+    },
+    {
+      key: "clearApiKey",
+      label: "清除已保存的 API Key",
+      type: "checkbox",
+      value: "false"
+    }
+  ];
+
+  openModal({
+    title: isEdit ? `编辑提供商 · ${provider.displayName}` : "添加提供商",
+    subtitle:
+      "API Key 保存到服务端 ~/.lincode/credentials.json（仅当前用户可读写），不写入 models.json 或日志",
+    size: "medium",
+    form: { fields, submitLabel: isEdit ? "保存修改" : "创建并保存" },
+    footerHint: "填写后点击保存 · Esc 返回",
+    onSubmitForm: async (values) => {
+      try {
+        const id = String(values.id ?? "").trim();
+        const providerConfig = {
+          ...(isEdit
+            ? toProviderConfigPayload(provider)
+            : { models: [], thinkingStyle: "none" }),
+          id,
+          displayName: String(values.displayName ?? "").trim() || id,
+          api: String(values.api ?? "openai-completions"),
+          baseUrl: String(values.baseUrl ?? "").trim()
+        };
+        const res = await post("/api/models/providers", {
+          provider: providerConfig,
+          apiKey: String(values.apiKey ?? "").trim(),
+          clearApiKey: values.clearApiKey === "true"
+        });
+        showToast(`已保存提供商 ${res.provider?.displayName ?? id}`);
+        await hooks.onRefreshModels();
+        await openProviderManagerModal(false);
+      } catch (err) {
+        state.modal.statusMessage = `✗ ${err.message}`;
+        renderModal();
+      }
+    }
+  }, pushHistory);
+}
+
+export async function openDiscoverModal(provider, pushHistory = true) {
+  if (!provider) {
+    showToast("没有可探测的提供商");
+    return;
+  }
+  const existingModels = provider.models ?? [];
+  const existingIds = new Set(existingModels.map((m) => m.id));
+  const selected = new Set();
+  const items = [];
+  const discoveredById = new Map();
+  openModal({
+    title: `查找可用模型 · ${provider.displayName}`,
+    subtitle: "正在查找可用模型…",
+    size: "large",
+    searchable: true,
+    searchPlaceholder: "输入模型名称或 ID 搜索…",
+    items,
+    actions: [
+      {
+        label: "全选当前可见",
+        onClick: () => {
+          for (const item of getFilteredModalItems()) {
+            if (!item.checkbox) continue;
+            item.checked = true;
+            selected.add(item.id);
+          }
+          renderModal();
+        }
+      },
+      {
+        label: "清空选择",
+        onClick: () => {
+          for (const item of items) item.checked = false;
+          selected.clear();
+          renderModal();
+        }
+      },
+      {
+        label: "采纳选中模型",
+        onClick: async () => {
+          const chosen = [];
+          for (const id of selected) {
+            const model = discoveredById.get(id);
+            if (!model) continue;
+            chosen.push({
+              id,
+              ...(model.name && model.name !== id ? { displayName: model.name } : {}),
+              ...(model.contextWindow !== undefined ? { contextWindow: model.contextWindow } : {}),
+              ...(model.maxOutputTokens !== undefined ? { maxOutputTokens: model.maxOutputTokens } : {})
+            });
+          }
+          // 探测结果中未出现的既有模型保持原样，避免意外丢失
+          for (const model of existingModels) {
+            if (!discoveredById.has(model.id)) chosen.push(model);
+          }
+          if (chosen.length === 0 && existingModels.length > 0) {
+            state.modal.statusMessage = "✗ 已有模型列表不能清空为 0 个";
+            renderModal();
+            return;
+          }
+          try {
+            await post("/api/models/providers", {
+              provider: { ...toProviderConfigPayload(provider), models: chosen }
+            });
+            showToast(`已采纳 ${chosen.length} 个模型`);
+            await hooks.onRefreshModels();
+            closeModal(false);
+          } catch (err) {
+            state.modal.statusMessage = `✗ ${err.message}`;
+            renderModal();
+          }
+        }
+      }
+    ],
+    footerHint: "输入关键字实时过滤 · 勾选后点击「采纳选中模型」",
+    onToggleItem: (item, checked) => {
+      if (checked) selected.add(item.id);
+      else selected.delete(item.id);
+    }
+  }, pushHistory);
+
+  try {
+    const data = await post("/api/models/discover", { providerId: provider.id });
+    if (!state.modal?.title?.startsWith("查找可用模型")) return;
+    const models = data.models ?? [];
+    items.length = 0;
+    for (const model of models) {
+      discoveredById.set(model.id, model);
+      if (existingIds.has(model.id)) selected.add(model.id);
+      const capacity = formatModelCapacity(model.contextWindow, model.maxOutputTokens);
+      items.push({
+        id: model.id,
+        label: model.id,
+        description: [model.name && model.name !== model.id ? model.name : "", capacity]
+          .filter(Boolean)
+          .join(" · "),
+        checkbox: true,
+        checked: existingIds.has(model.id),
+        badge: capacity || undefined
+      });
+    }
+    state.modal.items = items;
+    state.modal.emptyText = "未找到可用模型";
+    state.modal.statusMessage = models.length === 0 ? "提供商未返回任何可用模型" : "";
+    state.modal.dynamicSubtitle = (visible, total) =>
+      `显示 ${visible} / 共 ${total} 个可用模型 · 已选 ${selected.size} 个`;
+    renderModal();
+  } catch (err) {
+    if (!state.modal) return;
+    state.modal.statusMessage = `✗ ${err.message}`;
+    renderModal();
+  }
 }
 
 export async function openSessionsModal(pushHistory = false) {

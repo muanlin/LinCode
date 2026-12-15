@@ -130,6 +130,39 @@ export class ShellJobRegistry {
     return job;
   }
 
+  /**
+   * 终止任务并等待其进入终态（最多 waitMs 毫秒）。
+   * 超时仍返回当前任务快照，由调用方提示用户稍后查看最终状态。
+   */
+  async kill(id: string, waitMs = 2_000, signal?: AbortSignal): Promise<ShellJob | undefined> {
+    const job = this.jobs.get(id);
+    if (!job) {
+      return undefined;
+    }
+    if (job.status !== "running") {
+      return job;
+    }
+    this.handles.get(id)?.terminate();
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, Math.max(0, waitMs));
+      signal?.addEventListener("abort", finish, { once: true });
+      if (signal?.aborted) {
+        finish();
+        return;
+      }
+      void job.finished.then(finish);
+    });
+    return job;
+  }
+
   /** 等待任务结束；超过 timeoutMs 时返回仍在运行的任务，不终止它 */
   async wait(id: string, timeoutMs: number, signal?: AbortSignal): Promise<ShellJob> {
     const job = this.jobs.get(id);

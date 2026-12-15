@@ -9,7 +9,7 @@ import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createCommandsPlugin } from "../../src/plugins/commands.ts";
 import { createReadOnlyPolicyPlugin } from "../../src/plugins/policy-readonly.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
-import { createSessionManagerPlugin } from "../../src/plugins/session-manager.ts";
+import { createSessionManagerPlugin } from "../../src/plugins/session-manager/index.ts";
 import { createTaskPlanPlugin } from "../../src/plugins/task-plan.ts";
 import {
   CommandRegistryKey,
@@ -52,9 +52,12 @@ describe("官方会话管理插件 (session-manager)", () => {
       assert.equal(manager.getCurrentSessionId(), "alpha");
       assert.ok(tools.get("session_list"));
       assert.ok(tools.get("session_search"));
-      assert.ok(tools.get("session_export"));
-      assert.ok(tools.get("session_switch"));
-      assert.ok(tools.get("session_delete"));
+      assert.ok(tools.get("session_fork"));
+      // 变更类会话操作仅通过用户斜杠命令 / Web API 暴露，避免向模型发送无法调用的 Schema
+      assert.equal(tools.get("session_export"), undefined);
+      assert.equal(tools.get("session_create"), undefined);
+      assert.equal(tools.get("session_switch"), undefined);
+      assert.equal(tools.get("session_delete"), undefined);
 
       session.append({ role: "user", content: "请帮我检查 TypeScript 插件系统" });
       session.append({ role: "assistant", content: "好的，我们正在查看 PluginRuntime。" });
@@ -296,18 +299,12 @@ describe("官方会话管理插件 (session-manager)", () => {
       // 在第一个会话写入内容后才落盘创建文件
       session.append({ role: "user", content: "第一会话专属内容" });
 
-      // 通过 session_create 工具新建第二个唯一 ID 会话
-      const createTool = tools.get("session_create");
-      assert.ok(createTool);
-      const createdJson = JSON.parse(await createTool.execute({})) as {
-        sessionId: string;
-        filePath: string;
-        created: boolean;
-      };
-      const secondId = createdJson.sessionId;
+      // 通过管理器 API 新建第二个唯一 ID 会话（不再向模型注册 session_create 工具）
+      const created = await manager.createSession!();
+      const secondId = created.sessionId;
       assert.ok(secondId.startsWith("ses_"));
       assert.notEqual(secondId, firstId);
-      assert.equal(createdJson.created, true);
+      assert.equal(created.created, true);
       await stat(join(sessionDir, `${firstId}.jsonl`));
       // 尚未写入首条消息前不应创建文件
       await assert.rejects(() => stat(join(sessionDir, `${secondId}.jsonl`)));

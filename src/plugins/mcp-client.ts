@@ -434,6 +434,7 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
           registry.register({
             name: "mcp_list_resources",
             description: "列举已连接 MCP 服务提供的只读资源 (URI / 名称 / MIME)",
+            metadata: { readOnly: true, category: "mcp", shortDescription: "列举 MCP 资源" },
             parameters: {
               type: "object",
               properties: {
@@ -465,6 +466,7 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
           registry.register({
             name: "mcp_read_resource",
             description: "读取指定 MCP 资源 URI 的内容",
+            metadata: { readOnly: true, category: "mcp", shortDescription: "读取 MCP 资源" },
             parameters: {
               type: "object",
               properties: {
@@ -495,6 +497,7 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
           registry.register({
             name: "mcp_get_prompt",
             description: "获取并展开指定 MCP 服务的 Prompt 模板",
+            metadata: { readOnly: true, category: "mcp", shortDescription: "获取 MCP Prompt" },
             parameters: {
               type: "object",
               properties: {

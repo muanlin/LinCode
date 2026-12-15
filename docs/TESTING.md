@@ -73,7 +73,7 @@
 npm.cmd run eval:agent
 
 # 指定真实模型配置执行 3 轮回归并导出脱敏报告（需提前配置对应 API_KEY）
-node scripts/eval-agent.mjs --mode live --config configs/deepseek-tui.json --repeat 3 --md eval-report.md
+node scripts/eval-agent.mjs --mode live --config configs/default-tui.json --repeat 3 --md eval-report.md
 ```
 
 ## 5. 指标与门槛

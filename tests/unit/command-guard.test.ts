@@ -265,7 +265,7 @@ test("allow-all 模式下尝试提权必须弹窗向用户申请授权", async (
   }
 });
 
-test("delete_path 非空目录必须显式 recursive=true 且 configs/build-tui.json 默认挂载 tool-files-delete", async () => {
+test("delete_path 非空目录必须显式 recursive=true 且 configs/default-tui.json 默认挂载 tool-files-delete", async () => {
   const rootDir = mkdtempSync(path.join(tmpdir(), "lincode-guard-dir-"));
   mkdirSync(path.join(rootDir, "tmp", "nested"), { recursive: true });
   writeFileSync(path.join(rootDir, "tmp", "nested", "a.txt"), "hello\n", "utf8");
@@ -301,14 +301,14 @@ test("delete_path 非空目录必须显式 recursive=true 且 configs/build-tui.
     rmSync(rootDir, { recursive: true, force: true });
   }
 
-  const rawCfg = JSON.parse(readFileSync(path.resolve("configs/build-tui.json"), "utf8"));
+  const rawCfg = JSON.parse(readFileSync(path.resolve("configs/default-tui.json"), "utf8"));
   const cfgRuntime = await startFromAppConfig(validateAppConfig(rawCfg), {
     includeCli: false,
     silentLogger: true
   });
   try {
     const tool = cfgRuntime.getService(ToolRegistryKey).get("delete_path");
-    assert.ok(tool, "configs/build-tui.json 应自动注册 delete_path 工具");
+    assert.ok(tool, "configs/default-tui.json 应自动注册 delete_path 工具");
   } finally {
     await cfgRuntime.shutdown();
   }

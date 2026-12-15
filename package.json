@@ -1,6 +1,6 @@
 {
   "name": "lincode",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "license": "MIT",
   "author": "muanlin",
   "homepage": "https://github.com/muanlin/LinCode#readme",
@@ -70,9 +70,11 @@
     "pack:check": "npm pack --dry-run",
     "plugin:check": "node scripts/verify-plugin-pkg.mjs",
     "eval:agent": "node scripts/eval-agent.mjs",
-    "dev:tui": "node src/bootstrap.ts --config configs/mock-tui.json",
-    "dev:web": "node src/bootstrap.ts --config configs/mock-web.yaml",
+    "dev:tui": "node src/bootstrap.ts --config configs/default-tui.json",
+    "dev:web": "node src/bootstrap.ts --config configs/default-web.yaml",
     "dev:full": "node src/bootstrap.ts --config configs/full-tui.json",
+    "dev:mock:tui": "node src/bootstrap.ts --config configs/mock-tui.json",
+    "dev:mock:web": "node src/bootstrap.ts --config configs/mock-web.yaml",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"tests/**/*.test.ts\""
   },

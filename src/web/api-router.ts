@@ -40,6 +40,9 @@ import { inferMimeTypeFromFilename, validateContentParts } from "../context/atta
 import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
 import { listSafeWorkspaceFiles } from "../context/project-memory.ts";
 import { APP_VERSION } from "../version.ts";
+import { normalizeModelProviderConfig } from "../model/model-store.ts";
+import { isModelApiProtocol } from "../model/model-discovery.ts";
+import type { ModelApiProtocol } from "../contracts/model.ts";
 import type { ApprovalScope, WebApprovalBridge } from "./approval-bridge.ts";
 import type { WebQuestionBridge } from "./question-bridge.ts";
 import {
@@ -521,6 +524,106 @@ export function createWebApiHandler(
       return;
     }
 
+    if (method === "GET" && pathname === "/api/models/providers") {
+      const switcher = requireService(deps.modelSwitcher, "模型管理");
+      sendJson(res, 200, {
+        providers: switcher.listProviders(),
+        active: switcher.getActiveSelection?.() ?? null
+      });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/models/providers") {
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+      const rawConfig = body["provider"] !== undefined ? asRecord(body["provider"]) : body;
+      const clearApiKey = body["clearApiKey"] === true;
+      const rawApiKey = body["apiKey"];
+      if (rawApiKey !== undefined && typeof rawApiKey !== "string") {
+        throw new HttpError(400, "apiKey 必须是字符串");
+      }
+      let apiKey: string | null | undefined;
+      if (clearApiKey) {
+        apiKey = null;
+      } else if (typeof rawApiKey === "string" && rawApiKey.trim() !== "") {
+        apiKey = rawApiKey.trim();
+      }
+      let providerConfig;
+      try {
+        providerConfig = normalizeModelProviderConfig(rawConfig);
+      } catch (err: unknown) {
+        throw new HttpError(400, err instanceof Error ? err.message : "提供商配置非法");
+      }
+      const switcher = requireService(deps.modelSwitcher, "模型管理");
+      try {
+        const summary = switcher.upsertProvider(providerConfig, apiKey);
+        sendJson(res, 200, { provider: summary });
+      } catch (err: unknown) {
+        throw new HttpError(400, err instanceof Error ? err.message : "保存提供商失败");
+      }
+      return;
+    }
+
+    if (method === "DELETE" && pathname.startsWith("/api/models/providers/")) {
+      const rawId = decodeURIComponent(pathname.slice("/api/models/providers/".length));
+      if (!/^[a-z][a-z0-9-]*$/.test(rawId)) {
+        throw new HttpError(400, "非法的提供商 id");
+      }
+      assertIdle();
+      const switcher = requireService(deps.modelSwitcher, "模型管理");
+      const changed = switcher.deleteProvider(rawId);
+      const provider = switcher.listProviders().find((item) => item.id === rawId) ?? null;
+      sendJson(res, 200, { deleted: changed, provider });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/models/discover") {
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+      const providerId =
+        typeof body["providerId"] === "string" && body["providerId"].trim() !== ""
+          ? body["providerId"].trim()
+          : undefined;
+      const baseUrl =
+        typeof body["baseUrl"] === "string" && body["baseUrl"].trim() !== ""
+          ? body["baseUrl"].trim()
+          : undefined;
+      if (!providerId && !baseUrl) {
+        throw new HttpError(400, "providerId 与 baseUrl 至少提供一个");
+      }
+      const apiRaw = body["api"];
+      if (apiRaw !== undefined && !isModelApiProtocol(apiRaw)) {
+        throw new HttpError(400, "api 仅支持 openai-completions | anthropic-messages | google-generative-ai");
+      }
+      const apiKeyRaw = body["apiKey"];
+      if (apiKeyRaw !== undefined && typeof apiKeyRaw !== "string") {
+        throw new HttpError(400, "apiKey 必须是字符串");
+      }
+      let headers: Record<string, string> | undefined;
+      if (body["headers"] !== undefined) {
+        const headersRecord = asRecord(body["headers"]);
+        headers = {};
+        for (const [key, value] of Object.entries(headersRecord)) {
+          if (typeof value !== "string") {
+            throw new HttpError(400, `headers['${key}'] 必须是字符串`);
+          }
+          headers[key] = value;
+        }
+      }
+      const switcher = requireService(deps.modelSwitcher, "模型管理");
+      try {
+        const models = await switcher.discoverModels({
+          ...(providerId !== undefined ? { providerId } : {}),
+          ...(baseUrl !== undefined ? { baseUrl } : {}),
+          ...(apiRaw !== undefined ? { api: apiRaw as ModelApiProtocol } : {}),
+          ...(typeof apiKeyRaw === "string" ? { apiKey: apiKeyRaw } : {}),
+          ...(headers !== undefined ? { headers } : {})
+        });
+        sendJson(res, 200, { models, total: models.length });
+      } catch (err: unknown) {
+        throw new HttpError(400, err instanceof Error ? err.message : "模型探测失败");
+      }
+      return;
+    }
+
     if (method === "POST" && pathname === "/api/models/switch") {
       const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
       const presetId = body["presetId"];
@@ -578,7 +681,7 @@ export function createWebApiHandler(
       const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
       const rawLevel = body["level"];
       if (rawLevel !== undefined && rawLevel !== null && !isThinkingLevel(rawLevel)) {
-        throw new HttpError(400, "level 仅支持 null | enabled | disabled | low | medium | high");
+        throw new HttpError(400, "level 仅支持 null | enabled | disabled | low | medium | high | max");
       }
       assertIdle();
       const switcher = requireService(deps.modelSwitcher, "模型切换");

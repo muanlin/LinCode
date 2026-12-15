@@ -93,6 +93,59 @@ describe("P11-2 edit_file 与 grep / glob 开发者工具", () => {
         () => edit.execute({ path: ".env", target: "123", replacement: "456" }),
         /敏感路径/
       );
+
+      // 6. 批量 edits：顺序应用、整批原子写盘、合并 Diff
+      await writeFile(join(dir, "batch.txt"), "alpha\nbeta\ngamma\n", "utf-8");
+      const batch = await edit.execute({
+        path: "batch.txt",
+        edits: [
+          { target: "alpha", replacement: "ALPHA" },
+          { target: "beta", replacement: "BETA" }
+        ]
+      });
+      assert.match(batch, /共 2 处编辑，替换 2 处/);
+      assert.ok(batch.includes("- alpha"));
+      assert.ok(batch.includes("+ BETA"));
+      assert.equal(await readFile(join(dir, "batch.txt"), "utf-8"), "ALPHA\nBETA\ngamma\n");
+
+      // 任一处失败整批中止，文件保持原样
+      const beforeFailedBatch = await readFile(join(dir, "batch.txt"), "utf-8");
+      await assert.rejects(
+        () =>
+          edit.execute({
+            path: "batch.txt",
+            edits: [
+              { target: "ALPHA", replacement: "X" },
+              { target: "not_exists", replacement: "Y" }
+            ]
+          }),
+        /第 2 处失败.*未在目标文件中找到匹配/
+      );
+      assert.equal(await readFile(join(dir, "batch.txt"), "utf-8"), beforeFailedBatch);
+
+      // 互斥、空数组与未知字段校验
+      await assert.rejects(
+        () =>
+          edit.execute({
+            path: "batch.txt",
+            target: "ALPHA",
+            replacement: "x",
+            edits: [{ target: "X", replacement: "Y" }]
+          }),
+        /不能同时使用/
+      );
+      await assert.rejects(
+        () => edit.execute({ path: "batch.txt", edits: [] }),
+        /不能为空数组/
+      );
+      await assert.rejects(
+        () =>
+          edit.execute({
+            path: "batch.txt",
+            edits: [{ target: "ALPHA", replacement: "X", unknown: true }]
+          }),
+        /存在未知字段/
+      );
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -117,6 +170,14 @@ describe("P11-2 edit_file 与 grep / glob 开发者工具", () => {
       await writeFile(join(dir, "src", "bin.dat"), Buffer.from([0x00, 0x01, 0x02]));
       await writeFile(join(dir, "node_modules", "pkg", "index.js"), "hello", "utf-8");
       await writeFile(join(dir, ".env"), "API_KEY=hello", "utf-8");
+      await writeFile(join(dir, ".gitignore"), "ignored.txt\nignored_dir/\n*.log\n!keep.log\n", "utf-8");
+      await mkdir(join(dir, "ignored_dir"), { recursive: true });
+      await mkdir(join(dir, "build"), { recursive: true });
+      await writeFile(join(dir, "ignored.txt"), "hello ignored\n", "utf-8");
+      await writeFile(join(dir, "ignored_dir", "hidden.ts"), "hello ignored dir\n", "utf-8");
+      await writeFile(join(dir, "build", "generated.ts"), "hello build\n", "utf-8");
+      await writeFile(join(dir, "drop.log"), "hello drop log\n", "utf-8");
+      await writeFile(join(dir, "keep.log"), "hello keep log\n", "utf-8");
 
       const globTool = createGlobTool({ rootDir: dir });
       const grepTool = createGrepTool({ rootDir: dir });
@@ -152,6 +213,35 @@ describe("P11-2 edit_file 与 grep / glob 开发者工具", () => {
       // 5. 越界与敏感路径拦截
       await assert.rejects(() => globTool.execute({ pattern: "*", path: ".." }), /权限拒绝/);
       await assert.rejects(() => grepTool.execute({ pattern: "API", path: ".env" }), /敏感路径/);
+
+      // 6. 解析根 .gitignore（含目录与否定规则），并跳过默认构建目录
+      const allFiles = await globTool.execute({ pattern: "**/*" });
+      assert.ok(allFiles.includes("keep.log"));
+      assert.ok(allFiles.includes(".gitignore"));
+      assert.ok(!allFiles.includes("ignored.txt"));
+      assert.ok(!allFiles.includes("ignored_dir/hidden.ts"));
+      assert.ok(!allFiles.includes("build/generated.ts"));
+      assert.ok(!allFiles.includes("drop.log"));
+
+      const logGrep = await grepTool.execute({
+        pattern: "hello",
+        caseSensitive: false,
+        glob: "**/*.log"
+      });
+      assert.ok(logGrep.includes("keep.log"));
+      assert.ok(!logGrep.includes("drop.log"));
+
+      // 7. AbortSignal 取消透传
+      const controller = new AbortController();
+      controller.abort();
+      await assert.rejects(
+        () => globTool.execute({ pattern: "**/*.ts" }, controller.signal),
+        /已取消/
+      );
+      await assert.rejects(
+        () => grepTool.execute({ pattern: "hello" }, controller.signal),
+        /已取消/
+      );
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -235,8 +325,8 @@ describe("P11-2 edit_file 与 grep / glob 开发者工具", () => {
     }
   });
 
-  it("configs/build-tui.json 自动装配 edit_file、glob 与 grep 工具", async () => {
-    const raw = await readFile("configs/build-tui.json", "utf-8");
+  it("configs/default-tui.json 自动装配 edit_file、glob 与 grep 工具", async () => {
+    const raw = await readFile("configs/default-tui.json", "utf-8");
     const runtime = await startFromAppConfig(JSON.parse(raw), {
       includeCli: false,
       silentLogger: true

@@ -5,7 +5,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../../src/contracts/plugin.ts";
@@ -25,7 +25,12 @@ import { createSecretRedactor } from "../../src/tools/secret-redact.ts";
 import { parseToolArgumentText, repairToolCall } from "../../src/tools/arg-repair.ts";
 import { suggestNearbyPaths } from "../../src/tools/path-suggest.ts";
 import { createSessionEventMigrator } from "../../src/storage/session-migrations.ts";
-import { createShellExecTool, createJobOutputTool } from "../../src/tools/shell-exec.ts";
+import {
+  createKillJobTool,
+  createListJobsTool,
+  createJobOutputTool,
+  createShellExecTool
+} from "../../src/tools/shell-exec.ts";
 import { ShellJobRegistry } from "../../src/tools/shell-jobs.ts";
 import { createLocalSandboxService } from "../../src/tools/sandbox-local.ts";
 import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
@@ -37,6 +42,8 @@ import { createFilesEditToolPlugin } from "../../src/plugins/tool-files-edit.ts"
 import { createLoopGuardPlugin } from "../../src/plugins/loop-guard.ts";
 import { createAgentInstructionRegistryPlugin } from "../../src/plugins/agent-instructions.ts";
 import { createNestedRulesPlugin } from "../../src/plugins/context-nested-rules.ts";
+import { createCodeSearchToolPlugin } from "../../src/plugins/tool-code-search.ts";
+import { createDocumentToolPlugin } from "../../src/plugins/tool-document.ts";
 
 const silent = () => ({ info: () => {}, warn: () => {}, error: () => {} });
 const buildMode = { defaultMode: "build", defaultPermission: "allow-all" } as const;
@@ -216,6 +223,14 @@ describe("权限规则列表", () => {
     assert.equal(matchGlob("src/*.ts", "src/sub/a.ts"), false);
     assert.equal(matchGlob("a?c", "abc"), true);
     assert.equal(matchGlob("a?c", "ac"), false);
+    assert.equal(matchGlob("src/{a,b}/*.ts", "src/a/x.ts"), true);
+    assert.equal(matchGlob("src/{a,b}/*.ts", "src/c/x.ts"), false);
+    assert.equal(matchGlob("{a,{b,c}}.txt", "c.txt"), true);
+    assert.equal(matchGlob("src/**", "src/a/b.ts"), true);
+    assert.equal(matchGlob("file[0-9].txt", "file5.txt"), true);
+    assert.equal(matchGlob("file[0-9].txt", "filex.txt"), false);
+    assert.equal(matchGlob("file[!0-9].txt", "filea.txt"), true);
+    assert.equal(matchGlob("file[!0-9].txt", "file5.txt"), false);
     assert.equal(matchGlob("", "anything"), false);
   });
 });
@@ -417,6 +432,66 @@ describe("后台命令", () => {
       await rm(rootDir, { recursive: true, force: true, maxRetries: 5 });
     }
   });
+
+  it("list_jobs 列出全部任务，kill_job 终止运行中任务并返回最新状态", async () => {
+    const rootDir = await mkdtemp(join(tmpdir(), "lincode-jobs-tools-"));
+    const jobs = new ShellJobRegistry({ maxJobs: 3, logDir: join(rootDir, "logs") });
+    const sandbox = createLocalSandboxService({ rootDir });
+    const run = createShellExecTool({ rootDir, sandbox, jobs, defaultTimeoutMs: 1000 });
+    const listTool = createListJobsTool({ jobs });
+    const killTool = createKillJobTool({ jobs });
+    try {
+      const hang = process.platform === "win32" ? "ping -n 30 127.0.0.1 > nul" : "sleep 30";
+      const started = JSON.parse(
+        await run.execute({ command: hang, background: true })
+      ) as Record<string, unknown>;
+      const jobId = String(started["jobId"]);
+
+      const listed = JSON.parse(await listTool.execute({})) as {
+        total: number;
+        jobs: Array<Record<string, unknown>>;
+      };
+      assert.equal(listed.total, 1);
+      const row = listed.jobs[0]!;
+      assert.equal(row["jobId"], jobId);
+      assert.equal(row["command"], hang);
+      assert.equal(row["status"], "running");
+      assert.equal(typeof row["startedAt"], "string");
+      await assert.rejects(() => listTool.execute({ unexpected: true }), /未知字段/);
+
+      const killed = JSON.parse(await killTool.execute({ jobId })) as Record<string, unknown>;
+      assert.ok(killed["status"] === "terminated" || killed["status"] === "running");
+      const ended = await jobs.wait(jobId, 10_000);
+      assert.equal(ended.status, "terminated");
+      const afterKill = JSON.parse(await listTool.execute({})) as {
+        jobs: Array<Record<string, unknown>>;
+      };
+      assert.equal(afterKill.jobs.find((job) => job["jobId"] === jobId)?.["status"], "terminated");
+
+      // 对已结束任务调用 kill_job 是安全的
+      const again = JSON.parse(await killTool.execute({ jobId })) as Record<string, unknown>;
+      assert.equal(again["status"], "terminated");
+      assert.match(String(again["message"]), /无需终止|已结束/);
+      await assert.rejects(() => killTool.execute({ jobId: "job_missing" }), /不存在/);
+
+      const quick = JSON.parse(
+        await run.execute({ command: "echo done", background: true })
+      ) as Record<string, unknown>;
+      const quickId = String(quick["jobId"]);
+      const quickDone = await jobs.wait(quickId, 10_000);
+      assert.equal(quickDone.status, "completed");
+      await jobs.flush();
+      const all = JSON.parse(await listTool.execute({})) as {
+        jobs: Array<Record<string, unknown>>;
+      };
+      const quickRow = all.jobs.find((job) => job["jobId"] === quickId);
+      assert.equal(quickRow?.["exitCode"], 0);
+      assert.match(String(quickRow?.["logPath"]), /logs/);
+    } finally {
+      await jobs.dispose();
+      await rm(rootDir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
 });
 
 describe("网页抓取加固", () => {
@@ -597,6 +672,187 @@ describe("工作区文件管理", () => {
       assert.equal(requests.at(-1)?.requireExplicitConfirm, true);
       assert.equal(await readFile(join(rootDir, "b.txt"), "utf8"), "hello");
       await assert.rejects(readFile(join(rootDir, "a.txt")), { code: "ENOENT" });
+    } finally {
+      await runtime.shutdown();
+      await rm(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it("批量建目录、复制和移动混合文件/目录，保留二进制和空目录；每个源文件都要先读取", async () => {
+    const rootDir = await mkdtemp(join(tmpdir(), "lincode-batch-"));
+    const runtime = new PluginRuntime(silent);
+    const requests: ApprovalRequest[] = [];
+    const bytes = Buffer.from([0, 1, 255]);
+    try {
+      await runtime.startAll([
+        { plugin: approvalPlugin(requests) },
+        { plugin: createModeManagerPlugin(), config: buildMode },
+        { plugin: createModePolicyPlugin(), config: { rootDir } },
+        { plugin: createToolsPlugin() },
+        { plugin: createFilesReadToolPlugin(), config: { rootDir } },
+        { plugin: createFilesWriteToolPlugin(), config: { rootDir, enabledTools: ["copy_file", "move_file", "create_directory"] } }
+      ]);
+      const registry = runtime.getService(ToolRegistryKey);
+      assert.equal(registry.get("write_file"), undefined);
+      const executor = runtime.getService(ToolExecutorKey);
+      const call = (name: string, args: Record<string, unknown>) =>
+        executor.execute({ id: name, name, rawArguments: JSON.stringify(args) });
+      const paths = ["源/empty", "other/folder"];
+      assert.equal((await call("create_directory", { paths })).ok, true);
+      await writeFile(join(rootDir, "源/test.bin"), bytes);
+      await writeFile(join(rootDir, "file.txt"), "hello");
+      const items = [{ path: "源", targetPath: "out/副本" }, { path: "file.txt", targetPath: "out/file.txt" }];
+      const copied = await call("copy_file", { items });
+      assert.equal(copied.ok, true, copied.output);
+      assert.deepEqual(await readdir(join(rootDir, "out/副本/empty")), []);
+      assert.deepEqual(await readFile(join(rootDir, "out/副本/test.bin")), bytes);
+      assert.equal(await readFile(join(rootDir, "out/file.txt"), "utf8"), "hello");
+      assert.equal((await call("read_file", { path: "file.txt" })).ok, true);
+      const moves = items.map(({ path }) => ({ path, targetPath: "moved/" + path }));
+      assert.match((await call("move_file", { items: moves })).output, /read_file/);
+      assert.equal(requests.length, 0);
+      assert.equal((await call("file_info", { path: "源/test.bin", sha256: true })).ok, true);
+      const moved = await call("move_file", { items: moves });
+      assert.equal(moved.ok, true, moved.output);
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0]?.requireExplicitConfirm, true);
+      assert.equal(requests[0]?.targetScope, "源 → moved/源；file.txt → moved/file.txt");
+      assert.deepEqual(await readdir(join(rootDir, "moved/源/empty")), []);
+      assert.deepEqual(await readFile(join(rootDir, "moved/源/test.bin")), bytes);
+      assert.equal(await readFile(join(rootDir, "moved/file.txt"), "utf8"), "hello");
+      await assert.rejects(readdir(join(rootDir, "源")), { code: "ENOENT" });
+      await assert.rejects(readFile(join(rootDir, "file.txt")), { code: "ENOENT" });
+      runtime.getService(ModeServiceKey).setMode("plan");
+      for (const name of ["copy_file", "move_file"]) {
+        assert.equal((await call(name, { items: [{ path: "out", targetPath: "forbidden" }] })).ok, false);
+      }
+      assert.equal((await call("create_directory", { paths: ["forbidden"] })).ok, false);
+    } finally {
+      await runtime.shutdown();
+      await rm(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it("整批预检拒绝嵌套、覆盖、链接、状态目录、敏感文件和任一后代禁用规则；审批后复查清单", async () => {
+    const rootDir = await mkdtemp(join(tmpdir(), "lincode-preflight-"));
+    const runtime = new PluginRuntime(silent);
+    const requests: ApprovalRequest[] = [];
+    try {
+      for (const path of ["tree", "protected", "secret", "project", "junction", "review"]) {
+        await mkdir(join(rootDir, path));
+      }
+      await writeFile(join(rootDir, "a.txt"), "a");
+      await writeFile(join(rootDir, "tree/child"), "b");
+      await writeFile(join(rootDir, "secret/.env"), "x");
+      await writeFile(join(rootDir, "project/a.eprj3"), "x");
+      await writeFile(join(rootDir, "protected/locked"), "x");
+      await symlink(join(rootDir, "tree"), join(rootDir, "junction/link"), process.platform === "win32" ? "junction" : "dir");
+      await runtime.startAll([
+        { plugin: approvalPlugin(requests) },
+        { plugin: createModeManagerPlugin(), config: buildMode },
+        { plugin: createModePolicyPlugin(), config: { rootDir, workspaceStateDir: ".host",
+          protectedSourceDirs: ["locked", "protected/locked"], permissionRules: [
+            { tool: "*_file", path: "**/*.eprj3", effect: "deny" },
+            { tool: "copy_file", path: "review/dir/child", effect: "ask" }
+          ] } },
+        { plugin: createToolsPlugin() },
+        { plugin: createFilesWriteToolPlugin(), config: { rootDir, workspaceStateDir: ".host" } }
+      ]);
+      const executor = runtime.getService(ToolExecutorKey);
+      const call = (name: string, args: Record<string, unknown>) =>
+        executor.execute({ id: name, name, rawArguments: JSON.stringify(args) });
+      const first = { path: "a.txt", targetPath: "result/a" };
+      for (const item of [
+        { path: "tree", targetPath: "result/a" },
+        { path: "tree", targetPath: "result/a/sub" },
+        { path: "tree", targetPath: "tree/subdir" },
+        { path: "tree", targetPath: "a.txt" },
+        { path: "tree", targetPath: "locked/out" },
+        { path: "tree", targetPath: "junction/link/out" },
+        { path: "tree", targetPath: "x/../alias" },
+        { path: "tree", targetPath: ".host/config" },
+        { path: "tree", targetPath: ".lincode/log" },
+        { path: "tree", targetPath: ".git/config" },
+        { path: "tree", targetPath: "off.eprj3" },
+        ...["secret", "protected", "project", "junction", "junction/link/child", ".", "missing"].map((path) =>
+          ({ path, targetPath: "other" }))
+      ]) {
+        const result = await call("copy_file", { items: [first, item] });
+        assert.equal(result.ok, false, JSON.stringify(item));
+        await assert.rejects(readdir(join(rootDir, "result")), { code: "ENOENT" });
+      }
+      for (const args of [{ ...first, items: [first] }, { items: [] }, { items: [first, { path: "tree" }] }]) {
+        assert.equal((await call("copy_file", args)).ok, false);
+      }
+      assert.equal((await call("create_directory", { paths: ["result", "a.txt"] })).ok, false);
+      assert.equal((await call("create_directory", { paths: ["result", "locked/new"] })).ok, false);
+      await assert.rejects(readdir(join(rootDir, "result")), { code: "ENOENT" });
+      assert.equal(requests.length, 0);
+      const transfer = { path: "tree", targetPath: "review/dir" };
+      const policy = runtime.getService(PolicyServiceKey);
+      assert.equal((await policy.evaluate("copy_file", transfer)).decision, "allow");
+      assert.equal(requests[0]?.requireExplicitConfirm, true);
+      await writeFile(join(rootDir, "tree/late.eprj3"), "late change");
+      const tool = runtime.getService(ToolRegistryKey).get("copy_file")!;
+      await assert.rejects(tool.execute(transfer), /审批期间/);
+      assert.deepEqual(await readdir(join(rootDir, "review")), []);
+    } finally {
+      await runtime.shutdown();
+      await rm(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it("写入工具白名单拒绝未知或重复项，空数组不注册任何工具", async () => {
+    const plugin = createFilesWriteToolPlugin();
+    for (const enabledTools of [["unknown"], ["copy_file", "copy_file"], "move_file"]) {
+      assert.throws(() => plugin.validateConfig!({ enabledTools }), /enabledTools/);
+    }
+    const runtime = new PluginRuntime(silent);
+    try {
+      await runtime.startAll([
+        { plugin: createModePolicyPlugin() }, { plugin: createToolsPlugin() },
+        { plugin, config: { enabledTools: [] } }
+      ]);
+      const registry = runtime.getService(ToolRegistryKey);
+      for (const name of ["create_directory", "copy_file", "move_file", "write_file"]) assert.equal(registry.get(name), undefined);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  it("policy-mode 在 Plan 模式放行后台任务查询、工具检索与大输出回取，且核心只读工具声明 readOnly 元数据", async () => {
+    const rootDir = await mkdtemp(join(tmpdir(), "lincode-readonly-meta-"));
+    const runtime = new PluginRuntime(silent);
+    try {
+      await runtime.startAll([
+        { plugin: createModeManagerPlugin(), config: { defaultMode: "plan", defaultPermission: "allow-all" } },
+        { plugin: createModePolicyPlugin(), config: { rootDir } },
+        { plugin: createToolsPlugin() },
+        { plugin: createCodeSearchToolPlugin(), config: { rootDir } },
+        { plugin: createDocumentToolPlugin(), config: { rootDir } }
+      ]);
+      const policy = runtime.getService(PolicyServiceKey);
+      for (const toolName of ["job_output", "wait_for_job", "list_jobs", "discover_tools", "read_tool_output"]) {
+        assert.equal(
+          (await policy.evaluate(toolName, {})).decision,
+          "allow",
+          `${toolName} 应在 Plan 模式被放行`
+        );
+      }
+
+      const registry = runtime.getService(ToolRegistryKey);
+      for (const toolName of ["glob", "grep", "read_document", "discover_tools", "read_tool_output"]) {
+        assert.equal(
+          registry.get(toolName)?.metadata?.readOnly,
+          true,
+          `${toolName} 应声明 metadata.readOnly=true`
+        );
+      }
+
+      // kill_job 属于写类工具：Plan 模式拒绝，Build 模式放行
+      assert.equal((await policy.evaluate("kill_job", { jobId: "j1" })).decision, "deny");
+      runtime.getService(ModeServiceKey).setMode("build");
+      assert.equal((await policy.evaluate("kill_job", { jobId: "j1" })).decision, "allow");
     } finally {
       await runtime.shutdown();
       await rm(rootDir, { recursive: true, force: true });

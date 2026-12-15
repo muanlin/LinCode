@@ -4,21 +4,21 @@
 
 ## 非标准命令与项目约束
 
-- **命令与入口差异**：Windows PowerShell 下使用 `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run dev:tui`。全局入口 `bin/lincode.ts`（`lincode` / `lin`）默认加载 `configs/xfyun-tui.json`，而 `npm.cmd start`（`src/bootstrap.ts`）默认加载 `configs/mock-readonly.json`。
+- **命令与入口差异**：Windows PowerShell 下使用 `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run dev:tui`（`configs/default-tui.json`）与 `npm.cmd run dev:web`（`configs/default-web.yaml`）。全局入口 `bin/lincode.ts`（`lincode` / `lin`）默认加载 `configs/default-tui.json`，而 `npm.cmd start`（`src/bootstrap.ts`）默认加载 `configs/mock-readonly.json`；离线 Mock 入口为 `npm.cmd run dev:mock:tui` / `dev:mock:web`。
 - **版本号单一来源**：[src/version.ts](src/version.ts) 运行时直接读取 [package.json](package.json) 的 `version`，更新版本时只同步受本次改动影响的文档。
 - **插件隔离边界**：业务协作仅通过 [src/contracts/services.ts](src/contracts/services.ts) 的 `ServiceKey` 与 [src/sdk.ts](src/sdk.ts) 完成，禁止插件之间互相导入实现，并由 [tests/contracts/architecture-boundaries.test.ts](tests/contracts/architecture-boundaries.test.ts) 自动化强制守卫。
 - **改动与代码风格**：遵循周围 TypeScript 代码的既有命名、严格类型习惯与注释密度（边界输入用 `unknown` 运行时校验，注释说明原因与资源所有权）；每次聚焦一个可验收小任务，按需使用 `.agents/skills/` 中的对应 Skill。
 
 ## 按需阅读路由（板块隔离，避免通读全仓）
 
-开发具体功能时，**先读对应板块文档，再按其「代码与测试白名单」读取源码**，无需加载其他板块：
+下表用于定位模块的文档、源码和测试。已有上下文足够时可直接核对实现，跨模块时按实际依赖补充阅读。
 
-| 开发板块 | 适用任务范围 | 必读板块文档 | 核心源码范围（白名单入口） |
+| 开发板块 | 适用任务范围 | 参考文档 | 核心源码入口 |
 | :--- | :--- | :--- | :--- |
 | **微内核与运行时** | 生命周期、依赖图、热重载、`sdk`、`catalog`、`bootstrap` | [01-runtime.md](docs/modules/01-runtime.md) | `src/core/shared/*`, `src/runtime/*`, `src/contracts/*`, `src/sdk.ts`, `src/catalog.ts`, `src/bootstrap.ts` |
 | **配置解析与装配** | JSON / YAML 解析、配置校验、`configs/` | [02-config.md](docs/modules/02-config.md) | `src/config/*`, `src/core/shared/yaml-parser.ts`, `configs/*` |
 | **插件管理与热挂载** | 插件发现、npm 加载、`/plugins`、Creator Mode、`/update` 更新插件 | [03-plugin-management.md](docs/modules/03-plugin-management.md) | `src/runtime/{plugin-discovery,package-loader,plugin-validator}.ts`, `src/updater/*`, `src/plugins/{plugin-manager,plugin-builder,updater}.ts` |
-| **模型接入与切换** | 模型提供商、SSE 流式、`/models` 热切换 | [04-models.md](docs/modules/04-models.md) | `src/model/*`, `src/contracts/model.ts`, `src/plugins/model-*.ts` |
+| **模型接入与切换** | 统一模型管理器、模型探测、SSE 流式、`/models` 热切换 | [04-models.md](docs/modules/04-models.md) | `src/model/*`, `src/contracts/model.ts`, `src/plugins/model-manager/` |
 | **循环、上下文与轨迹** | Agent 循环、历史裁剪、`update_plan`、`/trajectory` | [05-agent-loop-and-context.md](docs/modules/05-agent-loop-and-context.md) | `src/context/*`, `src/storage/trajectory-recorder.ts`, `src/plugins/{agent-loop,context-basic,compaction-basic,task-plan,trajectory}.ts` |
 | **工具、沙箱与 MCP** | 工具执行流水线、文件/Shell/搜索工具、沙箱、MCP | [06-tools-and-sandbox.md](docs/modules/06-tools-and-sandbox.md) | `src/tools/*`, `src/contracts/tool.ts`, `src/plugins/{tools,tool-*,sandbox-*,mcp-client}.ts` |
 | **权限策略与审批** | `Plan`/`Build` 模式、4 档权限、交互审批端口 | [07-policy-and-approval.md](docs/modules/07-policy-and-approval.md) | `src/plugins/{mode-manager,policy-*,approval-*}.ts`, `src/tools/approval-hash.ts` |

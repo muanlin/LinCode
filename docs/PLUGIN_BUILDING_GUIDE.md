@@ -123,7 +123,7 @@ npm run dev:tui
 | | `SandboxServiceKey` | `sandbox.service` | 在受控沙箱（本地/Docker/远程）内执行命令 |
 | | `HookServiceKey` | `runtime.hooks` | 执行声明式 `PreToolUse` / `PostToolUse` 钩子 |
 | | `PluginManagerKey` | `plugin.manager` | 运行时启用、禁用、热重载与扫描插件 |
-| **Agent 扩展** | `ModelSwitcherKey` | `model.switcher` | 列出模型目录、热切换模型与思考强度 |
+| **Agent 扩展** | `ModelSwitcherKey` | `model.switcher` | 管理提供商与凭证、探测/采纳可用模型、热切换模型与思考强度 |
 | | `CompactionServiceKey` | `context.compaction` | 评估上下文压力并执行非破坏性历史压缩 |
 | | `TaskPlanServiceKey` | `task.plan` | 维护当前任务步骤计划与文件变更 Diff |
 | | `TrajectoryServiceKey` | `agent.trajectory` | 查询结构化执行轨迹（Prompt/工具/审批/Token） |

@@ -81,10 +81,17 @@ async function listRuleFiles(rootDir: string, workspaceStateDir: string): Promis
 export async function loadWorkspaceInstructions(
   rootDir: string,
   maxTotalChars = DEFAULT_MAX_INSTRUCTIONS_CHARS,
-  workspaceStateDir = ".lincode"
+  workspaceStateDir = ".lincode",
+  inheritLinCodeRules = false
 ): Promise<string | undefined> {
   const ruleFiles = await listRuleFiles(rootDir, workspaceStateDir);
   const candidates = ["LINCODE.md", `${workspaceStateDir}/LINCODE.md`, "AGENTS.md", ...ruleFiles];
+  const isDefaultState = workspaceStateDir === ".lincode" ||
+    (process.platform === "win32" && workspaceStateDir.toLowerCase() === ".lincode");
+  if (inheritLinCodeRules && !isDefaultState) {
+    // 下游应用规则优先，继承的是同一工作区相对路径，沿用同一字符预算和守卫。
+    candidates.push(".lincode/LINCODE.md", ...await listRuleFiles(rootDir, ".lincode"));
+  }
   const sections: string[] = [];
   let remaining = Math.max(200, maxTotalChars);
 

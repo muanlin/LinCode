@@ -4,7 +4,7 @@
  * 用法：
  *   node scripts/eval-agent.mjs
  *   node scripts/eval-agent.mjs --repeat 3 --mode mock
- *   node scripts/eval-agent.mjs --mode live --config configs/deepseek-tui.json --repeat 3
+ *   node scripts/eval-agent.mjs --mode live --config configs/default-tui.json --repeat 3
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -64,7 +64,7 @@ async function main() {
     }
     const appConfig = await loadAppConfigFile(opts.configPath);
     const modelEntry = appConfig.plugins.find(
-      (p) => p.enabled !== false && p.id.startsWith("model-") && p.id !== "model-switcher"
+      (p) => p.enabled !== false && p.id.startsWith("model-")
     );
     if (!modelEntry) {
       throw new Error(`配置 '${opts.configPath}' 中未找到启用的模型插件`);

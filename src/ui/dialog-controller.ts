@@ -267,9 +267,29 @@ export class DialogSelectorController implements DialogService {
     }
     const filtered = filterDialogItems(this.activeModal, this.modalQuery);
     const selected = filtered[this.modalSelectedIdx];
-    if (selected && this.activeModal.onAction) {
+    if (this.activeModal.onAction) {
       void this.activeModal.onAction(actionKey, selected);
     }
+  };
+
+  handlePaste = (text: string): boolean => {
+    if (!this.activeModal) {
+      return false;
+    }
+    if (!this.activeModal.onSubmitInput && !this.activeModal.searchable) {
+      return false;
+    }
+    const cleaned = text.replace(/[\r\n]+/g, "").replace(/[\x00-\x1f\x7f-\x9f]/g, "");
+    if (cleaned.length === 0) {
+      return true;
+    }
+    this.modalQuery += cleaned;
+    if (!this.activeModal.onSubmitInput) {
+      this.modalSelectedIdx = 0;
+      this.modalScrollOffset = 0;
+    }
+    this.emitRender();
+    return true;
   };
 
   handleKey = (str: string, key: DialogKeyEvent): boolean => {
@@ -358,12 +378,31 @@ export class DialogSelectorController implements DialogService {
       return true;
     }
 
+    if (key.ctrl && key.name === "f") {
+      this.handleAction("discover");
+      return true;
+    }
+
+    if (key.ctrl && key.name === "n") {
+      this.handleAction("add_provider");
+      return true;
+    }
+
     if ((key.ctrl && key.name === "d") || key.name === "delete") {
       this.handleAction("delete");
       return true;
     }
 
     if (this.activeModal.searchable || this.activeModal.onSubmitInput) {
+      if (key.ctrl && key.name === "u") {
+        if (this.modalQuery.length > 0) {
+          this.modalQuery = "";
+          this.modalSelectedIdx = 0;
+          this.modalScrollOffset = 0;
+          this.emitRender();
+        }
+        return true;
+      }
       if (key.name === "backspace") {
         if (this.modalQuery.length > 0) {
           const chars = [...this.modalQuery];

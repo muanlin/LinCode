@@ -1,6 +1,6 @@
 # LinCode 配置与环境变量参考手册
 
-本文档提供 LinCode 配置文件（JSON / YAML）、53 个内置插件目录、工作区首次信任确认、工作区局部配置安全合并规则（`.lincode/`）、CLI 启动参数与环境变量的完整参考。
+本文档提供 LinCode 配置文件（JSON / YAML）、47 个内置插件目录、工作区首次信任确认、工作区局部配置安全合并规则（`.lincode/`）、CLI 启动参数与环境变量的完整参考。
 
 ---
 
@@ -38,7 +38,7 @@ update:
 
 # 必填：显式装配插件列表（按依赖拓扑自动排序，与数组书写顺序无关）
 plugins:
-  - id: model-deepseek          # 内置插件 ID，或外部/npm 插件回退 ID
+  - id: model-manager           # 内置插件 ID，或外部/npm 插件回退 ID
     enabled: true               # 可选，默认 true；false 表示保留清单但不挂载
     # modulePath: ./my-plugin.ts       # 可选（与 packageName 互斥）：加载本地模块
     # packageName: lincode-plugin-foo  # 可选（与 modulePath 互斥）：从本地 node_modules 加载
@@ -49,21 +49,21 @@ plugins:
 
 ---
 
-## 2. 53 个内置插件速查表
+## 2. 47 个内置插件速查表
 
 > 标有 **（互斥单值服务）** 的分组在同一配置中只能启用其一，否则启动前静态依赖图会立即报服务冲突。
 
 | 分类 | 内置插件 ID | 互斥说明与常用 `config` 选项 |
 | :--- | :--- | :--- |
-| **模型提供者**（互斥 `ModelProviderKey`） | `model-mock`, `model-openai`, `model-anthropic`, `model-deepseek`, `model-glm`, `model-xfyun` | `replies`（mock）；`baseUrl`、`model`、`apiKeyEnv`、`timeoutMs`（默认 `120000`）、`defaultMaxTokens`（按模型官方规格自适应）、`contextWindow`、`maxOutputTokens`、`maxCalls`（默认 `500`，`0` 不限）、`thinking` |
+| **模型提供者**（互斥 `ModelProviderKey`） | `model-mock`, `model-manager` | `replies`（mock）；`model-manager` 的 `providerId` / `modelId` / `thinkingLevel` 作为初始选择，`configPath` / `credentialsPath` 可覆盖默认的 `~/.lincode/models.json` 与 `~/.lincode/credentials.json`。所有提供商与凭证统一在模型管理器内管理（API 协议、Base URL、apiKeyEnv、thinkingStyle、模型列表、超时/温度/maxCalls 等）。 |
 | **权限策略**（互斥 `PolicyServiceKey`） | `policy-readonly`, `policy-local`, `policy-mode` | `rootDir`、`readOnlyTools`、`buildTools`、`requireApprovalInBuild`、`allowExternalToolsInBuild`；`policy-mode` 另有 `requireReadBeforeEdit`（默认 `true`，先读后改）与 `permissionRules`（声明式权限规则，见 [第 5 节](#5-声明式权限规则与先读后改)） |
 | **人工审批**（互斥 `ApprovalPortKey`） | `approval-deny`, `approval-tui` | `approval-tui` 通过 `ui:approval:request` 桥接 TUI 与 Web UI |
 | **会话存储**（互斥 `SessionServiceKey`） | `session-memory`, `storage-jsonl` | `systemPrompt`；`storage-jsonl` 另支持 `dir`（默认 `.lincode/sessions`）、`sessionId` |
 | **命令沙箱**（互斥 `SandboxServiceKey`） | `sandbox-local`, `sandbox-docker`, `sandbox-remote` | `rootDir`、`networkEnabled`、`image`（docker）、`endpoint` / `authTokenEnv`（remote） |
-| **工具内核与内置工具** | `tools`, `tool-calculator`, `tool-files-read`, `tool-files-edit`, `tool-files-write`, `tool-files-delete`, `tool-code-search`, `tool-shell`, `tool-question`, `tool-document`, `tool-native-c` | `tools`: `toolTimeoutMs`（默认 `60000`） / `maxOutputChars`（默认 `48000` 头尾保留） / `redactSecrets`（默认 `true`，工具输出中的密钥值替换为占位符） / `repairArguments`（默认 `true`，修复工具别名与轻微的参数格式错误）；`tool-shell`: `defaultTimeoutMs`（默认 `15000`）/ `maxTimeoutMs`（默认 `60000`）/ `maxOutputBytes` / `timeoutBehavior`（`background` 默认，超时转后台；`kill` 超时终止）/ `maxBackgroundJobs`（默认 `8`）/ `backgroundLogDir`（默认 `.lincode/jobs`，`false` 不写日志）；`tool-files-read`: `maxReadBytes`（`read_file` 单页字节上限，默认 `51200`）/ `maxLines`（单页行数上限，默认 `2000`）；文件写入/编辑内置原子写盘与残缺保护 |
+| **工具内核与内置工具** | `tools`, `tool-calculator`, `tool-files-read`, `tool-files-edit`, `tool-files-write`, `tool-files-delete`, `tool-code-search`, `tool-shell`, `tool-question`, `tool-document`, `tool-native-c` | `tools`: `toolTimeoutMs`（默认 `60000`） / `maxOutputChars`（默认 `48000` 头尾保留） / `redactSecrets`（默认 `true`，工具输出中的密钥值替换为占位符） / `repairArguments`（默认 `true`，修复工具别名与轻微的参数格式错误）；`tool-shell`: `defaultTimeoutMs`（默认 `15000`）/ `maxTimeoutMs`（默认 `60000`）/ `maxOutputBytes` / `timeoutBehavior`（`background` 默认，超时转后台；`kill` 超时终止）/ `maxBackgroundJobs`（默认 `8`）/ `backgroundLogDir`（默认 `.lincode/jobs`，`false` 不写日志）；后台模式注册 `job_output` / `wait_for_job` / `list_jobs` / `kill_job`；`tool-files-read`: `maxReadBytes`（`read_file` 单页字节上限，默认 `51200`）/ `maxLines`（单页行数上限，默认 `2000`）；`edit_file` 支持 `edits` 批量原子编辑；文件写入/编辑内置原子写盘与残缺保护 |
 | **联网工具** | `tool-web` | 提供 `web_search`（直接放行）与 `web_fetch`（默认需审批，仅 `allow-all` 档位免确认；支持 `format: text \| markdown \| html`，拒绝带账号密码的地址）：`fetchTimeoutMs`（默认 `30000`，上限 `120000`）、`maxResponseBytes`（默认 1 MiB，上限 8 MiB）、`searchProvider`（`auto` / `duckduckgo` / `tavily` / `brave` / `searxng`）、`searchMaxResults`（默认 `5`，上限 `10`）、`searchTimeoutMs`、`searxngBaseUrl` |
 | **核心循环与上下文** | `agent-loop`, `context-basic`, `context-nested-rules`, `compaction-basic`, `task-plan`, `trajectory`, `loop-guard` | `agent-loop`: `maxSteps`（默认 `80`） / `maxToolCalls`（默认 `200`） / `budgetRunwaySteps`（默认 `3`） / `budgetRunwayTools`（默认 `15`，剩余额度降至该值时提醒模型收尾） / `rootDir`；`compaction-basic` 与 `context-basic` 省略上限时随当前模型 `contextWindow` 动态计算；`loop-guard`: `thresholds`（默认 `[3, 5, 8]`）/ `exclude` / `restartCountAfter` / `argumentsPreviewChars`；`context-nested-rules`: `fileNames`（默认 `["AGENTS.md"]`）/ `maxChars`（默认 `4000`）/ `maxFilesPerSession`（默认 `20`） |
-| **运行管理与治理** | `mode-manager`, `commands`, `session-manager`, `plugin-manager`, `plugin-builder`, `model-switcher`, `hooks`, `updater` | `mode-manager`: `defaultMode`（默认 `build`）、`defaultPermission`；`hooks`: `hooks[]`；`updater`: 注册 `UpdaterServiceKey` 与 `/update` 命令 |
+| **运行管理与治理** | `mode-manager`, `commands`, `session-manager`, `plugin-manager`, `plugin-builder`, `hooks`, `updater` | `mode-manager`: `defaultMode`（默认 `build`）、`defaultPermission`；`hooks`: `hooks[]`；`updater`: 注册 `UpdaterServiceKey` 与 `/update` 命令 |
 | **协议、子代理与检索** | `mcp-client`, `subagent`, `subagent-external`, `rag-basic` | `mcp-client`: `servers[]`（stdio / http，至少 1 个）；`subagent`: `maxConcurrency` / `maxDepth` / `defaultMaxSteps` / `defaultMaxToolCalls` / `defaultTimeoutMs`；`rag-basic`: `rootDir` / `defaultMode` |
 | **交互控制面** | `cli`, `cli-tui`, `dialog-selector`, `web-ui` | `cli-tui`: `productName`（默认 `LinCode`）、`productVersion`（默认运行时版本）、`logoLines`（欢迎页 Logo 纯文本行，未加载 Logo 插件时使用，行数任意）——应用包产品品牌化公开配置，缺省保持框架自身品牌；`web-ui`: `host`（默认 `127.0.0.1`）、`port`（默认 `3847`）、`allowRemote`（默认 `false`）、`authToken` |
 
@@ -103,7 +103,7 @@ plugins:
 为防止恶意代码仓库通过工作区配置文件提权或窃取密钥，合并时强制执行以下只收紧不放宽规则：
 1. **禁止放宽模式与权限**：不可将 `mode-manager.defaultMode` 从 `plan` 放宽为 `build`，不可放宽 `defaultPermission`、`registry.maxPermissionTier`、`registry.allowedPackages`、`update.mode` / `update.allowMajor` 或重新开启被基础配置关闭的 `autoDiscover` / `update`。
 2. **锁定高敏安全插件**：禁止工作区配置修改、禁用、新增或替换 `policy-*`、`approval-*`、`sandbox-*`、`hooks`、`tool-shell`、`tool-files-delete`、`tool-files-write`、`tool-files-edit`、`tool-native-c`、`mcp-client`、`subagent-external`、`web-ui`、`plugin-manager`、`plugin-builder`、`updater`。
-3. **禁止脚本注入与凭证/更新源篡改**：禁止工作区配置通过 `modulePath` 加载任意本地脚本；禁止覆写任意插件的 `rootDir`；禁止覆写 `update.repo` / `update.mirrorBaseUrl` 与 `model-*` 插件的 `baseUrl`、`apiKey`、`apiKeyEnv`、`headers`。
+3. **禁止脚本注入与凭证/更新源篡改**：禁止工作区配置通过 `modulePath` 加载任意本地脚本；禁止覆写任意插件的 `rootDir`；禁止覆写 `update.repo` / `update.mirrorBaseUrl` 与 `model-*` 插件的 `providers`、`baseUrl`、`apiKey`、`apiKeyEnv`、`headers`、`configPath`、`credentialsPath`。
 
 ---
 
@@ -138,7 +138,7 @@ lincode [选项]   # 或 node src/bootstrap.ts [选项]
 
 TUI 中的 `/update` 和 `/update apply` 会在弹窗中显示运行阶段。按 `Esc` 可隐藏弹窗，检查或安装会继续。更新结果会提示是否需要重启，安装子进程的输出由更新器接收。
 
-> **默认配置入口差异**：`npm start`（`node src/bootstrap.ts`）默认加载 `configs/mock-readonly.json`；全局命令 `lincode` / `lin` 默认加载 `configs/xfyun-tui.json`。
+> **默认配置入口差异**：`npm start`（`node src/bootstrap.ts`）默认加载 `configs/mock-readonly.json`；全局命令 `lincode` / `lin` 与 `npm run dev:tui` 默认加载 `configs/default-tui.json`，`npm run dev:web` 加载 `configs/default-web.yaml`。
 
 ---
 
@@ -188,14 +188,15 @@ TUI 中的 `/update` 和 `/update apply` 会在弹窗中显示运行阶段。按
 
 | 变量名 | 用途 |
 | :--- | :--- |
-| `XFYUN_API_KEY` / `XFYUN_BASE_URL` / `XFYUN_MODEL` | 讯飞星辰 MaaS 模型接入 |
-| `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` | DeepSeek 模型接入 |
-| `DASHSCOPE_API_KEY` | 阿里云百炼模型接入（默认模型 `deepseek-v4-pro`） |
-| `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL` / `ANTHROPIC_MODEL` | Anthropic Claude 模型接入 |
+| `XFYUN_API_KEY` | 讯飞星辰 MaaS 模型接入（内置提供商 `xfyun`） |
+| `DEEPSEEK_API_KEY` | DeepSeek 模型接入（内置提供商 `deepseek`） |
+| `DASHSCOPE_API_KEY` | 阿里云百炼模型接入（内置提供商 `bailian`） |
+| `ANTHROPIC_API_KEY` | Anthropic Claude 模型接入（内置提供商 `anthropic`） |
 | `ZHIPU_API_KEY`（兼容 `GLM_API_KEY`） | 智谱 GLM 模型接入 |
-| `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL` | 通用 OpenAI 兼容模型接入 |
+| `OPENAI_API_KEY` | OpenAI 模型接入（内置提供商 `openai`） |
+| `LINCODE_MODELS_CONFIG_PATH` | 自定义统一模型配置文件路径（默认 `~/.lincode/models.json`） |
 | `LINCODE_WEB_TOKEN` | Web UI 固定认证令牌（`allowRemote: true` 时必填且长度 >= 32） |
-| `LINCODE_CREDENTIALS_PATH` | 自定义本地凭证文件路径（默认 `~/.lincode/credentials.json`） |
+| `LINCODE_CREDENTIALS_PATH` | 自定义本地凭证文件路径（默认 `~/.lincode/credentials.json`；已保存凭证优先于环境变量） |
 | `LINCODE_TRUST_STORE_PATH` | 自定义工作区信任记录文件路径（默认 `~/.lincode/trusted-workspaces.json`） |
 | `TAVILY_API_KEY` / `BRAVE_SEARCH_API_KEY` | `tool-web` 的搜索后端密钥；`searchProvider: auto` 时优先使用已配置密钥的后端，否则回退到无需密钥的 DuckDuckGo |
 | `LINCODE_HOOK_{ID,PHASE,TOOL,CALL_ID}` | 由 `hooks` 插件在执行外部命令钩子时自动注入的只读上下文变量 |

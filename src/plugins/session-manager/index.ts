@@ -767,6 +767,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           tools.register({
             name: "session_list",
             description: "列出所有会话",
+            metadata: { readOnly: true, category: "tool", shortDescription: "列出所有会话" },
             parameters: { type: "object", properties: {} },
             async execute() {
               const list = await manager.listSessions();
@@ -779,6 +780,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           tools.register({
             name: "session_search",
             description: "按关键词查找会话",
+            metadata: { readOnly: true, category: "tool", shortDescription: "按关键词查找会话" },
             parameters: {
               type: "object",
               properties: {
@@ -790,84 +792,6 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
               const query = typeof args["query"] === "string" ? args["query"] : "";
               const matches = await manager.findSessions(query);
               return JSON.stringify(matches, null, 2);
-            }
-          })
-        );
-
-        disposers.push(
-          tools.register({
-            name: "session_export",
-            description: "导出会话 (md/json/jsonl/transcript)",
-            parameters: {
-              type: "object",
-              properties: {
-                sessionId: { type: "string", description: "会话 ID，默认当前会话" },
-                format: { type: "string", description: "导出格式: md / json / jsonl / transcript" },
-                outputPath: { type: "string", description: "可选输出文件路径" }
-              }
-            },
-            async execute(args) {
-              const sessionId =
-                typeof args["sessionId"] === "string" ? args["sessionId"] : undefined;
-              const format =
-                isSessionExportFormat(args["format"])
-                  ? args["format"]
-                  : "md";
-              const outputPath =
-                typeof args["outputPath"] === "string" ? args["outputPath"] : undefined;
-              const res = await manager.exportSession({ sessionId, format, outputPath });
-              return JSON.stringify(res, null, 2);
-            }
-          })
-        );
-
-        disposers.push(
-          tools.register({
-            name: "session_create",
-            description: "新建唯一 ID 的会话，并在当前对话回合结束后切换过去",
-            parameters: {
-              type: "object",
-              properties: {
-                sessionId: { type: "string", description: "可选，自定义唯一会话 ID（留空自动生成）" }
-              }
-            },
-            async execute(args) {
-              const requestedId = typeof args["sessionId"] === "string" ? args["sessionId"].trim() : "";
-              const sessionId = requestedId ? validateSessionId(requestedId) : undefined;
-              if (deferSessionChange(() => manager.createSession!(sessionId))) {
-                return JSON.stringify({ sessionId, switchDeferred: true });
-              }
-              const res = await manager.createSession!(sessionId);
-              return JSON.stringify(
-                {
-                  ...res,
-                  filePath: resolve(sessionDir, `${res.sessionId}.jsonl`)
-                },
-                null,
-                2
-              );
-            }
-          })
-        );
-
-        disposers.push(
-          tools.register({
-            name: "session_switch",
-            description: "在当前对话回合结束后切换或新建会话",
-            parameters: {
-              type: "object",
-              properties: {
-                sessionId: { type: "string", description: "目标会话 ID" }
-              },
-              required: ["sessionId"]
-            },
-            async execute(args) {
-              const sessionId = validateSessionId(typeof args["sessionId"] === "string" ? args["sessionId"] : "");
-              if (deferSessionChange(() => manager.switchSession(sessionId))) {
-                return JSON.stringify({ sessionId, switchDeferred: true });
-              }
-              const res = await manager.switchSession(sessionId);
-              return JSON.stringify(res, null, 2);
             }
           })
         );
@@ -909,46 +833,6 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           })
         );
 
-        disposers.push(
-          tools.register({
-            name: "session_delete",
-            description: "删除会话（非活跃会话直接删除；若为当前活跃会话且在交互终端下，将弹窗确认后打断输出并重置）",
-            parameters: {
-              type: "object",
-              properties: {
-                sessionId: { type: "string", description: "要删除的会话 ID" }
-              },
-              required: ["sessionId"]
-            },
-            async execute(args, signal) {
-              const sessionId = typeof args["sessionId"] === "string" ? args["sessionId"] : "";
-              if (sessionId.trim() === manager.getCurrentSessionId() && dialog) {
-                const targetId = sessionId.trim();
-                let confirmed = false;
-                const deferred = deferSessionChange(async () => {
-                  if (confirmed) {
-                    if (targetId === manager.getCurrentSessionId()) {
-                      await deleteActiveSession(false);
-                    } else {
-                      await manager.deleteSession(targetId);
-                    }
-                  }
-                });
-                await new Promise<void>((resolveConfirm) => {
-                  openActiveDeleteConfirmModal(dialog, manager, targetId, false, (accepted) => {
-                    confirmed = accepted && !signal?.aborted;
-                    resolveConfirm();
-                  }, !deferred);
-                });
-                return confirmed
-                  ? `已确认删除会话 '${targetId}'${deferred ? "，将在本轮结束后执行" : ""}`
-                  : `用户已取消删除当前活跃会话 '${targetId}'`;
-              }
-              await manager.deleteSession(sessionId);
-              return `已删除会话 '${sessionId}'`;
-            }
-          })
-        );
       }
     }
   };

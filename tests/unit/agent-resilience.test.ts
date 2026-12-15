@@ -20,7 +20,7 @@ import {
   ToolRegistryKey
 } from "../../src/contracts/services.ts";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
-import { BUILTIN_MODEL_PRESETS } from "../../src/model/model-catalog.ts";
+import { BUILTIN_PROVIDERS } from "../../src/model/builtin-providers.ts";
 import {
   computeDynamicContextBudget,
   resolveModelContextSpecs
@@ -84,7 +84,11 @@ test("只有推理的长度截断会扩充下一步预算，耗尽重试时明�
 });
 
 test("1. 内置模型官方上下文窗口规格与动态压缩预算随模型切换实时更新", async () => {
-  const byId = new Map(BUILTIN_MODEL_PRESETS.map((p) => [p.id, p]));
+  const byId = new Map(
+    BUILTIN_PROVIDERS.flatMap((provider) =>
+      provider.models.map((model) => [`${provider.id}/${model.id}`, model] as const)
+    )
+  );
   assert.equal(byId.get("xfyun/spark-x2.6-4b")?.contextWindow, 1_000_000);
   assert.equal(byId.get("xfyun/xopqwen36v35b")?.contextWindow, 262_144);
   assert.equal(byId.get("glm/glm-5.4")?.contextWindow, 1_000_000);

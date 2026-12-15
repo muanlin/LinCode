@@ -74,6 +74,19 @@ export interface DialogOption {
   description?: string | undefined;
   badge?: string | undefined;
   isHeader?: boolean | undefined;
+  /** 多选列表：是否渲染复选框 */
+  checkbox?: boolean | undefined;
+  checked?: boolean | undefined;
+}
+
+export interface ModalFormField {
+  key: string;
+  label: string;
+  type?: "text" | "password" | "select" | "checkbox" | undefined;
+  value?: string | undefined;
+  placeholder?: string | undefined;
+  readOnly?: boolean | undefined;
+  options?: readonly { value: string; label: string }[] | undefined;
 }
 
 export interface ModalSpec {
@@ -85,13 +98,21 @@ export interface ModalSpec {
   inputPlaceholder?: string | undefined;
   maskInput?: boolean | undefined;
   items?: readonly DialogOption[] | undefined;
+  form?: {
+    fields: readonly ModalFormField[];
+    submitLabel?: string | undefined;
+  } | undefined;
   lines?: readonly string[] | undefined;
   actions?: readonly DialogActionButton[] | undefined;
   footerHint?: string | undefined;
   statusMessage?: string | undefined;
   onSelect?(item: DialogOption): Promise<void> | void;
+  onToggleItem?(item: DialogOption, checked: boolean): Promise<void> | void;
+  onSubmitForm?(values: Record<string, string>): Promise<void> | void;
+  /** 按可见项/总项数动态生成副标题（如模型探测选择器“显示 12 / 共 86”） */
+  dynamicSubtitle?(visibleCount: number, totalCount: number): string;
   onSubmitInput?(value: string): Promise<void> | void;
-  onAction?(actionKey: string, item: DialogOption): Promise<void> | void;
+  onAction?(actionKey: string, item?: DialogOption): Promise<void> | void;
   onClose?(): void;
 }
 
@@ -132,6 +153,7 @@ export interface DialogService {
   onRenderChange?(listener: (state: DialogRenderState | undefined) => void): Disposer;
   setViewportLimits?(limits: { maxBodyRows?: number | undefined; maxScroll?: number | undefined }): void;
   handleKey?(str: string, key: DialogKeyEvent): boolean;
+  handlePaste?(text: string): boolean;
   handleScroll?(delta: number): void;
   handleSelectItem?(index: number, item: DialogOption): void;
   handleAction?(actionKey: string): void;

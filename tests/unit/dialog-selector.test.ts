@@ -89,7 +89,7 @@ describe("独立弹窗选择器插件 (dialog-selector)", () => {
         { id: "s5", label: "ses-5" }
       ],
       onAction: (key, item) => {
-        actionReceived = `${key}:${item.id}`;
+        actionReceived = `${key}:${item?.id ?? ""}`;
       }
     });
 
@@ -107,6 +107,72 @@ describe("独立弹窗选择器插件 (dialog-selector)", () => {
 
     ctrl.handleKey("", { name: "delete" });
     assert.equal(actionReceived, "delete:s1");
+
+    ctrl.dispose();
+  });
+
+  it("弹窗支持 handlePaste 粘贴（剥离换行与控制字符）、Ctrl+U 清空以及无选中项时触发 onAction", () => {
+    const ctrl = new DialogSelectorController();
+    let submitted = "";
+    const actions: Array<{ key: string; id: string | undefined }> = [];
+
+    // 1) 输入态弹窗：支持粘贴 API Key（自动去掉换行与控制字符）与 Ctrl+U 清空
+    ctrl.openModal({
+      title: "设置 API Key",
+      maskInput: true,
+      onSubmitInput: (value) => {
+        submitted = value;
+      },
+      onAction: (key, item) => {
+        actions.push({ key, id: item?.id });
+      }
+    });
+
+    assert.equal(ctrl.handlePaste("sk-test\r\n\x001234\x1f5678\n"), true);
+    assert.equal(ctrl.getRenderState()?.query, "sk-test12345678");
+
+    // 输入态无 items，handleAction 仍应触发 onAction(key, undefined)
+    ctrl.handleAction("add_provider");
+    assert.deepEqual(actions, [{ key: "add_provider", id: undefined }]);
+
+    // Ctrl+U 清空输入后再粘贴提交
+    assert.equal(ctrl.handleKey("", { name: "u", ctrl: true }), true);
+    assert.equal(ctrl.getRenderState()?.query, "");
+    assert.equal(ctrl.handlePaste("sk-final-key"), true);
+    ctrl.handleKey("", { name: "return" });
+    assert.equal(submitted, "sk-final-key");
+
+    // 2) 搜索态弹窗：粘贴过滤词应重置选中索引；搜索结果为空时仍可触发动作按钮
+    const searchActions: Array<{ key: string; id: string | undefined }> = [];
+    ctrl.openModal({
+      title: "模型列表",
+      searchable: true,
+      items: [
+        { id: "m1", label: "deepseek-flash" },
+        { id: "m2", label: "deepseek-v4-pro" }
+      ],
+      onAction: (key, item) => {
+        searchActions.push({ key, id: item?.id });
+      }
+    });
+
+    ctrl.handleKey("", { name: "down" });
+    assert.equal(ctrl.getRenderState()?.selectedIndex, 1);
+
+    assert.equal(ctrl.handlePaste("no-such-model\n"), true);
+    assert.equal(ctrl.getRenderState()?.query, "no-such-model");
+    assert.equal(ctrl.getRenderState()?.items.length, 0);
+    assert.equal(ctrl.getRenderState()?.selectedIndex, 0);
+
+    ctrl.handleAction("discover");
+    assert.deepEqual(searchActions, [{ key: "discover", id: undefined }]);
+
+    // 3) 非输入且非搜索弹窗：handlePaste 返回 false
+    ctrl.openModal({
+      title: "只读详情",
+      lines: ["line 1"]
+    });
+    assert.equal(ctrl.handlePaste("ignored"), false);
 
     ctrl.dispose();
   });

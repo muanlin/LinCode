@@ -1,18 +1,45 @@
 /**
- * LinCode - P2-2~P2-4 单元测试：DeepSeekProvider HTTP 映射、错误处理与预算控制
- * 通过注入 fetchImpl 实现 100% 离线确定性测试，不消耗真实 API 额度。
+ * LinCode - DeepSeek 统一协议 Provider 测试
+ * 通过 provider-factory + 内置 deepseek 提供商配置验证 HTTP 映射、思考参数、错误处理与预算控制。
  */
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DeepSeekProvider } from "../../src/model/deepseek-provider.ts";
+import type { ModelProvider, ThinkingLevel } from "../../src/contracts/model.ts";
+import { getBuiltinProvider } from "../../src/model/builtin-providers.ts";
 import { sendJsonPost } from "../../src/model/http-transport.ts";
+import { createProtocolProvider } from "../../src/model/provider-factory.ts";
 
 const FAKE_SECRET = "sk-test-secret-do-not-leak";
 
-test("DeepSeekProvider 适配器与异常边界测试", async (t) => {
+function createDeepSeek(options: {
+  apiKey?: string | undefined;
+  model?: string | undefined;
+  thinking?: ThinkingLevel | undefined;
+  timeoutMs?: number | undefined;
+  maxCalls?: number | undefined;
+  fetchImpl?: typeof fetch | undefined;
+} = {}): ModelProvider {
+  const base = getBuiltinProvider("deepseek");
+  assert.ok(base);
+  const modelId = options.model ?? "deepseek-flash";
+  const model = base.models.find((item) => item.id === modelId) ?? { id: modelId };
+  return createProtocolProvider(
+    {
+      ...base,
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.maxCalls !== undefined ? { maxCalls: options.maxCalls } : {})
+    },
+    model,
+    options.apiKey ?? FAKE_SECRET,
+    options.thinking,
+    options.fetchImpl
+  );
+}
+
+test("DeepSeek 统一提供商与协议传输边界测试", async (t) => {
   await t.test("缺少 API Key 时应拒绝初始化", () => {
-    assert.throws(() => new DeepSeekProvider({ apiKey: "   " }), /DEEPSEEK_API_KEY/);
+    assert.throws(() => createDeepSeek({ apiKey: "   " }), /DEEPSEEK_API_KEY/);
   });
 
   await t.test("正常 200 响应：正确解析内容、finishReason 与 usage", async () => {
@@ -38,10 +65,8 @@ test("DeepSeekProvider 适配器与异常边界测试", async (t) => {
       );
     };
 
-    const provider = new DeepSeekProvider({ apiKey: FAKE_SECRET, fetchImpl: mockFetch });
-    const res = await provider.complete({
-      messages: [{ role: "user", content: "hi" }]
-    });
+    const provider = createDeepSeek({ fetchImpl: mockFetch });
+    const res = await provider.complete({ messages: [{ role: "user", content: "hi" }] });
 
     assert.equal(capturedAuthHeader, `Bearer ${FAKE_SECRET}`);
     assert.equal(res.content, "你好，这是测试响应");
@@ -51,15 +76,20 @@ test("DeepSeekProvider 适配器与异常边界测试", async (t) => {
 
   await t.test("思考模式与档位传入 Chat Completions 请求", async () => {
     for (const level of [undefined, "disabled", "enabled", "low", "high", "max"] as const) {
-      const provider = new DeepSeekProvider({
-        apiKey: FAKE_SECRET,
+      const provider = createDeepSeek({
         model: "deepseek-v4-pro",
         thinking: level,
         fetchImpl: async (_url, init) => {
-          const payload = JSON.parse(String(init?.body));
-          assert.deepEqual(payload.thinking,
-            level === undefined ? undefined : { type: level === "disabled" ? "disabled" : "enabled" });
-          assert.equal(payload.reasoning_effort, level === "disabled" || level === "enabled" ? undefined : level);
+          const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          const expectedThinking =
+            level === undefined
+              ? undefined
+              : { type: level === "disabled" ? "disabled" : "enabled" };
+          assert.deepEqual(payload["thinking"], expectedThinking);
+          assert.equal(
+            payload["reasoning_effort"],
+            level === "low" || level === "high" || level === "max" ? level : undefined
+          );
           return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }));
         }
       });
@@ -74,8 +104,7 @@ test("DeepSeekProvider 适配器与异常边界测试", async (t) => {
       [429, /频率超限.*429/],
       [503, /服务端异常.*503/]
     ] as const) {
-      const provider = new DeepSeekProvider({
-        apiKey: FAKE_SECRET,
+      const provider = createDeepSeek({
         fetchImpl: async () => new Response("unauthorized", { status })
       });
 
@@ -91,9 +120,7 @@ test("DeepSeekProvider 适配器与异常边界测试", async (t) => {
   });
 
   await t.test("网络异常、超时与调用次数预算限制", async () => {
-    // 1. 网络中断
-    const netFailProvider = new DeepSeekProvider({
-      apiKey: FAKE_SECRET,
+    const netFailProvider = createDeepSeek({
       fetchImpl: async () => {
         throw new TypeError("fetch failed");
       }
@@ -103,9 +130,7 @@ test("DeepSeekProvider 适配器与异常边界测试", async (t) => {
       /网络请求失败/
     );
 
-    // 2. 超时保护
-    const timeoutProvider = new DeepSeekProvider({
-      apiKey: FAKE_SECRET,
+    const timeoutProvider = createDeepSeek({
       timeoutMs: 20,
       fetchImpl: (_url, init) =>
         new Promise((_resolve, reject) => {
@@ -119,9 +144,7 @@ test("DeepSeekProvider 适配器与异常边界测试", async (t) => {
       /超时/
     );
 
-    // 3. 调用次数限制
-    const budgetProvider = new DeepSeekProvider({
-      apiKey: FAKE_SECRET,
+    const budgetProvider = createDeepSeek({
       maxCalls: 1,
       fetchImpl: async () =>
         new Response(
@@ -137,8 +160,7 @@ test("DeepSeekProvider 适配器与异常边界测试", async (t) => {
   });
 
   await t.test("响应结构损坏时抛出受控错误", async () => {
-    const badJsonProvider = new DeepSeekProvider({
-      apiKey: FAKE_SECRET,
+    const badJsonProvider = createDeepSeek({
       fetchImpl: async () => new Response("not-json", { status: 200 })
     });
     await assert.rejects(
@@ -148,7 +170,6 @@ test("DeepSeekProvider 适配器与异常边界测试", async (t) => {
   });
 
   await t.test("sendJsonPost 支持 429/503 有限重试与 Retry-After，且 401 绝不重试", async () => {
-    // 1. 429 + 503 后第 3 次成功
     let retryCalls = 0;
     const { response } = await sendJsonPost({
       url: "https://example.test/v1/chat/completions",
@@ -174,7 +195,6 @@ test("DeepSeekProvider 适配器与异常边界测试", async (t) => {
     assert.equal(retryCalls, 3);
     assert.equal(response.status, 200);
 
-    // 2. 401 绝不重试
     let authCalls = 0;
     await assert.rejects(
       () =>
@@ -196,7 +216,6 @@ test("DeepSeekProvider 适配器与异常边界测试", async (t) => {
     );
     assert.equal(authCalls, 1);
 
-    // 3. 退避等待期间收到取消信号立即中止
     const ac = new AbortController();
     setTimeout(() => ac.abort(), 15);
     await assert.rejects(

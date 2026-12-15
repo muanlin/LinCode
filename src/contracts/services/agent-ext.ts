@@ -4,10 +4,16 @@
 
 import { defineServiceKey, type Disposer } from "../plugin.ts";
 import type {
+  ActiveModelSelection,
   ChatMessage,
+  DiscoveredModelInfo,
   ModelCatalogEntry,
+  ModelDiscoveryRequest,
   ModelProvider,
+  ModelProviderConfig,
   ModelUsage,
+  ProviderModelConfig,
+  ProviderSummary,
   ThinkingLevel
 } from "../model.ts";
 import type { ToolOutcome } from "../tool.ts";
@@ -15,6 +21,25 @@ import type { ToolOutcome } from "../tool.ts";
 export interface ModelSwitcherService {
   getCurrentModel(): ModelProvider;
   listEntries(): readonly ModelCatalogEntry[];
+  /** 列出全部提供商（含内置与自定义，密钥仅返回脱敏状态） */
+  listProviders(): readonly ProviderSummary[];
+  /** 读取单个提供商的完整配置（含 apiKeyEnv 等非敏感设置） */
+  getProvider(providerId: string): ModelProviderConfig | undefined;
+  /** 新增或更新提供商；apiKey 为字符串时保存，为 null 时清除，省略则不改动凭证 */
+  upsertProvider(config: ModelProviderConfig, apiKey?: string | null): ProviderSummary;
+  /** 删除自定义提供商，或重置内置提供商覆盖；返回是否发生变更 */
+  deleteProvider(providerId: string): boolean;
+  /** 将内置提供商恢复为出厂默认（无默认时删除自定义配置） */
+  resetProvider(providerId: string): ProviderSummary | undefined;
+  /** 实时探测提供商 /models 端点返回的全部可用模型 */
+  discoverModels(request: ModelDiscoveryRequest): Promise<readonly DiscoveredModelInfo[]>;
+  /** 采纳探测到的模型列表，保留已有模型的自定义调优参数 */
+  adoptProviderModels(
+    providerId: string,
+    models: readonly ProviderModelConfig[]
+  ): ProviderSummary;
+  /** 当前激活的提供商与模型 */
+  getActiveSelection?(): ActiveModelSelection | undefined;
   switchModel(
     target: string,
     thinkingLevel?: ThinkingLevel | null
@@ -315,6 +340,8 @@ export interface CompactionService {
 }
 
 export const ModelSwitcherKey = defineServiceKey<ModelSwitcherService>("model.switcher");
+/** 统一模型管理器兼容别名（与 ModelSwitcherKey 指向同一服务） */
+export const ModelManagerKey = ModelSwitcherKey;
 export const TaskPlanServiceKey = defineServiceKey<TaskPlanService>("task.plan");
 export const TrajectoryServiceKey = defineServiceKey<TrajectoryService>("agent.trajectory");
 export const SubagentServiceKey = defineServiceKey<SubagentService>("agent.subagent");

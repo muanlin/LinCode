@@ -29,6 +29,19 @@ export interface AppliedEditPreview {
   diffLines: string[];
 }
 
+export interface EditOperation {
+  target: string;
+  replacement: string;
+  replaceAll?: boolean | undefined;
+}
+
+export interface AppliedBatchEditPreview {
+  nextContent: string;
+  editCount: number;
+  replacements: number;
+  diffLines: string[];
+}
+
 function countOccurrences(haystack: string, needle: string): number {
   let count = 0;
   let pos = 0;
@@ -72,7 +85,8 @@ export function applyTextEdit(
   }
 
   if (count === 0) {
-    throw new Error("编辑失败: 未在目标文件中找到匹配的 target 内容");
+    const hint = findClosestLineHint(original, target);
+    throw new Error(`编辑失败: 未在目标文件中找到匹配的 target 内容${hint ? `（${hint}）` : ""}`);
   }
   if (count > 1 && !replaceAll) {
     throw new Error(
@@ -102,20 +116,140 @@ export function applyTextEdit(
   };
 }
 
+/** 解析并校验 edits 数组，供工具执行与审批 Diff 预览共用 */
+export function parseEditOperations(raw: unknown): EditOperation[] {
+  if (!Array.isArray(raw)) {
+    throw new Error("参数校验失败: edits 必须是非空数组");
+  }
+  if (raw.length === 0) {
+    throw new Error("参数校验失败: edits 不能为空数组");
+  }
+  return raw.map((item, index) => {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw new Error(`参数校验失败: edits[${index}] 必须是对象`);
+    }
+    const record = item as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      if (key !== "target" && key !== "replacement" && key !== "replaceAll") {
+        throw new Error(`参数校验失败: edits[${index}] 存在未知字段 '${key}'`);
+      }
+    }
+    const target = record["target"];
+    const replacement = record["replacement"];
+    const replaceAll = record["replaceAll"] ?? false;
+    if (typeof target !== "string" || target.length === 0) {
+      throw new Error(`参数校验失败: edits[${index}].target 必须是非空字符串`);
+    }
+    if (typeof replacement !== "string") {
+      throw new Error(`参数校验失败: edits[${index}].replacement 必须是字符串`);
+    }
+    if (typeof replaceAll !== "boolean") {
+      throw new Error(`参数校验失败: edits[${index}].replaceAll 必须是布尔值`);
+    }
+    return { target, replacement, replaceAll };
+  });
+}
+
+/** 按顺序在内存中应用多处编辑；任一处失败整批中止，不产生任何写盘副作用 */
+export function applyTextEdits(original: string, edits: readonly EditOperation[]): AppliedBatchEditPreview {
+  if (edits.length === 0) {
+    throw new Error("参数校验失败: edits 不能为空数组");
+  }
+  let content = original;
+  let replacements = 0;
+  for (const [index, edit] of edits.entries()) {
+    try {
+      const applied = applyTextEdit(content, edit.target, edit.replacement, edit.replaceAll === true);
+      content = applied.nextContent;
+      replacements += applied.replacements;
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(`批量编辑第 ${index + 1} 处失败: ${message}`);
+    }
+  }
+  return {
+    nextContent: content,
+    editCount: edits.length,
+    replacements,
+    diffLines: formatUnifiedDiff(original, content, 30)
+  };
+}
+
+function bigramSimilarity(left: string, right: string): number {
+  if (left === right) return 1;
+  if (left.length < 2 || right.length < 2) return 0;
+  const counts = new Map<string, number>();
+  for (let i = 0; i < left.length - 1; i += 1) {
+    const gram = left.slice(i, i + 2);
+    counts.set(gram, (counts.get(gram) ?? 0) + 1);
+  }
+  let overlap = 0;
+  for (let i = 0; i < right.length - 1; i += 1) {
+    const gram = right.slice(i, i + 2);
+    const remaining = counts.get(gram) ?? 0;
+    if (remaining > 0) {
+      overlap += 1;
+      counts.set(gram, remaining - 1);
+    }
+  }
+  return (2 * overlap) / (left.length - 1 + (right.length - 1));
+}
+
+function findClosestLineHint(original: string, target: string): string | undefined {
+  const targetLines = target
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (targetLines.length === 0) return undefined;
+  // 取 target 中最长的行作为锚点，兼顾非 ASCII 内容
+  const anchor = targetLines.reduce((longest, line) =>
+    line.length > longest.length ? line : longest
+  );
+  const sourceLines = original.split(/\r?\n/);
+  let best: { line: number; text: string; similarity: number } | undefined;
+  for (const [index, rawLine] of sourceLines.entries()) {
+    const text = rawLine.trim();
+    if (text === "") continue;
+    const similarity = bigramSimilarity(text.slice(0, 240), anchor.slice(0, 240));
+    if (best === undefined || similarity > best.similarity) {
+      best = { line: index + 1, text, similarity };
+    }
+  }
+  if (best === undefined || best.similarity < 0.45) return undefined;
+  const preview = best.text.length > 120 ? `${best.text.slice(0, 120)}…` : best.text;
+  return `最相近片段位于 L${best.line}: ${preview}`;
+}
+
 /**
  * 供策略审批弹窗调用：读取当前文件并生成待审批的局部编辑 Diff 预览。
+ * 同时兼容单点替换参数与多点 edits 数组。
  */
 export async function buildEditDiffPreview(
   rootDir: string,
   targetPath: string,
   target: string,
   replacement: string,
+  replaceAll?: boolean
+): Promise<string[]>;
+export async function buildEditDiffPreview(
+  rootDir: string,
+  targetPath: string,
+  edits: readonly EditOperation[]
+): Promise<string[]>;
+export async function buildEditDiffPreview(
+  rootDir: string,
+  targetPath: string,
+  targetOrEdits: string | readonly EditOperation[],
+  replacement?: string,
   replaceAll = false
 ): Promise<string[]> {
   try {
     const safePath = await resolveSafeExistingPath(rootDir, targetPath);
     const original = await readFile(safePath, "utf-8");
-    return applyTextEdit(original, target, replacement, replaceAll).diffLines;
+    if (typeof targetOrEdits === "string") {
+      return applyTextEdit(original, targetOrEdits, replacement ?? "", replaceAll).diffLines;
+    }
+    return applyTextEdits(original, targetOrEdits).diffLines;
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return [`(无法生成编辑 Diff 预览: ${msg})`];
@@ -128,19 +262,41 @@ export function createEditFileTool(options: FilesEditOptions): ToolDefinition {
   return {
     name: "edit_file",
     description:
-      "对工作目录内已有文件执行局部精确替换（基于 target/replacement，无需全量覆写，返回行号与 Diff 预览）。",
+      "对工作目录内已有文件执行局部精确替换（无需全量覆写，返回行号与 Diff 预览）。" +
+      "单点替换使用 target/replacement；多处编辑使用 edits 数组（每项含 target/replacement/replaceAll），" +
+      "整批先在内存中按顺序预检，任一处失败则整批中止不写盘，全部成功后单次原子写盘并生成合并 Diff。",
     parameters: {
       type: "object",
       properties: {
         path: { type: "string", description: "相对于工作目录的目标文件路径" },
-        target: { type: "string", description: "要被替换的原文本片段（默认要求在文件内唯一匹配）" },
-        replacement: { type: "string", description: "替换后的新文本片段（传空字符串表示删除）" },
+        target: {
+          type: "string",
+          description: "要被替换的原文本片段（默认要求在文件内唯一匹配；与 edits 互斥）"
+        },
+        replacement: {
+          type: "string",
+          description: "替换后的新文本片段（传空字符串表示删除；与 edits 互斥）"
+        },
         replaceAll: {
           type: "boolean",
-          description: "是否替换文件内全部匹配项，默认 false"
+          description: "是否替换文件内全部匹配项，默认 false（仅用于单点替换）"
+        },
+        edits: {
+          type: "array",
+          description: "可选：多处原子编辑数组，每项按顺序基于前一项结果应用；与 target/replacement 互斥",
+          items: {
+            type: "object",
+            properties: {
+              target: { type: "string", description: "要被替换的原文本片段" },
+              replacement: { type: "string", description: "替换后的新文本片段" },
+              replaceAll: { type: "boolean", description: "是否替换文件内全部匹配项，默认 false" }
+            },
+            required: ["target", "replacement"],
+            additionalProperties: false
+          }
         }
       },
-      required: ["path", "target", "replacement"],
+      required: ["path"],
       additionalProperties: false
     },
 
@@ -150,28 +306,52 @@ export function createEditFileTool(options: FilesEditOptions): ToolDefinition {
           key !== "path" &&
           key !== "target" &&
           key !== "replacement" &&
-          key !== "replaceAll"
+          key !== "replaceAll" &&
+          key !== "edits"
         ) {
           throw new Error(`参数校验失败: 存在未知字段 '${key}'`);
         }
       }
 
       const rawPath = args["path"];
-      const target = args["target"];
-      const replacement = args["replacement"];
-      const replaceAll = args["replaceAll"] ?? false;
-
       if (typeof rawPath !== "string" || rawPath.trim() === "") {
         throw new Error("参数校验失败: path 必须是非空字符串");
       }
-      if (typeof target !== "string" || target.length === 0) {
-        throw new Error("参数校验失败: target 必须是非空字符串");
+
+      const hasEdits = args["edits"] !== undefined;
+      const hasSingle = args["target"] !== undefined || args["replacement"] !== undefined;
+      if (hasEdits && hasSingle) {
+        throw new Error("参数校验失败: target/replacement 与 edits 不能同时使用");
       }
-      if (typeof replacement !== "string") {
-        throw new Error("参数校验失败: replacement 必须是字符串");
+      if (!hasEdits && !hasSingle) {
+        throw new Error("参数校验失败: 必须提供 target/replacement 或 edits");
       }
-      if (typeof replaceAll !== "boolean") {
-        throw new Error("参数校验失败: replaceAll 必须是布尔值");
+      if (hasEdits && args["replaceAll"] !== undefined) {
+        throw new Error("参数校验失败: 顶层 replaceAll 只能用于 target/replacement，edits 请在每项内设置");
+      }
+
+      let singleTarget = "";
+      let singleReplacement = "";
+      let singleReplaceAll = false;
+      let edits: EditOperation[] | undefined;
+      if (hasEdits) {
+        edits = parseEditOperations(args["edits"]);
+      } else {
+        const target = args["target"];
+        const replacement = args["replacement"];
+        const replaceAll = args["replaceAll"] ?? false;
+        if (typeof target !== "string" || target.length === 0) {
+          throw new Error("参数校验失败: target 必须是非空字符串");
+        }
+        if (typeof replacement !== "string") {
+          throw new Error("参数校验失败: replacement 必须是字符串");
+        }
+        if (typeof replaceAll !== "boolean") {
+          throw new Error("参数校验失败: replaceAll 必须是布尔值");
+        }
+        singleTarget = target;
+        singleReplacement = replacement;
+        singleReplaceAll = replaceAll;
       }
 
       const safeFile = await resolveSafeExistingPath(options.rootDir, rawPath);
@@ -184,7 +364,10 @@ export function createEditFileTool(options: FilesEditOptions): ToolDefinition {
       }
 
       const original = await readFile(safeFile, "utf-8");
-      const applied = applyTextEdit(original, target, replacement, replaceAll);
+      const applied =
+        edits !== undefined
+          ? applyTextEdits(original, edits)
+          : applyTextEdit(original, singleTarget, singleReplacement, singleReplaceAll);
       const nextBytes = Buffer.byteLength(applied.nextContent, "utf-8");
       if (nextBytes > maxBytes) {
         throw new Error(`编辑拒绝: 修改后文件大小 (${nextBytes} 字节) 超过上限 (${maxBytes} 字节)`);
@@ -208,13 +391,21 @@ export function createEditFileTool(options: FilesEditOptions): ToolDefinition {
         });
       }
 
+      if (edits !== undefined) {
+        const batch = applied as AppliedBatchEditPreview;
+        return [
+          `成功编辑 ${rawPath}（共 ${batch.editCount} 处编辑，替换 ${batch.replacements} 处）`,
+          ...applied.diffLines
+        ].join("\n");
+      }
+      const single = applied as AppliedEditPreview;
       const lineInfo =
-        applied.startLine === applied.endLine
-          ? `L${applied.startLine}`
-          : `L${applied.startLine}-L${applied.endLine}`;
+        single.startLine === single.endLine
+          ? `L${single.startLine}`
+          : `L${single.startLine}-L${single.endLine}`;
       return [
-        `成功编辑 ${rawPath}（替换 ${applied.replacements} 处，首处位于 ${lineInfo}）`,
-        ...applied.diffLines
+        `成功编辑 ${rawPath}（替换 ${single.replacements} 处，首处位于 ${lineInfo}）`,
+        ...single.diffLines
       ].join("\n");
     }
   };

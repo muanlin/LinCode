@@ -49,7 +49,7 @@ npm run dev:web
 
 ### 2.2.1 完整能力终端
 
-`npm run dev:tui` 使用的是精简装配。`npm run dev:full`（`configs/full-tui.json`）在 Mock 模型基础上额外装配联网工具（`tool-web`）、子代理（`subagent`）、混合检索（`rag-basic`）、生命周期钩子（`hooks`）、上下文压缩（`compaction-basic`）与会话持久化，并以停用状态预留了一个 MCP 服务示例，按需把 `mcp-client` 的 `enabled` 改为 `true` 并填写自己的服务即可。
+`npm run dev:tui` 默认加载 `configs/default-tui.json`（统一 `model-manager`，并装配文件/代码搜索、联网工具、子代理、混合检索、上下文压缩、循环守卫与持久化）；`npm run dev:full`（`configs/full-tui.json`）在此之上额外装配生命周期钩子（`hooks`），并以停用状态预留了一个 MCP 服务示例，按需把 `mcp-client` 的 `enabled` 改为 `true` 并填写自己的服务即可。离线演示仍可使用 `npm run dev:mock:tui` 或 `npm run dev:mock:web`。
 
 > **工作区信任**：如果当前目录的 `.lincode/plugins/` 下有本地插件，或存在 `.lincode/config.*`，首次启动会列出这些文件并询问是否信任。本地插件会以你的账号权限直接运行，请确认来源可信后再选择信任；信任记录保存在 `~/.lincode/trusted-workspaces.json`。
 
@@ -72,18 +72,18 @@ node src/bootstrap.ts --config configs/mock-readonly.json -p "计算 12 * 34" --
 ```bash
 # DeepSeek（macOS / Linux）
 export DEEPSEEK_API_KEY="your_api_key"
-node src/bootstrap.ts --config configs/deepseek-tui.json
+node src/bootstrap.ts --config configs/default-tui.json
 
 # DeepSeek（Windows PowerShell）
 $env:DEEPSEEK_API_KEY="your_api_key"
-node src/bootstrap.ts --config configs/deepseek-tui.json
+node src/bootstrap.ts --config configs/default-tui.json
 ```
 
-2. 其他开箱即用配置位于 [configs/](../configs/)：
-   - `configs/xfyun-tui.json`（需 `XFYUN_API_KEY`）
-   - `configs/deepseek-tui.json` / `configs/deepseek-web.yaml`（需 `DEEPSEEK_API_KEY`）
-   - `configs/anthropic-tui.json`（需 `ANTHROPIC_API_KEY`）
-   - `configs/glm-tui.json`（需 `ZHIPU_API_KEY` 或 `GLM_API_KEY`）
+2. 开箱即用配置位于 [configs/](../configs/)：
+   - `configs/default-tui.json`（终端默认入口）
+   - `configs/default-web.yaml`（Web 默认入口）
+   - `configs/mock-tui.json` / `configs/mock-web.yaml`（离线 Mock 演示）
+   - 所有配置均通过单一 `model-manager` 接入内置提供商（DeepSeek / 百炼 / 讯飞星辰 / 智谱 GLM / Anthropic / OpenAI），按需设置对应环境变量，或在 `/models` / Web 提供商管理中保存凭证到 `~/.lincode/credentials.json`。
 
 3. 运行离线自检确认环境与工作区安全配置无误（绝不输出明文密钥）：
 
@@ -91,7 +91,7 @@ node src/bootstrap.ts --config configs/deepseek-tui.json
 node src/bootstrap.ts --doctor
 ```
 
-> **提示**：运行期间也可以在 TUI 内输入 `/models` 直接切换模型或配置当前会话的 API Key。
+> **提示**：运行期间也可以在 TUI 内输入 `/models` 直接切换模型、管理提供商、查找可用模型或配置 API Key；保存的凭证写入 `~/.lincode/credentials.json`（`0600` 权限）并优先于环境变量。
 
 ---
 
@@ -107,7 +107,7 @@ lincode --version
 
 > **注意默认配置差异**：
 > - `npm start`（`node src/bootstrap.ts`）默认使用 `configs/mock-readonly.json`；
-> - 全局入口 `lincode` / `lin` 默认使用 `configs/xfyun-tui.json`，可通过 `--config <path>` 覆盖，或在目标项目根目录放置 `.lincode/config.yaml` 做安全局部覆盖（详见 [配置手册](CONFIGURATION.md)）。
+> - 全局入口 `lincode` / `lin` 与 `npm run dev:tui` 默认使用 `configs/default-tui.json`，可通过 `--config <path>` 覆盖，或在目标项目根目录放置 `.lincode/config.yaml` 做安全局部覆盖（详见 [配置手册](CONFIGURATION.md)）。
 
 ---
 

@@ -14,7 +14,7 @@ import {
   loadWorkspaceInstructions
 } from "../../src/context/project-memory.ts";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
-import { AgentRunnerKey, ModelProviderKey, SessionServiceKey } from "../../src/contracts/services.ts";
+import { AgentInstructionRegistryKey, AgentRunnerKey, ModelProviderKey, SessionServiceKey } from "../../src/contracts/services.ts";
 import type { MockModelProvider } from "../../src/model/mock-provider.ts";
 
 test("P26 工作区项目记忆与 @file 上下文引用", async (t) => {
@@ -111,6 +111,43 @@ test("P26 工作区项目记忆与 @file 上下文引用", async (t) => {
         );
       } finally {
         await runtime.shutdown();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
+  await t.test("下游应用可独立关闭规则或继承同一工作区 .lincode 规则", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lincode-app-rules-"));
+    try {
+      mkdirSync(join(dir, ".lineda", "rules"), { recursive: true });
+      mkdirSync(join(dir, ".lincode", "rules"), { recursive: true });
+      writeFileSync(join(dir, "AGENTS.md"), "ROOT-RULE");
+      writeFileSync(join(dir, ".lineda", "rules", "app.md"), "LINEDA-RULE");
+      writeFileSync(join(dir, ".lincode", "LINCODE.md"), "LC-MAIN");
+      writeFileSync(join(dir, ".lincode", "rules", "framework.md"), "LC-RULE");
+      writeFileSync(join(dir, "notes.txt"), "USER-MENTION");
+      for (const [workspaceRules, inheritLinCodeRules, workspaceTrusted] of [
+        [true, false, true], [true, true, true], [false, true, true], [true, true, false]
+      ] as const) {
+        const runtime = await startFromAppConfig({ plugins: [
+          { id: "model-mock", config: { replies: ["done"] } }, { id: "policy-readonly" }, { id: "tools" },
+          { id: "session-memory" }, { id: "context-basic" }, { id: "agent-instructions" },
+          { id: "agent-loop", config: { workspaceRules, inheritLinCodeRules } }
+        ] }, { includeCli: false, silentLogger: true, rootDir: dir, workspaceStateDir: ".lineda", workspaceTrusted });
+        try {
+          runtime.getService(AgentInstructionRegistryKey).register({ id: "test-app-rules", contribute: () => ["APP-PLUGIN"] });
+          await runtime.getService(AgentRunnerKey).runTurn("读取 @notes.txt");
+          const provider = runtime.getService(ModelProviderKey) as MockModelProvider;
+          const systems = provider.recordedRequests[0]!.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
+          assert.match(systems, /APP-PLUGIN/);
+          assert.match(systems, /USER-MENTION/);
+          for (const token of ["ROOT-RULE", "LINEDA-RULE"]) assert.equal(systems.includes(token), workspaceRules);
+          for (const token of ["LC-MAIN", "LC-RULE"]) assert.equal(systems.includes(token), workspaceRules && inheritLinCodeRules && workspaceTrusted);
+          if (workspaceRules && inheritLinCodeRules && workspaceTrusted) assert.ok(systems.indexOf("LINEDA-RULE") < systems.indexOf("LC-RULE"));
+        } finally {
+          await runtime.shutdown();
+        }
       }
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });

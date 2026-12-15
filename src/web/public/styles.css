@@ -1037,6 +1037,7 @@ body.collapse-right .right-sidebar { display: none; }
   padding-left: 8px;
 }
 .dialog-item-main { display: flex; align-items: baseline; gap: 12px; min-width: 0; flex: 1; }
+.dialog-item-checkbox { width: 16px; height: 16px; margin: 0 8px 0 0; flex-shrink: 0; accent-color: var(--accent); cursor: pointer; }
 .dialog-item-label { color: #fff; white-space: nowrap; font-size: 14.5px; }
 .dialog-item.selected .dialog-item-label { color: var(--accent); font-weight: 700; }
 .dialog-item-desc { color: var(--text-dim); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1069,6 +1070,10 @@ body.collapse-right .right-sidebar { display: none; }
   color: var(--text-dim);
 }
 .dialog-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.dialog-form { display: flex; flex-direction: column; gap: 12px; padding: 4px 2px; }
+.dialog-form-row { display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; color: var(--text-dim); }
+.dialog-form-label { font-weight: 600; color: #ddd; }
+.dialog-checkbox { width: 16px; height: 16px; accent-color: var(--accent); align-self: flex-start; }
 
 /* ── Toast ─────────────────────────────────────────────── */
 .toast-container {

@@ -16,6 +16,7 @@ import {
   PolicyServiceKey,
   SessionServiceKey,
   ToolExecutorKey,
+  ToolRegistryKey,
   type SlashCommandIo
 } from "../../src/contracts/services.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../../src/contracts/plugin.ts";
@@ -130,6 +131,9 @@ describe("Plan / Build 模式、终端命令与插件构建功能", () => {
     ]);
 
     const executor = runtime.getService(ToolExecutorKey);
+    const toolNames = runtime.getService(ToolRegistryKey).list().map((tool) => tool.name);
+    assert.ok(toolNames.includes("list_jobs"));
+    assert.ok(toolNames.includes("kill_job"));
     const okRes = await executor.execute({
       id: "sh-1",
       name: "run_command",
@@ -416,8 +420,8 @@ describe("Plan / Build 模式、终端命令与插件构建功能", () => {
     assert.match(afterSwitch, /\x1b\[38;5;75mPlan\x1b\[0m/);
   });
 
-  it("configs/build-tui.json 可通过 startFromAppConfig 正常装配并默认进入 Build 模式", async () => {
-    const raw = await readFile("configs/build-tui.json", "utf-8");
+  it("configs/default-tui.json 可通过 startFromAppConfig 正常装配并默认进入 Build 模式", async () => {
+    const raw = await readFile("configs/default-tui.json", "utf-8");
     const runtime = await startFromAppConfig(JSON.parse(raw), {
       includeCli: false,
       silentLogger: true

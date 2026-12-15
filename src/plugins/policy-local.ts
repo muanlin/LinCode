@@ -12,9 +12,10 @@ import {
   PolicyServiceKey,
   type PolicyDecision
 } from "../contracts/services.ts";
+import { planFiles } from "../tools/file-operations.ts";
 import { computeArgsHash } from "../tools/approval-hash.ts";
 import { buildFileDiffPreview } from "../tools/diff.ts";
-import { buildEditDiffPreview } from "../tools/files-edit.ts";
+import { buildEditDiffPreview, parseEditOperations } from "../tools/files-edit.ts";
 
 export { computeArgsHash };
 
@@ -24,11 +25,29 @@ const READ_ONLY_TOOLS = new Set([
   "file_info",
   "compare_files",
   "read_file",
+  "read_document",
   "glob",
   "grep",
   "update_plan",
+  "question",
+  "inspect_plugin_contracts",
+  "validate_plugin",
+  "session_list",
+  "session_search",
+  "session_fork",
+  "list_subagents",
+  "cancel_subagent",
   "job_output",
-  "wait_for_job"
+  "wait_for_job",
+  "list_jobs",
+  "discover_tools",
+  "read_tool_output",
+  "rag_search",
+  "rag_reindex",
+  "web_search",
+  "mcp_list_resources",
+  "mcp_read_resource",
+  "mcp_get_prompt"
 ]);
 
 export function createLocalPolicyPlugin(rootDir = process.cwd()): PluginDefinition {
@@ -54,7 +73,12 @@ export function createLocalPolicyPlugin(rootDir = process.cwd()): PluginDefiniti
 
           if (toolName === "copy_file" || toolName === "move_file" || toolName === "create_directory") {
             const move = toolName === "move_file";
-            const targetScope = toolName === "create_directory" ? String(args.path) : `${args.path} → ${args.targetPath}`;
+            let targetScope: string;
+            try {
+              targetScope = (await planFiles(toolName, args, { rootDir }, signal, true)).scope;
+            } catch (err: unknown) {
+              return { decision: "deny", reason: err instanceof Error ? err.message : String(err) };
+            }
             const approved = await approval.requestApproval({
               toolName,
               targetScope,
@@ -105,10 +129,29 @@ export function createLocalPolicyPlugin(rootDir = process.cwd()): PluginDefiniti
             const replacement = typeof args["replacement"] === "string" ? args["replacement"] : "";
             const replaceAll = args["replaceAll"] === true;
             const argsHash = computeArgsHash(toolName, args);
-            const diffLines =
-              typeof args["path"] === "string"
-                ? await buildEditDiffPreview(rootDir, targetPath, target, replacement, replaceAll)
-                : undefined;
+            let diffLines: string[] | undefined;
+            if (typeof args["path"] === "string") {
+              if (Array.isArray(args["edits"])) {
+                try {
+                  diffLines = await buildEditDiffPreview(
+                    rootDir,
+                    targetPath,
+                    parseEditOperations(args["edits"])
+                  );
+                } catch (err: unknown) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  diffLines = [`(无法生成编辑 Diff 预览: ${msg})`];
+                }
+              } else {
+                diffLines = await buildEditDiffPreview(
+                  rootDir,
+                  targetPath,
+                  target,
+                  replacement,
+                  replaceAll
+                );
+              }
+            }
 
             const approved = await approval.requestApproval(
               {

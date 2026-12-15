@@ -59,7 +59,12 @@ export function renderCenteredModal(
     : [];
   const rawItems = modal.items ?? [];
   const hasItems = rawItems.length > 0;
-  const maxBodyRows = Math.max(4, params.rows - 12);
+  const hasStatusRow = Boolean(modal.statusMessage);
+  const hasActionsRow = Boolean(modal.actions && modal.actions.length > 0);
+  const hasHintRow = !hasActionsRow && Boolean(modal.footerHint || (hasLines && displayLines.length > 0));
+  const footerContentRows = (hasStatusRow ? 1 : 0) + (hasActionsRow ? 1 : 0) + (hasHintRow ? 1 : 0);
+  const footerOverhead = footerContentRows > 0 ? 1 + footerContentRows : 0;
+  const maxBodyRows = Math.max(4, params.rows - 10 - footerOverhead);
 
   let linesRows = 0;
   let itemsRows = 0;
@@ -78,19 +83,13 @@ export function renderCenteredModal(
         ? linesRows
         : Math.max(1, itemsRows);
 
-  const hasFooterRow = Boolean(
-    modal.statusMessage ||
-      (modal.actions && modal.actions.length > 0) ||
-      modal.footerHint ||
-      (hasLines && displayLines.length > bodyCount)
-  );
   const hasInputRow = Boolean(modal.searchable || modal.isInputMode);
   const overhead =
     2 +
     2 +
     (hasInputRow ? 2 : 0) +
     (modal.subtitle ? 1 : 0) +
-    (hasFooterRow ? 2 : 0);
+    footerOverhead;
 
   const modalH = Math.min(params.rows - 2, bodyCount + overhead);
   const left = Math.max(2, Math.floor((params.cols - modalW) / 2) + 1);
@@ -278,17 +277,19 @@ export function renderCenteredModal(
   }
 
   const actionHitboxes: ModalActionHitbox[] = [];
-  if (hasFooterRow) {
+  const showHintLine = !hasActionsRow && Boolean(modal.footerHint || (hasLines && displayLines.length > linesRows));
+  if (hasStatusRow || hasActionsRow || showHintLine) {
     frameParts.push(moveTo(curRow, left) + paintRow(""));
     curRow += 1;
 
-    if (modal.statusMessage) {
-      frameParts.push(moveTo(curRow, left) + paintRow(modal.statusMessage));
+    if (hasStatusRow) {
+      frameParts.push(moveTo(curRow, left) + paintRow(modal.statusMessage!));
       curRow += 1;
-    } else if (modal.actions && modal.actions.length > 0) {
+    }
+    if (hasActionsRow) {
       let colCursor = left + 2;
       const parts: string[] = [];
-      for (const act of modal.actions) {
+      for (const act of modal.actions!) {
         const btnText = act.label;
         const w = displayWidth(btnText);
         actionHitboxes.push({
@@ -302,7 +303,8 @@ export function renderCenteredModal(
       }
       frameParts.push(moveTo(curRow, left) + paintRow(parts.join("")));
       curRow += 1;
-    } else if (modal.footerHint || (hasLines && displayLines.length > linesRows)) {
+    }
+    if (showHintLine) {
       const rangeInfo =
         hasLines && displayLines.length > linesRows
           ? `${lineStartIdx + 1}-${Math.min(displayLines.length, lineStartIdx + linesRows)}/${displayLines.length}`

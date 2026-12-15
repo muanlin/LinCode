@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：`SessionServiceKey`（内存会话 `session-memory` 与每会话独立 `.jsonl` 持久化 `storage-jsonl`）、Append-only 会话分叉（`fork-helper.ts`、`forkSession`、`session_fork` 工具）以及多会话切换/检索/导出/删除管理器（`SessionManagerKey`、`/sessions`、`/export`、`/new`、`/fork`）。
+- **负责**：`SessionServiceKey`（内存会话 `session-memory` 与每会话独立 `.jsonl` 持久化 `storage-jsonl`）、Append-only 会话分叉（`fork-helper.ts`、`forkSession`、`session_fork` 工具）以及多会话切换/检索/导出/删除管理器（`SessionManagerKey`、`/sessions`、`/export`、`/new`、`/fork`）。默认仅向模型暴露 `session_list`、`session_search`、`session_fork` 三个会话工具，创建/切换/删除/导出由斜杠命令与 Web API 提供给用户操作。
 - **不负责**：上下文窗口裁剪策略（见 `05-agent-loop-and-context.md`）、TUI 欢迎页与消息渲染（见 `09-tui-cli-and-commands.md`）。
 
 ## 2. 代码与测试白名单
@@ -15,7 +15,7 @@
 - **业务插件**：
   - [session-memory.ts](../../src/plugins/session-memory.ts)（纯内存 `SessionServiceKey` 实现）
   - [storage-jsonl.ts](../../src/plugins/storage-jsonl.ts)（磁盘 JSONL `SessionServiceKey` 实现）
-  - [session-manager.ts](../../src/plugins/session-manager.ts) 与子模块：
+  - `session-manager` 插件与子模块：
     - [index.ts](../../src/plugins/session-manager/index.ts)
     - [helpers.ts](../../src/plugins/session-manager/helpers.ts)
     - [modals.ts](../../src/plugins/session-manager/modals.ts)
@@ -30,7 +30,7 @@
   - `SessionServiceKey`、接口 `SessionService`（`services/core.ts`）：`getHistory`、`append`、`clear`、`switchSession`、`forkSession`、`listSessionIds`、`getSessionMessages`、`deleteSession`。
   - 第三方存储可实现 `withTurn`、`deferSessionChange` 和 `forkSession` 的 `activate: false` 选项，以支持回合结束后再切换会话。实现 `readSessionEvents` 可为导出提供原始事件时间和序号。
   - `SessionManagerKey`、接口 `SessionManager`（`services/core.ts`）：会话列表摘要、搜索、导出（`md`/`json`/`jsonl`/`transcript`）、分叉与删除。
-- **消费**：`CommandRegistryKey`、`DialogServiceKey`（可选，`/sessions` 与 `/fork` 弹窗）、`ToolRegistryKey`（注册 `session_fork` 工具）。
+- **消费**：`CommandRegistryKey`、`DialogServiceKey`（可选，`/sessions` 与 `/fork` 弹窗）、`ToolRegistryKey`（默认仅注册 `session_list`、`session_search`、`session_fork`）。
 
 ## 4. 核心机制与不变量
 

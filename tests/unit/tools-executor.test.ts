@@ -191,6 +191,13 @@ describe("ToolExecutor 超时竞态与全局输出截断", () => {
       });
       assert.equal(discovered.ok, true);
       assert.match(discovered.output, /large_output/);
+      const mixed = await executor.execute({
+        id: "discover-mixed",
+        name: "discover_tools",
+        rawArguments: '{"query":"output 构建日志 unknown LARGE"}'
+      });
+      assert.equal(mixed.ok, true);
+      assert.equal(JSON.parse(mixed.output)[0].name, "large_output");
 
       const large = await executor.execute({
         id: "large-1",

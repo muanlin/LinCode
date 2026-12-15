@@ -189,15 +189,12 @@ export function isToolGroupCollapsed(group, collapsedToolGroups, expandedToolGro
 
 export function filterModalItems(items, rawQuery) {
   if (!Array.isArray(items)) return [];
-  const q = (rawQuery || "").trim().toLowerCase();
-  if (!q) return items;
+  const tokens = (rawQuery || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return items;
   return items.filter((it) => {
     if (it.isHeader) return false;
-    return (
-      it.label.toLowerCase().includes(q) ||
-      (it.description ?? "").toLowerCase().includes(q) ||
-      it.id.toLowerCase().includes(q)
-    );
+    const haystack = `${it.id ?? ""}\n${it.label ?? ""}\n${it.description ?? ""}`.toLowerCase();
+    return tokens.every((token) => haystack.includes(token));
   });
 }
 

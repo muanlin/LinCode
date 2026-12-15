@@ -1,13 +1,12 @@
 {
   "plugins": [
-    { "id": "model-mock" },
+    { "id": "model-manager" },
     { "id": "commands" },
     { "id": "mode-manager", "config": { "defaultMode": "build", "defaultPermission": "ask" } },
     { "id": "task-plan" },
     { "id": "approval-tui" },
     { "id": "policy-mode" },
     { "id": "tools" },
-    { "id": "tool-calculator" },
     { "id": "tool-files-read" },
     { "id": "tool-files-edit" },
     { "id": "tool-files-write" },
@@ -18,7 +17,7 @@
     { "id": "tool-shell" },
     { "id": "tool-question" },
     { "id": "tool-document" },
-    { "id": "plugin-builder" },
+    { "id": "plugin-builder", "enabled": false },
     { "id": "compaction-basic" },
     { "id": "rag-basic" },
     {
@@ -47,6 +46,7 @@
     { "id": "dialog-selector" },
     { "id": "trajectory" },
     { "id": "plugin-manager" },
+    { "id": "updater" },
     { "id": "cli-tui" }
   ]
 }

@@ -90,6 +90,7 @@ export function createPluginBuilderPlugin(): PluginDefinition<PluginBuilderConfi
           name: "inspect_plugin_contracts",
           description:
             "查询 LinCode 插件契约、PLUGIN_API_VERSION、可用 ServiceKey、DSH 兼容映射与构建规范（只读）。",
+          metadata: { readOnly: true, category: "plugin", shortDescription: "查询插件契约摘要" },
           parameters: {
             type: "object",
             properties: {},
@@ -106,6 +107,7 @@ export function createPluginBuilderPlugin(): PluginDefinition<PluginBuilderConfi
           name: "validate_plugin",
           description:
             "对工作区内的插件文件执行路径安全、隔离边界与 TypeScript 类型校验；Plan 模式下仅执行纯静态检查（不加载运行模块代码），Build 模式下追加运行时契约校验。",
+          metadata: { readOnly: true, category: "plugin", shortDescription: "校验插件文件" },
           parameters: {
             type: "object",
             properties: {

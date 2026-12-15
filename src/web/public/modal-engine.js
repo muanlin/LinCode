@@ -52,12 +52,19 @@ export function renderModal() {
   box.className = `dialog-box size-${m.size || "medium"}`;
 
   $("dialog-title").textContent = m.title || "";
-  $("dialog-subtitle").textContent = m.subtitle || "";
+  const allItems = Array.isArray(m.items) ? m.items : [];
+  const items = m.form ? [] : getFilteredModalItems();
+  const selectableItems = items.filter((it) => !it.isHeader);
+  const totalSelectable = allItems.filter((it) => !it.isHeader).length;
+  $("dialog-subtitle").textContent =
+    typeof m.dynamicSubtitle === "function"
+      ? m.dynamicSubtitle(selectableItems.length, totalSelectable)
+      : m.subtitle || "";
   $("dialog-back-btn").classList.toggle("hidden", state.modalStack.length === 0);
 
   const searchRow = $("dialog-search-row");
   const searchInput = $("dialog-search-input");
-  const showSearch = Boolean(m.searchable) && !m.inputMode;
+  const showSearch = Boolean(m.searchable) && !m.inputMode && !m.form;
   searchRow.classList.toggle("hidden", !showSearch);
   if (showSearch) {
     searchInput.placeholder = m.searchPlaceholder || "输入关键字过滤…";
@@ -81,19 +88,76 @@ export function renderModal() {
 
   const body = $("dialog-body");
   body.replaceChildren();
-  if (m.preLines) {
+  if (m.form && Array.isArray(m.form.fields)) {
+    const fieldNodes = [];
+    const form = el("div", "dialog-form");
+    for (const field of m.form.fields) {
+      const row = el("label", "dialog-form-row");
+      row.append(el("span", "dialog-form-label", field.label || field.key));
+      let input;
+      if (field.type === "select") {
+        input = document.createElement("select");
+        input.className = "dialog-text-input";
+        for (const opt of field.options ?? []) {
+          const option = document.createElement("option");
+          option.value = opt.value;
+          option.textContent = opt.label;
+          input.append(option);
+        }
+        input.value = field.value ?? field.options?.[0]?.value ?? "";
+        input.addEventListener("change", () => {
+          field.value = input.value;
+        });
+      } else if (field.type === "checkbox") {
+        input = document.createElement("input");
+        input.type = "checkbox";
+        input.className = "dialog-checkbox";
+        input.checked = field.value === "true";
+        input.addEventListener("change", () => {
+          field.value = input.checked ? "true" : "false";
+        });
+      } else {
+        input = document.createElement("input");
+        input.type = field.type === "password" ? "password" : "text";
+        input.className = "dialog-text-input";
+        input.placeholder = field.placeholder || "";
+        input.value = field.value ?? "";
+        input.autocomplete = "off";
+        if (field.readOnly) input.readOnly = true;
+        input.addEventListener("input", () => {
+          field.value = input.value;
+        });
+      }
+      fieldNodes.push([field.key, input]);
+      row.append(input);
+      form.append(row);
+    }
+    const submit = el("button", "tui-btn primary", m.form.submitLabel || "保存");
+    submit.type = "button";
+    submit.addEventListener("click", () => {
+      const values = {};
+      for (const [key, node] of fieldNodes) {
+        values[key] = node.type === "checkbox" ? (node.checked ? "true" : "false") : node.value;
+      }
+      m.onSubmitForm?.(values);
+    });
+    form.append(submit);
+    body.append(form);
+    setTimeout(() => {
+      const firstInput = body.querySelector("input:not([readonly]), select");
+      if (firstInput) firstInput.focus();
+    }, 0);
+  } else if (m.preLines) {
     const pre = el("pre", "dialog-pre");
     renderDiffLinesInto(pre, m.preLines);
     body.append(pre);
   } else if (m.items) {
-    const items = getFilteredModalItems();
-    const selectable = items.filter((it) => !it.isHeader);
-    if (selectable.length === 0) {
+    if (selectableItems.length === 0) {
       body.append(el("div", "dim-text", m.emptyText || "无匹配项"));
     } else {
-      const clampedSel = Math.max(0, Math.min(selectable.length - 1, state.modalSelectedIdx));
+      const clampedSel = Math.max(0, Math.min(selectableItems.length - 1, state.modalSelectedIdx));
       state.modalSelectedIdx = clampedSel;
-      const activeItem = selectable[clampedSel];
+      const activeItem = selectableItems[clampedSel];
 
       for (const item of items) {
         if (item.isHeader) {
@@ -102,6 +166,18 @@ export function renderModal() {
         }
         const isSel = item === activeItem;
         const row = el("div", `dialog-item${isSel ? " selected" : ""}`);
+        if (item.checkbox) {
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.className = "dialog-item-checkbox";
+          checkbox.checked = item.checked === true;
+          checkbox.addEventListener("click", (ev) => ev.stopPropagation());
+          checkbox.addEventListener("change", () => {
+            item.checked = checkbox.checked;
+            m.onToggleItem?.(item, checkbox.checked);
+          });
+          row.append(checkbox);
+        }
         const main = el("div", "dialog-item-main");
         main.append(el("span", "dialog-item-label", item.label));
         if (item.description) main.append(el("span", "dialog-item-desc", item.description));
@@ -109,8 +185,9 @@ export function renderModal() {
         if (item.badge) {
           row.append(el("span", `dialog-item-badge${item.badgeWarn ? " warn" : ""}`, item.badge));
         }
-        row.addEventListener("click", () => {
-          state.modalSelectedIdx = selectable.indexOf(item);
+        row.addEventListener("click", (ev) => {
+          if (ev.target?.tagName === "INPUT") return;
+          state.modalSelectedIdx = selectableItems.indexOf(item);
           m.onSelect?.(item);
         });
         body.append(row);

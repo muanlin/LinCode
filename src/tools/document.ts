@@ -146,6 +146,7 @@ export function createReadDocumentTool(options: DocumentToolsOptions): ToolDefin
     description:
       "读取工作区内的办公与富文档（.docx / .xlsx / .pptx / .pdf / .doc / .xls），" +
       "自动提取为结构化 Markdown 正文或表格。",
+    metadata: { readOnly: true, category: "tool", shortDescription: "读取办公与富文档" },
     parameters: {
       type: "object",
       properties: {

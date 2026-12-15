@@ -54,6 +54,8 @@ export interface AgentLoopPluginConfig {
   budgetRunwayTools: number;
   rootDir: string;
   workspaceStateDir: string;
+  workspaceRules: boolean;
+  inheritLinCodeRules: boolean;
 }
 
 const DEFAULT_MAX_STEPS = 80;
@@ -183,13 +185,18 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       const workspaceStateDir = normalizeWorkspaceStateDir(
         typeof r["workspaceStateDir"] === "string" ? r["workspaceStateDir"] : undefined
       );
+      for (const key of ["workspaceRules", "inheritLinCodeRules"]) {
+        if (r[key] !== undefined && typeof r[key] !== "boolean") throw new Error("agent-loop." + key + " 必须是布尔值");
+      }
       return {
         maxSteps,
         maxToolCalls,
         budgetRunwaySteps,
         budgetRunwayTools,
         rootDir,
-        workspaceStateDir
+        workspaceStateDir,
+        workspaceRules: r["workspaceRules"] !== false,
+        inheritLinCodeRules: r["inheritLinCodeRules"] === true
       };
     },
 
@@ -341,7 +348,9 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             : undefined;
 
           const [workspaceInstructions, atFileContext] = await Promise.all([
-            loadWorkspaceInstructions(config.rootDir, undefined, config.workspaceStateDir),
+            config.workspaceRules
+              ? loadWorkspaceInstructions(config.rootDir, undefined, config.workspaceStateDir, config.inheritLinCodeRules)
+              : undefined,
             buildAtFileContextHint(config.rootDir, trimmed)
           ]);
 

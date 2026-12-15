@@ -6,7 +6,7 @@
 
 LinCode 是一个面向本地工作区的 TypeScript AI Agent 框架，无第三方运行时依赖。微内核管理插件的依赖、生命周期和热重载，模型、工具、权限、存储与交互界面均可通过配置替换。
 
-当前版本 [v1.5.1](https://github.com/muanlin/LinCode/releases/tag/v1.5.1)，需要 Node.js 24 或更高版本。
+当前版本 [v1.5.2](https://github.com/muanlin/LinCode/releases/tag/v1.5.2)，需要 Node.js 24 或更高版本。
 
 ## 快速开始
 
@@ -14,14 +14,16 @@ LinCode 是一个面向本地工作区的 TypeScript AI Agent 框架，无第三
 git clone https://github.com/muanlin/LinCode.git
 cd LinCode
 npm install
-npm run dev:tui
+npm run dev:mock:tui
 ```
 
-以上命令使用 Mock 模型启动全屏终端，无需 API 密钥。也可按需选择其他入口。
+以上命令使用 Mock 模型启动全屏终端，无需 API 密钥。配置模型提供商后也可使用 `npm run dev:tui` 启动默认终端；其他入口如下。
 
 | 入口 | 命令 |
 | --- | --- |
-| 本地 Web 工作台 | `npm run dev:web`，打开终端输出的访问链接 |
+| 默认终端（使用已配置模型） | `npm run dev:tui` |
+| 离线 Mock 终端 | `npm run dev:mock:tui` |
+| 本地 Web 工作台 | `npm run dev:web`（离线演示 `npm run dev:mock:web`），打开终端输出的访问链接 |
 | 完整能力终端（含联网工具、子代理、检索、钩子） | `npm run dev:full` |
 | 只读行式 CLI | `npm start` |
 | 单轮执行并输出 JSON | `npm start -- -p "计算 12 * 34" --json` |
@@ -35,11 +37,11 @@ TUI 中按 `Ctrl+J` 换行，按 `Enter` 发送。粘贴多行内容时可按 `C
 
 ### 接入模型
 
-以 DeepSeek 为例，在当前终端设置 `DEEPSEEK_API_KEY`，然后执行以下命令。讯飞星辰、智谱 GLM、Anthropic Claude 和 OpenAI 兼容服务的配置见 [配置手册](docs/CONFIGURATION.md) 和 [.env.example](.env.example)。
+以 DeepSeek 为例，在当前终端设置 `DEEPSEEK_API_KEY`，然后执行以下命令。讯飞星辰、智谱 GLM、Anthropic Claude 和 OpenAI 兼容服务均通过 `model-manager` 统一接入，配置见 [配置手册](docs/CONFIGURATION.md) 和 [.env.example](.env.example)；也可在 `/models` 或 Web 提供商管理中将凭证保存到 `~/.lincode/credentials.json`。
 
 ```bash
-npm start -- --config configs/deepseek-tui.json
-npm start -- --config configs/deepseek-web.yaml
+npm start -- --config configs/default-tui.json
+npm start -- --config configs/default-web.yaml
 ```
 
 ### 安装全局命令
@@ -50,7 +52,7 @@ npm link
 lincode --version
 ```
 
-`lincode` 和 `lin` 默认加载需要 `XFYUN_API_KEY` 的讯飞 TUI 配置。在其他工作区启动时，可通过 `--config` 指定配置文件的绝对路径，或在工作区配置 `.lincode/config.yaml`。
+`lincode` 和 `lin` 默认加载 `configs/default-tui.json`（统一 `model-manager`）。在其他工作区启动时，可通过 `--config` 指定配置文件的绝对路径，或在工作区配置 `.lincode/config.yaml`。
 
 TUI 中点击「思考过程」可以折叠或展开模型返回的内容。向上滚动可以在生成期间继续浏览历史，滚回底部或点击 `Jump to latest ↓` 恢复跟随。右侧任务规划显示当前或最近回合的用时和 Token。
 

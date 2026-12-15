@@ -7,14 +7,7 @@
 
 import type { PluginDefinition } from "./contracts/plugin.ts";
 import { createMockModelPlugin } from "./plugins/model-mock.ts";
-import { createOpenAIModelPlugin } from "./plugins/model-openai.ts";
-import { createAnthropicModelPlugin } from "./plugins/model-anthropic.ts";
-import {
-  createBailianModelPlugin,
-  createDeepSeekModelPlugin,
-  createGlmModelPlugin,
-  createXfyunModelPlugin
-} from "./plugins/model-presets.ts";
+import { createModelManagerPlugin } from "./plugins/model-manager/index.ts";
 import { createReadOnlyPolicyPlugin } from "./plugins/policy-readonly.ts";
 import { createLocalPolicyPlugin } from "./plugins/policy-local.ts";
 import { createModePolicyPlugin } from "./plugins/policy-mode.ts";
@@ -45,7 +38,7 @@ import { createJsonlSessionPlugin } from "./plugins/storage-jsonl.ts";
 import { createCommandsPlugin } from "./plugins/commands.ts";
 import { createModeManagerPlugin } from "./plugins/mode-manager.ts";
 import { createTaskPlanPlugin } from "./plugins/task-plan.ts";
-import { createSessionManagerPlugin } from "./plugins/session-manager.ts";
+import { createSessionManagerPlugin } from "./plugins/session-manager/index.ts";
 import { createBasicContextPlugin } from "./plugins/context-basic.ts";
 import { createCompactionBasicPlugin } from "./plugins/compaction-basic.ts";
 import { createAgentLoopPlugin } from "./plugins/agent-loop.ts";
@@ -58,7 +51,6 @@ import { createCliPlugin } from "./plugins/cli.ts";
 import { createCliTuiPlugin } from "./plugins/cli-tui/index.ts";
 import { createWebUiPlugin } from "./plugins/web-ui.ts";
 import { createDialogSelectorPlugin } from "./plugins/dialog-selector.ts";
-import { createModelSwitcherPlugin } from "./plugins/model-switcher.ts";
 import { createTrajectoryPlugin } from "./plugins/trajectory.ts";
 import { createSubagentPlugin } from "./plugins/subagent.ts";
 import { createExternalSubagentPlugin } from "./plugins/subagent-external.ts";
@@ -75,15 +67,10 @@ export function createBuiltinCatalog(
 ): Map<string, () => PluginDefinition<unknown>> {
   const catalog = new Map<string, () => PluginDefinition<unknown>>();
   catalog.set("model-mock", () => createMockModelPlugin() as PluginDefinition<unknown>);
-  catalog.set("model-openai", () => createOpenAIModelPlugin() as PluginDefinition<unknown>);
-  catalog.set("model-anthropic", () => createAnthropicModelPlugin() as PluginDefinition<unknown>);
-  catalog.set("model-deepseek", () => createDeepSeekModelPlugin() as PluginDefinition<unknown>);
-  catalog.set("model-bailian", () => createBailianModelPlugin() as PluginDefinition<unknown>);
-  catalog.set("model-glm", () => createGlmModelPlugin() as PluginDefinition<unknown>);
-  catalog.set("model-xfyun", () => createXfyunModelPlugin() as PluginDefinition<unknown>);
+  catalog.set("model-manager", () => createModelManagerPlugin() as PluginDefinition<unknown>);
   catalog.set("policy-readonly", () => createReadOnlyPolicyPlugin() as PluginDefinition<unknown>);
   catalog.set("policy-local", () => createLocalPolicyPlugin(workspace?.workspaceDir));
-  catalog.set("policy-mode", () => createModePolicyPlugin({ trustToolMetadata: false }) as PluginDefinition<unknown>);
+  catalog.set("policy-mode", () => createModePolicyPlugin() as PluginDefinition<unknown>);
   catalog.set("approval-deny", () => createDenyApprovalPlugin());
   catalog.set("approval-tui", () => createTuiApprovalPlugin());
   catalog.set("tools", () => createToolsPlugin() as PluginDefinition<unknown>);
@@ -123,7 +110,6 @@ export function createBuiltinCatalog(
   catalog.set("mcp-client", () => createMcpClientPlugin() as PluginDefinition<unknown>);
   catalog.set("cli", () => createCliPlugin({ onExit: onCliExit, ...workspace }));
   catalog.set("dialog-selector", () => createDialogSelectorPlugin() as PluginDefinition<unknown>);
-  catalog.set("model-switcher", () => createModelSwitcherPlugin() as PluginDefinition<unknown>);
   catalog.set("trajectory", () => createTrajectoryPlugin() as PluginDefinition<unknown>);
   catalog.set("subagent", () => createSubagentPlugin() as PluginDefinition<unknown>);
   catalog.set("subagent-external", () => createExternalSubagentPlugin() as PluginDefinition<unknown>);

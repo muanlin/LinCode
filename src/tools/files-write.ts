@@ -4,8 +4,8 @@
  * 必须配合策略审批使用；write_file 只写入受限大小的 UTF-8 文本，复制和移动保留原始字节。
  */
 
-import { dirname, resolve } from "node:path";
-import { constants, copyFile, link, lstat, mkdir, readFile, realpath, stat, unlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { constants, copyFile, link, mkdir, readFile, rmdir, unlink } from "node:fs/promises";
 import type { FileChangeDiffRecord } from "../contracts/services.ts";
 import type { ToolDefinition } from "../contracts/tool.ts";
 import {
@@ -14,7 +14,8 @@ import {
   validateWriteIntegrity
 } from "./atomic-write.ts";
 import { countDiffStats, formatUnifiedDiff } from "./diff.ts";
-import { resolveSafeExistingPath, resolveSafeWritePath } from "../core/shared/path-guard.ts";
+import { inspectPath, planFiles } from "./file-operations.ts";
+import { resolveSafeWritePath } from "../core/shared/path-guard.ts";
 
 export interface FilesWriteOptions {
   rootDir: string;
@@ -121,78 +122,104 @@ export function createWriteFileTool(options: FilesWriteOptions): ToolDefinition 
   };
 }
 
-export function createDirectoryTool({ rootDir }: FilesWriteOptions): ToolDefinition {
+export function createDirectoryTool(options: FilesWriteOptions): ToolDefinition {
   return {
     name: "create_directory",
-    description: "在工作区递归创建目录。目录已存在时保留原内容。",
+    description: "在工作区递归创建目录，保留已有目录内容。单项用 path，批量用 paths，两者不能混用。",
     parameters: {
       type: "object",
-      properties: { path: { type: "string" } },
-      required: ["path"],
+      properties: { path: { type: "string" }, paths: { type: "array", items: { type: "string" }, minItems: 1 } },
       additionalProperties: false
     },
-    async execute({ path }, signal) {
-      if (typeof path !== "string" || !path.trim()) throw new Error("path 必须是非空字符串");
-      const dir = await resolveSafeWritePath(rootDir, path);
-      signal?.throwIfAborted();
-      const created = await mkdir(dir, { recursive: true });
-      return created ? `已创建目录 ${path}` : `目录已存在 ${path}`;
+    async execute(args, signal) {
+      const { root, requests } = await planFiles("create_directory", args, options, signal);
+      const results: string[] = [];
+      for (const { path } of requests) {
+        try {
+          signal?.throwIfAborted();
+          await inspectPath(root, path);
+          const created = await mkdir(join(root, path), { recursive: true });
+          results.push(created ? `已创建目录 ${path}` : `目录已存在 ${path}`);
+        } catch (err: unknown) {
+          throw new Error(`${results.join("；")} 创建目录 ${path} 失败: ${String(err)}`, { cause: err });
+        }
+      }
+      return results.join("；");
     }
   };
 }
 
-export function createTransferFileTool(
-  name: "copy_file" | "move_file",
-  { rootDir, onFileWritten }: FilesWriteOptions
-): ToolDefinition {
+const pairFields = {
+  path: { type: "string", description: "源文件或目录的相对路径" },
+  targetPath: { type: "string", description: "目标相对路径，须包含新文件或目录名" }
+};
+
+export function createTransferFileTool(name: "copy_file" | "move_file", options: FilesWriteOptions): ToolDefinition {
   const move = name === "move_file";
   const action = move ? "移动或重命名" : "复制";
   return {
     name,
-    description: `${action}工作区普通文件，自动创建父目录，不覆盖现有目标。${move ? "请先 read_file 或 file_info(sha256=true) 检查源文件，仅限同一文件系统。" : "支持二进制文件。"}`,
+    description: `${action}工作区文件或整个目录（含二进制和空目录）。单项用 path 和 targetPath，批量用 items，不能混用。自动创建父目录，不覆盖目标，不跟随链接。${move ? "请先对每个源文件 read_file 或 file_info(sha256=true)，仅限同一文件系统。" : ""}`,
     parameters: {
       type: "object",
       properties: {
-        path: { type: "string", description: "源文件相对路径" },
-        targetPath: { type: "string", description: "目标相对路径，须包含新文件名" }
+        ...pairFields,
+        items: {
+          type: "array", minItems: 1,
+          items: { type: "object", properties: pairFields, required: ["path", "targetPath"], additionalProperties: false }
+        }
       },
-      required: ["path", "targetPath"],
       additionalProperties: false
     },
-    async execute({ path, targetPath }, signal) {
-      if (typeof path !== "string" || !path.trim() || typeof targetPath !== "string" || !targetPath.trim()) {
-        throw new Error("path 和 targetPath 必须是非空字符串");
+    async execute(args, signal) {
+      const { root, scope, entries, requests } = await planFiles(name, args, options, signal);
+      const heads = new Set(requests.map((pair) => pair.targetPath));
+      let created = 0;
+      let removed = 0;
+      let current = "";
+      function record(path: string, targetPath: string, kind: "create" | "delete") {
+        options.onFileWritten?.({
+          path: kind === "create" ? targetPath : path, kind, addedLines: 0, removedLines: 0,
+          diffLines: [`${action}: ${path} → ${targetPath}`]
+        });
       }
-      const source = await resolveSafeExistingPath(rootDir, path);
-      const target = await resolveSafeWritePath(rootDir, targetPath);
-      if (!(await stat(source)).isFile()) throw new Error("仅支持普通文件");
-      if (move && (await lstat(resolve(await realpath(rootDir), path))).isSymbolicLink()) {
-        throw new Error("拒绝移动符号链接的真实目标");
-      }
-      signal?.throwIfAborted();
-      await mkdir(dirname(target), { recursive: true });
-      signal?.throwIfAborted();
       try {
-        // rename 在部分平台会静默覆盖目标。先独占创建新名称，再移除旧名称。
-        if (move) await link(source, target);
-        else await copyFile(source, target, constants.COPYFILE_EXCL);
+        // 所有目标独占创建完毕后才移除源名称。只移除清单中的项，不递归删除运行期间新增的文件。
+        for (const { path, targetPath, directory, identity } of entries) {
+          current = targetPath;
+          signal?.throwIfAborted();
+          const target = join(root, targetPath);
+          if (await inspectPath(root, targetPath)) throw new Error(`目标已存在，拒绝覆盖 '${targetPath}'`);
+          if (heads.has(targetPath)) await mkdir(dirname(target), { recursive: true });
+          const source = await inspectPath(root, path);
+          if (!source || source.dev + ":" + source.ino !== identity) throw new Error(`源已被替换: ${path}`);
+          if (directory) await mkdir(target);
+          else if (move) await link(join(root, path), target);
+          else await copyFile(join(root, path), target, constants.COPYFILE_EXCL);
+          created++;
+          if (!directory) record(path, targetPath, "create");
+        }
+        if (move) {
+          for (const { path, targetPath, directory, identity } of entries.reverse()) {
+            current = path;
+            signal?.throwIfAborted();
+            const source = await inspectPath(root, path);
+            const target = await inspectPath(root, targetPath);
+            if (!source || !target || source.dev + ":" + source.ino !== identity ||
+                (directory ? !target.isDirectory() : target.dev + ":" + target.ino !== identity)) {
+              throw new Error("移动期间源文件或目标已被替换");
+            }
+            if (directory) await rmdir(join(root, path));
+            else await unlink(join(root, path));
+            removed++;
+            if (!directory) record(path, targetPath, "delete");
+          }
+        }
       } catch (err: unknown) {
-        if (err instanceof Error && "code" in err && err.code === "EEXIST") {
-          throw new Error(`目标已存在，拒绝覆盖 '${targetPath}'`);
-        }
-        throw err;
+        const detail = move ? `，已移除 ${removed} 个源项，未移除的文件可能与目标共享硬链接` : "";
+        throw new Error(`${action}在 '${current}' 中止，已创建 ${created}/${entries.length} 项${detail}：${String(err)}`, { cause: err });
       }
-      if (move) {
-        try {
-          await unlink(source);
-        } catch (err: unknown) {
-          throw new Error(`移动未完成，源路径和目标路径仍指向同一文件，请检查 '${path}' 与 '${targetPath}'`, { cause: err });
-        }
-      }
-      const change = { addedLines: 0, removedLines: 0, diffLines: [`${action}: ${path} → ${targetPath}`] };
-      onFileWritten?.({ ...change, path: targetPath, kind: "create" });
-      if (move) onFileWritten?.({ ...change, path, kind: "delete" });
-      return `已${action} ${path} → ${targetPath}`;
+      return `已${action} ${scope}`;
     }
   };
 }

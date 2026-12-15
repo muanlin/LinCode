@@ -27,12 +27,13 @@ export function resolveSessionDir(raw: unknown, rootDir: string, stateDir: strin
 }
 
 export function applyBuiltinWorkspace(
-  entry: PluginEntryConfig, rootDir: string, stateDir: string, stateName: string
+  entry: PluginEntryConfig, rootDir: string, stateDir: string, stateName: string, workspaceTrusted = true
 ): unknown {
   if (ROOT_PLUGINS.has(entry.id)) {
     const config = asConfig(entry.config);
     return {
       ...config,
+      ...(entry.id === "agent-loop" && !workspaceTrusted ? { inheritLinCodeRules: false } : {}),
       rootDir: configuredPath(config["rootDir"], rootDir, rootDir),
       workspaceStateDir: stateName
     };

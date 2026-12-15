@@ -57,6 +57,8 @@
 
 `compaction-basic.maxUncompactedMessages` 可为应用设定未压缩消息条数上限，默认值 0 表示按 Token 比例触发。模型耗尽输出预算且没有返回文本或工具调用时，Agent 在可用步数内增加预算重试，最终仍为空时返回错误。
 
+下游应用可用 `agent-loop.config.workspaceRules: false` 停用工作区 `AGENTS.md`、`LINCODE.md` 与工作区规则目录的自动注入；这不影响应用插件注册的指令、用户显式的 `@file` 引用或独立的 `context-nested-rules` 插件。在采用自定义状态目录（例如 `.lineda`）时，`inheritLinCodeRules: true` 还可在应用规则之后读取同一工作区内的 `.lincode/LINCODE.md` 和 `.lincode/rules/*.md`；共用原有预算和路径守卫，宿主标为不可信时不读取这组继承规则。
+
 ## 5. 局部验证命令
 
 ```powershell

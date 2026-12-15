@@ -2,7 +2,7 @@
 
 ## 1. 职责与边界
 
-- **负责**：基础非交互/行式 CLI（`cli.ts`、`chat.ts`）、全屏交互终端 TUI（`cli-tui/`：Alternate Screen Buffer、SGR 1006 鼠标、自适应右侧边栏、快捷键与权限浮层）、统一命令管理器（`CommandRegistryKey` / `CommandManagerKey`）以及居中模态弹窗控制器（`DialogServiceKey`、`dialog-controller.ts`）。
+- **负责**：基础非交互/行式 CLI（`cli.ts`、`headless.ts`）、全屏交互终端 TUI（`cli-tui/`：Alternate Screen Buffer、SGR 1006 鼠标、自适应右侧边栏、快捷键与权限浮层）、统一命令管理器（`CommandRegistryKey` / `CommandManagerKey`）以及居中模态弹窗控制器（`DialogServiceKey`、`dialog-controller.ts`）。
 - **不负责**：具体命令内部业务逻辑（如 `/models`、`/plugins`、`/sessions` 由各自板块通过 `CommandRegistryKey` 注册）。
 
 ## 2. 代码与测试白名单
@@ -11,7 +11,6 @@
 
 - **UI 与 CLI 基础设施**：
   - [dialog-controller.ts](../../src/ui/dialog-controller.ts)（`DialogSelectorController` 状态机）
-  - [chat.ts](../../src/cli/chat.ts)（基础 REPL 辅助）
   - [headless.ts](../../src/cli/headless.ts)（无头单轮 CLI 执行 `--print` / `-p`、`-i`/`--image`、`-f`/`--file`、`--json` 与 `--session`）
 - **插件实现**：
   - [commands.ts](../../src/plugins/commands.ts)（`CommandRegistryKey` / `CommandManagerKey` 实现、`search`、`executeWithResult`（含 `prompt` 动作）、`.lincode/commands/*.md` 加载、`/commands reload` 与 `/init [--write] [--force]` 引导）

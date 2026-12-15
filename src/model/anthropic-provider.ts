@@ -33,6 +33,7 @@ export interface AnthropicProviderOptions {
   contextWindow?: number | undefined;
   maxOutputTokens?: number | undefined;
   maxCalls?: number | undefined;
+  extraHeaders?: Readonly<Record<string, string>> | undefined;
   fetchImpl?: typeof fetch | undefined;
 }
 
@@ -282,6 +283,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
   private readonly timeoutMs: number;
   private readonly defaultMaxTokens: number;
   private readonly maxCalls: number;
+  private readonly extraHeaders: Readonly<Record<string, string>> | undefined;
   private readonly fetchImpl: typeof fetch;
   private callCount = 0;
 
@@ -309,6 +311,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.defaultMaxTokens = options.defaultMaxTokens ?? specs.defaultMaxTokens;
     this.maxCalls = options.maxCalls ?? DEFAULT_MAX_CALLS;
+    this.extraHeaders = options.extraHeaders;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -346,6 +349,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
     return sendJsonPost({
       url: this.endpointUrl,
       headers: {
+        ...(this.extraHeaders ?? {}),
         "x-api-key": this.apiKey,
         "anthropic-version": this.anthropicVersion
       },

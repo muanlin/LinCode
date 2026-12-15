@@ -228,7 +228,7 @@ test("P13-1: sandbox-local 插件与默认配置文件装配就绪", async () =>
       await runtime.shutdown();
     }
 
-    for (const cfgFile of ["configs/build-tui.json", "configs/mock-tui.json", "configs/xfyun-tui.json"]) {
+    for (const cfgFile of ["configs/default-tui.json", "configs/mock-tui.json"]) {
       const json = JSON.parse(readFileSync(path.resolve(cfgFile), "utf8")) as {
         plugins: Array<{ id: string }>;
       };

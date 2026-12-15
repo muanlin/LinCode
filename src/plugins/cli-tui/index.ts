@@ -1293,6 +1293,10 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               syncDialogViewport();
               dialogService.handleKey?.(str ?? "", key);
             },
+            onModalPaste: (text) => {
+              syncDialogViewport();
+              dialogService.handlePaste?.(text);
+            },
             isPromptDockOpen: () => Boolean(activePromptDock),
             onPromptDockKey: (str, key) => {
               activePromptDock?.handleKey(str, key);

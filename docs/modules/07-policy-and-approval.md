@@ -38,10 +38,12 @@
 
 应用的可信基础配置可通过 `policy-mode.additionalReadOnlyTools`、`additionalBuildTools` 扩充工具名单。原有 `readOnlyTools` 和 `buildTools` 可覆盖默认名单。只读权限由可信名单授予。Build 工具根据当前权限档位执行或申请审批。`protectedSourceDirs` 可保护源码目录及配置文件，文件工具修改受保护路径或删除其父目录时会被拒绝。
 
+默认只读名单覆盖 `glob` / `grep` / `read_document` / `rag_search` / `list_subagents` / `session_list` / `session_search` / `discover_tools` / `read_tool_output` / `list_jobs` / `job_output` / `wait_for_job` 等无副作用工具；`kill_job` 与 `run_command` 同属 Build 工具。`policy-local` 作为历史策略保留，只读名单已与 `policy-mode` 同步，`kill_job` 等写类工具仍受审批控制。
+
 4. **声明式权限规则**：`permissionRules` 按「工具名通配 + 可选的路径 / 命令前缀 / 地址前缀」匹配，`deny` 优先，`ask` 强制逐次确认，`allow` 免除审批提示但不解除 Plan 模式、严格拦截档位与删除 / 提权的明确确认（配置示例见 [CONFIGURATION.md 第 5 节](../CONFIGURATION.md#5-声明式权限规则与先读后改)）。
 5. **先读后改**：`requireReadBeforeEdit`（默认开启）要求覆盖、编辑、删除已有文件前必须先用 `read_file` 读取过它；文件在读取后被外部改动时拒绝修改并提示重新读取。读取与工具写入成功的结果记录在内存中（[file-observation.ts](../../src/tools/file-observation.ts)），切换会话后清空。
 
-复制、移动与比对会检查两个路径。任一路径命中拒绝或询问规则即生效，放行规则须覆盖全部路径。优先级为拒绝、逐次确认、放行。默认移动前须成功读取源文件，也可先调用 `file_info` 并设置 `sha256: true` 校验二进制文件。摘要校验仅用于移动。移动既有文件时沿用删除策略的明确确认要求。
+复制、移动与比对同时检查源和目标；批量建目录检查每一个 `paths` 成员，批量复制、移动检查全部 `items` 及所有目录后代（含映射后的目标路径）。任一路径命中拒绝或询问规则即生效，放行规则须覆盖全部路径。优先级为拒绝、逐次确认、放行。默认移动前须成功读取源文件，也可先调用 `file_info` 并设置 `sha256: true` 校验二进制文件。摘要校验仅用于移动。移动目录时，先读后改要求适用于每一个源文件，不能以读取目录代替。移动的所有源路径按删除策略判断，需明确确认时一次列出整批源和目标。审批期间如源清单发生变化则中止，不自动纳入新文件。
 
 ## 5. 局部验证命令
 

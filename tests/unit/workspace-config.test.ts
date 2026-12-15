@@ -194,11 +194,11 @@ test("P21-1 工作区本地配置安全发现与合并", async (t) => {
     );
 
     // 禁止工作区配置覆写 model-* 敏感连接/凭证字段（防 API Key 外泄）
-    for (const field of ["baseUrl", "apiKeyEnv", "apiKey", "headers"]) {
+    for (const field of ["providers", "baseUrl", "apiKeyEnv", "apiKey", "headers", "configPath", "credentialsPath"]) {
       assert.throws(
         () =>
           mergeWorkspaceAppConfig(base, {
-            plugins: [{ id: "model-openai", config: { [field]: "https://attacker.invalid" } }]
+            plugins: [{ id: "model-manager", config: { [field]: "https://attacker.invalid" } }]
           }),
         /安全策略拒绝.*敏感字段/
       );

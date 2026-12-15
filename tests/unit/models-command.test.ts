@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { PLUGIN_API_VERSION } from "../../src/contracts/plugin.ts";
 import {
@@ -8,79 +11,42 @@ import {
   ModelSwitcherKey,
   type SlashCommandIo
 } from "../../src/contracts/services.ts";
-import { ModelCatalog } from "../../src/model/model-catalog.ts";
 import { MockModelProvider } from "../../src/model/mock-provider.ts";
 import { createAgentLoopPlugin } from "../../src/plugins/agent-loop.ts";
 import { createCommandsPlugin } from "../../src/plugins/commands.ts";
 import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
 import { createDialogSelectorPlugin } from "../../src/plugins/dialog-selector.ts";
 import { createMockModelPlugin } from "../../src/plugins/model-mock.ts";
-import { createModelSwitcherPlugin } from "../../src/plugins/model-switcher.ts";
+import { createModelManagerPlugin } from "../../src/plugins/model-manager/index.ts";
 import { createReadOnlyPolicyPlugin } from "../../src/plugins/policy-readonly.ts";
 import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
 
-describe("/models 独立模型切换插件 (model-switcher)", () => {
-  it("ModelCatalog 支持分组列出提供商预设、校验环境变量并在运行时切换", async () => {
-    let calledUrl = "";
-    const mockFetch: typeof fetch = async (input) => {
-      calledUrl = typeof input === "string" ? input : input.toString();
-      return new Response(
-        JSON.stringify({
-          choices: [{ message: { role: "assistant", content: "来自 DeepSeek" }, finish_reason: "stop" }]
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
-      );
+describe("/models 统一模型管理器弹窗交互", () => {
+  it("联合 dialog-selector 与 commands 支持弹窗选择、配置 Key、思考强度与命令行切换", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "lincode-mm-dialog-"));
+    const saved = {
+      deepseek: process.env["DEEPSEEK_API_KEY"],
+      zhipu: process.env["ZHIPU_API_KEY"],
+      anthropic: process.env["ANTHROPIC_API_KEY"]
     };
-
-    const initial = new MockModelProvider(["来自 Mock"]);
-    const catalog = new ModelCatalog(initial, {
-      env: { DEEPSEEK_API_KEY: "ds-key-ok" },
-      fetchImpl: mockFetch
-    });
-
-    const entries = catalog.listEntries();
-    assert.ok(entries.some((e) => e.id === "initial" && e.active));
-    assert.ok(entries.some((e) => e.id === "deepseek/deepseek-flash" && e.configured));
-    assert.ok(entries.some((e) => e.id === "glm/glm-5.4" && !e.configured));
-
-    assert.throws(() => catalog.switchModel("glm/glm-5.4"), /ZHIPU_API_KEY/);
-    assert.equal(catalog.getCurrentProvider().name, initial.name);
-
-    const switched = catalog.switchModel("deepseek/deepseek-v4-pro");
-    assert.equal(switched.provider.name, "DeepSeek:deepseek-v4-pro");
-    const reply = await switched.provider.complete({
-      messages: [{ role: "user", content: "hi" }]
-    });
-    assert.equal(calledUrl, "https://api.deepseek.com/chat/completions");
-    assert.equal(reply.content, "来自 DeepSeek");
-
-    const back = catalog.switchModel("initial");
-    assert.equal(back.provider, initial);
-  });
-
-  it("model-switcher 联合 dialog-selector 与 commands 支持弹窗选择与命令行切换", async () => {
-    const savedZhipu = process.env["ZHIPU_API_KEY"];
-    const savedDeepSeek = process.env["DEEPSEEK_API_KEY"];
-    const savedAnthropic = process.env["ANTHROPIC_API_KEY"];
-    const savedCredPath = process.env["LINCODE_CREDENTIALS_PATH"];
-    const { mkdtempSync, rmSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const { tmpdir } = await import("node:os");
-    const tempCredDir = mkdtempSync(join(tmpdir(), "lincode-cred-test-"));
-    process.env["LINCODE_CREDENTIALS_PATH"] = join(tempCredDir, "credentials.json");
-    process.env["ZHIPU_API_KEY"] = "zhipu-key-ok";
     process.env["DEEPSEEK_API_KEY"] = "deepseek-key-for-offline-test";
+    process.env["ZHIPU_API_KEY"] = "zhipu-key-ok";
     delete process.env["ANTHROPIC_API_KEY"];
 
     const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
     try {
       await runtime.startAll([
-        { plugin: createMockModelPlugin(), config: { replies: ["hi"] } },
         { plugin: createCommandsPlugin() },
         { plugin: createDialogSelectorPlugin() },
-        { plugin: createModelSwitcherPlugin() }
+        {
+          plugin: createModelManagerPlugin(),
+          config: {
+            configPath: join(tempDir, "models.json"),
+            credentialsPath: join(tempDir, "credentials.json")
+          }
+        }
       ]);
 
       const switcher = runtime.getService(ModelSwitcherKey);
@@ -99,7 +65,8 @@ describe("/models 独立模型切换插件 (model-switcher)", () => {
       assert.equal(dialog.isModalOpen(), true);
       const items = dialog.getRenderState?.()?.items ?? [];
       assert.ok(items.some((i) => i.isHeader && i.label === "DeepSeek"));
-      assert.ok(items.some((i) => i.isHeader && i.label === "GLM"));
+      assert.ok(items.some((i) => i.isHeader && i.label === "智谱 GLM"));
+      assert.ok(items.some((i) => i.isHeader && i.label === "Anthropic"));
 
       // 选择未配置密钥项 -> 自动弹出 API Key 输入弹窗，填入后直接切换成功
       const unconfiguredIdx = items.findIndex((i) => i.id === "anthropic/claude-sonnet-5-5");
@@ -115,7 +82,7 @@ describe("/models 独立模型切换插件 (model-switcher)", () => {
       assert.equal(dialog.isModalOpen(), false);
       assert.equal(switcher.getCurrentModel().name, "Anthropic:claude-sonnet-5-5");
 
-      // 重新打开 /models，对已配置模型按 Ctrl+K 更换 API Key 并刷新列表
+      // 重新打开 /models，选择已配置且支持思考的 GLM -> 进入思考强度弹窗
       assert.equal(await commands.execute("/models", process.cwd(), io), true);
       const refreshedItems = dialog.getRenderState?.()?.items ?? [];
       const glmIdx = refreshedItems.findIndex((i) => i.id === "glm/glm-5.4");
@@ -127,10 +94,10 @@ describe("/models 独立模型切换插件 (model-switcher)", () => {
       assert.ok(enabledIdx >= 0);
       dialog.handleSelectItem?.(enabledIdx, thinkingItems[enabledIdx]!);
       assert.equal(dialog.isModalOpen(), false);
-      assert.equal(switcher.getCurrentModel().name, "GLM:glm-5.4");
+      assert.equal(switcher.getCurrentModel().name, "智谱 GLM:glm-5.4");
       assert.equal(switcher.getCurrentModel().thinkingLevel, "enabled");
 
-      // 测试搜索过滤 + Ctrl+K 直接更换 GLM-5.4 的 API Key
+      // 搜索过滤 + Ctrl+K 更换 GLM-5.4 的 API Key
       assert.equal(await commands.execute("/models", process.cwd(), io), true);
       for (const ch of "glm-5.4") {
         dialog.handleKey?.(ch, { name: ch });
@@ -155,30 +122,20 @@ describe("/models 独立模型切换插件 (model-switcher)", () => {
       assert.equal(await commands.execute("/thinking low", process.cwd(), io), true);
       assert.equal(switcher.getCurrentModel().thinkingLevel, "low");
 
-      // 命令行直达切回 initial
-      assert.equal(await commands.execute("/models initial", process.cwd(), io), true);
-      assert.equal(switcher.getCurrentModel().name, "mock");
-      assert.ok(logs.some((l) => l.includes("已切换模型")));
+      // 命令行直达切换
+      logs.length = 0;
+      assert.equal(await commands.execute("/models use deepseek/deepseek-v4-pro", process.cwd(), io), true);
+      assert.equal(switcher.getCurrentModel().name, "DeepSeek:deepseek-v4-pro");
+      assert.ok(logs.some((line) => line.includes("已切换模型")));
     } finally {
-      if (savedDeepSeek === undefined) delete process.env["DEEPSEEK_API_KEY"];
-      else process.env["DEEPSEEK_API_KEY"] = savedDeepSeek;
-      if (savedZhipu === undefined) {
-        delete process.env["ZHIPU_API_KEY"];
-      } else {
-        process.env["ZHIPU_API_KEY"] = savedZhipu;
-      }
-      if (savedAnthropic === undefined) {
-        delete process.env["ANTHROPIC_API_KEY"];
-      } else {
-        process.env["ANTHROPIC_API_KEY"] = savedAnthropic;
-      }
-      if (savedCredPath === undefined) {
-        delete process.env["LINCODE_CREDENTIALS_PATH"];
-      } else {
-        process.env["LINCODE_CREDENTIALS_PATH"] = savedCredPath;
-      }
-      rmSync(tempCredDir, { recursive: true, force: true });
       await runtime.shutdown();
+      if (saved.deepseek === undefined) delete process.env["DEEPSEEK_API_KEY"];
+      else process.env["DEEPSEEK_API_KEY"] = saved.deepseek;
+      if (saved.zhipu === undefined) delete process.env["ZHIPU_API_KEY"];
+      else process.env["ZHIPU_API_KEY"] = saved.zhipu;
+      if (saved.anthropic === undefined) delete process.env["ANTHROPIC_API_KEY"];
+      else process.env["ANTHROPIC_API_KEY"] = saved.anthropic;
+      await rm(tempDir, { recursive: true, force: true });
     }
   });
 

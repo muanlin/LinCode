@@ -1,9 +1,7 @@
-# LinCode P16 Web 工作台预设（DeepSeek + JSONL 持久化 + Web UI，不装配 cli-tui）
-# 需先设置环境变量 DEEPSEEK_API_KEY；远程绑定需显式 allowRemote 并提供 LINCODE_WEB_TOKEN（>= 32 字符）
+# LinCode 默认 Web 工作台预设（统一模型管理器 + JSONL 持久化 + Web UI，不装配 cli-tui）
+# 通过 /models 或 ~/.lincode/models.json 配置提供商与 API Key；远程绑定需显式 allowRemote 并提供 LINCODE_WEB_TOKEN（>= 32 字符）
 plugins:
-  - id: model-deepseek
-    config:
-      model: deepseek-flash
+  - id: model-manager
   - id: commands
   - id: mode-manager
     config:
@@ -13,23 +11,29 @@ plugins:
   - id: approval-tui
   - id: policy-mode
   - id: tools
-  - id: tool-calculator
   - id: tool-files-read
   - id: tool-files-edit
   - id: tool-files-write
   - id: tool-files-delete
   - id: tool-code-search
+  - id: tool-web
+    config:
+      searchProvider: auto
   - id: sandbox-local
   - id: tool-shell
   - id: tool-question
   - id: tool-document
   - id: plugin-builder
+    enabled: false
   - id: storage-jsonl
   - id: session-manager
   - id: context-basic
+  - id: context-nested-rules
   - id: compaction-basic
+  - id: rag-basic
+  - id: subagent
+  - id: loop-guard
   - id: agent-loop
-  - id: model-switcher
   - id: trajectory
   - id: plugin-manager
   - id: updater

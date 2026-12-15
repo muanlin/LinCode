@@ -59,7 +59,7 @@ function unknownField(args: Record<string, unknown>, allowed: readonly string[])
   }
 }
 
-function describeJob(job: ShellJob, includeOutput: boolean, maxOutputBytes: number): string {
+function jobSummary(job: ShellJob): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     jobId: job.id,
     command: job.command,
@@ -75,6 +75,11 @@ function describeJob(job: ShellJob, includeOutput: boolean, maxOutputBytes: numb
   if (job.logPath !== undefined) {
     payload["logPath"] = job.logPath;
   }
+  return payload;
+}
+
+function describeJob(job: ShellJob, includeOutput: boolean, maxOutputBytes: number): string {
+  const payload = jobSummary(job);
   if (includeOutput) {
     const output = job.readOutput();
     const out = tailUtf8(output.stdout, maxOutputBytes);
@@ -101,7 +106,7 @@ export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
     description:
       "在工作目录内通过执行沙箱运行受控终端命令，返回 exitCode、stdout、stderr 与 sandbox（仅 Build 模式可用）。" +
       "命令超过 timeoutMs 仍未结束时不会被打断，而是转为后台任务并返回 jobId；之后用 wait_for_job 等待结束、用 job_output 查看输出。" +
-      "构建、测试等耗时命令可直接设置 background=true 立即转入后台。",
+      "构建、测试等耗时命令可直接设置 background=true 立即转入后台；可用 list_jobs 查看全部后台任务，用 kill_job 终止任务。",
     metadata: { readOnly: false, category: "tool", shortDescription: "运行终端命令" },
     parameters: {
       type: "object",
@@ -170,7 +175,8 @@ export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
               background: true,
               jobId: job.id,
               status: job.status,
-              message: "命令已在后台启动，不会被等待。可用 wait_for_job 等待它结束，或用 job_output 查看输出。"
+              message:
+                "命令已在后台启动，不会被等待。可用 wait_for_job 等待它结束、job_output 查看输出、list_jobs 查看全部后台任务，或用 kill_job 终止。"
             },
             null,
             2
@@ -208,7 +214,7 @@ export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
             background: true,
             jobId: job.id,
             status: job.status,
-            message: `命令在 ${waitMs} 毫秒内没有结束，已转为后台任务继续运行。可用 wait_for_job 等待它结束，或用 job_output 查看输出。`,
+            message: `命令在 ${waitMs} 毫秒内没有结束，已转为后台任务继续运行。可用 wait_for_job 等待结束、job_output 查看输出、list_jobs 查看全部任务，或用 kill_job 终止。`,
             stdout: tail(output.stdout, BACKGROUND_TAIL_CHARS),
             stderr: tail(output.stderr, BACKGROUND_TAIL_CHARS)
           },
@@ -346,6 +352,73 @@ export function createWaitForJobTool(options: { jobs: ShellJobRegistry }): ToolD
         job.status === "running"
           ? "任务仍在运行，可稍后再次等待，或先用 job_output 查看已有输出。"
           : "任务已结束，可用 job_output 查看输出。";
+      return JSON.stringify(payload, null, 2);
+    }
+  };
+}
+
+/** 创建列出全部后台任务的工具 (`list_jobs`，只读、无副作用) */
+export function createListJobsTool(options: { jobs: ShellJobRegistry }): ToolDefinition {
+  return {
+    name: "list_jobs",
+    description:
+      "列出当前全部后台命令任务的 jobId、command、status、startedAt、exitCode 与日志文件路径 logPath。" +
+      "任务仍在运行时可用 job_output 查看输出、wait_for_job 等待结束，或用 kill_job 终止。",
+    metadata: { readOnly: true, category: "tool", shortDescription: "列出后台命令任务" },
+    parameters: {
+      type: "object",
+      properties: {},
+      additionalProperties: false
+    },
+    async execute(args: Record<string, unknown>): Promise<string> {
+      unknownField(args, []);
+      const summaries = options.jobs
+        .list()
+        .slice()
+        .sort((left, right) => left.startedAt - right.startedAt)
+        .map(jobSummary);
+      return JSON.stringify({ total: summaries.length, jobs: summaries }, null, 2);
+    }
+  };
+}
+
+/** 创建终止后台任务的工具 (`kill_job`) */
+export function createKillJobTool(options: { jobs: ShellJobRegistry }): ToolDefinition {
+  return {
+    name: "kill_job",
+    description:
+      "按 jobId 终止运行中的后台命令任务，并返回终止后的最新状态。" +
+      "对已经结束的任务调用是安全的，会原样返回其状态而不会报错。",
+    metadata: { readOnly: false, category: "tool", shortDescription: "终止后台命令任务" },
+    parameters: {
+      type: "object",
+      properties: {
+        jobId: { type: "string", description: "run_command 或 list_jobs 返回的 jobId" }
+      },
+      required: ["jobId"],
+      additionalProperties: false
+    },
+    async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
+      unknownField(args, ["jobId"]);
+      const jobId = args["jobId"];
+      if (typeof jobId !== "string" || jobId.trim() === "") {
+        throw new Error("参数校验失败: jobId 必须是非空字符串");
+      }
+      const existing = options.jobs.get(jobId);
+      if (!existing) {
+        throw new Error(`后台任务不存在: ${jobId}`);
+      }
+      const wasRunning = existing.status === "running";
+      const job = wasRunning ? await options.jobs.kill(jobId, 2_000, signal) : existing;
+      if (!job) {
+        throw new Error(`后台任务不存在: ${jobId}`);
+      }
+      const payload = jobSummary(job);
+      payload["message"] = !wasRunning
+        ? "任务已结束，无需终止。"
+        : job.status === "running"
+          ? "终止信号已发送，任务仍在结束中；可稍后用 list_jobs 或 job_output 查看最终状态。"
+          : "后台任务已终止。";
       return JSON.stringify(payload, null, 2);
     }
   };

@@ -11,7 +11,7 @@ import { createReadOnlyPolicyPlugin } from "../../src/plugins/policy-readonly.ts
 import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
 import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
-import { createSessionManagerPlugin } from "../../src/plugins/session-manager.ts";
+import { createSessionManagerPlugin } from "../../src/plugins/session-manager/index.ts";
 import { createAgentLoopPlugin } from "../../src/plugins/agent-loop.ts";
 import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
 import { createMockModelPlugin } from "../../src/plugins/model-mock.ts";

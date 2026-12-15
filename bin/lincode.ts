@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import { runBootstrap } from "../src/host.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const localConfig = resolve(__dirname, "..", "configs/xfyun-tui.json");
-const rootConfig = resolve(__dirname, "..", "..", "configs/xfyun-tui.json");
+const localConfig = resolve(__dirname, "..", "configs/default-tui.json");
+const rootConfig = resolve(__dirname, "..", "..", "configs/default-tui.json");
 const defaultConfigPath = existsSync(localConfig) ? localConfig : rootConfig;
 
 runBootstrap(defaultConfigPath).catch((err: unknown) => {

@@ -15,7 +15,6 @@ plugins:
   - id: approval-tui
   - id: policy-mode
   - id: tools
-  - id: tool-calculator
   - id: tool-files-read
   - id: tool-files-edit
   - id: tool-files-write
@@ -25,13 +24,13 @@ plugins:
   - id: tool-shell
   - id: tool-document
   - id: plugin-builder
+    enabled: false
   - id: session-memory
   - id: session-manager
   - id: context-basic
   - id: compaction-basic
   - id: agent-loop
   - id: dialog-selector
-  - id: model-switcher
   - id: trajectory
   - id: plugin-manager
   - id: updater

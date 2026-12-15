@@ -288,7 +288,7 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
       ctx.onDispose(
         registry.register({
           name: "discover_tools",
-          description: "按关键词查找当前已注册且可用的工具，返回工具名、说明与分类。",
+          description: "按工具名或空格分隔的关键词查找已注册工具，优先返回完整匹配和命中关键词较多的结果。",
           parameters: {
             type: "object",
             properties: { query: { type: "string", description: "要查找的能力或工具关键词" } },
@@ -301,13 +301,19 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
             if (query === "") {
               throw new Error("参数校验失败: query 必须是非空字符串");
             }
-            const matches = registry
-              .list()
-              .filter((tool) => `${tool.name}\n${tool.description}\n${tool.metadata?.category ?? ""}`
-                .toLowerCase()
-                .includes(query))
+            const terms = [...new Set(query.split(/\s+/u))];
+            const matches = registry.list()
+              .map((tool) => {
+                const name = tool.name.toLowerCase();
+                const text = `${name}\n${tool.description}\n${tool.metadata?.category ?? ""}`.toLowerCase();
+                const score = name === query ? terms.length + 2 : text.includes(query) ? terms.length + 1
+                  : terms.filter((term) => text.includes(term)).length;
+                return { tool, score };
+              })
+              .filter(({ score }) => score > 0)
+              .sort((a, b) => b.score - a.score)
               .slice(0, 20)
-              .map((tool) => ({
+              .map(({ tool }) => ({
                 name: tool.name,
                 description: tool.description,
                 category: tool.metadata?.category ?? "plugin"

@@ -73,6 +73,7 @@ export interface RawInputCallbacks {
   onPopupDismiss?(): void;
   isModalOpen?(): boolean;
   onModalKey?(str: string | undefined, key: Key): void;
+  onModalPaste?(text: string): void;
   isPermPopupOpen?(): boolean;
   onPermPopupKey?(str: string | undefined, key: Key): void;
   isPromptDockOpen?(): boolean;
@@ -228,7 +229,12 @@ export class RawTuiInput {
   }
 
   private insertPaste(value: string): void {
-    if (this.cb.isBusy() || this.cb.isModalOpen?.() || this.cb.isPromptDockOpen?.() || this.cb.isPermPopupOpen?.()) return;
+    if (this.cb.isModalOpen?.()) {
+      const text = value.replace(/[\r\n]+/g, "").replace(/[\x00-\x1f\x7f-\x9f]/g, "");
+      if (text) this.cb.onModalPaste?.(text);
+      return;
+    }
+    if (this.cb.isBusy() || this.cb.isPromptDockOpen?.() || this.cb.isPermPopupOpen?.()) return;
     const text = value.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
     if (text) this.insert(text);
   }

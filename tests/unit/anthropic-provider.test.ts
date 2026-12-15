@@ -1,17 +1,12 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import type { ModelStreamEvent } from "../../src/contracts/model.ts";
-import type { PluginDefinition } from "../../src/contracts/plugin.ts";
-import { ModelProviderKey } from "../../src/contracts/services.ts";
 import {
   AnthropicMessagesProvider,
   serializeAnthropicRequestBody
 } from "../../src/model/anthropic-provider.ts";
-import { createAnthropicModelPlugin } from "../../src/plugins/model-anthropic.ts";
-import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
-import { startFromAppConfig, validateAppConfig } from "../../src/bootstrap.ts";
+import { createProtocolProvider } from "../../src/model/provider-factory.ts";
+import { getBuiltinProvider } from "../../src/model/builtin-providers.ts";
 
 function makeSseStream(chunks: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -203,42 +198,14 @@ describe("AnthropicMessagesProvider 协议适配器与插件", () => {
     );
   });
 
-  it("model-anthropic 插件与 configs/anthropic-tui.json 可正常装配", async () => {
-    const prevKey = process.env["ANTHROPIC_API_KEY"];
-    process.env["ANTHROPIC_API_KEY"] = "sk-ant-mock-env-key";
-    try {
-      const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
-      try {
-        await runtime.startAll([
-          {
-            plugin: createAnthropicModelPlugin() as PluginDefinition<unknown>,
-            config: { model: "claude-sonnet-4-20250514" }
-          }
-        ]);
-        const model = runtime.getService(ModelProviderKey);
-        assert.equal(model.name, "Anthropic:claude-sonnet-4-20250514");
-      } finally {
-        await runtime.shutdown();
-      }
-
-      const raw = await readFile(resolve(process.cwd(), "configs/anthropic-tui.json"), "utf-8");
-      const appConfig = validateAppConfig(JSON.parse(raw));
-      const cfgRuntime = await startFromAppConfig(appConfig, {
-        includeCli: false,
-        silentLogger: true
-      });
-      try {
-        const model = cfgRuntime.getService(ModelProviderKey);
-        assert.equal(model.name, "Anthropic:claude-sonnet-5-5");
-      } finally {
-        await cfgRuntime.shutdown();
-      }
-    } finally {
-      if (prevKey === undefined) {
-        delete process.env["ANTHROPIC_API_KEY"];
-      } else {
-        process.env["ANTHROPIC_API_KEY"] = prevKey;
-      }
-    }
+  it("统一协议工厂可装配 Anthropic Messages 提供商", () => {
+    const provider = getBuiltinProvider("anthropic");
+    assert.ok(provider);
+    const built = createProtocolProvider(
+      provider,
+      { id: "claude-sonnet-4-20250514" },
+      "sk-ant-mock-env-key"
+    );
+    assert.equal(built.name, "Anthropic:claude-sonnet-4-20250514");
   });
 });

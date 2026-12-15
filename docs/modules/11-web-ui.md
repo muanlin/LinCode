@@ -14,14 +14,14 @@
   - [sse-hub.ts](../../src/web/sse-hub.ts)（`SseHub` 连接池、递增事件 ID、心跳 unref、`closeAll` 强制销毁）
   - [approval-bridge.ts](../../src/web/approval-bridge.ts)（`WebApprovalBridge` 挂起队列、会话级审批记忆、超时/AbortSignal/dispose 结案）
   - [question-bridge.ts](../../src/web/question-bridge.ts)（`WebQuestionBridge` `ui:question:request` 挂起桥接与超时/取消/dispose 结案）
-  - [api-router.ts](../../src/web/api-router.ts)（`createWebApiHandler` 依赖注入路由、单实例 Turn 控制器、Key 脱敏配置、压缩/RAG/导出/命令端点、受守卫保护的 `/api/files/download` 文件下载、插件扩展路由与面板端点、静态资源固定白名单）
+  - [api-router.ts](../../src/web/api-router.ts)（`createWebApiHandler` 依赖注入路由、单实例 Turn 控制器、模型提供商/模型探测端点、Key 脱敏配置、压缩/RAG/导出/命令端点、受守卫保护的 `/api/files/download` 文件下载、插件扩展路由与面板端点、静态资源固定白名单）
 - **插件实现**：
   - [web-ui.ts](../../src/plugins/web-ui.ts)（`createWebUiPlugin`：配置校验、事件订阅广播、生命周期管理）
 - **前端 SPA（原生 ESM，零依赖）**：
   - [index.html](../../src/web/public/index.html)（TUI-Twin 双态视图、原地 `PromptDock`、居中模态弹窗与会话抽屉骨架）
   - [styles.css](../../src/web/public/styles.css)（对齐 `cli-tui` 配色与等宽终端布局，Plan 蓝 / Build 紫）
-  - [formatters.js](../../src/web/public/formatters.js) / [markdown.js](../../src/web/public/markdown.js) / [modal-engine.js](../../src/web/public/modal-engine.js) / [modals.js](../../src/web/public/modals.js) / [prompt-dock.js](../../src/web/public/prompt-dock.js) / [transcript.js](../../src/web/public/transcript.js) / [state.js](../../src/web/public/state.js) / [app.js](../../src/web/public/app.js)（纯函数格式化、零 `innerHTML` DOM/Markdown 与富产物/一键下载卡片渲染、通用弹窗引擎、业务弹窗集合含 `/init` 与 `/help`、交互组件 `PromptDock`、对话流与工具分组渲染、状态与 REST/SSE 订阅、`/` 与 `@file` 自动补全、按钮/拖拽/`Ctrl+V` 贴图附件）
-- **配置预设**：[mock-web.yaml](../../configs/mock-web.yaml)、[deepseek-web.yaml](../../configs/deepseek-web.yaml)
+  - [formatters.js](../../src/web/public/formatters.js) / [markdown.js](../../src/web/public/markdown.js) / [modal-engine.js](../../src/web/public/modal-engine.js) / [modals.js](../../src/web/public/modals.js) / [prompt-dock.js](../../src/web/public/prompt-dock.js) / [transcript.js](../../src/web/public/transcript.js) / [state.js](../../src/web/public/state.js) / [app.js](../../src/web/public/app.js)（纯函数格式化、零 `innerHTML` DOM/Markdown 与富产物/一键下载卡片渲染、支持复选框/多选与表单字段的通用弹窗引擎、业务弹窗集合含模型提供商管理/模型发现选择器/`/init` 与 `/help`、交互组件 `PromptDock`、对话流与工具分组渲染、状态与 REST/SSE 订阅、`/` 与 `@file` 自动补全、按钮/拖拽/`Ctrl+V` 贴图附件）
+- **配置预设**：[default-web.yaml](../../configs/default-web.yaml)、[mock-web.yaml](../../configs/mock-web.yaml)
 - **测试文件**：
   - [web-security.test.ts](../../tests/unit/web-security.test.ts)
   - [web-approval-bridge.test.ts](../../tests/unit/web-approval-bridge.test.ts)
@@ -51,11 +51,13 @@
 
 7. **会话导出**。会话面板支持下载 Markdown 和结构化 JSON。认证后的 `GET /api/session/export?id=<id>&format=transcript` 直接返回结构化 JSON，`GET /api/sessions/:id/export?format=transcript` 返回含 `content` 字段的响应。两条读取路由在回合运行期间可用。
 
+8. **模型提供商与模型探测**。`GET /api/models/providers`、`POST /api/models/providers`、`DELETE /api/models/providers/:id` 与 `POST /api/models/discover` 统一管理 `~/.lincode/models.json` 中的提供商；探测由服务端代理请求并复用已保存凭证，响应只返回脱敏状态，绝不回传明文 Key。模型弹窗提供「提供商管理」入口与可用模型挑选器（实时搜索、全选当前可见项、显示计数与容量标签）；API Key 表单明确保存到 `~/.lincode/credentials.json`。
+
 ## 5. 局部验证命令
 
 ```powershell
 node --test tests/unit/web-security.test.ts tests/unit/web-approval-bridge.test.ts tests/unit/web-question-bridge.test.ts tests/integration/web-ui-e2e.test.ts
 npm.cmd run typecheck
-# 手动冒烟（浏览器打开启动横幅中的 http://127.0.0.1:3847/#token=...）
+# 手动冒烟（浏览器打开启动横幅中的 http://127.0.0.1:3847/#token=...；离线 Mock 可用 npm.cmd run dev:mock:web）
 npm.cmd run dev:web
 ```

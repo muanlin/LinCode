@@ -76,7 +76,15 @@ function isSecurityLockedPluginId(pluginId: string): boolean {
   );
 }
 
-const SENSITIVE_MODEL_CONFIG_KEYS = new Set(["baseUrl", "apiKey", "apiKeyEnv", "headers"]);
+const SENSITIVE_MODEL_CONFIG_KEYS = new Set([
+  "providers",
+  "baseUrl",
+  "apiKey",
+  "apiKeyEnv",
+  "headers",
+  "configPath",
+  "credentialsPath"
+]);
 
 function assertSafeRelativeWorkspacePath(rawPath: string, fieldName: string): void {
   const normalized = rawPath.trim().replace(/\\/g, "/");

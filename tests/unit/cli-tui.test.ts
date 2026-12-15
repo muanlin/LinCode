@@ -785,6 +785,40 @@ describe("cli-tui 插件与渲染器", () => {
       assert.equal(hitAction.key, "switch");
     }
 
+    // 同时存在 statusMessage 与 actions 时应分两行渲染，动作按钮仍可点击命中
+    buf = "";
+    renderer.setModalState({
+      title: "模型与提供商 (Models)",
+      subtitle: "共 2 个模型",
+      size: "medium",
+      searchable: true,
+      query: "",
+      items: [
+        { id: "deepseek/deepseek-flash", label: "deepseek-flash", badge: "✓ 当前" }
+      ],
+      selectedIndex: 0,
+      scrollOffset: 0,
+      statusMessage: "✓ 已保存 DEEPSEEK_API_KEY",
+      actions: [
+        { key: "set_key", label: "ctrl+k 配置Key" },
+        { key: "discover", label: "ctrl+f 查找模型" },
+        { key: "add_provider", label: "ctrl+n 添加提供商" }
+      ]
+    });
+    assert.ok(buf.includes("✓ 已保存 DEEPSEEK_API_KEY"));
+    assert.ok(buf.includes("ctrl+k 配置Key"));
+    assert.ok(buf.includes("ctrl+n 添加提供商"));
+    const hitActionKeys = new Set<string>();
+    for (let y = 1; y <= 24; y += 1) {
+      for (let x = 1; x <= 80; x += 1) {
+        const h = renderer.hitTest(x, y);
+        if (h.target === "modal_action") {
+          hitActionKeys.add(h.key);
+        }
+      }
+    }
+    assert.deepEqual([...hitActionKeys], ["set_key", "discover", "add_provider"]);
+
     renderer.dispose();
   });
 
@@ -838,6 +872,36 @@ describe("cli-tui 插件与渲染器", () => {
       { kind: "wheel", button: "wheelUp", x: 59, y: 10 },
       { kind: "press", button: "left", x: 15, y: 20 }
     ]);
+  });
+
+  it("RawTuiInput 在弹窗打开时将 Bracketed Paste 清理控制字符后转发给 onModalPaste，不污染主输入框", () => {
+    const fakeStdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setRawMode: () => {},
+      resume: () => {},
+      pause: () => {}
+    }) as unknown as NodeJS.ReadStream;
+
+    const modalPastes: string[] = [];
+    const mainChanges: string[] = [];
+
+    const input = new RawTuiInput(fakeStdin, {
+      isBusy: () => false,
+      onChange: (text) => mainChanges.push(text),
+      onSubmit: () => {},
+      onInterrupt: () => {},
+      onScroll: () => {},
+      onClear: () => {},
+      isModalOpen: () => true,
+      onModalPaste: (text) => modalPastes.push(text)
+    });
+
+    input.start();
+    fakeStdin.emit("data", Buffer.from("\x1b[200~sk-live-\r\n1234\x075678\x1b[201~"));
+    input.stop();
+
+    assert.deepEqual(modalPastes, ["sk-live-12345678"]);
+    assert.deepEqual(mainChanges, []);
   });
 
   it("文本弹窗支持长内容滚动与二级菜单导航 (canGoBack / ← back / lines scroll)", () => {

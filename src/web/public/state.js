@@ -106,6 +106,8 @@ export const state = {
   toolNames: [],
   models: [],
   currentModel: null,
+  modelProviders: [],
+  activeProvider: null,
   sessions: [],
   taskPlan: { steps: [], updatedAt: "" },
   fileDiffs: [],

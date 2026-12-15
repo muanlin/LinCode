@@ -27,8 +27,9 @@ import { matchGlob } from "../core/shared/glob-match.ts";
 import { computeArgsHash } from "../tools/approval-hash.ts";
 import { inspectShellCommand, evaluateDeleteTargets, type DeleteEvaluationResult } from "../tools/command-guard.ts";
 import { buildDeleteDiffPreview, buildFileDiffPreview } from "../tools/diff.ts";
+import { planFiles, type FilePlan } from "../tools/file-operations.ts";
 import { FileObservationTracker } from "../tools/file-observation.ts";
-import { buildEditDiffPreview } from "../tools/files-edit.ts";
+import { buildEditDiffPreview, parseEditOperations } from "../tools/files-edit.ts";
 
 /**
  * 声明式权限规则：按工具名（可含通配符）与可选的资源范围决定放行、必须确认或拒绝。
@@ -50,6 +51,7 @@ export interface PermissionRuleConfig {
 
 export interface ModePolicyConfig {
   rootDir: string;
+  workspaceStateDir?: string | undefined;
   readOnlyTools: string[];
   buildTools: string[];
   requireApprovalInBuild: boolean;
@@ -78,6 +80,11 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "session_fork",
   "list_subagents",
   "cancel_subagent",
+  "list_jobs",
+  "job_output",
+  "wait_for_job",
+  "discover_tools",
+  "read_tool_output",
   "rag_search",
   "rag_reindex",
   "web_search",
@@ -97,6 +104,7 @@ const DEFAULT_BUILD_TOOLS = [
   "convert_document",
   "scaffold_plugin",
   "mount_plugin",
+  "kill_job",
   "run_command"
 ];
 
@@ -201,7 +209,10 @@ function parsePermissionRules(raw: unknown): PermissionRuleConfig[] {
 }
 
 function callPaths(args: Record<string, unknown>): string[] {
-  return [args["path"], args["outputPath"], args["targetPath"], ...(Array.isArray(args["paths"]) ? args["paths"] : [])]
+  const pairs = Array.isArray(args.items) ? args.items.flatMap((item: unknown) =>
+    item && typeof item === "object" && "path" in item && "targetPath" in item ? [item.path, item.targetPath] : []
+  ) : [];
+  return [args["path"], args["outputPath"], args["targetPath"], ...pairs, ...(Array.isArray(args["paths"]) ? args["paths"] : [])]
     .filter((path): path is string => typeof path === "string" && path.trim() !== "");
 }
 
@@ -256,6 +267,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           : process.cwd();
       return {
         rootDir,
+        workspaceStateDir: typeof r["workspaceStateDir"] === "string" ? r["workspaceStateDir"] : undefined,
         readOnlyTools: [...parseStringList(r["readOnlyTools"], DEFAULT_READ_ONLY_TOOLS), ...parseStringList(r["additionalReadOnlyTools"], [])],
         buildTools: [...parseStringList(r["buildTools"], DEFAULT_BUILD_TOOLS), ...parseStringList(r["additionalBuildTools"], [])],
         requireApprovalInBuild: r["requireApprovalInBuild"] === true,
@@ -444,6 +456,11 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
         signal?: AbortSignal
       ): Promise<PolicyDecision> => {
           const transfer = toolName === "copy_file" || toolName === "move_file";
+          const operation = transfer || toolName === "create_directory";
+          const currentMode = modeService?.getMode() ?? "build";
+          if (operation && (currentMode !== "build" || !buildSet.has(toolName))) {
+            return { decision: "deny", reason: `策略拒绝: Plan 只读模式或 Build 工具名单禁止执行 '${toolName}'` };
+          }
           const paths = callPaths(args);
           if (transfer || toolName === "create_directory" || toolName === "delete_path" ||
               toolName === "write_file" || toolName === "edit_file" ||
@@ -468,6 +485,28 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
             }
             ruleArgs = { ...args, paths: [...paths, ...normalized] };
           }
+          let plan: FilePlan | undefined;
+          if (operation) {
+            // 先对请求路径执行拒绝规则，再枚举目录。所有后代同样参与路径规则、源目录保护和移动前校验。
+            const denied = config.permissionRules.findIndex((rule) =>
+              rule.effect === "deny" && ruleMatchesCall(rule, toolName, ruleArgs));
+            if (denied !== -1) return { decision: "deny", reason: `权限规则拒绝: permissionRules[${denied}] 禁止执行 '${toolName}'` };
+            try {
+              plan = await planFiles(toolName, args, config, signal, true);
+            } catch (err: unknown) {
+              return { decision: "deny", reason: err instanceof Error ? err.message : String(err) };
+            }
+            if (toolName === "move_file") {
+              const protection = await checkProtectedPaths(plan.requests.map(({ path }) => path), true);
+              if (protection) return protection;
+            }
+            if (plan.entries.length > plan.requests.length) {
+              const expanded = plan.entries.flatMap(({ path, targetPath }) => [path, targetPath]);
+              const protection = await checkProtectedPaths(expanded, false);
+              if (protection) return protection;
+              ruleArgs = { ...ruleArgs, paths: [...callPaths(ruleArgs), ...expanded] };
+            }
+          }
           let ruleAsk = false;
           let ruleAllowed = false;
           for (const [index, rule] of config.permissionRules.entries()) {
@@ -483,8 +522,9 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           // 2) 先读后改：已有文件必须先读取，且读取后未被改动
           if (config.requireReadBeforeEdit) {
             const editTargets =
-              toolName === "write_file" || toolName === "edit_file" || toolName === "move_file"
-                ? [args["path"]]
+              toolName === "move_file" && plan
+                ? plan.entries.filter((entry) => !entry.directory).map((entry) => entry.path)
+                : toolName === "write_file" || toolName === "edit_file" ? [args["path"]]
                 : toolName === "delete_path" && Array.isArray(args["paths"])
                   ? args["paths"]
                   : [];
@@ -506,7 +546,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
 
           const isTrustedReadOnly = toolRegistry?.get(toolName)?.metadata?.readOnly === true &&
             !pluginManager?.listPlugins().some((plugin) => plugin.source !== "builtin" && plugin.tools?.includes(toolName));
-          if (readOnlySet.has(toolName) || isTrustedReadOnly) {
+          if (!operation && (readOnlySet.has(toolName) || isTrustedReadOnly)) {
             if (ruleAsk) {
               return requestExplicitApproval({
                 approval,
@@ -521,8 +561,6 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
             }
             return { decision: "allow" };
           }
-
-          const currentMode = modeService?.getMode() ?? "build";
 
           if (toolName === "spawn_subagent" || toolName === "run_subagents_parallel") {
             const backendIds: string[] = [];
@@ -650,15 +688,16 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
 
             const createdPaths = new Set(sessionCreatedPaths);
 
-            if (toolName === "move_file") {
+            if (toolName === "move_file" && plan) {
               const evaluation = await evaluateDeleteTargets({
-                rootDir: config.rootDir, rawPaths: [String(args.path)], recursive: false, createdPaths
+                rootDir: config.rootDir, rawPaths: plan.entries.map(({ path }) => path),
+                recursive: plan.entries.some((entry) => entry.directory), createdPaths
               });
               if (evaluation.status === "hard-deny") return { decision: "deny", reason: evaluation.reason };
               if (evaluation.status === "requires-approval") {
-                const targetScope = paths.join(" → ");
+                const targetScope = plan.scope;
                 return requestExplicitApproval({
-                  approval, toolName, args, targetScope, summary: `移动文件 ${targetScope}，原路径将移除`,
+                  approval, toolName, args, targetScope, summary: `移动文件或目录 ${targetScope}，原路径将移除`,
                   kind: "delete", requireExplicitConfirm: true, signal
                 });
               }
@@ -732,7 +771,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                 !isSafeAutoCommand(typeof args["command"] === "string" ? args["command"] : ""));
 
             if (needsApproval) {
-              const target = paths.join(" → ") ||
+              const target = plan?.scope || paths.join(" → ") ||
                 (typeof args["command"] === "string" ? args["command"] : "(build-target)");
               let diffLines: string[] | undefined;
               if (
@@ -754,6 +793,18 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                   args["replacement"],
                   args["replaceAll"] === true
                 );
+              } else if (
+                toolName === "edit_file" &&
+                typeof args["path"] === "string" &&
+                Array.isArray(args["edits"])
+              ) {
+                try {
+                  const edits = parseEditOperations(args["edits"]);
+                  diffLines = await buildEditDiffPreview(config.rootDir, args["path"], edits);
+                } catch (err: unknown) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  diffLines = [`(无法生成编辑 Diff 预览: ${msg})`];
+                }
               }
               return requestExplicitApproval({
                 approval,

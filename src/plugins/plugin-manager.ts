@@ -55,7 +55,8 @@ export const CORE_PROTECTED_PLUGIN_IDS: ReadonlySet<string> = new Set([
   "policy-local",
   "agent-instructions",
   "session-memory",
-  "storage-jsonl"
+  "storage-jsonl",
+  "model-manager"
 ]);
 
 export interface PluginInventorySeed {
@@ -228,7 +229,7 @@ export function buildPluginsModalSpec(
     ],
     footerHint: "Enter 开关 · r 热重载 · s 重扫 .lincode/plugins · d 详情 · Esc 关闭",
     onSelect: async (selected) => {
-      if (selected.isHeader) {
+      if (!selected || selected.isHeader) {
         return;
       }
       try {
@@ -260,7 +261,7 @@ export function buildPluginsModalSpec(
         return;
       }
 
-      if (selected.isHeader) {
+      if (!selected || selected.isHeader) {
         return;
       }
 

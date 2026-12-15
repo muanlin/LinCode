@@ -72,11 +72,13 @@ export function createNestedRulesPlugin(workspaceDir = process.cwd()): PluginDef
             if (!ev.ok || !WATCHED_TOOLS.has(ev.toolName)) {
               return;
             }
-            const path = ev.args["targetPath"] ?? ev.args["path"];
-            if (typeof path !== "string" || injectedCount >= config.maxFilesPerSession) {
-              return;
+            const items = Array.isArray(ev.args.items) ? ev.args.items : [ev.args];
+            for (const item of items) {
+              const path = item?.targetPath ?? item?.path;
+              if (typeof path === "string" && injectedCount < config.maxFilesPerSession) {
+                void collectRulesFor(dirname(path.replace(/\\/g, "/")));
+              }
             }
-            void collectRulesFor(dirname(path.replace(/\\/g, "/")));
           }
         )
       );

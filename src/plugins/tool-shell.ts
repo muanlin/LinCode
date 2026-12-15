@@ -14,6 +14,8 @@ import {
 } from "../contracts/services.ts";
 import {
   createJobOutputTool,
+  createKillJobTool,
+  createListJobsTool,
   createShellExecTool,
   createWaitForJobTool,
   type ShellExecOptions
@@ -111,6 +113,8 @@ export function createShellToolPlugin(): PluginDefinition<ShellToolPluginConfig>
       if (config.timeoutBehavior !== "kill") {
         ctx.onDispose(registry.register(createJobOutputTool({ jobs, maxOutputBytes: config.maxOutputBytes })));
         ctx.onDispose(registry.register(createWaitForJobTool({ jobs })));
+        ctx.onDispose(registry.register(createListJobsTool({ jobs })));
+        ctx.onDispose(registry.register(createKillJobTool({ jobs })));
       }
 
       // 后台任务在模型的下一步开始前汇报结束状态，避免模型反复轮询
@@ -119,11 +123,16 @@ export function createShellToolPlugin(): PluginDefinition<ShellToolPluginConfig>
         const finishedNotices: string[] = [];
         ctx.onDispose(
           jobs.onFinished((job: ShellJob) => {
-            if (job.status !== "completed") {
-              return;
-            }
+            const statusLabel =
+              job.status === "completed"
+                ? "已完成"
+                : job.status === "terminated"
+                  ? "已被终止"
+                  : "执行失败";
+            const exitText = job.exitCode !== undefined ? `，退出码 ${job.exitCode}` : "";
+            const errorText = job.error ? `，错误：${job.error}` : "";
             finishedNotices.push(
-              `[后台任务结束] ${job.id}（命令：${job.command}）已结束，退出码 ${job.exitCode ?? -1}` +
+              `[后台任务结束] ${job.id}（命令：${job.command}）${statusLabel}${exitText}${errorText}` +
                 (job.logPath ? `，完整输出见 ${job.logPath}` : "") +
                 "。可用 job_output 查看输出后继续后续步骤。"
             );

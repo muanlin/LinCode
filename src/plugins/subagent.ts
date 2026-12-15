@@ -49,14 +49,22 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "file_info",
   "compare_files",
   "read_file",
+  "read_document",
   "glob",
   "grep",
+  "rag_search",
+  "web_search",
   "update_plan",
   "inspect_plugin_contracts",
   "validate_plugin",
   "session_fork",
   "list_subagents",
-  "cancel_subagent"
+  "cancel_subagent",
+  "discover_tools",
+  "read_tool_output",
+  "list_jobs",
+  "job_output",
+  "wait_for_job"
 ];
 
 const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
@@ -559,6 +567,7 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
         registry.register({
           name: "list_subagents",
           description: "列出当前已记录的子代理运行状态、步数、工具调用数与可用后端。",
+          metadata: { readOnly: true, category: "tool", shortDescription: "列出子代理运行状态" },
           parameters: {
             type: "object",
             properties: {},
@@ -664,13 +673,14 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
                   { key: "x", label: "全部取消" }
                 ],
                 footerHint: "↑/↓ 选择 · Enter 查看详情 · c 取消 · x 全部取消 · Esc 关闭",
-                onAction(actionKey: string, item: { id: string }) {
+                onAction(actionKey: string, item?: { id: string }) {
                   if (actionKey === "x") {
                     const count = service.cancelAll();
                     refreshModal(`已请求取消 ${count} 个活跃子代理`);
                     return;
                   }
                   if (actionKey === "c") {
+                    if (!item) return;
                     const ok = service.cancelRun(item.id);
                     refreshModal(
                       ok ? `已取消子代理 ${item.id}` : `子代理 ${item.id} 当前不在运行状态`

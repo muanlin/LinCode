@@ -111,6 +111,9 @@ export async function openSessionListModal(
       dialog.closeModal();
     },
     onAction: async (actionKey, item) => {
+      if (!item || item.isHeader) {
+        return;
+      }
       try {
         if (actionKey === "switch") {
           await manager.switchSession(item.id);

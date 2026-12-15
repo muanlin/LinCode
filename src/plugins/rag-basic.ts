@@ -124,6 +124,7 @@ export function createRagBasicPlugin(): PluginDefinition<RagBasicPluginConfig> {
           name: "rag_search",
           description:
             "使用混合检索（BM25 + 向量相似度 + RRF 融合）检索工作区代码与文档片段，返回最相关的文件路径、行号范围与摘录。",
+          metadata: { readOnly: true, category: "tool", shortDescription: "混合检索工作区代码与文档" },
           parameters: {
             type: "object",
             properties: {

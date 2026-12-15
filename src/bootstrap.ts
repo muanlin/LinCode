@@ -291,7 +291,7 @@ export async function startFromAppConfig(
     }
 
     const def = factory();
-    const builtinConfig = applyBuiltinWorkspace(entry, rootDir, stateDir, stateName);
+    const builtinConfig = applyBuiltinWorkspace(entry, rootDir, stateDir, stateName, options.workspaceTrusted !== false);
     const config = options.applicationRootDir === undefined
       ? builtinConfig
       : await constrainBuiltinWorkspace(rootDir, builtinConfig);

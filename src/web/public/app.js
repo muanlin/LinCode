@@ -687,9 +687,14 @@ function renderSessionDrawer() {
 
 async function refreshModels() {
   try {
-    const data = await api("/api/models");
+    const [data, providerData] = await Promise.all([
+      api("/api/models"),
+      api("/api/models/providers")
+    ]);
     state.models = data.presets ?? [];
     state.currentModel = data.current;
+    state.modelProviders = providerData.providers ?? [];
+    state.activeProvider = providerData.active ?? null;
     renderHeaderAndMeta();
   } catch {
     /* 未装配时静默 */

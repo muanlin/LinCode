@@ -140,3 +140,92 @@ export interface ModelCatalogEntry extends ModelCatalogPreset {
   configured: boolean;
   active: boolean;
 }
+
+/** 模型提供商底层协议类型 */
+export type ModelApiProtocol =
+  | "openai-completions"
+  | "anthropic-messages"
+  | "google-generative-ai";
+
+/** 思考参数在不同厂商 Chat Completions 请求中的透传风格 */
+export type ThinkingWireStyle =
+  | "none"
+  | "toggle"
+  | "deepseek-effort";
+
+/** 单个提供商下已启用的模型配置 */
+export interface ProviderModelConfig {
+  id: string;
+  displayName?: string | undefined;
+  description?: string | undefined;
+  contextWindow?: number | undefined;
+  maxOutputTokens?: number | undefined;
+  defaultMaxTokens?: number | undefined;
+  thinking?: "enabled" | "disabled" | undefined;
+  thinkingLevels?: readonly ThinkingLevel[] | undefined;
+}
+
+/** 统一模型提供商配置（所有内置与自定义厂商一律使用同一结构） */
+export interface ModelProviderConfig {
+  /** 唯一提供商 ID（小写字母开头，[a-z][a-z0-9-]*） */
+  id: string;
+  /** 界面展示名称 */
+  displayName: string;
+  /** 底层协议类型 */
+  api: ModelApiProtocol;
+  /** API Base URL */
+  baseUrl: string;
+  /** 优先使用的环境变量名（同时作为 credentials.json 中的凭证键） */
+  apiKeyEnv?: string | undefined;
+  /** 可选后备环境变量名列表 */
+  fallbackApiKeyEnvs?: readonly string[] | undefined;
+  /** 思考参数透传风格，默认 "none" */
+  thinkingStyle?: ThinkingWireStyle | undefined;
+  /** 是否内置提供商 */
+  builtin?: boolean | undefined;
+  /** 默认请求参数 */
+  timeoutMs?: number | undefined;
+  temperature?: number | undefined;
+  defaultMaxTokens?: number | undefined;
+  maxCalls?: number | undefined;
+  extraHeaders?: Readonly<Record<string, string>> | undefined;
+  /** 该提供商下已启用的模型列表 */
+  models: ProviderModelConfig[];
+}
+
+/** 模型探测结果条目 */
+export interface DiscoveredModelInfo {
+  id: string;
+  name: string;
+  contextWindow?: number | undefined;
+  maxOutputTokens?: number | undefined;
+  ownedBy?: string | undefined;
+}
+
+/** 查找可用模型请求 */
+export interface ModelDiscoveryRequest {
+  providerId?: string | undefined;
+  baseUrl?: string | undefined;
+  api?: ModelApiProtocol | undefined;
+  apiKey?: string | undefined;
+  headers?: Readonly<Record<string, string>> | undefined;
+  signal?: AbortSignal | undefined;
+}
+
+/** 当前激活模型选择 */
+export interface ActiveModelSelection {
+  providerId: string;
+  modelId: string;
+  thinkingLevel?: ThinkingLevel | null | undefined;
+}
+
+/** 面向 UI 的提供商摘要（绝不包含明文密钥） */
+export interface ProviderSummary extends Omit<ModelProviderConfig, "id" | "models"> {
+  id: string;
+  models: readonly ProviderModelConfig[];
+  hasApiKey: boolean;
+  maskedApiKey?: string | undefined;
+  apiKeySource?: "stored" | "env" | "missing" | undefined;
+  active: boolean;
+  activeModelId?: string | undefined;
+}

@@ -8,6 +8,7 @@
 import { createInterface, type Interface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import type { ModelProvider } from "../contracts/model.ts";
 import {
   AgentRunnerKey,
   CommandRegistryKey,
@@ -36,10 +37,16 @@ export function createCliPlugin(options: CliPluginOptions = {}): PluginDefinitio
 
     activate(ctx) {
       const runner = ctx.get(AgentRunnerKey);
-      const model = ctx.get(ModelProviderKey);
+      let model = ctx.get(ModelProviderKey);
       const tools = ctx.get(ToolRegistryKey);
       const commands = ctx.getOptional(CommandRegistryKey);
       const session = ctx.getOptional(SessionServiceKey);
+
+      ctx.on<{ provider?: ModelProvider }>("model:switched", (ev) => {
+        if (ev.provider) {
+          model = ev.provider;
+        }
+      });
 
       ctx.on<{ callId: string; name: string }>("agent:tool:start", (ev) => {
         console.log(`  [工具] 正在执行 ${ev.name}...`);

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
 import type { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
 import { WebServerServiceKey } from "../../src/contracts/services.ts";
@@ -388,7 +390,6 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
             { id: "task-plan" },
             { id: "context-basic" },
             { id: "compaction-basic", config: { enableLlmSummary: false } },
-            { id: "model-switcher" },
             { id: "agent-loop", config: { rootDir: dir } },
             { id: "web-ui", config: { port: 0, approvalTimeoutMs: 30000, rootDir: dir } }
           ]
@@ -499,22 +500,7 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
         "第二次 write_file 应复用会话级审批记忆"
       );
 
-      // 3. 验证 /api/models/key（白名单约束 + 脱敏返回）、/api/compact、/api/tools、/api/sessions/:id/export
-      const badEnv = await api("/api/models/key", {
-        method: "POST",
-        body: JSON.stringify({ envName: "LINCODE_WEB_TOKEN", apiKey: "evil" })
-      });
-      assert.equal(badEnv.status, 400);
-      await badEnv.text();
-
-      const okKey = await api("/api/models/key", {
-        method: "POST",
-        body: JSON.stringify({ envName: "DEEPSEEK_API_KEY", apiKey: "sk-test-1234567890" })
-      });
-      assert.equal(okKey.status, 200);
-      const keyBody = (await okKey.json()) as { updatedEnvName: string; maskedKey: string };
-      assert.equal(keyBody.updatedEnvName, "DEEPSEEK_API_KEY");
-      assert.ok(!JSON.stringify(keyBody).includes("sk-test-1234567890"));
+      // 3. 验证 /api/compact、/api/tools、/api/sessions/:id/export
 
       const compactRes = await api("/api/compact", {
         method: "POST",
@@ -584,6 +570,193 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       if (baseUrl !== "" && runtime) {
         await runtime.shutdown().catch(() => {});
       }
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("统一模型管理 Web API：提供商列表、新增/编辑、探测模型、采纳、切换与删除", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-e2e-models-"));
+    const captured: Array<{ url: string; authorization?: string; extra?: string }> = [];
+    const modelsServer: Server = createServer((req, res) => {
+      captured.push({
+        url: req.url ?? "",
+        ...(typeof req.headers.authorization === "string"
+          ? { authorization: req.headers.authorization }
+          : {}),
+        ...(typeof req.headers["x-test"] === "string" ? { extra: req.headers["x-test"] } : {})
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          data: [
+            { id: "m-alpha", display_name: "Alpha", context_length: 8192 },
+            { id: "m-beta", display_name: "Beta", max_output_tokens: 2048 }
+          ]
+        })
+      );
+    });
+    await new Promise<void>((resolve) => modelsServer.listen(0, "127.0.0.1", resolve));
+    const modelsPort = (modelsServer.address() as AddressInfo).port;
+
+    let runtime: PluginRuntime | undefined;
+    try {
+      runtime = await startFromAppConfig(
+        {
+          plugins: [
+            {
+              id: "model-manager",
+              config: {
+                configPath: join(dir, "models.json"),
+                credentialsPath: join(dir, "credentials.json")
+              }
+            },
+            { id: "policy-readonly" },
+            { id: "tools" },
+            { id: "session-memory", config: { systemPrompt: "sys" } },
+            { id: "context-basic" },
+            { id: "agent-loop", config: { rootDir: dir } },
+            { id: "web-ui", config: { port: 0, rootDir: dir } }
+          ]
+        },
+        { includeCli: false, silentLogger: true, rootDir: dir, persistPluginState: false }
+      );
+      const web = runtime.getService(WebServerServiceKey);
+      const token = web.getAuthToken();
+      const baseUrl = web.getInfo().url.replace(/\/$/, "");
+      const api = async (path: string, init?: RequestInit): Promise<Response> => {
+        return fetch(`${baseUrl}${path}`, {
+          ...init,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            ...(init?.headers ?? {})
+          }
+        });
+      };
+      const providerBaseUrl = `http://127.0.0.1:${modelsPort}/v1`;
+
+      const listRes = await api("/api/models/providers");
+      assert.equal(listRes.status, 200);
+      const listBody = (await listRes.json()) as {
+        providers: Array<{ id: string; hasApiKey: boolean }>;
+        active: unknown;
+      };
+      assert.ok(listBody.providers.some((provider) => provider.id === "deepseek"));
+      assert.ok(listBody.providers.some((provider) => provider.id === "anthropic"));
+
+      const createRes = await api("/api/models/providers", {
+        method: "POST",
+        body: JSON.stringify({
+          provider: {
+            id: "local-gw",
+            displayName: "本地网关",
+            api: "openai-completions",
+            baseUrl: providerBaseUrl,
+            models: []
+          },
+          apiKey: "sk-local-e2e-secret"
+        })
+      });
+      assert.equal(createRes.status, 200);
+      const createText = await createRes.text();
+      assert.equal(createText.includes("sk-local-e2e-secret"), false);
+      const created = JSON.parse(createText) as {
+        provider: { id: string; displayName: string; api: string; baseUrl: string; hasApiKey: boolean };
+      };
+      assert.equal(created.provider.id, "local-gw");
+      assert.equal(created.provider.hasApiKey, true);
+
+      const discoverRes = await api("/api/models/discover", {
+        method: "POST",
+        body: JSON.stringify({ providerId: "local-gw" })
+      });
+      assert.equal(discoverRes.status, 200);
+      const discovered = (await discoverRes.json()) as {
+        models: Array<{ id: string; name: string; contextWindow?: number }>;
+        total: number;
+      };
+      assert.equal(discovered.total, 2);
+      assert.equal(discovered.models[0]?.id, "m-alpha");
+      assert.equal(discovered.models[0]?.contextWindow, 8192);
+      assert.equal(captured.at(-1)?.url, "/v1/models");
+      assert.equal(captured.at(-1)?.authorization, "Bearer sk-local-e2e-secret");
+
+      const directRes = await api("/api/models/discover", {
+        method: "POST",
+        body: JSON.stringify({
+          baseUrl: providerBaseUrl,
+          api: "openai-completions",
+          apiKey: "sk-direct-probe",
+          headers: { "X-Test": "1" }
+        })
+      });
+      assert.equal(directRes.status, 200);
+      assert.equal(captured.at(-1)?.extra, "1");
+      assert.equal(captured.at(-1)?.authorization, "Bearer sk-direct-probe");
+
+      const adoptRes = await api("/api/models/providers", {
+        method: "POST",
+        body: JSON.stringify({
+          provider: {
+            id: "local-gw",
+            displayName: "本地网关",
+            api: "openai-completions",
+            baseUrl: providerBaseUrl,
+            models: [
+              { id: "m-alpha", displayName: "Alpha", contextWindow: 8192 },
+              { id: "m-beta" }
+            ]
+          }
+        })
+      });
+      assert.equal(adoptRes.status, 200);
+      const adopted = (await adoptRes.json()) as {
+        provider: { models: Array<{ id: string }>; hasApiKey: boolean };
+      };
+      assert.equal(adopted.provider.models.length, 2);
+      assert.equal(adopted.provider.hasApiKey, true);
+
+      const switchRes = await api("/api/models/switch", {
+        method: "POST",
+        body: JSON.stringify({ presetId: "local-gw/m-alpha" })
+      });
+      assert.equal(switchRes.status, 200);
+      const switched = (await switchRes.json()) as { current: { name: string } };
+      assert.equal(switched.current.name, "本地网关:m-alpha");
+
+      const editRes = await api("/api/models/providers", {
+        method: "POST",
+        body: JSON.stringify({
+          provider: {
+            id: "local-gw",
+            displayName: "本地网关二",
+            api: "openai-completions",
+            baseUrl: providerBaseUrl,
+            models: [{ id: "m-alpha", displayName: "Alpha", contextWindow: 8192 }, { id: "m-beta" }]
+          }
+        })
+      });
+      assert.equal(editRes.status, 200);
+      const afterEdit = (await (await api("/api/models/providers")).json()) as {
+        providers: Array<{ id: string; displayName: string; hasApiKey: boolean }>;
+      };
+      const edited = afterEdit.providers.find((provider) => provider.id === "local-gw");
+      assert.equal(edited?.displayName, "本地网关二");
+      assert.equal(edited?.hasApiKey, true);
+      assert.equal(JSON.stringify(afterEdit).includes("sk-local-e2e-secret"), false);
+
+      const deleteRes = await api("/api/models/providers/local-gw", { method: "DELETE" });
+      assert.equal(deleteRes.status, 200);
+      const deleted = (await deleteRes.json()) as { deleted: boolean; provider: unknown };
+      assert.equal(deleted.deleted, true);
+      assert.equal(deleted.provider, null);
+      const afterDelete = (await (await api("/api/models/providers")).json()) as {
+        providers: Array<{ id: string }>;
+      };
+      assert.equal(afterDelete.providers.some((provider) => provider.id === "local-gw"), false);
+    } finally {
+      if (runtime) await runtime.shutdown();
+      await new Promise<void>((resolve) => modelsServer.close(() => resolve()));
       await rm(dir, { recursive: true, force: true });
     }
   });

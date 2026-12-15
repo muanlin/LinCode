@@ -7,7 +7,10 @@ import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.t
 import { TaskPlanServiceKey, ToolRegistryKey } from "../contracts/services.ts";
 import { createDirectoryTool, createTransferFileTool, createWriteFileTool, type FilesWriteOptions } from "../tools/files-write.ts";
 
+const WRITE_TOOLS = ["write_file", "create_directory", "copy_file", "move_file"];
+
 export interface FilesWritePluginConfig {
+  enabledTools?: string[] | undefined;
   rootDir: string;
   workspaceStateDir?: string | undefined;
 }
@@ -21,14 +24,17 @@ export function createFilesWriteToolPlugin(): PluginDefinition<FilesWritePluginC
     optionalRequires: [TaskPlanServiceKey],
 
     validateConfig(raw: unknown): FilesWritePluginConfig {
-      if (typeof raw === "object" && raw !== null && "rootDir" in raw) {
-        const rootDir = (raw as { rootDir: unknown }).rootDir;
-        if (typeof rootDir === "string" && rootDir.trim() !== "") {
-          const stateName = "workspaceStateDir" in raw ? raw.workspaceStateDir : undefined;
-          return { rootDir, workspaceStateDir: normalizeWorkspaceStateDir(typeof stateName === "string" ? stateName : undefined) };
-        }
+      const input = typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {};
+      const enabledTools = input.enabledTools;
+      if (enabledTools !== undefined && (!Array.isArray(enabledTools) ||
+          enabledTools.some((name) => !WRITE_TOOLS.includes(name)) || new Set(enabledTools).size !== enabledTools.length)) {
+        throw new Error("tool-files-write.enabledTools 必须是不重复的内置写工具名数组");
       }
-      return { rootDir: process.cwd() };
+      return {
+        rootDir: typeof input.rootDir === "string" && input.rootDir.trim() ? input.rootDir : process.cwd(),
+        workspaceStateDir: normalizeWorkspaceStateDir(typeof input.workspaceStateDir === "string" ? input.workspaceStateDir : undefined),
+        enabledTools
+      };
     },
 
     activate(ctx, config) {
@@ -38,10 +44,13 @@ export function createFilesWriteToolPlugin(): PluginDefinition<FilesWritePluginC
         ...config,
         onFileWritten: taskPlan ? (change) => taskPlan.recordFileChange(change) : undefined
       };
-      ctx.onDispose(registry.register(createWriteFileTool(options)));
-      ctx.onDispose(registry.register(createDirectoryTool(options)));
-      ctx.onDispose(registry.register(createTransferFileTool("copy_file", options)));
-      ctx.onDispose(registry.register(createTransferFileTool("move_file", options)));
+      const tools = [
+        createWriteFileTool(options), createDirectoryTool(options),
+        createTransferFileTool("copy_file", options), createTransferFileTool("move_file", options)
+      ];
+      for (const tool of tools) {
+        if (!config.enabledTools || config.enabledTools.includes(tool.name)) ctx.onDispose(registry.register(tool));
+      }
     }
   };
 }
