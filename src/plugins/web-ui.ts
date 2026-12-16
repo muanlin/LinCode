@@ -11,6 +11,7 @@
 import { createServer, type Server } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isSeaRuntime } from "../core/shared/sea-assets.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   AgentRunnerKey,
@@ -188,7 +189,9 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
 
     activate(ctx, config) {
       const authToken = config.authToken ?? generateAuthToken();
-      const publicDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "web", "public");
+      const publicDir = isSeaRuntime()
+        ? "sea:src/web/public"
+        : resolve(dirname(fileURLToPath(import.meta.url)), "..", "web", "public");
 
       const sseHub = new SseHub({ heartbeatIntervalMs: config.heartbeatIntervalMs });
       const ticketStore = new SseTicketStore();

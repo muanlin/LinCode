@@ -35,6 +35,7 @@ import {
 import { resolveHeadlessPrompt, runHeadlessPrintTurn } from "./cli/headless.ts";
 import { parseSessionExportArgs, runSessionExport, SESSION_EXPORT_USAGE } from "./cli/session-export.ts";
 import { resolveLinCodePackageRoot } from "./core/shared/package-root.ts";
+import { isSeaRuntime } from "./core/shared/sea-assets.ts";
 import { createPathAttachments } from "./context/attachments.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "./diagnostics/doctor.ts";
 import { assertSupportedNodeVersion } from "./diagnostics/node-version.ts";
@@ -751,6 +752,7 @@ async function detectWorkspaceLocalContent(options: {
 }
 
 const isDirectRun =
+  !isSeaRuntime() &&
   process.argv[1] !== undefined &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 

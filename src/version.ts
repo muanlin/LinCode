@@ -7,11 +7,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { resolveLinCodePackageRoot } from "./core/shared/package-root.ts";
+import { getSeaAssetText } from "./core/shared/sea-assets.ts";
 
 function readPackageVersion(): string {
-  const pkgPath = resolve(resolveLinCodePackageRoot(import.meta.url), "package.json");
   try {
-    const raw = readFileSync(pkgPath, "utf-8");
+    const raw =
+      getSeaAssetText("package.json") ??
+      readFileSync(resolve(resolveLinCodePackageRoot(import.meta.url), "package.json"), "utf-8");
     const pkg = JSON.parse(raw) as { version?: unknown };
     if (typeof pkg.version === "string" && pkg.version.trim() !== "") {
       return pkg.version.trim();

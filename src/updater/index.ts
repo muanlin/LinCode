@@ -22,6 +22,8 @@ import {
   type SemverUpgradeKind
 } from "../core/shared/semver.ts";
 import { resolveLinCodePackageRoot } from "../core/shared/package-root.ts";
+import { getSeaAssetText, isSeaRuntime } from "../core/shared/sea-assets.ts";
+import { applySeaBinaryUpdate } from "./sea-update.ts";
 import {
   applyGitUpdate,
   applyManifestPlan,
@@ -480,13 +482,18 @@ async function initFrameworkLockAtRoot(projectRoot: string, options: InitFramewo
         fetchImpl: options.fetchImpl
       });
     } catch {
-      const bundledPath = resolve(resolveLinCodePackageRoot(import.meta.url), MANIFEST_FILENAME);
-      if (!existsSync(bundledPath)) {
-        throw new Error(
-          `无法从 GitHub 获取 ${MANIFEST_FILENAME}，且本地未找到内置清单；请检查网络或指定本地清单`
-        );
+      const seaManifest = getSeaAssetText(MANIFEST_FILENAME);
+      if (seaManifest !== undefined) {
+        manifest = validateFrameworkManifest(JSON.parse(seaManifest));
+      } else {
+        const bundledPath = resolve(resolveLinCodePackageRoot(import.meta.url), MANIFEST_FILENAME);
+        if (!existsSync(bundledPath)) {
+          throw new Error(
+            `无法从 GitHub 获取 ${MANIFEST_FILENAME}，且本地未找到内置清单；请检查网络或指定本地清单`
+          );
+        }
+        manifest = validateFrameworkManifest(JSON.parse(await readFile(bundledPath, "utf-8")));
       }
-      manifest = validateFrameworkManifest(JSON.parse(await readFile(bundledPath, "utf-8")));
     }
   }
 
@@ -690,6 +697,25 @@ async function runUpdateAtRoot(projectRoot: string, options: RunUpdateOptions): 
 
   const executeBody = async (): Promise<RunUpdateResult> => {
     const warnings: string[] = [];
+
+    if (isSeaRuntime()) {
+      const seaRes = await applySeaBinaryUpdate({
+        repo: check.repo,
+        tag: check.targetTag!,
+        dryRun: options.dryRun,
+        timeoutMs: options.timeoutMs,
+        fetchImpl: options.fetchImpl,
+        onProgress: options.onProgress
+      });
+      return {
+        ok: seaRes.ok,
+        updated: seaRes.updated,
+        installMode: effectiveMode,
+        check,
+        message: seaRes.message,
+        warnings
+      };
+    }
 
     if (effectiveMode === "npm") {
       if (options.executePackageManager) {

@@ -1,6 +1,7 @@
 /** 执行可能调用同步子进程的更新，让终端主线程继续渲染。 */
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
+import { isSeaRuntime } from "../core/shared/sea-assets.ts";
 import { runUpdate, type RunUpdateOptions, type RunUpdateResult } from "./index.ts";
 
 type WorkerOptions = Omit<RunUpdateOptions, "fetchImpl" | "gitRunner" | "packageManagerRunner" | "onProgress">;
@@ -10,6 +11,9 @@ export async function runInteractiveUpdate(
   options: WorkerOptions,
   onProgress: (phase: string) => void
 ): Promise<RunUpdateResult> {
+  if (isSeaRuntime()) {
+    return await runUpdate({ ...options, onProgress });
+  }
   return await new Promise((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), { workerData: options, stdout: true, stderr: true });
     worker.stdout.resume();
@@ -23,9 +27,11 @@ export async function runInteractiveUpdate(
   });
 }
 
-if (!isMainThread && parentPort && process.argv[1] === fileURLToPath(import.meta.url)) {
+if (!isMainThread && parentPort && !isSeaRuntime() && process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = parentPort;
   const send = (message: WorkerMessage) => port.postMessage(message);
   const options: WorkerOptions = workerData;
-  send({ result: await runUpdate({ ...options, onProgress: (phase) => send({ phase }) }) });
+  void (async () => {
+    send({ result: await runUpdate({ ...options, onProgress: (phase) => send({ phase }) }) });
+  })();
 }

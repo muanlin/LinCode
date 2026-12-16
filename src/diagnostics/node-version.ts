@@ -11,14 +11,17 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { resolveLinCodePackageRoot } from "../core/shared/package-root.ts";
+import { getSeaAssetText } from "../core/shared/sea-assets.ts";
 
 /** 下游项目 package.json 未声明 engines.node 时使用的内置下限 */
 export const FALLBACK_MIN_NODE_MAJOR = 24;
 
 function readDeclaredMinNodeMajor(): number {
-  const pkgPath = resolve(resolveLinCodePackageRoot(import.meta.url), "package.json");
   try {
-    const pkg = JSON.parse(readFileSync(pkgPath, "utf-8")) as { engines?: { node?: unknown } };
+    const raw =
+      getSeaAssetText("package.json") ??
+      readFileSync(resolve(resolveLinCodePackageRoot(import.meta.url), "package.json"), "utf-8");
+    const pkg = JSON.parse(raw) as { engines?: { node?: unknown } };
     const range = typeof pkg.engines?.node === "string" ? pkg.engines.node : "";
     const match = />=\s*(\d+)/.exec(range);
     if (match?.[1]) {

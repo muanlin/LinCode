@@ -12,8 +12,17 @@ import { fileURLToPath } from "node:url";
 /**
  * 从调用方模块 URL 向上探测 LinCode 包根目录（包含 `package.json` 且 name 为 `lincode` 或首个含 package.json 的祖先目录）。
  */
-export function resolveLinCodePackageRoot(fromMetaUrl: string): string {
-  let cursor = dirname(fileURLToPath(fromMetaUrl));
+export function resolveLinCodePackageRoot(fromMetaUrl?: string): string {
+  let startDir: string;
+  try {
+    startDir =
+      typeof fromMetaUrl === "string" && fromMetaUrl.startsWith("file:")
+        ? dirname(fileURLToPath(fromMetaUrl))
+        : dirname(process.execPath);
+  } catch {
+    startDir = dirname(process.execPath);
+  }
+  let cursor = startDir;
   let firstPkgDir: string | undefined;
 
   for (let depth = 0; depth < 6; depth += 1) {
@@ -36,7 +45,7 @@ export function resolveLinCodePackageRoot(fromMetaUrl: string): string {
     cursor = parent;
   }
 
-  return firstPkgDir ?? resolve(dirname(fileURLToPath(fromMetaUrl)), "..", "..");
+  return firstPkgDir ?? resolve(startDir, "..", "..");
 }
 
 /**

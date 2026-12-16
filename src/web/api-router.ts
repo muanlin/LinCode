@@ -7,6 +7,7 @@
  */
 
 import { readFile, stat } from "node:fs/promises";
+import { getSeaAssetBuffer } from "../core/shared/sea-assets.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, join } from "node:path";
 import { isSessionExportFormat } from "../contracts/services.ts";
@@ -1029,7 +1030,13 @@ export function createWebApiHandler(
       throw new HttpError(404, "资源不存在");
     }
     // 固定白名单文件名，绝不拼接用户输入路径
-    const content = await readFile(join(deps.publicDir, entry.file));
+    const content =
+      deps.publicDir.startsWith("sea:")
+        ? getSeaAssetBuffer(`src/web/public/${entry.file}`)
+        : await readFile(join(deps.publicDir, entry.file));
+    if (!content) {
+      throw new HttpError(404, "内嵌静态资源缺失");
+    }
     res.writeHead(200, {
       "Content-Type": entry.contentType,
       "Cache-Control": "no-store",

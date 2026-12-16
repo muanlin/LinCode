@@ -3,6 +3,7 @@
  */
 
 import { readFile } from "node:fs/promises";
+import { getSeaAssetText, isSeaRuntime } from "../core/shared/sea-assets.ts";
 import { extname } from "node:path";
 import {
   PLUGIN_PERMISSION_TIER_RANK,
@@ -374,6 +375,29 @@ export function parseAppConfigText(
 }
 
 export async function loadAppConfigFile(filePath: string): Promise<AppConfig> {
-  const rawText = await readFile(filePath, "utf-8");
-  return parseAppConfigText(rawText, filePath);
+  if (filePath.startsWith("sea:")) {
+    const assetKey = filePath.slice(4);
+    const embedded = getSeaAssetText(assetKey);
+    if (embedded === undefined) {
+      throw new Error(`SEA 内嵌配置文件不存在: ${assetKey}`);
+    }
+    return parseAppConfigText(embedded, assetKey);
+  }
+  try {
+    const rawText = await readFile(filePath, "utf-8");
+    return parseAppConfigText(rawText, filePath);
+  } catch (err: unknown) {
+    if (isSeaRuntime()) {
+      const normalized = filePath.replace(/\\/g, "/");
+      const idx = normalized.lastIndexOf("configs/");
+      if (idx >= 0) {
+        const assetKey = normalized.slice(idx);
+        const embedded = getSeaAssetText(assetKey);
+        if (embedded !== undefined) {
+          return parseAppConfigText(embedded, assetKey);
+        }
+      }
+    }
+    throw err;
+  }
 }
