@@ -1,6 +1,6 @@
 {
   "name": "lincode",
-  "version": "1.5.7",
+  "version": "1.6.0",
   "license": "MIT",
   "author": "muanlin",
   "homepage": "https://github.com/muanlin/LinCode#readme",
@@ -66,6 +66,8 @@
     "start": "node src/bootstrap.ts",
     "build": "node scripts/build.mjs",
     "build:exe": "node scripts/build-exe.mjs",
+    "build:desktop": "node scripts/build-desktop.mjs",
+    "build:installer": "node scripts/build-installer.mjs",
     "manifest:generate": "node scripts/generate-manifest.mjs",
     "prepack": "node scripts/build.mjs",
     "pack:check": "npm pack --dry-run",

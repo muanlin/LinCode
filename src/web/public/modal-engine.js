@@ -7,6 +7,11 @@ import { $, el, renderDiffLinesInto } from "./markdown.js";
 import { state } from "./state.js";
 
 export function openModal(spec, pushHistory = false) {
+  // 打开模态框时自动收起浮层菜单，避免背景残留重叠
+  state.permOpen = false;
+  state.slashOpen = false;
+  $("perm-popup")?.classList.add("hidden");
+  $("slash-popup")?.classList.add("hidden");
   if (pushHistory && state.modal) {
     state.modalStack.push(state.modal);
   } else if (!pushHistory) {
@@ -153,7 +158,7 @@ export function renderModal() {
     body.append(pre);
   } else if (m.items) {
     if (selectableItems.length === 0) {
-      body.append(el("div", "dim-text", m.emptyText || "无匹配项"));
+      body.append(el("div", "dialog-empty", m.emptyText || "暂无可选项"));
     } else {
       const clampedSel = Math.max(0, Math.min(selectableItems.length - 1, state.modalSelectedIdx));
       state.modalSelectedIdx = clampedSel;
@@ -201,7 +206,10 @@ export function renderModal() {
   const statusNode = $("dialog-status");
   statusNode.classList.toggle("hidden", !m.statusMessage);
   statusNode.textContent = m.statusMessage || "";
-  $("dialog-hint").textContent = m.footerHint || "↑↓ 选择 · Enter 确认 · Esc 关闭";
+  const hintNode = $("dialog-hint");
+  const hintText = m.footerHint || "";
+  hintNode.textContent = hintText;
+  hintNode.classList.toggle("hidden", !hintText);
 
   const actions = $("dialog-actions");
   actions.replaceChildren();

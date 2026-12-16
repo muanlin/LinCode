@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { resolveSafeWritePath } from "../core/shared/path-guard.ts";
 import type { PluginEntryConfig } from "./app-config.ts";
+import { resolveDesktopSessionsDir } from "./client-prefs.ts";
 import { normalizeWorkspaceStateDir } from "./workspace-config.ts";
 
 const ROOT_PLUGINS = new Set([
@@ -23,7 +24,15 @@ function configuredPath(raw: unknown, rootDir: string, fallback: string): string
 }
 
 export function resolveSessionDir(raw: unknown, rootDir: string, stateDir: string): string {
-  return configuredPath(asConfig(raw)["dir"], rootDir, resolve(stateDir, "sessions"));
+  const configured = asConfig(raw)["dir"];
+  if (typeof configured === "string" && configured.trim() !== "") {
+    return resolve(rootDir, configured);
+  }
+  const desktopSessionsDir = resolveDesktopSessionsDir();
+  if (desktopSessionsDir) {
+    return desktopSessionsDir;
+  }
+  return resolve(stateDir, "sessions");
 }
 
 export function applyBuiltinWorkspace(

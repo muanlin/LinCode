@@ -1,6 +1,19 @@
-# Node / TypeScript
+# Node / TypeScript / Desktop build outputs
 node_modules/
 dist/
+dist-desktop/
+dist-desktop-proto/
+dist-installer/
+dist-release/
+desktop/*/bin/
+desktop/*/obj/
+desktop/.vs/
+*.user
+*.suo
+*.exe
+*.msi
+*.tgz
+*.zip
 build/
 coverage/
 *.tsbuildinfo
@@ -18,6 +31,7 @@ coverage/
 # Agent runtime & user data; keep synthetic fixtures under tests/fixtures/
 .LinCode/
 .lincode/
+.lincode-desktop-data/
 data/
 /output/
 logs/

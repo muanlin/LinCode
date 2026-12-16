@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.6.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & Test
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build npm tarball (.tgz)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          $tgz = (npm pack --pack-destination dist-release | Select-Object -Last 1).Trim()
+          Write-Host "Built tarball: $tgz"
+
+      - name: Build CLI & Desktop binaries
+        run: |
+          npm run build:exe
+          npm run build:desktop
+
+      - name: Optional Authenticode sign binaries
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK) -or [string]::IsNullOrWhiteSpace($env:WIN_CSC_KEY_PASSWORD)) {
+            Write-Host "WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD not configured; skipping binary code signing."
+            exit 0
+          }
+          $certPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WIN_CSC_LINK))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          foreach ($f in @("dist\lincode.exe", "dist-desktop\LinCodeDesktop.exe")) {
+            & $signtool sign /f $certPath /p $env:WIN_CSC_KEY_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $f
+          }
+
+      - name: Build Windows installers (Desktop + CLI)
+        run: npm run build:installer -- --skip-builds
+
+      - name: Optional Authenticode sign installers
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK) -or [string]::IsNullOrWhiteSpace($env:WIN_CSC_KEY_PASSWORD)) {
+            Write-Host "WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD not configured; skipping installer code signing."
+            exit 0
+          }
+          $certPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          Get-ChildItem dist-installer\*.exe | ForEach-Object {
+            & $signtool sign /f $certPath /p $env:WIN_CSC_KEY_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $_.FullName
+          }
+          Remove-Item -Force -ErrorAction SilentlyContinue $certPath
+
+      - name: Collect release artifacts & SHA256SUMS
+        shell: pwsh
+        run: |
+          Copy-Item dist-installer\*.exe dist-release\
+          Get-ChildItem dist-release\* | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          } | Set-Content -Encoding utf8 dist-release\SHA256SUMS.txt
+          Get-ChildItem dist-release | Format-Table Name, Length
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          body: |
+            ### Code signing policy
+            Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). See [Code signing policy](https://github.com/muanlin/LinCode#code-signing-policy) for details.
+          files: |
+            dist-release/*.tgz
+            dist-release/*.exe
+            dist-release/SHA256SUMS.txt

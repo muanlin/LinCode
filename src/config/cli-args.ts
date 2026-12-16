@@ -300,8 +300,8 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
       const { value: rawPort, nextIdx } = readFlagValue(argv, i, "--port", "CLI 参数 --port 缺少端口号");
       i = nextIdx;
       const parsed = Number(rawPort);
-      if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) {
-        throw new Error(`非法端口号 '${rawPort}'，要求为 1024–65535 的整数`);
+      if (!Number.isInteger(parsed) || (parsed !== 0 && (parsed < 1024 || parsed > 65535))) {
+        throw new Error(`非法端口号 '${rawPort}'，要求为 0（随机端口）或 1024–65535 的整数`);
       }
       port = parsed;
     } else if (!arg.startsWith("-")) {

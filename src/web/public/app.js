@@ -17,6 +17,7 @@ import {
   $,
   copyText,
   createLinCodeLogoSvg,
+  createLinCodeWordmarkSvg,
   el,
   renderDiffLinesInto,
   showToast
@@ -29,11 +30,13 @@ import {
 } from "./modal-engine.js";
 import {
   configureModals,
+  downloadExport,
   openAgentsModal,
   openApiKeyModal,
   openCommandsModal,
   openCostModal,
   openDiffModal,
+  openDiscoverModal,
   openDoctorModal,
   openHelpModal,
   openHooksModal,
@@ -41,7 +44,7 @@ import {
   openKeysModal,
   openMcpModal,
   openModelsModal,
-  openPluginsModal,
+  openProviderEditorModal,
   openRagModal,
   openSessionsModal,
   openTasksModal,
@@ -90,7 +93,21 @@ configureModals({
 
 // ── 双态视图切换与共享 InputCard 迁移 ─────────────────────────────
 
+let pluginsViewOpen = false;
+let pluginsActiveTab = "all";
+let expandedPluginId = null;
+
 function syncViewMode() {
+  if (pluginsViewOpen) {
+    $("welcome-screen")?.classList.add("hidden");
+    $("chat-screen")?.classList.add("hidden");
+    $("plugins-screen")?.classList.remove("hidden");
+    $("nav-plugins-btn")?.classList.add("active");
+    return;
+  }
+  $("plugins-screen")?.classList.add("hidden");
+  $("nav-plugins-btn")?.classList.remove("active");
+
   const showChat = state.entries.length > 0 || hasActiveDock();
   document.body.classList.toggle("view-chat", showChat);
   document.body.classList.toggle("view-welcome", !showChat);
@@ -112,6 +129,7 @@ function syncViewMode() {
   if (showChat && dockActive) {
     renderPromptDock();
   }
+  renderHeaderAndMeta();
 }
 
 function renderHeaderAndMeta() {
@@ -119,59 +137,165 @@ function renderHeaderAndMeta() {
   document.body.classList.toggle("mode-build", state.mode !== "plan");
 
   const modeBtn = $("meta-mode-btn");
-  if (modeBtn) modeBtn.textContent = state.mode === "plan" ? "Plan" : "Build";
+  if (modeBtn) modeBtn.textContent = `${state.mode === "plan" ? "Plan" : "Build"} ⌄`;
+
+  const createChevronSvg = (flipped = false) => {
+    const ns = "http://www.w3.org/2000/svg";
+    const c = document.createElementNS(ns, "svg");
+    c.setAttribute("class", `ui-chevron-svg${flipped ? " flipped" : ""}`);
+    c.setAttribute("viewBox", "0 0 24 24");
+    c.setAttribute("width", "13");
+    c.setAttribute("height", "13");
+    c.setAttribute("fill", "none");
+    c.setAttribute("stroke", "currentColor");
+    c.setAttribute("stroke-width", "1.85");
+    c.setAttribute("stroke-linecap", "round");
+    c.setAttribute("stroke-linejoin", "round");
+    c.setAttribute("aria-hidden", "true");
+    const cp = document.createElementNS(ns, "path");
+    cp.setAttribute("d", "m6 9 6 6 6-6");
+    c.append(cp);
+    return c;
+  };
 
   const modelBtn = $("meta-model-btn");
   if (modelBtn) {
-    modelBtn.textContent = formatModelDisplayName(state.currentModel?.name ?? "LinCode");
+    const label = state.currentModel?.name ? formatModelDisplayName(state.currentModel.name) : "选择模型";
+    const tInfo = formatThinkingLabel(state.currentModel?.thinkingLevel);
+    const ns = "http://www.w3.org/2000/svg";
+    const spark = document.createElementNS(ns, "svg");
+    spark.setAttribute("class", "composer-spark-icon");
+    spark.setAttribute("viewBox", "0 0 24 24");
+    spark.setAttribute("width", "15");
+    spark.setAttribute("height", "15");
+    spark.setAttribute("fill", "currentColor");
+    spark.setAttribute("aria-hidden", "true");
+    const sp = document.createElementNS(ns, "path");
+    sp.setAttribute("d", "M12 2 14.6 9.4 22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6Z");
+    spark.append(sp);
+
+    const nodes = [spark, el("span", "composer-model-name", label)];
+    if (!tInfo.isDefault) {
+      nodes.push(el("span", "composer-model-effort", tInfo.text.replace(/^思考:\s*/, "")));
+    }
+    nodes.push(createChevronSvg(false));
+    modelBtn.replaceChildren(...nodes);
   }
 
   const thinkingBtn = $("meta-thinking-btn");
   if (thinkingBtn) {
     const info = formatThinkingLabel(state.currentModel?.thinkingLevel);
-    thinkingBtn.textContent = info.text;
-    thinkingBtn.classList.toggle("muted-link", info.isDefault);
-    thinkingBtn.classList.toggle("theme-text", !info.isDefault);
+    thinkingBtn.textContent = info.isDefault ? "思考强度" : info.text;
   }
 
   const permBtn = $("meta-perm-btn");
   if (permBtn) {
     const opt = PERMISSION_OPTIONS.find((o) => o.mode === state.permissionMode) ?? PERMISSION_OPTIONS[0];
-    permBtn.className = `perm-badge perm-${opt.mode}`;
+    permBtn.className = `composer-ghost-btn perm-badge perm-${opt.mode}`;
+    const ns = "http://www.w3.org/2000/svg";
+    const shield = document.createElementNS(ns, "svg");
+    shield.setAttribute("class", "composer-shield-icon");
+    shield.setAttribute("viewBox", "0 0 24 24");
+    shield.setAttribute("width", "14");
+    shield.setAttribute("height", "14");
+    shield.setAttribute("fill", "none");
+    shield.setAttribute("stroke", "currentColor");
+    shield.setAttribute("stroke-width", "1.9");
+    shield.setAttribute("stroke-linecap", "round");
+    shield.setAttribute("stroke-linejoin", "round");
+    shield.setAttribute("aria-hidden", "true");
+    const shPath = document.createElementNS(ns, "path");
+    shPath.setAttribute("d", "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z");
+    shield.append(shPath);
     permBtn.replaceChildren(
-      el("span", "perm-icon", opt.icon),
-      document.createTextNode(` ${opt.label} ${state.permOpen ? "▴" : "▾"}`)
+      shield,
+      el("span", "", opt.label),
+      createChevronSvg(Boolean(state.permOpen))
     );
   }
 
   const welcomeVer = $("welcome-version");
   if (welcomeVer) {
-    welcomeVer.textContent = state.version ? `for commands · v${state.version}` : "for commands";
+    welcomeVer.textContent = state.version ? `v${state.version}` : "";
   }
   const footerVer = $("welcome-footer-version");
   if (footerVer) footerVer.textContent = state.version ? `v${state.version}` : "";
   const toolsCount = $("welcome-tools-count");
-  if (toolsCount) toolsCount.textContent = `${state.toolNames.length} tools loaded`;
-  if ($("welcome-cwd")) $("welcome-cwd").textContent = state.cwd || "";
+  if (toolsCount) toolsCount.textContent = `${state.toolNames.length} 个工具已加载`;
+  const cwdName = state.cwd ? state.cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || state.cwd : "当前工作区";
+  if ($("welcome-cwd")) {
+    $("welcome-cwd").textContent = cwdName;
+    $("welcome-cwd").title = state.cwd || "";
+  }
+  if ($("sidebar-workspace-name")) {
+    $("sidebar-workspace-name").textContent = cwdName;
+    $("sidebar-workspace-name").title = state.cwd || "";
+  }
   if ($("status-cwd")) $("status-cwd").textContent = state.cwd || "";
+
+  const headerTitle = $("header-session-title");
+  if (headerTitle) {
+    headerTitle.textContent = state.sessionTitle || (state.sessionId ? `会话 ${state.sessionId.slice(0, 8)}` : "新任务");
+  }
+  const headerStatus = $("header-status-pill");
+  if (headerStatus) {
+    if (hasActiveDock()) {
+      headerStatus.textContent = "等待确认";
+      headerStatus.classList.remove("hidden");
+    } else if (state.isRunning) {
+      headerStatus.textContent = "执行中";
+      headerStatus.classList.remove("hidden");
+    } else {
+      headerStatus.classList.add("hidden");
+    }
+  }
 
   const statusRight = $("status-right");
   if (statusRight) {
-    statusRight.textContent = state.isRunning
-      ? "esc cancel"
-      : "ctrl+b panel  F1 keys  /help";
+    statusRight.textContent = state.isRunning ? "任务执行中" : "";
   }
 
   const sendBtn = $("send-btn");
   if (sendBtn) {
-    sendBtn.textContent = state.isRunning ? "■" : "→";
     sendBtn.classList.toggle("running", state.isRunning);
+    sendBtn.title = state.isRunning ? "停止当前任务" : "发送";
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "17");
+    svg.setAttribute("height", "17");
+    svg.setAttribute("aria-hidden", "true");
+    if (state.isRunning) {
+      svg.setAttribute("fill", "currentColor");
+      const rect = document.createElementNS(ns, "rect");
+      rect.setAttribute("x", "6.5");
+      rect.setAttribute("y", "6.5");
+      rect.setAttribute("width", "11");
+      rect.setAttribute("height", "11");
+      rect.setAttribute("rx", "2");
+      svg.append(rect);
+    } else {
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("stroke", "currentColor");
+      svg.setAttribute("stroke-width", "2.2");
+      svg.setAttribute("stroke-linecap", "round");
+      svg.setAttribute("stroke-linejoin", "round");
+      const p1 = document.createElementNS(ns, "path");
+      p1.setAttribute("d", "M5 12h14");
+      const p2 = document.createElementNS(ns, "path");
+      p2.setAttribute("d", "m12 5 7 7-7 7");
+      svg.append(p1, p2);
+    }
+    sendBtn.replaceChildren(svg);
   }
   const chatInput = $("chat-input");
   if (chatInput) {
+    const isChat = document.body.classList.contains("view-chat");
     chatInput.placeholder = state.isRunning
-      ? "生成中... 点击 ■ 或按 Esc 取消"
-      : "Ask anything... (/help 查看命令)";
+      ? "正在执行… 点击右侧按钮可停止"
+      : isChat
+        ? "继续输入任务，@ 引用文件…"
+        : "描述你的任务，或使用 @ 引用文件…";
   }
 }
 
@@ -217,6 +341,11 @@ function setRunning(running) {
     if (bar) bar.classList.add("hidden");
   }
   renderHeaderAndMeta();
+  try {
+    window.chrome?.webview?.postMessage({ type: "lincode:desktop-state", isRunning: Boolean(running) });
+  } catch {
+    /* 非桌面宿主环境忽略 */
+  }
 }
 
 // ── 工具显示与 Transcript 1:1 渲染（由 transcript.js 提供） ───────
@@ -243,6 +372,15 @@ function renderSidebar() {
   const ratio = $("sb-plan-ratio");
   if (ratio) {
     ratio.textContent = steps.length > 0 ? `${done}/${steps.length} · ${Math.round((done / steps.length) * 100)}%` : "0";
+  }
+  const headerPlanBadge = $("header-plan-badge");
+  if (headerPlanBadge) {
+    if (steps.length > 0) {
+      headerPlanBadge.textContent = `${done}/${steps.length}`;
+      headerPlanBadge.classList.remove("hidden");
+    } else {
+      headerPlanBadge.classList.add("hidden");
+    }
   }
   const progWrap = $("sb-plan-progress-wrap");
   const progFill = $("sb-plan-progress-fill");
@@ -327,7 +465,12 @@ function renderSidebar() {
   const ordered = [...(state.fileDiffs ?? [])].reverse();
   const countNode = $("sb-files-count");
   if (countNode) countNode.textContent = String(ordered.length);
-  $("open-diff-modal-btn")?.classList.toggle("hidden", ordered.length === 0);
+  const diffBtn = $("open-diff-modal-btn");
+  if (diffBtn) {
+    diffBtn.textContent = `变更 ${ordered.length}`;
+    diffBtn.classList.toggle("hidden", ordered.length === 0);
+  }
+  renderOverviewWidget(steps, done, ordered);
 
   const listEl = $("sb-files-list");
   const diffBox = $("sb-diff-preview");
@@ -454,6 +597,25 @@ function closeSlashPopup() {
   $("slash-popup")?.classList.add("hidden");
 }
 
+const SLASH_CMD_META = {
+  "/plan": { group: "模式", label: "计划", icon: ["M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2", "M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v0a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2Z", "M9 12h6", "M9 16h4"] },
+  "/build": { group: "模式", label: "构建", icon: ["M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"] },
+  "/new": { group: "指令", label: "新会话", icon: ["M12 5v14", "M5 12h14"] },
+  "/fork": { group: "指令", label: "分叉", icon: ["M6 3v12", "M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M18 9a9 9 0 0 1-9 9"] },
+  "/compact": { group: "指令", label: "压缩", icon: ["M4 14h6v6", "M20 10h-6V4", "m14 10 7-7", "m3 21 7-7"] },
+  "/perm": { group: "指令", label: "权限", icon: ["M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"] },
+  "/models": { group: "指令", label: "模型", icon: ["M12 2 14.6 9.4 22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6Z"] },
+  "/thinking": { group: "指令", label: "思考强度", icon: ["M12 3a6 6 0 0 0-3 11.2V17a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-2.8A6 6 0 0 0 12 3Z", "M9 21h6"] },
+  "/sessions": { group: "指令", label: "会话管理", icon: ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"] },
+  "/tasks": { group: "工具", label: "任务进度", icon: ["m9 11 3 3L22 4", "M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"] },
+  "/diff": { group: "工具", label: "文件变更", icon: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z", "M14 2v6h6", "M12 18v-6", "M9 15h6"] },
+  "/plugins": { group: "工具", label: "插件中心", icon: ["M12 2v4", "M12 18v4", "m4.93 4.93 2.83 2.83", "m16.24 16.24 2.83 2.83", "M2 12h4", "M18 12h4"] },
+  "/tools": { group: "工具", label: "工具列表", icon: ["M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"] },
+  "/doctor": { group: "工具", label: "环境自检", icon: ["M22 12h-4l-3 9L9 3l-3 9H2"] },
+  "/help": { group: "工具", label: "帮助", icon: ["M12 17h.01", "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z"] },
+  "/clear": { group: "指令", label: "清屏", icon: ["M3 6h18", "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"] }
+};
+
 function renderSlashPopup() {
   const popup = $("slash-popup");
   if (!popup) return;
@@ -463,12 +625,42 @@ function renderSlashPopup() {
   }
   popup.classList.remove("hidden");
   popup.replaceChildren();
-  state.slashItems.forEach((item, idx) => {
-    const row = el("div", `slash-item${idx === state.slashSelectedIdx ? " selected" : ""}`);
-    row.append(el("span", "slash-name", item.name), el("span", "slash-desc", item.description));
-    row.addEventListener("click", () => {
-      applyAutocompleteSelection(item, state.popupKind === "slash");
+
+  if (state.popupKind === "mention") {
+    popup.append(el("div", "slash-group-title", "工作区文件"));
+    state.slashItems.forEach((item, idx) => {
+      const row = el("button", `slash-item${idx === state.slashSelectedIdx ? " selected" : ""}`);
+      row.type = "button";
+      const left = el("div", "slash-item-left");
+      left.append(
+        makeSvgPaths(["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z", "M14 2v6h6"], 14),
+        el("span", "slash-label", item.name)
+      );
+      row.append(left, el("span", "slash-desc", item.description));
+      row.addEventListener("click", () => applyAutocompleteSelection(item, false));
+      popup.append(row);
     });
+    return;
+  }
+
+  // DeepSeek Harness 风格分组命令候选（图标 + 中文名 + 弱化英文命令 + 右侧说明）
+  let lastGroup = "";
+  state.slashItems.forEach((item, idx) => {
+    const meta = SLASH_CMD_META[item.name] || { group: "其他", label: item.name.replace(/^\//, ""), icon: ["M4 17 10 11 4 5", "M12 19h8"] };
+    if (meta.group !== lastGroup) {
+      lastGroup = meta.group;
+      popup.append(el("div", "slash-group-title", meta.group));
+    }
+    const row = el("button", `slash-item${idx === state.slashSelectedIdx ? " selected" : ""}`);
+    row.type = "button";
+    const left = el("div", "slash-item-left");
+    left.append(
+      makeSvgPaths(meta.icon, 15),
+      el("span", "slash-label", meta.label),
+      el("span", "slash-slug", item.name.replace(/^\//, ""))
+    );
+    row.append(left, el("span", "slash-desc", item.description || ""));
+    row.addEventListener("click", () => applyAutocompleteSelection(item, true));
     popup.append(row);
   });
 }
@@ -492,15 +684,23 @@ function renderPermPopup() {
     return;
   }
   popup.classList.remove("hidden");
-  popup.replaceChildren(el("div", "perm-popup-title", "权限档位 (Ctrl+P / Shift+Tab)"));
+  popup.replaceChildren(el("div", "perm-popup-title", "权限档位"));
   PERMISSION_OPTIONS.forEach((opt, idx) => {
     const active = opt.mode === state.permissionMode;
-    const row = el("div", `perm-option${idx === state.permSelectedIdx ? " selected" : ""}`);
+    const row = el("button", `perm-option${active ? " active" : ""}${idx === state.permSelectedIdx ? " selected" : ""}`);
+    row.type = "button";
+    const left = el("div", "perm-opt-body");
     const top = el("div", "perm-opt-top");
-    top.append(el("span", "", `${active ? "●" : "○"} ${opt.icon} ${opt.label}`));
-    if (opt.badge) top.append(el("span", "dim-text", `[${opt.badge}]`));
-    row.append(top, el("div", "perm-opt-desc", opt.description));
-    row.addEventListener("click", async () => {
+    top.append(el("span", "perm-opt-label", opt.label));
+    if (opt.badge) top.append(el("span", "perm-opt-badge", opt.badge));
+    left.append(top, el("div", "perm-opt-desc", opt.description));
+    row.append(left);
+    if (active) {
+      const check = el("span", "perm-opt-check", "✓");
+      row.append(check);
+    }
+    row.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
       togglePermPopup(false);
       await setPermissionMode(opt.mode);
     });
@@ -516,8 +716,18 @@ async function runSlashCommand(rawLine) {
   const cmd = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
   const arg = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
 
+  if (cmd === "/plan") {
+    await setRuntimeMode("plan");
+    showToast("已切换至 Plan 只读规划模式");
+    return;
+  }
+  if (cmd === "/build") {
+    await setRuntimeMode("build");
+    showToast("已切换至 Build 读写构建模式");
+    return;
+  }
   if (cmd === "/models" || cmd === "/model") {
-    await openModelsModal();
+    await openSettingsModal("models");
     return;
   }
   if (cmd === "/thinking" || cmd === "/think") {
@@ -560,8 +770,8 @@ async function runSlashCommand(rawLine) {
   if (cmd === "/doctor") { await openDoctorModal(); return; }
   if (cmd === "/update" && !arg) { await openUpdateModal("check"); return; }
   if (cmd === "/init" && !arg) { await openInitModal(); return; }
-  if (cmd === "/tools") { await openToolsModal(); return; }
-  if (cmd === "/plugins") { await openPluginsModal(); return; }
+  if (cmd === "/tools") { await openPluginsPage("tools"); return; }
+  if (cmd === "/plugins") { await openPluginsPage("all"); return; }
   if (cmd === "/mcp" && !arg) { await openMcpModal(); return; }
   if (cmd === "/hooks") { await openHooksModal(); return; }
   if (cmd === "/commands" && !arg) { await openCommandsModal(); return; }
@@ -611,6 +821,7 @@ async function refreshState() {
   const data = await api("/api/state");
   state.version = data.version || state.version;
   state.cwd = data.cwd || state.cwd;
+  if (state.cwd) recordCurrentWorkspace(state.cwd);
   state.sessionId = data.sessionId || "";
   state.mode = data.mode || "build";
   state.permissionMode = data.permissionMode || "ask";
@@ -621,6 +832,7 @@ async function refreshState() {
   state.subagents = data.subagents ?? [];
   state.subagentBudget = data.subagentBudget ?? null;
   state.plugins = data.plugins ?? [];
+  state.panels = data.panels ?? [];
   state.pendingApprovals = data.pendingApprovals ?? [];
   state.pendingQuestions = data.pendingQuestions ?? [];
   if (data.contextPressure) {
@@ -644,42 +856,379 @@ async function refreshSessions() {
   }
 }
 
+function makeSvgPaths(paths, size = 14) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.85");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of paths) {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+function closeContextMenu() {
+  const menu = $("context-menu");
+  if (!menu) return;
+  menu.classList.add("hidden");
+  menu.replaceChildren();
+}
+
+function openContextMenu(anchorOrPoint, items) {
+  const menu = $("context-menu");
+  if (!menu) return;
+  menu.replaceChildren();
+  for (const item of items) {
+    if (item.divider) {
+      menu.append(el("div", "context-menu-divider"));
+      continue;
+    }
+    const btn = el("button", `context-menu-item${item.danger ? " danger" : ""}`);
+    btn.type = "button";
+    btn.setAttribute("role", "menuitem");
+    if (Array.isArray(item.iconPaths)) {
+      btn.append(makeSvgPaths(item.iconPaths, 14));
+    }
+    btn.append(el("span", "", item.label));
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeContextMenu();
+      void item.onClick?.();
+    });
+    menu.append(btn);
+  }
+  menu.classList.remove("hidden");
+  const rect = anchorOrPoint instanceof Element
+    ? anchorOrPoint.getBoundingClientRect()
+    : { left: anchorOrPoint.x, right: anchorOrPoint.x, top: anchorOrPoint.y, bottom: anchorOrPoint.y };
+  const menuRect = menu.getBoundingClientRect();
+  let left = anchorOrPoint instanceof Element ? rect.left : rect.left;
+  let top = anchorOrPoint instanceof Element ? rect.bottom + 4 : rect.top;
+  if (left + menuRect.width > window.innerWidth - 12) {
+    left = Math.max(12, window.innerWidth - menuRect.width - 12);
+  }
+  if (top + menuRect.height > window.innerHeight - 12) {
+    top = Math.max(12, rect.top - menuRect.height - 4);
+  }
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+}
+
+const SAVED_WORKSPACES_KEY = "lincode-saved-workspaces";
+
+function readSavedWorkspaces() {
+  try {
+    const raw = localStorage.getItem(SAVED_WORKSPACES_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter((p) => typeof p === "string" && p.trim() !== "") : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordCurrentWorkspace(cwd) {
+  if (!cwd || typeof cwd !== "string" || !cwd.trim()) return;
+  const normalized = cwd.trim().replace(/[\\/]+$/, "");
+  const list = readSavedWorkspaces().filter((p) => p.toLowerCase() !== normalized.toLowerCase());
+  list.unshift(normalized);
+  try {
+    localStorage.setItem(SAVED_WORKSPACES_KEY, JSON.stringify(list.slice(0, 12)));
+  } catch {
+    /* ignore */
+  }
+  renderSavedWorkspacesList();
+}
+
+function workspaceBasename(p) {
+  return String(p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+}
+
+function requestSwitchWorkspace(targetPath) {
+  const desktopWebView = window.chrome?.webview;
+  if (!desktopWebView) {
+    showToast("请在 LinCode 桌面端窗口中切换工作区，或在目标目录运行 lincode --web");
+    return;
+  }
+  if (targetPath) {
+    desktopWebView.postMessage({ type: "lincode:desktop-switch-workspace", path: targetPath });
+  } else {
+    desktopWebView.postMessage({ type: "lincode:desktop-pick-workspace" });
+  }
+}
+
+function renderSavedWorkspacesList() {
+  const container = $("saved-workspaces-list");
+  if (!container) return;
+  container.replaceChildren();
+  const currentNorm = (state.cwd || "").trim().replace(/[\\/]+$/, "").toLowerCase();
+  const others = readSavedWorkspaces().filter((p) => p.toLowerCase() !== currentNorm);
+  for (const wsPath of others) {
+    const btn = el("button", "saved-ws-btn");
+    btn.type = "button";
+    btn.title = wsPath;
+    btn.append(
+      makeSvgPaths(["M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"], 14),
+      el("span", "truncate", workspaceBasename(wsPath))
+    );
+    btn.addEventListener("click", () => requestSwitchWorkspace(wsPath));
+    container.append(btn);
+  }
+}
+
+function openWorkspaceMenu(anchorEl) {
+  const currentNorm = (state.cwd || "").trim().replace(/[\\/]+$/, "").toLowerCase();
+  const saved = readSavedWorkspaces();
+  const items = saved.map((wsPath) => ({
+    label: `${workspaceBasename(wsPath)}${wsPath.toLowerCase() === currentNorm ? "  ✓" : ""}`,
+    iconPaths: ["M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"],
+    onClick: () => {
+      if (wsPath.toLowerCase() !== currentNorm) {
+        requestSwitchWorkspace(wsPath);
+      }
+    }
+  }));
+  if (items.length > 0) items.push({ divider: true });
+  items.push({
+    label: "选择本地文件夹…",
+    iconPaths: ["M12 5v14", "M5 12h14"],
+    onClick: () => requestSwitchWorkspace(null)
+  });
+  openContextMenu(anchorEl, items);
+}
+
+const ARCHIVED_SESSIONS_KEY = "lincode-archived-sessions";
+
+function getArchiveScopeKey() {
+  return (state.cwd || "default").trim().toLowerCase();
+}
+
+function readArchiveMap() {
+  try {
+    const raw = localStorage.getItem(ARCHIVED_SESSIONS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function getArchivedSessionSet() {
+  const map = readArchiveMap();
+  const list = map[getArchiveScopeKey()];
+  return new Set(Array.isArray(list) ? list : []);
+}
+
+function saveArchivedSessionSet(set) {
+  try {
+    const map = readArchiveMap();
+    map[getArchiveScopeKey()] = [...set];
+    localStorage.setItem(ARCHIVED_SESSIONS_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore */
+  }
+}
+
+async function archiveSessionById(sessionId) {
+  const set = getArchivedSessionSet();
+  set.add(sessionId);
+  saveArchivedSessionSet(set);
+  renderSessionDrawer();
+
+  if (state.sessionId === sessionId) {
+    // 若归档的是当前活跃会话，自动切换到最新未归档会话或新建空白任务
+    const remaining = state.sessions.find((s) => s.sessionId !== sessionId && !set.has(s.sessionId));
+    if (remaining) {
+      await switchSession(remaining.sessionId);
+    } else {
+      await createNewTaskSession();
+    }
+  }
+
+  showToast("已归档会话", "ok", {
+    label: "撤销",
+    onClick: () => unarchiveSessionById(sessionId)
+  });
+}
+
+function unarchiveSessionById(sessionId) {
+  const set = getArchivedSessionSet();
+  if (!set.delete(sessionId)) return;
+  saveArchivedSessionSet(set);
+  renderSessionDrawer();
+  if (!$("settings-modal")?.classList.contains("hidden") && settingsActiveTab === "archived") {
+    renderSettingsPanel("archived");
+  }
+  showToast("已取消归档");
+}
+
+async function deleteSessionById(sessionId) {
+  try {
+    await api(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+    const set = getArchivedSessionSet();
+    if (set.delete(sessionId)) {
+      saveArchivedSessionSet(set);
+    }
+    showToast("已彻底删除会话");
+    await refreshSessions();
+    await reloadCurrentMessages();
+    if (!$("settings-modal")?.classList.contains("hidden") && settingsActiveTab === "archived") {
+      renderSettingsPanel("archived");
+    }
+  } catch (err) {
+    showToast(err?.message || "删除会话失败", "error");
+  }
+}
+
+async function createNewTaskSession() {
+  pluginsViewOpen = false;
+  try {
+    await post("/api/sessions", {});
+    await refreshSessions();
+    await reloadCurrentMessages();
+    syncViewMode();
+    if (window.innerWidth < 900) toggleDrawer(false);
+    $("chat-input")?.focus();
+  } catch (err) {
+    showToast(`新建任务失败: ${err?.message || err}`, "error");
+  }
+}
+
+function openSessionContextMenu(anchorOrPoint, session) {
+  openContextMenu(anchorOrPoint, [
+    {
+      label: "分叉会话",
+      iconPaths: ["M6 3v12", "M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M18 9a9 9 0 0 1-9 9"],
+      onClick: async () => {
+        try {
+          if (!session.active) await post(`/api/sessions/${encodeURIComponent(session.sessionId)}/switch`);
+          await post(`/api/sessions/${encodeURIComponent(session.sessionId)}/fork`, {});
+          showToast("已分叉新会话");
+          await refreshSessions();
+          await reloadCurrentMessages();
+        } catch (err) {
+          showToast(`分叉失败: ${err?.message || err}`, "error");
+        }
+      }
+    },
+    {
+      label: "导出 Markdown",
+      iconPaths: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m7 10 5 5 5-5", "M12 15V3"],
+      onClick: () => downloadExport(session.sessionId, "md")
+    },
+    {
+      label: "导出 JSON",
+      iconPaths: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z", "M14 2v6h6"],
+      onClick: () => downloadExport(session.sessionId, "transcript")
+    },
+    { divider: true },
+    {
+      label: "归档会话",
+      iconPaths: ["M21 8v13H3V8", "M1 3h22v5H1Z", "M10 12h4"],
+      onClick: () => archiveSessionById(session.sessionId)
+    }
+  ]);
+}
+
+function openProjectContextMenu(anchorEl) {
+  openContextMenu(anchorEl, [
+    {
+      label: "在此工作区新建任务",
+      iconPaths: ["M12 5v14", "M5 12h14"],
+      onClick: () => createNewTaskSession()
+    },
+    {
+      label: "查看全部会话",
+      iconPaths: ["M8 6h13", "M8 12h13", "M8 18h13", "M3 6h.01", "M3 12h.01", "M3 18h.01"],
+      onClick: () => openSessionsModal()
+    },
+    ...(state.sessionId
+      ? [
+          { divider: true },
+          {
+            label: "导出当前会话 (Markdown)",
+            iconPaths: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m7 10 5 5 5-5", "M12 15V3"],
+            onClick: () => downloadExport(state.sessionId, "md")
+          },
+          {
+            label: "导出当前会话 (JSON)",
+            iconPaths: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z", "M14 2v6h6"],
+            onClick: () => downloadExport(state.sessionId, "transcript")
+          }
+        ]
+      : [])
+  ]);
+}
+
 function renderSessionDrawer() {
   const list = $("session-list");
   if (!list) return;
   const kw = ($("session-filter")?.value ?? "").trim().toLowerCase();
   list.replaceChildren();
+  // 过滤已归档会话，并按更新时间稳定排序（不因选中某个会话而强行置顶跳行）
+  const archivedSet = getArchivedSessionSet();
+  const visibleSessions = state.sessions.filter((s) => !archivedSet.has(s.sessionId));
+  const stableSorted = [...visibleSessions].sort((a, b) => {
+    const timeCmp = String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
+    if (timeCmp !== 0) return timeCmp;
+    return String(b.sessionId || "").localeCompare(String(a.sessionId || ""));
+  });
   const filtered = kw
-    ? state.sessions.filter((s) => s.sessionId.toLowerCase().includes(kw) || (s.preview ?? "").toLowerCase().includes(kw))
-    : state.sessions;
+    ? stableSorted.filter((s) => s.sessionId.toLowerCase().includes(kw) || (s.preview ?? "").toLowerCase().includes(kw))
+    : stableSorted;
   if (filtered.length === 0) {
-    list.append(el("li", "dim-text", kw ? "无匹配会话" : "暂无历史会话"));
+    list.append(el("li", "session-empty", kw ? "无匹配任务" : "暂无历史任务"));
     return;
   }
   for (const s of filtered) {
     const li = el("li", `session-item${s.active ? " active" : ""}`);
-    li.append(el("div", "session-id", s.sessionId), el("div", "session-preview", s.preview || `${s.messageCount} 条消息`));
+    const title = (s.preview && s.preview.trim()) ? s.preview.trim() : `会话 ${s.sessionId.slice(0, 8)}`;
+    li.title = title;
+    li.append(el("div", "session-item-title", title));
     li.addEventListener("click", () => {
+      pluginsViewOpen = false;
+      closeContextMenu();
       void switchSession(s.sessionId);
-      toggleDrawer(false);
+      if (window.innerWidth < 900) toggleDrawer(false);
+    });
+    li.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openSessionContextMenu({ x: ev.clientX, y: ev.clientY }, s);
     });
     const acts = el("div", "session-actions");
-    const forkBtn = el("button", "tui-btn small", "分叉");
-    forkBtn.addEventListener("click", async (ev) => {
+    const moreBtn = el("button", "session-icon-btn more-dots-btn");
+    moreBtn.type = "button";
+    moreBtn.title = "更多操作";
+    moreBtn.setAttribute("aria-label", "会话更多操作");
+    const ns = "http://www.w3.org/2000/svg";
+    const dotsSvg = document.createElementNS(ns, "svg");
+    dotsSvg.setAttribute("viewBox", "0 0 24 24");
+    dotsSvg.setAttribute("width", "15");
+    dotsSvg.setAttribute("height", "15");
+    dotsSvg.setAttribute("fill", "currentColor");
+    dotsSvg.setAttribute("aria-hidden", "true");
+    for (const cy of [5.5, 12, 18.5]) {
+      const c = document.createElementNS(ns, "circle");
+      c.setAttribute("cx", "12");
+      c.setAttribute("cy", String(cy));
+      c.setAttribute("r", "1.65");
+      dotsSvg.append(c);
+    }
+    moreBtn.append(dotsSvg);
+    moreBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      if (!s.active) await post(`/api/sessions/${encodeURIComponent(s.sessionId)}/switch`);
-      await post(`/api/sessions/${encodeURIComponent(s.sessionId)}/fork`, {});
-      await refreshSessions();
-      await reloadCurrentMessages();
+      openSessionContextMenu(moreBtn, s);
     });
-    const delBtn = el("button", "tui-btn small danger", "删除");
-    delBtn.addEventListener("click", async (ev) => {
-      ev.stopPropagation();
-      await api(`/api/sessions/${encodeURIComponent(s.sessionId)}`, { method: "DELETE" });
-      await refreshSessions();
-      await reloadCurrentMessages();
-    });
-    acts.append(forkBtn, delBtn);
+    acts.append(moreBtn);
     li.append(acts);
     list.append(li);
   }
@@ -695,7 +1244,11 @@ async function refreshModels() {
     state.currentModel = data.current;
     state.modelProviders = providerData.providers ?? [];
     state.activeProvider = providerData.active ?? null;
+    if (providerData.configFiles) {
+      state.configFiles = providerData.configFiles;
+    }
     renderHeaderAndMeta();
+    updateOnboardingBanner();
   } catch {
     /* 未装配时静默 */
   }
@@ -775,7 +1328,7 @@ const SSE_EVENTS = [
   "task:plan:updated", "task:files:updated", "policy:decision",
   "runtime:mode:changed", "runtime:permission:changed", "model:switched",
   "session:switched", "session:forked", "session:deleted", "session:cleared",
-  "session:active-deleted", "plugins:changed",
+  "session:active-deleted", "models:updated", "plugins:changed",
   "subagent:spawned", "subagent:progress", "subagent:completed",
   "subagent:failed", "subagent:cancelled"
 ];
@@ -999,6 +1552,17 @@ function handleSseEvent(name, data) {
     case "session:cleared":
     case "session:active-deleted":
       void refreshSessions();
+      void refreshState();
+      break;
+
+    case "models:updated":
+      void refreshModels().then(() => {
+        if (modelPopupMode) renderModelPopup();
+        if (!$("settings-modal")?.classList.contains("hidden") && settingsActiveTab === "models") {
+          renderSettingsPanel("models");
+        }
+        showToast("检测到配置文件更新，已自动刷新模型");
+      });
       void refreshState();
       break;
 
@@ -1299,13 +1863,1073 @@ async function sendCurrentInput() {
   }
 }
 
+const THEME_STORAGE_KEY = "lincode-theme";
+
+function resolveEffectiveTheme(pref) {
+  if (pref === "light" || pref === "dark") return pref;
+  return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+function applyThemePreference(pref) {
+  const effective = resolveEffectiveTheme(pref);
+  document.documentElement.dataset.theme = effective;
+  $("theme-icon-sun")?.classList.toggle("hidden", effective !== "dark");
+  $("theme-icon-moon")?.classList.toggle("hidden", effective !== "light");
+  try {
+    window.chrome?.webview?.postMessage({ type: "lincode:desktop-theme", theme: effective });
+  } catch {
+    /* 非桌面宿主忽略 */
+  }
+}
+
+const FONT_SIZE_KEY = "lincode-font-size";
+const REDUCE_MOTION_KEY = "lincode-reduce-motion";
+
+function applyDisplayPreferences() {
+  const fontPref = localStorage.getItem(FONT_SIZE_KEY) || "normal";
+  document.documentElement.dataset.fontSize = fontPref;
+  const reduceMotion = localStorage.getItem(REDUCE_MOTION_KEY) === "1";
+  document.body.classList.toggle("reduce-motion", reduceMotion);
+}
+
+function updateOnboardingBanner() {
+  const banner = $("onboarding-banner");
+  if (!banner) return;
+  // 仅当装配了 model-manager（有提供商列表）但尚无任何已配置模型时展示首次引导
+  const hasProviders = (state.modelProviders ?? []).length > 0;
+  const hasConfiguredModel = (state.models ?? []).some((m) => m.configured);
+  const needsSetup = hasProviders && !hasConfiguredModel;
+  banner.classList.toggle("hidden", !needsSetup);
+}
+
+function initTheme() {
+  const saved = localStorage.getItem(THEME_STORAGE_KEY) || "system";
+  applyThemePreference(saved);
+  applyDisplayPreferences();
+  window.matchMedia?.("(prefers-color-scheme: light)")?.addEventListener("change", () => {
+    const current = localStorage.getItem(THEME_STORAGE_KEY) || "system";
+    if (current === "system") applyThemePreference("system");
+  });
+}
+
+function toggleThemeQuick() {
+  const currentEffective = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  const next = currentEffective === "dark" ? "light" : "dark";
+  localStorage.setItem(THEME_STORAGE_KEY, next);
+  applyThemePreference(next);
+}
+
+function switchReviewTab(tabName) {
+  document.querySelectorAll(".review-tab").forEach((btn) => {
+    const active = btn.getAttribute("data-review-tab") === tabName;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  document.querySelectorAll(".review-panel").forEach((panel) => {
+    panel.classList.toggle("active", panel.id === `review-panel-${tabName}`);
+  });
+}
+
+let modelPopupMode = null; // null | "models" | "thinking"
+let settingsActiveTab = "general";
+let expandedProviderId = null;
+
+function openConfigFilePath(targetPath) {
+  const filePath = targetPath || state.configFiles?.modelsPath || "~/.lincode/models.json";
+  const desktopWebView = window.chrome?.webview;
+  if (desktopWebView) {
+    desktopWebView.postMessage({ type: "lincode:desktop-open-config", path: filePath });
+    showToast(`正在打开配置文件：${filePath}`);
+  } else {
+    void copyText(filePath);
+    showToast(`已复制配置文件路径：${filePath}`);
+  }
+}
+
+function closeModelPopup() {
+  modelPopupMode = null;
+  const popup = $("model-popup");
+  if (!popup) return;
+  popup.classList.add("hidden");
+  popup.replaceChildren();
+}
+
+async function selectModelAndThinking(entry, level) {
+  closeModelPopup();
+  try {
+    if (!entry.active) {
+      await post("/api/models/switch", { presetId: entry.id });
+    }
+    if (level !== undefined) {
+      await post("/api/models/thinking", { level });
+    }
+    await refreshModels();
+    await refreshState();
+    const lvLabel = level !== undefined ? ` · ${formatThinkingLabel(level).text}` : "";
+    showToast(`已切换为 ${formatModelDisplayName(entry.model)}${lvLabel}`);
+  } catch (err) {
+    showToast(`切换失败: ${err?.message || err}`, "error");
+  }
+}
+
+function renderModelPopup() {
+  const popup = $("model-popup");
+  if (!popup) return;
+  if (!modelPopupMode) {
+    popup.classList.add("hidden");
+    return;
+  }
+  popup.classList.remove("hidden");
+  popup.replaceChildren();
+
+  if (modelPopupMode === "thinking") {
+    const supported = state.currentModel?.supportedThinkingLevels ?? [];
+    if (supported.length === 0) {
+      closeModelPopup();
+      showToast("当前模型不支持调整思考强度");
+      return;
+    }
+    const cur = state.currentModel?.thinkingLevel ?? null;
+    const panel = el("div", "model-popup-main compact");
+    panel.append(el("div", "model-popup-head", "思考强度"));
+    for (const lv of [null, ...supported]) {
+      const active = lv === cur;
+      const row = el("button", `model-opt${active ? " active" : ""}`);
+      row.type = "button";
+      row.append(el("span", "model-opt-name", lv === null ? "默认" : formatThinkingLabel(lv).text));
+      if (active) row.append(el("span", "model-opt-check", "✓"));
+      row.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        closeModelPopup();
+        try {
+          await post("/api/models/thinking", { level: lv });
+          await refreshModels();
+          await refreshState();
+          showToast(`已设置思考强度：${lv === null ? "默认" : formatThinkingLabel(lv).text}`);
+        } catch (err) {
+          showToast(`设置失败: ${err?.message || err}`, "error");
+        }
+      });
+      panel.append(row);
+    }
+    popup.append(panel);
+    return;
+  }
+
+  // Antigravity 风格：输入框仅展示已配置/就绪模型，右侧级联思考强度子菜单
+  const configuredModels = (state.models ?? []).filter((m) => m.configured || m.active);
+  const main = el("div", "model-popup-main");
+  const submenu = el("div", "model-submenu hidden");
+
+  const head = el("div", "model-popup-head");
+  head.append(el("span", "", "模型"));
+  const refreshBtn = el("button", "icon-btn small");
+  refreshBtn.type = "button";
+  refreshBtn.title = "刷新模型列表";
+  refreshBtn.append(makeSvgPaths(["M21 12a9 9 0 1 1-2.64-6.36", "M21 3v6h-6"], 13));
+  refreshBtn.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    await refreshModels();
+    renderModelPopup();
+  });
+  head.append(refreshBtn);
+  main.append(head);
+
+  const showThinkingSubmenu = (entry) => {
+    const levels = Array.isArray(entry.thinkingLevels) ? entry.thinkingLevels : [];
+    if (levels.length === 0) {
+      submenu.classList.add("hidden");
+      return;
+    }
+    submenu.replaceChildren();
+    submenu.append(el("div", "model-popup-head", "思考强度"));
+    const activeLv = entry.active ? (state.currentModel?.thinkingLevel ?? null) : null;
+    for (const lv of [null, ...levels]) {
+      const isCur = entry.active && lv === activeLv;
+      const item = el("button", `model-opt${isCur ? " active" : ""}`);
+      item.type = "button";
+      item.append(el("span", "model-opt-name", lv === null ? "默认" : formatThinkingLabel(lv).text));
+      if (isCur) item.append(el("span", "model-opt-check", "✓"));
+      item.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        void selectModelAndThinking(entry, lv);
+      });
+      submenu.append(item);
+    }
+    submenu.classList.remove("hidden");
+  };
+
+  if (configuredModels.length === 0) {
+    main.append(
+      el("div", "model-popup-empty", "暂无已配置的在线模型（当前可能处于离线 Mock 模式）")
+    );
+  } else {
+    const list = el("div", "model-popup-list");
+    for (const entry of configuredModels) {
+      const hasLevels = Array.isArray(entry.thinkingLevels) && entry.thinkingLevels.length > 0;
+      const row = el("button", `model-opt${entry.active ? " active" : ""}`);
+      row.type = "button";
+      const left = el("div", "model-opt-left");
+      left.append(el("span", "model-opt-name", formatModelDisplayName(entry.model)));
+      if (entry.active && state.currentModel?.thinkingLevel) {
+        left.append(el("span", "model-opt-sub", formatThinkingLabel(state.currentModel.thinkingLevel).text));
+      }
+      row.append(left);
+      const right = el("div", "model-opt-right");
+      if (entry.active) right.append(el("span", "model-opt-check", "✓"));
+      if (hasLevels) right.append(el("span", "model-opt-chev", "›"));
+      row.append(right);
+
+      row.addEventListener("mouseenter", () => {
+        if (hasLevels) showThinkingSubmenu(entry);
+        else submenu.classList.add("hidden");
+      });
+      row.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        void selectModelAndThinking(entry, undefined);
+      });
+      list.append(row);
+    }
+    main.append(list);
+  }
+
+  const foot = el("button", "model-popup-footer");
+  foot.type = "button";
+  foot.textContent = "在「设置 → 模型与提供商」中配置模型 →";
+  foot.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    closeModelPopup();
+    openSettingsModal("models");
+  });
+  main.append(foot);
+
+  popup.append(main, submenu);
+}
+
+async function toggleModelPopup(mode) {
+  if (modelPopupMode === mode) {
+    closeModelPopup();
+    return;
+  }
+  togglePermPopup(false);
+  closeSlashPopup();
+  closeContextMenu();
+  await refreshModels();
+  modelPopupMode = mode;
+  renderModelPopup();
+}
+
+function closeSettingsModal() {
+  $("settings-modal")?.classList.add("hidden");
+}
+
+async function openSettingsModal(initialTab = "general") {
+  closeContextMenu();
+  closeModelPopup();
+  togglePermPopup(false);
+  settingsActiveTab = initialTab;
+  $("settings-modal")?.classList.remove("hidden");
+  document.querySelectorAll(".settings-nav-item").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-settings-tab") === settingsActiveTab);
+  });
+  if (settingsActiveTab === "models") {
+    await refreshModels();
+  }
+  renderSettingsPanel(settingsActiveTab);
+}
+
+function renderSettingsPanel(tab) {
+  const titleEl = $("settings-panel-title");
+  const subEl = $("settings-panel-subtitle");
+  const body = $("settings-panel-body");
+  if (!body || !titleEl || !subEl) return;
+  body.replaceChildren();
+
+  if (tab === "general") {
+    titleEl.textContent = "通用与外观";
+    subEl.textContent = "配置工作台主题、默认运行模式与权限策略。";
+    const pref = localStorage.getItem(THEME_STORAGE_KEY) || "system";
+
+    // 1. 主题外观卡片（参考 Antigravity 双栏卡片）
+    const themeSec = el("div", "settings-section");
+    themeSec.append(el("div", "settings-sec-title", "主题外观"));
+    const cards = el("div", "settings-choice-grid");
+    const themeChoices = [
+      { id: "system", title: "跟随系统", desc: "自动同步 Windows 深浅色模式" },
+      { id: "dark", title: "深色工作台", desc: "低对比深色背景 (#18181B)" },
+      { id: "light", title: "浅色工作台", desc: "纯净浅色背景 (#FFFFFF)" }
+    ];
+    for (const c of themeChoices) {
+      const card = el("button", `settings-choice-card${pref === c.id ? " active" : ""}`);
+      card.type = "button";
+      card.append(el("div", "choice-card-title", c.title), el("div", "choice-card-desc", c.desc));
+      card.addEventListener("click", () => {
+        localStorage.setItem(THEME_STORAGE_KEY, c.id);
+        applyThemePreference(c.id);
+        renderSettingsPanel("general");
+      });
+      cards.append(card);
+    }
+    themeSec.append(cards);
+    body.append(themeSec);
+
+    // 2. 运行模式与权限档位
+    const execSec = el("div", "settings-section");
+    execSec.append(el("div", "settings-sec-title", "执行与权限"));
+    const listBox = el("div", "settings-card-list");
+
+    const modeRow = el("div", "settings-row");
+    const modeInfo = el("div", "settings-row-info");
+    modeInfo.append(el("div", "settings-row-title", "运行模式"), el("div", "settings-row-desc", "Build 允许读写文件与执行命令；Plan 仅做只读分析规划"));
+    const modeSeg = el("div", "settings-seg");
+    for (const m of [{ id: "build", label: "Build" }, { id: "plan", label: "Plan" }]) {
+      const b = el("button", `settings-seg-btn${state.mode === m.id ? " active" : ""}`, m.label);
+      b.type = "button";
+      b.addEventListener("click", async () => {
+        await setRuntimeMode(m.id);
+        renderSettingsPanel("general");
+      });
+      modeSeg.append(b);
+    }
+    modeRow.append(modeInfo, modeSeg);
+
+    const permRow = el("div", "settings-row");
+    const permInfo = el("div", "settings-row-info");
+    permInfo.append(el("div", "settings-row-title", "权限档位"), el("div", "settings-row-desc", "控制工具执行与文件写入时的自动审批边界"));
+    const permSel = document.createElement("select");
+    permSel.className = "settings-select";
+    for (const opt of PERMISSION_OPTIONS) {
+      const o = document.createElement("option");
+      o.value = opt.mode;
+      o.textContent = opt.label;
+      permSel.append(o);
+    }
+    permSel.value = state.permissionMode;
+    permSel.addEventListener("change", async () => {
+      await setPermissionMode(permSel.value);
+      renderSettingsPanel("general");
+    });
+    permRow.append(permInfo, permSel);
+
+    listBox.append(modeRow, permRow);
+    execSec.append(listBox);
+    body.append(execSec);
+
+    // 3. 阅读与动效偏好
+    const displaySec = el("div", "settings-section");
+    displaySec.append(el("div", "settings-sec-title", "阅读与可访问性"));
+    const displayBox = el("div", "settings-card-list");
+
+    const fontRow = el("div", "settings-row");
+    const fontInfo = el("div", "settings-row-info");
+    fontInfo.append(el("div", "settings-row-title", "正文字号"), el("div", "settings-row-desc", "调整对话与文档正文的默认阅读字号"));
+    const fontSeg = el("div", "settings-seg");
+    const curFont = localStorage.getItem(FONT_SIZE_KEY) || "normal";
+    for (const f of [{ id: "compact", label: "紧凑" }, { id: "normal", label: "标准" }, { id: "comfortable", label: "舒适" }]) {
+      const b = el("button", `settings-seg-btn${curFont === f.id ? " active" : ""}`, f.label);
+      b.type = "button";
+      b.addEventListener("click", () => {
+        localStorage.setItem(FONT_SIZE_KEY, f.id);
+        applyDisplayPreferences();
+        renderSettingsPanel("general");
+      });
+      fontSeg.append(b);
+    }
+    fontRow.append(fontInfo, fontSeg);
+
+    const motionRow = el("div", "settings-row");
+    const motionInfo = el("div", "settings-row-info");
+    motionInfo.append(el("div", "settings-row-title", "减少动态效果"), el("div", "settings-row-desc", "关闭界面过渡动画与滑入动效"));
+    const reduceOn = localStorage.getItem(REDUCE_MOTION_KEY) === "1";
+    const motionSw = el("button", `plugin-switch${reduceOn ? " on" : ""}`);
+    motionSw.type = "button";
+    motionSw.setAttribute("role", "switch");
+    motionSw.setAttribute("aria-checked", reduceOn ? "true" : "false");
+    motionSw.append(el("span", "plugin-switch-thumb"));
+    motionSw.addEventListener("click", () => {
+      localStorage.setItem(REDUCE_MOTION_KEY, reduceOn ? "0" : "1");
+      applyDisplayPreferences();
+      renderSettingsPanel("general");
+    });
+    motionRow.append(motionInfo, motionSw);
+
+    displayBox.append(fontRow, motionRow);
+    displaySec.append(displayBox);
+    body.append(displaySec);
+
+    // 4. 工作区管理
+    const wsSec = el("div", "settings-section");
+    wsSec.append(el("div", "settings-sec-title", "工作区管理"));
+    const wsBox = el("div", "settings-card-list");
+    const curWsRow = el("div", "settings-row");
+    const curWsInfo = el("div", "settings-row-info");
+    curWsInfo.append(el("div", "settings-row-title", "当前授权工作区"), el("div", "settings-row-desc", state.cwd || "未设置"));
+    const pickWsBtn = el("button", "ui-btn small", "切换目录");
+    pickWsBtn.type = "button";
+    pickWsBtn.addEventListener("click", () => {
+      closeSettingsModal();
+      requestSwitchWorkspace(null);
+    });
+    curWsRow.append(curWsInfo, pickWsBtn);
+    wsBox.append(curWsRow);
+
+    const savedWs = readSavedWorkspaces();
+    const curNorm = (state.cwd || "").trim().replace(/[\\/]+$/, "").toLowerCase();
+    for (const wsPath of savedWs) {
+      if (wsPath.toLowerCase() === curNorm) continue;
+      const r = el("div", "settings-row");
+      const i = el("div", "settings-row-info");
+      i.append(el("div", "settings-row-title", workspaceBasename(wsPath)), el("div", "settings-row-desc", wsPath));
+      const a = el("div", "settings-row-actions");
+      const swBtn = el("button", "ui-btn small", "切换");
+      swBtn.type = "button";
+      swBtn.addEventListener("click", () => { closeSettingsModal(); requestSwitchWorkspace(wsPath); });
+      const rmBtn = el("button", "ui-btn small", "移除");
+      rmBtn.type = "button";
+      rmBtn.addEventListener("click", () => {
+        const next = readSavedWorkspaces().filter((x) => x.toLowerCase() !== wsPath.toLowerCase());
+        localStorage.setItem(SAVED_WORKSPACES_KEY, JSON.stringify(next));
+        renderSavedWorkspacesList();
+        renderSettingsPanel("general");
+      });
+      a.append(swBtn, rmBtn);
+      r.append(i, a);
+      wsBox.append(r);
+    }
+    wsSec.append(wsBox);
+    body.append(wsSec);
+    return;
+  }
+
+  if (tab === "models") {
+    titleEl.textContent = "模型";
+    subEl.textContent = "填入各提供商的 API 密钥即可使用其模型，修改配置文件后将自动同步刷新。";
+
+    const providers = state.modelProviders ?? [];
+    const listWrap = el("div", "provider-accordion-list");
+    if (providers.length === 0) {
+      listWrap.append(
+        el("div", "settings-empty", "当前未装配统一模型管理器（如处于离线 Mock 模式）。请以默认模式启动 LinCode 后配置在线模型。")
+      );
+    } else {
+      for (const p of providers) {
+        const isExpanded = expandedProviderId === p.id;
+        const card = el("div", `provider-card${isExpanded ? " expanded" : ""}`);
+
+        // 顶部折叠行：名称 + 内置/自定义标签 + 绿点状态 + 编辑/删除按钮
+        const headRow = el("div", "provider-card-head");
+        const headLeft = el("div", "provider-head-left");
+        headLeft.append(el("span", "provider-name", p.displayName));
+        if (!p.builtin) {
+          headLeft.append(el("span", "provider-tag", "自定义"));
+        }
+        if (p.hasApiKey) {
+          const dot = el("span", "provider-status-dot ok");
+          dot.title = p.apiKeySource === "stored" ? "API 密钥已保存" : "使用环境变量密钥";
+          headLeft.append(dot);
+        }
+        const headRight = el("div", "provider-head-actions");
+        const toggleBtn = el("button", "ui-btn small", isExpanded ? "收起" : "编辑");
+        toggleBtn.type = "button";
+        toggleBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          expandedProviderId = isExpanded ? null : p.id;
+          renderSettingsPanel("models");
+        });
+        headRight.append(toggleBtn);
+        if (!p.builtin) {
+          const delBtn = el("button", "ui-btn small danger", "删除");
+          delBtn.type = "button";
+          delBtn.addEventListener("click", async (ev) => {
+            ev.stopPropagation();
+            try {
+              await api(`/api/models/providers/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+              showToast(`已删除提供商 ${p.displayName}`);
+              if (expandedProviderId === p.id) expandedProviderId = null;
+              await refreshModels();
+              renderSettingsPanel("models");
+            } catch (err) {
+              showToast(`删除失败: ${err?.message || err}`, "error");
+            }
+          });
+          headRight.append(delBtn);
+        }
+        headRow.append(headLeft, headRight);
+        headRow.addEventListener("click", () => {
+          expandedProviderId = isExpanded ? null : p.id;
+          renderSettingsPanel("models");
+        });
+        card.append(headRow);
+
+        // 展开内联配置区（参考 DeepSeek Harness：直接填 API Key + 获取可用模型 + 模型列表）
+        if (isExpanded) {
+          const detail = el("div", "provider-card-body");
+
+          if (p.apiKeyEnv) {
+            const keySec = el("div", "provider-field");
+            keySec.append(el("div", "provider-field-label", `API 密钥（${p.apiKeyEnv}）`));
+            const keyRow = el("div", "provider-key-row");
+            const keyInput = document.createElement("input");
+            keyInput.type = "password";
+            keyInput.className = "ui-input";
+            keyInput.autocomplete = "off";
+            keyInput.placeholder = p.hasApiKey
+              ? `当前已配置：${p.maskedApiKey || "••••••••"}（输入新密钥可覆盖）`
+              : `粘贴 ${p.displayName} API Key 即可直接使用…`;
+            const saveKeyBtn = el("button", "ui-btn primary small", "保存");
+            saveKeyBtn.type = "button";
+            saveKeyBtn.addEventListener("click", async () => {
+              const val = keyInput.value.trim();
+              if (!val) {
+                showToast("请先输入 API 密钥", "error");
+                return;
+              }
+              try {
+                await post("/api/models/key", { envName: p.apiKeyEnv, apiKey: val });
+                showToast(`已保存 ${p.displayName} API 密钥`);
+                await refreshModels();
+                await refreshState();
+                renderSettingsPanel("models");
+              } catch (err) {
+                showToast(`保存失败: ${err?.message || err}`, "error");
+              }
+            });
+            keyRow.append(keyInput, saveKeyBtn);
+            keySec.append(keyRow);
+            detail.append(keySec);
+          }
+
+          // 模型子区：内置「获取可用模型」按钮 + 模型行列表
+          const modelsSec = el("div", "provider-field");
+          const modelsHead = el("div", "provider-models-head");
+          modelsHead.append(el("div", "provider-field-label", `模型（${(p.models ?? []).length}）`));
+          const modelsHeadActs = el("div", "provider-head-actions");
+          const testResultEl = el("div", "provider-test-result hidden");
+          if (p.hasApiKey) {
+            const testBtn = el("button", "ui-btn small", "测试连接");
+            testBtn.type = "button";
+            testBtn.addEventListener("click", async () => {
+              testBtn.disabled = true;
+              testBtn.textContent = "测试中…";
+              testResultEl.className = "provider-test-result";
+              testResultEl.textContent = "正在验证服务端连通性…";
+              const t0 = performance.now();
+              try {
+                const res = await post("/api/models/discover", { providerId: p.id });
+                const ms = Math.round(performance.now() - t0);
+                const count = Array.isArray(res.models) ? res.models.length : 0;
+                testResultEl.className = "provider-test-result ok";
+                testResultEl.textContent = `✓ 连接成功（${ms} ms），检测到 ${count} 个可用模型`;
+              } catch (err) {
+                testResultEl.className = "provider-test-result err";
+                testResultEl.textContent = `✗ 连接失败：${err?.message || err}`;
+              } finally {
+                testBtn.disabled = false;
+                testBtn.textContent = "测试连接";
+              }
+            });
+            modelsHeadActs.append(testBtn);
+          }
+          const discoverBtn = el("button", "ui-btn small", "获取可用模型");
+          discoverBtn.type = "button";
+          discoverBtn.addEventListener("click", () => {
+            closeSettingsModal();
+            void openDiscoverModal(p, false);
+          });
+          const advBtn = el("button", "ui-btn small", "高级配置");
+          advBtn.type = "button";
+          advBtn.addEventListener("click", () => {
+            closeSettingsModal();
+            openProviderEditorModal(p, false);
+          });
+          modelsHeadActs.append(discoverBtn, advBtn);
+          modelsHead.append(modelsHeadActs);
+          modelsSec.append(modelsHead, testResultEl);
+
+          const mList = el("div", "provider-model-list");
+          const providerModels = (state.models ?? []).filter((m) => m.provider === p.id);
+          if (providerModels.length === 0) {
+            mList.append(el("div", "provider-model-empty", "暂无模型，点击右侧「获取可用模型」拉取。"));
+          } else {
+            for (const m of providerModels) {
+              const mRow = el("button", `provider-model-row${m.active ? " active" : ""}`);
+              mRow.type = "button";
+              const mLeft = el("div", "provider-model-left");
+              mLeft.append(
+                el("span", "provider-model-name", formatModelDisplayName(m.model)),
+                el("span", "provider-model-id", m.model)
+              );
+              const mRight = el("span", "provider-model-status", m.active ? "✓ 当前使用" : p.hasApiKey ? "点击切换" : "需密钥");
+              mRow.append(mLeft, mRight);
+              mRow.addEventListener("click", async () => {
+                if (!p.hasApiKey) {
+                  showToast(`请先在上方填写 ${p.displayName} 的 API 密钥`, "error");
+                  return;
+                }
+                await selectModelAndThinking(m, undefined);
+                renderSettingsPanel("models");
+              });
+              mList.append(mRow);
+            }
+          }
+          modelsSec.append(mList);
+          detail.append(modelsSec);
+          card.append(detail);
+        }
+
+        listWrap.append(card);
+      }
+    }
+    body.append(listWrap);
+
+    // 底部：添加自定义提供商 + 配置文件索引
+    const footerRow = el("div", "settings-models-footer");
+    const addBtn = el("button", "ui-btn small", "+ 添加自定义提供商");
+    addBtn.type = "button";
+    addBtn.addEventListener("click", () => {
+      closeSettingsModal();
+      openProviderEditorModal(undefined, false);
+    });
+    footerRow.append(addBtn);
+
+    const modelsPath = state.configFiles?.modelsPath;
+    if (modelsPath) {
+      const idxBtn = el("button", "link-btn muted-link config-index-link", `配置文件：${modelsPath}`);
+      idxBtn.type = "button";
+      idxBtn.title = "点击打开或复制配置文件路径";
+      idxBtn.addEventListener("click", () => openConfigFilePath(modelsPath));
+      footerRow.append(idxBtn);
+    }
+    body.append(footerRow);
+    return;
+  }
+
+  if (tab === "archived") {
+    titleEl.textContent = "已归档";
+    subEl.textContent = "归档的会话已从左侧导航隐藏，可随时取消归档或从磁盘彻底删除。";
+    const archivedSet = getArchivedSessionSet();
+    const archivedSessions = state.sessions.filter((s) => archivedSet.has(s.sessionId));
+
+    if (archivedSessions.length > 0) {
+      const toolbar = el("div", "settings-toolbar");
+      const restoreAllBtn = el("button", "ui-btn small", "全部取消归档");
+      restoreAllBtn.type = "button";
+      restoreAllBtn.addEventListener("click", () => {
+        saveArchivedSessionSet(new Set());
+        renderSessionDrawer();
+        renderSettingsPanel("archived");
+        showToast("已恢复全部归档会话");
+      });
+      toolbar.append(restoreAllBtn);
+      body.append(toolbar);
+    }
+
+    const listBox = el("div", "settings-card-list");
+    if (archivedSessions.length === 0) {
+      listBox.append(el("div", "settings-empty", "暂无已归档的会话。你可以在左侧会话行点击 ⋮ 选择「归档会话」。"));
+    } else {
+      for (const s of archivedSessions) {
+        const row = el("div", "settings-row");
+        const info = el("div", "settings-row-info");
+        const title = (s.preview && s.preview.trim()) ? s.preview.trim() : `会话 ${s.sessionId.slice(0, 8)}`;
+        info.append(
+          el("div", "settings-row-title", title),
+          el("div", "settings-row-desc", `${s.sessionId} · ${s.messageCount} 条消息`)
+        );
+        const acts = el("div", "settings-row-actions");
+        const unarchiveBtn = el("button", "ui-btn small", "取消归档");
+        unarchiveBtn.type = "button";
+        unarchiveBtn.addEventListener("click", () => unarchiveSessionById(s.sessionId));
+        const delBtn = el("button", "ui-btn small danger", "彻底删除");
+        delBtn.type = "button";
+        delBtn.addEventListener("click", () => void deleteSessionById(s.sessionId));
+        acts.append(unarchiveBtn, delBtn);
+        row.append(info, acts);
+        listBox.append(row);
+      }
+    }
+    body.append(listBox);
+    return;
+  }
+
+  if (tab === "help") {
+    titleEl.textContent = "帮助与命令";
+    subEl.textContent = "在输入框输入 `/` 可快速调出指令面板，或通过下方入口查看工具与命令参考。";
+
+    const quickSec = el("div", "settings-section");
+    quickSec.append(el("div", "settings-sec-title", "常用斜杠指令"));
+    const cmdList = el("div", "settings-card-list");
+    const highlights = [
+      { cmd: "/plan", desc: "切换至只读规划模式，Logo 与主色变为蓝色" },
+      { cmd: "/build", desc: "切换至读写构建模式，Logo 与主色变为紫色" },
+      { cmd: "/compact", desc: "压缩历史对话上下文以释放 Token 空间" },
+      { cmd: "/fork", desc: "从当前会话派生出独立分支会话" },
+      { cmd: "/diff", desc: "查看当前会话产生的文件变更详情" },
+      { cmd: "/doctor", desc: "检查工作区环境与安全配置" }
+    ];
+    for (const h of highlights) {
+      const row = el("div", "settings-row");
+      const info = el("div", "settings-row-info");
+      info.append(el("div", "settings-row-title", h.cmd), el("div", "settings-row-desc", h.desc));
+      row.append(info);
+      cmdList.append(row);
+    }
+    quickSec.append(cmdList);
+    body.append(quickSec);
+
+    const moreRow = el("div", "settings-toolbar");
+    const toolsBtn = el("button", "ui-btn small", "打开插件与工具");
+    toolsBtn.type = "button";
+    toolsBtn.addEventListener("click", () => { closeSettingsModal(); void openPluginsPage("tools"); });
+    const fullHelpBtn = el("button", "ui-btn small", "打开完整命令面板");
+    fullHelpBtn.type = "button";
+    fullHelpBtn.addEventListener("click", () => { closeSettingsModal(); openHelpModal(); });
+    moreRow.append(toolsBtn, fullHelpBtn);
+    body.append(moreRow);
+    return;
+  }
+
+  if (tab === "plugins") {
+    titleEl.textContent = "插件";
+    subEl.textContent = `当前已注册 ${(state.plugins ?? []).length} 个插件与工具模块。`;
+    const listBox = el("div", "settings-card-list");
+    const row = el("div", "settings-row");
+    const info = el("div", "settings-row-info");
+    info.append(el("div", "settings-row-title", "管理内置工具与扩展插件"), el("div", "settings-row-desc", "统一查看、启用/停用或热重载所有插件与工具"));
+    const btn = el("button", "ui-btn primary small", "打开插件页面");
+    btn.type = "button";
+    btn.addEventListener("click", () => {
+      closeSettingsModal();
+      void openPluginsPage();
+    });
+    row.append(info, btn);
+    listBox.append(row);
+    body.append(listBox);
+    return;
+  }
+
+  // about
+  titleEl.textContent = "环境与更新";
+  subEl.textContent = "查看当前版本、工作区路径并执行环境自检或检查更新。";
+  const listBox = el("div", "settings-card-list");
+  const verRow = el("div", "settings-row");
+  verRow.append(
+    (() => {
+      const i = el("div", "settings-row-info");
+      i.append(el("div", "settings-row-title", `LinCode ${state.version ? `v${state.version}` : ""}`), el("div", "settings-row-desc", state.cwd || ""));
+      return i;
+    })(),
+    (() => {
+      const a = el("div", "settings-row-actions");
+      const docBtn = el("button", "ui-btn small", "环境自检");
+      docBtn.type = "button";
+      docBtn.addEventListener("click", () => { closeSettingsModal(); void openDoctorModal(); });
+      const updBtn = el("button", "ui-btn primary small", "检查更新");
+      updBtn.type = "button";
+      updBtn.addEventListener("click", () => { closeSettingsModal(); void openUpdateModal(); });
+      a.append(docBtn, updBtn);
+      return a;
+    })()
+  );
+  listBox.append(verRow);
+  body.append(listBox);
+}
+
+function renderOverviewWidget(steps, done, orderedFiles) {
+  const diffStatsEl = $("ov-diff-stats");
+  if (diffStatsEl) {
+    const adds = orderedFiles.reduce((acc, f) => acc + (f.added || 0), 0);
+    const dels = orderedFiles.reduce((acc, f) => acc + (f.removed || 0), 0);
+    diffStatsEl.replaceChildren();
+    if (orderedFiles.length === 0) {
+      diffStatsEl.append(el("span", "ov-count", "0"));
+    } else {
+      diffStatsEl.append(
+        el("span", "stat-add", `+${adds}`),
+        document.createTextNode(" "),
+        el("span", "stat-del", `-${dels}`)
+      );
+    }
+  }
+
+  const ratioEl = $("ov-plan-ratio");
+  if (ratioEl) ratioEl.textContent = steps.length > 0 ? `${done}/${steps.length}` : "无";
+  const barWrap = $("ov-plan-bar-wrap");
+  const barFill = $("ov-plan-bar-fill");
+  if (barWrap && barFill) {
+    barWrap.classList.toggle("hidden", steps.length === 0);
+    if (steps.length > 0) {
+      barFill.style.width = `${Math.round((done / steps.length) * 100)}%`;
+    }
+  }
+  const stepsEl = $("ov-plan-steps");
+  if (stepsEl) {
+    stepsEl.replaceChildren();
+    for (const s of steps.slice(0, 4)) {
+      const icon = s.status === "done" ? "✓" : s.status === "in_progress" ? "◉" : s.status === "failed" ? "✗" : "○";
+      const cls = s.status === "done" ? "done" : s.status === "in_progress" ? "active" : s.status === "failed" ? "failed" : "";
+      const row = el("div", `ov-step ${cls}`);
+      row.append(el("span", "ov-step-ic", icon), el("span", "ov-step-text truncate", s.title || s.content || ""));
+      stepsEl.append(row);
+    }
+    if (steps.length > 4) {
+      stepsEl.append(el("div", "ov-step-more", `还有 ${steps.length - 4} 项…`));
+    }
+  }
+
+  const agentsEl = $("ov-agents-count");
+  if (agentsEl) agentsEl.textContent = String((state.subagents ?? []).length);
+}
+
+const PLUGIN_FRIENDLY_META = {
+  "subagent": { title: "子智能体", desc: "支持派发独立子代理并发执行复杂子任务", color: "#3b82f6", cat: "tools" },
+  "tool-web": { title: "网页搜索与获取", desc: "联网检索与抓取网页内容", color: "#06b6d4", cat: "tools" },
+  "agent-loop": { title: "Agent 循环", desc: "控制多步工具调用与上下文流转", color: "#a855f7", cat: "core" },
+  "tool-shell": { title: "终端命令", desc: "在受控沙箱内执行本地 Shell / PowerShell 命令", color: "#64748b", cat: "tools" },
+  "tool-files-read": { title: "文件读取", desc: "安全读取工作区源码、文本与目录结构", color: "#10b981", cat: "tools" },
+  "tool-files-edit": { title: "文件精准编辑", desc: "对工作区文件执行局部差分修改", color: "#10b981", cat: "tools" },
+  "tool-files-write": { title: "文件创建与写入", desc: "新建或覆写工作区文件", color: "#10b981", cat: "tools" },
+  "tool-files-delete": { title: "文件删除", desc: "受审批保护的文件删除能力", color: "#ef4444", cat: "tools" },
+  "tool-code-search": { title: "代码检索", desc: "在工作区内高速搜索文件名与代码片段", color: "#8b5cf6", cat: "tools" },
+  "tool-lsp": { title: "代码语言服务 (LSP)", desc: "提供类型诊断、跳转定义与引用查找", color: "#6366f1", cat: "tools" },
+  "tool-document": { title: "文档解析与生成", desc: "读取与生成 PDF、Word、Excel 等办公文档", color: "#f59e0b", cat: "tools" },
+  "tool-question": { title: "交互式提问", desc: "任务不确定时向用户发起结构化选项确认", color: "#ec4899", cat: "tools" },
+  "rag-basic": { title: "工作区语义检索 (RAG)", desc: "基于索引的混合代码语义检索", color: "#8b5cf6", cat: "tools" },
+  "mcp-client": { title: "MCP 协议客户端", desc: "连接外部 MCP 工具服务器与资源", color: "#0ea5e9", cat: "tools" },
+  "plugin-builder": { title: "插件构建器", desc: "通过对话自动生成并热挂载自定义插件", color: "#d946ef", cat: "tools" },
+  "model-manager": { title: "统一模型管理器", desc: "管理服务商、API 密钥与模型热切换", color: "#a78bfa", cat: "core" },
+  "task-plan": { title: "任务规划", desc: "维护结构化步骤清单与文件变更摘要", color: "#3b82f6", cat: "core" },
+  "policy-mode": { title: "权限与审批策略", desc: "管控读写权限档位与操作审批边界", color: "#f59e0b", cat: "core" },
+  "storage-jsonl": { title: "JSONL 会话存储", desc: "本地持久化对话记录与恢复", color: "#64748b", cat: "core" },
+  "web-ui": { title: "桌面与 Web 控制面", desc: "提供本地 HTTP/SSE 与桌面窗口界面", color: "#a78bfa", cat: "core" }
+};
+
+async function openPluginsPage(tab = "all") {
+  pluginsViewOpen = true;
+  pluginsActiveTab = tab;
+  closeContextMenu();
+  closeModelPopup();
+  togglePermPopup(false);
+  document.querySelectorAll(".plugins-tab").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-plugins-tab") === pluginsActiveTab);
+  });
+  syncViewMode();
+  await refreshPlugins();
+  renderPluginsPage();
+}
+
+function openAddPluginGuideModal() {
+  const builder = (state.plugins ?? []).find((p) => p.id === "plugin-builder");
+  const builderEnabled = Boolean(builder?.enabled);
+  state.modalStack = [];
+  state.modal = {
+    title: "添加插件",
+    subtitle: "支持本地自动发现插件或使用插件构建器对话生成",
+    size: "medium",
+    items: [
+      {
+        id: "enable-builder",
+        label: builderEnabled ? "插件构建器已启用" : "启用插件构建器 (plugin-builder)",
+        description: "启用后可直接在对话中描述需求，让 LinCode 自动编写并热挂载插件",
+        badge: builderEnabled ? "已启用" : "点击启用"
+      },
+      {
+        id: "local-dir",
+        label: "本地插件目录 (.lincode/plugins/)",
+        description: "将符合契约的 .ts / .js 插件文件放入当前工作区 .lincode/plugins/ 后点击「刷新」即可自动加载"
+      }
+    ],
+    onSelect: async (item) => {
+      if (item.id === "enable-builder" && !builderEnabled) {
+        try {
+          await post("/api/plugins/plugin-builder/toggle", { enabled: true });
+          showToast("已启用插件构建器");
+          closeModal();
+          await refreshPlugins();
+          renderPluginsPage();
+        } catch (err) {
+          showToast(`启用失败: ${err?.message || err}`, "error");
+        }
+      } else {
+        closeModal();
+      }
+    }
+  };
+  state.modalSelectedIdx = 0;
+  renderModal();
+}
+
+function renderPluginsPage() {
+  const body = $("plugins-page-body");
+  if (!body) return;
+  body.replaceChildren();
+
+  const kw = ($("plugins-search-input")?.value ?? "").trim().toLowerCase();
+  const allPlugins = state.plugins ?? [];
+  const filtered = allPlugins.filter((p) => {
+    const meta = PLUGIN_FRIENDLY_META[p.id];
+    const isLocal = p.source === "discovered" || p.source === "configured" || p.source === "package";
+    const isTool = p.id.startsWith("tool-") || meta?.cat === "tools" || (Array.isArray(p.tools) && p.tools.length > 0);
+    if (pluginsActiveTab === "tools" && !isTool) return false;
+    if (pluginsActiveTab === "local" && !isLocal) return false;
+    if (!kw) return true;
+    const hay = [p.id, meta?.title || "", meta?.desc || "", ...(p.tools ?? [])].join(" ").toLowerCase();
+    return hay.includes(kw);
+  });
+
+  if (filtered.length === 0) {
+    body.append(el("div", "settings-empty", kw ? "没有匹配的插件或工具" : "当前分类下暂无插件"));
+    return;
+  }
+
+  const localGroup = [];
+  const toolGroup = [];
+  const coreGroup = [];
+  for (const p of filtered) {
+    const meta = PLUGIN_FRIENDLY_META[p.id];
+    if (p.source === "discovered" || p.source === "configured" || p.source === "package") localGroup.push(p);
+    else if (p.id.startsWith("tool-") || meta?.cat === "tools" || (Array.isArray(p.tools) && p.tools.length > 0)) toolGroup.push(p);
+    else coreGroup.push(p);
+  }
+
+  const renderSection = (title, items) => {
+    if (items.length === 0) return;
+    const sec = el("div", "plugins-section");
+    sec.append(el("div", "plugins-sec-title", `${title} (${items.length})`));
+    const list = el("div", "plugins-card-list");
+    for (const p of items) {
+      const meta = PLUGIN_FRIENDLY_META[p.id] || {
+        title: p.id,
+        desc: p.modulePath ? `本地模块 · ${p.modulePath}` : `v${p.version || "1.0.0"}`,
+        color: "#8b5cf6"
+      };
+      const isExpanded = expandedPluginId === p.id;
+      const card = el("div", `plugin-card${isExpanded ? " expanded" : ""}`);
+
+      const row = el("div", "plugin-card-row");
+      const iconBox = el("div", "plugin-icon-box");
+      iconBox.style.setProperty("--plugin-color", meta.color);
+      iconBox.append(makeSvgPaths(["M12 2v4", "M12 18v4", "m4.93 4.93 2.83 2.83", "m16.24 16.24 2.83 2.83", "M2 12h4", "M18 12h4"], 16));
+
+      const info = el("div", "plugin-card-info");
+      const titleLine = el("div", "plugin-card-title-line");
+      titleLine.append(el("span", "plugin-card-title", meta.title));
+      if (p.protected) titleLine.append(el("span", "plugin-badge-core", "核心"));
+      if (p.loadError) titleLine.append(el("span", "plugin-badge-err", "加载异常"));
+      info.append(titleLine, el("div", "plugin-card-desc", p.loadError || meta.desc));
+
+      const right = el("div", "plugin-card-right");
+      if (!p.protected) {
+        const sw = el("button", `plugin-switch${p.enabled ? " on" : ""}`);
+        sw.type = "button";
+        sw.setAttribute("role", "switch");
+        sw.setAttribute("aria-checked", p.enabled ? "true" : "false");
+        sw.title = p.enabled ? "点击禁用" : "点击启用";
+        sw.append(el("span", "plugin-switch-thumb"));
+        sw.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          try {
+            await post(`/api/plugins/${encodeURIComponent(p.id)}/toggle`, { enabled: !p.enabled });
+            showToast(`${meta.title} 已${!p.enabled ? "启用" : "禁用"}`);
+            await refreshPlugins();
+            await refreshState();
+            renderPluginsPage();
+          } catch (err) {
+            showToast(`切换失败: ${err?.message || err}`, "error");
+          }
+        });
+        right.append(sw);
+      }
+
+      row.append(iconBox, info, right);
+      row.addEventListener("click", () => {
+        expandedPluginId = isExpanded ? null : p.id;
+        renderPluginsPage();
+      });
+      card.append(row);
+
+      if (isExpanded) {
+        const detail = el("div", "plugin-card-detail");
+        const metaRow = el("div", "plugin-detail-meta");
+        metaRow.append(
+          el("span", "", `ID: ${p.id}`),
+          el("span", "", `版本: v${p.version || "1.0.0"}`),
+          el("span", "", `来源: ${p.source || "builtin"}`),
+          el("span", "", `状态: ${p.state || (p.enabled ? "active" : "disabled")}`)
+        );
+        detail.append(metaRow);
+
+        if (Array.isArray(p.tools) && p.tools.length > 0) {
+          const tWrap = el("div", "plugin-detail-tools");
+          tWrap.append(el("span", "plugin-detail-label", "提供工具："));
+          for (const tName of p.tools) {
+            tWrap.append(el("span", "plugin-tool-tag", tName));
+          }
+          detail.append(tWrap);
+        }
+
+        const acts = el("div", "plugin-detail-actions");
+        if (!p.protected && p.enabled) {
+          const reloadBtn = el("button", "ui-btn small", "热重载");
+          reloadBtn.type = "button";
+          reloadBtn.addEventListener("click", async () => {
+            try {
+              await post(`/api/plugins/${encodeURIComponent(p.id)}/reload`, {});
+              showToast(`已热重载 ${meta.title}`);
+              await refreshPlugins();
+              renderPluginsPage();
+            } catch (err) {
+              showToast(`热重载失败: ${err?.message || err}`, "error");
+            }
+          });
+          acts.append(reloadBtn);
+        }
+        if (acts.childElementCount > 0) detail.append(acts);
+        card.append(detail);
+      }
+
+      list.append(card);
+    }
+    sec.append(list);
+    body.append(sec);
+  };
+
+  if (Array.isArray(state.panels) && state.panels.length > 0 && pluginsActiveTab === "all" && !kw) {
+    const pSec = el("div", "plugins-section");
+    pSec.append(el("div", "plugins-sec-title", `插件扩展面板 (${state.panels.length})`));
+    const pList = el("div", "plugins-card-list");
+    for (const panel of state.panels) {
+      const card = el("div", "plugin-card");
+      const row = el("div", "plugin-card-row");
+      const info = el("div", "plugin-card-info");
+      info.append(
+        el("div", "plugin-card-title", panel.title || panel.id),
+        el("div", "plugin-card-desc", panel.description || `由插件 ${panel.pluginId || "扩展"} 提供`)
+      );
+      row.append(info, el("span", "plugin-badge-core", "扩展面板"));
+      card.append(row);
+      pList.append(card);
+    }
+    pSec.append(pList);
+    body.append(pSec);
+  }
+
+  renderSection("本地与扩展插件", localGroup);
+  renderSection("内置工具与能力", toolGroup);
+  renderSection("核心运行时模块", coreGroup);
+}
+
 function toggleDrawer(force) {
-  const drawer = $("session-drawer");
   const backdrop = $("drawer-backdrop");
-  if (!drawer || !backdrop) return;
-  const open = force !== undefined ? force : drawer.classList.contains("hidden");
-  drawer.classList.toggle("hidden", !open);
-  backdrop.classList.toggle("hidden", !open);
+  if (window.innerWidth < 900) {
+    const open = force !== undefined ? force : !document.body.classList.contains("drawer-open");
+    document.body.classList.toggle("drawer-open", open);
+    backdrop?.classList.toggle("hidden", !open);
+  } else {
+    const collapsed = force !== undefined ? !force : !document.body.classList.contains("collapse-left");
+    document.body.classList.toggle("collapse-left", collapsed);
+    backdrop?.classList.add("hidden");
+  }
 }
 
 function bindEvents() {
@@ -1573,37 +3197,157 @@ function bindEvents() {
     const next = state.mode === "plan" ? "build" : "plan";
     void setRuntimeMode(next);
   });
-  $("meta-model-btn")?.addEventListener("click", () => void openModelsModal());
-  $("meta-thinking-btn")?.addEventListener("click", () => void openThinkingModal());
-  $("meta-perm-btn")?.addEventListener("click", () => togglePermPopup());
+  $("meta-model-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    void toggleModelPopup("models");
+  });
+  $("meta-thinking-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    void toggleModelPopup("thinking");
+  });
+  $("meta-perm-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    closeModelPopup();
+    togglePermPopup();
+  });
+  $("settings-open-config-btn")?.addEventListener("click", () => openConfigFilePath());
+  $("settings-close-btn")?.addEventListener("click", closeSettingsModal);
+  $("settings-modal")?.addEventListener("click", (ev) => {
+    if (ev.target === $("settings-modal")) closeSettingsModal();
+  });
+  document.querySelectorAll(".settings-nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.getAttribute("data-settings-tab");
+      if (tab) void openSettingsModal(tab);
+    });
+  });
+  document.addEventListener("click", (ev) => {
+    const ctxMenu = $("context-menu");
+    if (ctxMenu && !ctxMenu.classList.contains("hidden") && !ctxMenu.contains(ev.target)) {
+      closeContextMenu();
+    }
+    if (modelPopupMode) {
+      const mPopup = $("model-popup");
+      const mBtn = $("meta-model-btn");
+      const tBtn = $("meta-thinking-btn");
+      if (mPopup && !mPopup.contains(ev.target) && !mBtn?.contains(ev.target) && !tBtn?.contains(ev.target)) {
+        closeModelPopup();
+      }
+    }
+    if (!state.permOpen) return;
+    const popup = $("perm-popup");
+    const btn = $("meta-perm-btn");
+    if (popup && !popup.contains(ev.target) && btn && !btn.contains(ev.target)) {
+      togglePermPopup(false);
+    }
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      closeContextMenu();
+      closeModelPopup();
+      closeSettingsModal();
+    }
+  });
 
-  $("welcome-help-link")?.addEventListener("click", openHelpModal);
+  $("ov-review-btn")?.addEventListener("click", () => {
+    document.body.classList.remove("collapse-right");
+    switchReviewTab("changes");
+  });
+  $("ov-plan-btn")?.addEventListener("click", () => {
+    document.body.classList.remove("collapse-right");
+    switchReviewTab("tasks");
+  });
+  $("ov-agents-btn")?.addEventListener("click", () => {
+    document.body.classList.remove("collapse-right");
+    switchReviewTab("agents");
+  });
+  $("onboarding-ws-btn")?.addEventListener("click", () => requestSwitchWorkspace(null));
+  $("onboarding-model-btn")?.addEventListener("click", () => {
+    expandedProviderId = "deepseek";
+    void openSettingsModal("models");
+  });
+  $("welcome-workspace-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    openWorkspaceMenu(ev.currentTarget);
+  });
+  $("welcome-help-link")?.addEventListener("click", () => void openSettingsModal("help"));
   $("welcome-tools-link")?.addEventListener("click", () => void openToolsModal());
   $("open-commands-btn")?.addEventListener("click", openHelpModal);
   $("open-models-btn")?.addEventListener("click", () => void openModelsModal());
   $("toggle-groups-btn")?.addEventListener("click", toggleAllToolGroups);
   $("toggle-tools-btn")?.addEventListener("click", toggleAllToolOutputs);
-  $("open-diff-modal-btn")?.addEventListener("click", () => openDiffModal(state.selectedFileIndex));
+  $("open-diff-modal-btn")?.addEventListener("click", () => {
+    if (document.body.classList.contains("collapse-right")) {
+      document.body.classList.remove("collapse-right");
+      switchReviewTab("changes");
+    } else {
+      openDiffModal(state.selectedFileIndex);
+    }
+  });
   $("toggle-sidebar-btn")?.addEventListener("click", () => {
-    if (window.innerWidth <= 960) document.body.classList.toggle("force-show-right");
-    else document.body.classList.toggle("collapse-right");
+    document.body.classList.toggle("collapse-right");
   });
   $("sb-diff-expand")?.addEventListener("click", () => openDiffModal(state.selectedFileIndex));
   $("sb-agents-modal-btn")?.addEventListener("click", () => void openAgentsModal());
 
-  $("open-drawer-btn")?.addEventListener("click", () => toggleDrawer(true));
+  $("open-drawer-btn")?.addEventListener("click", () => toggleDrawer());
+  $("welcome-sidebar-btn")?.addEventListener("click", () => toggleDrawer(true));
   $("close-drawer-btn")?.addEventListener("click", () => toggleDrawer(false));
   $("drawer-backdrop")?.addEventListener("click", () => toggleDrawer(false));
-  $("session-filter")?.addEventListener("input", renderSessionDrawer);
-  $("drawer-new-session")?.addEventListener("click", async () => {
-    await post("/api/sessions", {});
-    await refreshSessions();
-    await reloadCurrentMessages();
-    toggleDrawer(false);
+  $("nav-plugins-btn")?.addEventListener("click", () => {
+    if (window.innerWidth < 900) toggleDrawer(false);
+    void openPluginsPage();
   });
-  $("drawer-sessions-modal")?.addEventListener("click", () => {
-    toggleDrawer(false);
-    void openSessionsModal();
+  $("plugins-refresh-btn")?.addEventListener("click", async () => {
+    await refreshPlugins();
+    await refreshState();
+    renderPluginsPage();
+    showToast("已刷新插件列表");
+  });
+  $("plugins-add-btn")?.addEventListener("click", openAddPluginGuideModal);
+  $("plugins-search-input")?.addEventListener("input", renderPluginsPage);
+  document.querySelectorAll(".plugins-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.getAttribute("data-plugins-tab");
+      if (!tab) return;
+      pluginsActiveTab = tab;
+      document.querySelectorAll(".plugins-tab").forEach((b) => b.classList.toggle("active", b === btn));
+      renderPluginsPage();
+    });
+  });
+  $("nav-settings-btn")?.addEventListener("click", () => {
+    if (window.innerWidth < 900) toggleDrawer(false);
+    openSettingsModal();
+  });
+  $("theme-toggle-btn")?.addEventListener("click", toggleThemeQuick);
+  $("workspace-group-toggle")?.addEventListener("click", (ev) => {
+    const btn = ev.currentTarget;
+    const expanded = btn.getAttribute("aria-expanded") !== "false";
+    btn.setAttribute("aria-expanded", expanded ? "false" : "true");
+    $("session-list")?.classList.toggle("hidden", expanded);
+  });
+  document.querySelectorAll(".review-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.getAttribute("data-review-tab");
+      if (tab) switchReviewTab(tab);
+    });
+  });
+  document.querySelectorAll(".prompt-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const draft = btn.getAttribute("data-draft") || "";
+      const input = $("chat-input");
+      if (!input || !draft) return;
+      input.value = draft;
+      input.dispatchEvent(new Event("input"));
+      input.focus();
+    });
+  });
+  $("session-filter")?.addEventListener("input", renderSessionDrawer);
+  $("drawer-new-session")?.addEventListener("click", () => void createNewTaskSession());
+  $("ws-new-task-btn")?.addEventListener("click", () => void createNewTaskSession());
+  $("drawer-sessions-modal")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    openProjectContextMenu(ev.currentTarget);
   });
 
   const submitToken = async () => {
@@ -1638,9 +3382,16 @@ async function bootstrap() {
 
 const wLogo = $("welcome-logo");
 if (wLogo) wLogo.replaceChildren(createLinCodeLogoSvg("lincode-logo-hero"));
+const wWordmark = $("welcome-brand-wordmark");
+if (wWordmark) wWordmark.replaceChildren(createLinCodeWordmarkSvg("lincode-wordmark-hero"));
 const dLogo = $("drawer-brand-logo");
 if (dLogo) dLogo.replaceChildren(createLinCodeLogoSvg("lincode-logo"));
+const sWordmark = $("sidebar-brand-wordmark");
+if (sWordmark) sWordmark.replaceChildren(createLinCodeWordmarkSvg("lincode-wordmark-nav"));
+const tLogo = $("token-brand-logo");
+if (tLogo) tLogo.replaceChildren(createLinCodeLogoSvg("lincode-logo"));
 
+initTheme();
 bindEvents();
 syncViewMode();
 renderHeaderAndMeta();
@@ -1656,9 +3407,7 @@ fetch("/api/health")
   })
   .catch(() => {});
 
-if (!getToken()) {
-  $("token-gate").classList.remove("hidden");
-} else {
+function startWithCurrentToken() {
   bootstrap().catch((err) => {
     if (err.status === 401) {
       clearToken();
@@ -1668,4 +3417,35 @@ if (!getToken()) {
       setStatusMsg(`初始化失败: ${err.message}`);
     }
   });
+}
+
+if (!getToken()) {
+  const desktopWebView = window.chrome?.webview;
+  if (desktopWebView) {
+    // 桌面宿主模式：通过 WebView2 受控消息通道接收令牌，令牌不经由 URL 或日志传递
+    let authReceived = false;
+    const fallbackTimer = setTimeout(() => {
+      if (!authReceived && !getToken()) {
+        $("token-gate").classList.remove("hidden");
+        $("token-error").textContent = "桌面宿主自动认证超时，请重启窗口或手动输入令牌。";
+      }
+    }, 5000);
+    const onDesktopMessage = (ev) => {
+      const msg = ev?.data;
+      if (msg && typeof msg === "object" && msg.type === "lincode:desktop-auth" && typeof msg.token === "string" && msg.token.trim()) {
+        authReceived = true;
+        clearTimeout(fallbackTimer);
+        desktopWebView.removeEventListener("message", onDesktopMessage);
+        setToken(msg.token);
+        $("token-gate").classList.add("hidden");
+        startWithCurrentToken();
+      }
+    };
+    desktopWebView.addEventListener("message", onDesktopMessage);
+    desktopWebView.postMessage({ type: "lincode:desktop-ready" });
+  } else {
+    $("token-gate").classList.remove("hidden");
+  }
+} else {
+  startWithCurrentToken();
 }

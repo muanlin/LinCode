@@ -10,18 +10,20 @@ export const PERMISSION_OPTIONS = [
 ];
 
 export const COMMAND_ORDER = [
-  "/models", "/thinking", "/sessions", "/new", "/fork", "/compact",
-  "/tasks", "/diff", "/keys", "/help", "/clear", "/trajectory", "/cost", "/doctor", "/init",
-  "/tools", "/plugins", "/mcp", "/hooks", "/commands", "/rag", "/agents", "/perm"
+  "/plan", "/build", "/new", "/fork", "/compact", "/perm",
+  "/models", "/thinking", "/sessions", "/tasks", "/diff", "/plugins",
+  "/doctor", "/help", "/clear", "/trajectory", "/cost", "/init", "/mcp", "/hooks", "/commands", "/rag", "/agents", "/keys"
 ];
 
 export const BUILTIN_WEB_COMMANDS = [
-  { name: "/models", description: "切换模型、配置 API Key 与思考强度", usage: "/models" },
+  { name: "/plan", description: "进入只读规划模式", usage: "/plan" },
+  { name: "/build", description: "进入读写构建模式", usage: "/build" },
+  { name: "/models", description: "选择或管理会话模型", usage: "/models" },
   { name: "/thinking", description: "调整当前模型思考强度", usage: "/thinking" },
   { name: "/sessions", description: "浏览、切换、分叉、导出或删除会话", usage: "/sessions" },
   { name: "/new", description: "创建并切换至新空白会话", usage: "/new" },
   { name: "/fork", description: "从当前会话派生分叉会话", usage: "/fork" },
-  { name: "/compact", description: "压缩长上下文历史释放 Token 空间", usage: "/compact [补充指令]" },
+  { name: "/compact", description: "压缩以上对话内容释放上下文空间", usage: "/compact [补充指令]" },
   { name: "/tasks", description: "查看结构化任务规划与进度", usage: "/tasks" },
   { name: "/diff", description: "查看本会话文件变更完整 Diff", usage: "/diff" },
   { name: "/keys", description: "查看键盘快捷键面板", usage: "/keys" },
@@ -30,8 +32,7 @@ export const BUILTIN_WEB_COMMANDS = [
   { name: "/trajectory", description: "查看执行轨迹与审批决策", usage: "/trajectory" },
   { name: "/cost", description: "统计当前会话 Token 与步数开销", usage: "/cost" },
   { name: "/doctor", description: "执行环境、API Key 与工作区配置安全自检", usage: "/doctor" },
-  { name: "/tools", description: "查看已装配工具清单", usage: "/tools" },
-  { name: "/plugins", description: "管理与热重载已装配插件", usage: "/plugins" },
+  { name: "/plugins", description: "管理内置工具、能力与扩展插件", usage: "/plugins" },
   { name: "/mcp", description: "查看 MCP 服务、资源与提示词", usage: "/mcp" },
   { name: "/hooks", description: "查看声明式生命周期钩子规则", usage: "/hooks" },
   { name: "/rag", description: "工作区混合代码检索与重建索引", usage: "/rag [查询词]" },

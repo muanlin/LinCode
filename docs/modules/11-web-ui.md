@@ -44,7 +44,8 @@
    - 除 `GET /api/health` 与静态资源外全部端点需 `Authorization: Bearer <token>`（`crypto.timingSafeEqual` 恒定时间比对）；`/api/events` 例外改用一次性 SSE 票据（30s TTL、单次消费）。
    - `allowRemote === false`（默认）时 Host 头必须匹配回环地址（防 DNS Rebinding）；携带 `Origin` 头必须精确匹配允许来源（防 CSRF）；非回环绑定必须显式 `allowRemote: true` 且提供长度 >= 32 的固定令牌。
    - 令牌经启动横幅 `#token=` 传递，前端存入 `sessionStorage` 后立即 `history.replaceState` 抹除地址栏；日志、错误与 `/api/health` 绝不包含令牌；`model:switched` 事件脱敏后才广播（原始载荷含 provider 实例）。
-   - 请求体限流（默认 256 KB，超出 `413`）；静态资源仅允许 `index.html` / `styles.css` / `app.js` / `formatters.js` / `markdown.js` / `modal-engine.js` / `modals.js` / `prompt-dock.js` / `state.js` / `transcript.js` 固定白名单，严禁拼接用户输入路径。
+   - 请求体限流（默认 256 KB，超出 `413`）；静态资源仅允许 `index.html` / `styles.css` / `app.js` / `formatters.js` / `markdown.js` / `modal-engine.js` / `modals.js` / `prompt-dock.js` / `state.js` / `transcript.js` / `favicon.svg` 固定白名单，严禁拼接用户输入路径。
+   - **桌面宿主模式（`LINCODE_DESKTOP_HOST=1`）**：令牌由宿主通过子进程环境变量 `LINCODE_WEB_TOKEN` 传入，不写入 stdout/日志/URL；后端向 stdout 输出不含令牌的 `LINCODE_DESKTOP_READY` JSON 握手行，WebView2 经受控 `window.chrome.webview` 消息通道完成自动鉴权；监听 `stdin` EOF 优雅停机。`model-manager` 监听 `~/.lincode/models.json` 与 `credentials.json` 外部变更并经 SSE 广播 `models:updated` 自动刷新前端。
 4. **前端 XSS 防线**：所有模型输出、工具参数、文件路径与 Diff 一律 `textContent` / `createElement` 渲染，严禁对不可信内容拼接 `innerHTML`（防 Prompt Injection 窃取 Bearer Token）。
 5. **并发与边界**。发起回合、会话切换、会话删除与斜杠命令通过 Web 控制面的空闲检查互斥，操作未结束前冲突请求返回 `409`。Body、Query 和路径参数以 `unknown` 接收并运行时收窄。SSE 心跳定时器调用 `unref`，客户端写入异常时移除该连接。
 6. **流式增量补丁**：`agent:text:delta` 仅重渲当前 step 的 assistant 文本节点（`patchStreamingAssistantText`），不做全量 `replaceChildren`，保证流式输出期间工具分组/弹层按钮 DOM 稳定、鼠标点击可用；`agent:reasoning:delta` 则独立更新推理段，历史记录从 `reasoningContent` 恢复。结构性事件仍走全量渲染。权限切换 `/api/permission` 不受回合空闲互斥限制。

@@ -6,7 +6,7 @@
 
 LinCode 是一个面向本地工作区的 TypeScript AI Agent 框架，无第三方运行时依赖。微内核管理插件的依赖、生命周期和热重载，模型、工具、权限、存储与交互界面均可通过配置替换。
 
-当前版本 [v1.5.7](https://github.com/muanlin/LinCode/releases/tag/v1.5.7)，需要 Node.js 24 或更高版本。
+当前版本 [v1.6.0](https://github.com/muanlin/LinCode/releases/tag/v1.6.0)，需要 Node.js 24 或更高版本。
 
 ## 快速开始
 
@@ -74,3 +74,14 @@ TUI 中点击「思考过程」可以折叠或展开模型返回的内容。向�
 | [架构总览](docs/ARCHITECTURE.md) | 模块边界、运行时与数据流 |
 | [插件开发指南](docs/PLUGIN_BUILDING_GUIDE.md) · [插件契约](docs/PLUGIN_CONTRACT.md) · [示例](examples/README.md) | 插件编写、测试与打包 |
 | [测试指南](docs/TESTING.md) · [贡献指南](CONTRIBUTING.md) | 验证命令和开发约定 |
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Team roles**:
+  - **Committers & Authors**: `linmuan` ([@muanlin](https://github.com/muanlin)) — sole project maintainer.
+  - **Reviewers**: `linmuan` ([@muanlin](https://github.com/muanlin)) — all pull requests from external contributors require maintainer review before merge.
+  - **Approvers**: `linmuan` ([@muanlin](https://github.com/muanlin)) — every signed release requires manual signing approval by the maintainer.
+- **Build & release integrity**: Official Windows binaries and installers are built reproducibly from this repository via GitHub Actions (`.github/workflows/release.yml`) and published with `SHA256SUMS.txt` on [GitHub Releases](https://github.com/muanlin/LinCode/releases).
+- **Privacy policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. (All sessions, model configurations, and API credentials are stored locally under `~/.lincode/`; network requests are only made to user-configured LLM API endpoints, user-invoked web/MCP tools, or explicit update checks.)

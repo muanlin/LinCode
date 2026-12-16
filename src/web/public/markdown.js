@@ -11,12 +11,22 @@ export function el(tag, className, text) {
   return node;
 }
 
-export function showToast(message, kind = "ok") {
+export function showToast(message, kind = "ok", action = null) {
   const container = $("toast-container");
   if (!container) return;
-  const item = el("div", `toast ${kind}`, message);
+  const item = el("div", `toast ${kind}`);
+  item.append(el("span", "toast-text", message));
+  if (action && typeof action.label === "string" && typeof action.onClick === "function") {
+    const btn = el("button", "toast-action-btn", action.label);
+    btn.type = "button";
+    btn.addEventListener("click", () => {
+      item.remove();
+      void action.onClick();
+    });
+    item.append(btn);
+  }
   container.append(item);
-  setTimeout(() => item.remove(), 2600);
+  setTimeout(() => item.remove(), action ? 4800 : 2600);
 }
 
 export async function copyText(text, btn) {
@@ -46,49 +56,123 @@ export function renderDiffLinesInto(pre, lines) {
   }
 }
 
+let logoGradientCounter = 0;
+
 export function createLinCodeLogoSvg(className) {
   const ns = "http://www.w3.org/2000/svg";
+  const uid = `lc-lg-${++logoGradientCounter}`;
   const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 49 8");
-  svg.setAttribute("class", className);
+  svg.setAttribute("viewBox", "0 0 64 64");
+  svg.setAttribute("class", className || "lincode-logo");
+  svg.setAttribute("fill", "none");
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", "LinCode");
 
-  const linGlyphs = [
-    ["MM....", "MM....", "MM....", "MM....", "MM....", "MM....", "MMSSSS", "MMMMMM"],
-    ["MMMMMM", "SSMMSS", "..MM..", "..MM..", "..MM..", "..MM..", "SSMMSS", "MMMMMM"],
-    ["MM..MM", "MMM.MM", "MMMMMM", "MM.MMM", "MM..MM", "MM..MM", "MM..MM", "MM..MM"]
-  ];
-  const codeGlyphs = [
-    ["MMMMMM", "MMSSSS", "MM....", "MM....", "MM....", "MM....", "MMSSSS", "MMMMMM"],
-    ["MMMMMM", "MMSSMM", "MM..MM", "MM..MM", "MM..MM", "MM..MM", "MMSSMM", "MMMMMM"],
-    ["MMMMM.", "MMSSMM", "MM..MM", "MM..MM", "MM..MM", "MM..MM", "MMSSMM", "MMMMM."],
-    ["MMMMMM", "MMSSSS", "MM....", "MMMMM.", "MMSSSS", "MM....", "MMSSSS", "MMMMMM"]
-  ];
+  // 多层次艺术线性渐变（Build 模式为紫韵渐变，Plan 模式由 CSS 变量无缝切换为蓝韵渐变）
+  const defs = document.createElementNS(ns, "defs");
+  const makeGrad = (id, x1, y1, x2, y2, c1Cls, c2Cls) => {
+    const g = document.createElementNS(ns, "linearGradient");
+    g.setAttribute("id", id);
+    g.setAttribute("x1", x1);
+    g.setAttribute("y1", y1);
+    g.setAttribute("x2", x2);
+    g.setAttribute("y2", y2);
+    const s1 = document.createElementNS(ns, "stop");
+    s1.setAttribute("offset", "0%");
+    s1.setAttribute("class", c1Cls);
+    const s2 = document.createElementNS(ns, "stop");
+    s2.setAttribute("offset", "100%");
+    s2.setAttribute("class", c2Cls);
+    g.append(s1, s2);
+    defs.append(g);
+  };
+  makeGrad(`${uid}-top`, "0%", "0%", "100%", "100%", "logo-stop-top-1", "logo-stop-top-2");
+  makeGrad(`${uid}-corner`, "0%", "0%", "100%", "100%", "logo-stop-corner-1", "logo-stop-corner-2");
+  makeGrad(`${uid}-core`, "0%", "0%", "100%", "100%", "logo-stop-core-1", "logo-stop-core-2");
+  makeGrad(`${uid}-foot`, "0%", "0%", "100%", "100%", "logo-stop-foot-1", "logo-stop-foot-2");
+  svg.append(defs);
 
-  const drawGroup = (glyphs, startX, mainColor) => {
-    let offsetX = startX;
-    for (const bitmap of glyphs) {
-      for (let y = 0; y < bitmap.length; y++) {
-        const row = bitmap[y];
-        for (let x = 0; x < row.length; x++) {
-          const ch = row[x];
-          if (ch !== "M" && ch !== "S") continue;
-          const rect = document.createElementNS(ns, "rect");
-          rect.setAttribute("x", String(offsetX + x));
-          rect.setAttribute("y", String(y));
-          rect.setAttribute("width", "1");
-          rect.setAttribute("height", "1");
-          rect.setAttribute("fill", ch === "M" ? mainColor : "#46464f");
-          svg.append(rect);
-        }
-      }
-      offsetX += 7;
-    }
+  const addPath = (d, gradId) => {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", d);
+    p.setAttribute("fill", `url(#${gradId})`);
+    svg.append(p);
   };
 
-  drawGroup(linGlyphs, 0, "#9ca3af");
-  drawGroup(codeGlyphs, 22, "#f4f4f6");
+  // 模块化 L 几何标志（4 模块分层渐变，保留清晰负空间与微内核方块）
+  addPath(
+    "M13 10.5C13 9.12 14.12 8 15.5 8H27.5C28.88 8 30 9.12 30 10.5V36.5C30 37.88 28.88 39 27.5 39H23.5C22.12 39 21 37.88 21 36.5V36C21 34.9 20.1 34 19 34H15.5C14.12 34 13 32.88 13 31.5V10.5Z",
+    `${uid}-top`
+  );
+  addPath(
+    "M13 37.5C13 36.67 13.67 36 14.5 36H18.5C19.33 36 20 36.67 20 37.5V47C20 48.1 20.9 49 22 49H31.5C32.33 49 33 49.67 33 50.5V54.5C33 55.33 32.33 56 31.5 56H15.5C14.12 56 13 54.88 13 53.5V37.5Z",
+    `${uid}-corner`
+  );
+  const core = document.createElementNS(ns, "rect");
+  core.setAttribute("x", "21.8");
+  core.setAttribute("y", "40.8");
+  core.setAttribute("width", "7");
+  core.setAttribute("height", "7");
+  core.setAttribute("rx", "1.8");
+  core.setAttribute("fill", `url(#${uid}-core)`);
+  svg.append(core);
+
+  addPath(
+    "M30.5 43.5C30.5 42.12 31.62 41 33 41H49.5C50.88 41 52 42.12 52 43.5V53.5C52 54.88 50.88 56 49.5 56H36.5C35.67 56 35 55.33 35 54.5V50C35 48.9 34.1 48 33 48H32C31.17 48 30.5 47.33 30.5 46.5V43.5Z",
+    `${uid}-foot`
+  );
+
+  return svg;
+}
+
+export function createLinCodeWordmarkSvg(className) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 164 40");
+  svg.setAttribute("class", className || "lincode-wordmark");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "LinCode");
+
+  const g = document.createElementNS(ns, "g");
+  g.setAttribute("stroke", "currentColor");
+  g.setAttribute("stroke-width", "4.2");
+  g.setAttribute("stroke-linecap", "round");
+  g.setAttribute("stroke-linejoin", "round");
+
+  const addPath = (d) => {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", d);
+    g.append(p);
+  };
+  const addCircle = (cx, cy, r, parent = g, fill = null) => {
+    const c = document.createElementNS(ns, "circle");
+    c.setAttribute("cx", String(cx));
+    c.setAttribute("cy", String(cy));
+    c.setAttribute("r", String(r));
+    if (fill) c.setAttribute("fill", fill);
+    parent.append(c);
+  };
+
+  // 几何圆润笔画字标：L i n C o d e
+  addPath("M9 8v23h13");
+  addPath("M32 17v14");
+  addPath("M43 31V17m0 5.5c0-4 2.8-6 6.8-6s6.7 2.2 6.7 6.5V31");
+  addPath("M84 12.2A11 11 0 1 0 84 26.8");
+  addCircle(99.5, 24, 7);
+  addCircle(122.5, 24, 7);
+  addPath("M129.5 8v23");
+  addPath("M140.5 23.8h13.5c0-4.2-3-6.8-6.8-6.8a7 7 0 1 0 5.4 11.4");
+  svg.append(g);
+
+  // i 上方的几何品牌点（随 Build 紫 / Plan 蓝呼应）
+  const dot = document.createElementNS(ns, "circle");
+  dot.setAttribute("cx", "32");
+  dot.setAttribute("cy", "9.5");
+  dot.setAttribute("r", "2.7");
+  dot.setAttribute("class", "wordmark-accent-dot");
+  svg.append(dot);
+
   return svg;
 }
 

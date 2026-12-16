@@ -129,15 +129,15 @@ export function renderPromptDock() {
     state.dockSelectedIdx = Math.max(0, Math.min(opts.length - 1, state.dockSelectedIdx));
 
     const headerTitle = item.kind === "escalation"
-      ? "⚡ 提权高危审批 (Escalation)"
+      ? "提权高危操作确认"
       : item.kind === "delete"
-        ? "⚠ 删除确认审批 (Delete)"
-        : `Permission · ${item.toolName}`;
+        ? "删除操作确认"
+        : `LinCode 希望执行 ${item.toolName}`;
     const promptText = item.kind === "escalation"
       ? "检测到提权请求，是否授权继续？"
       : item.kind === "delete"
         ? `确认删除 ${item.targetScope}？`
-        : `是否允许执行 ${item.toolName}？`;
+        : `目标范围：${item.targetScope}`;
 
     const headRow = el("div", "dock-header-row");
     headRow.append(el("span", "dock-header-title", headerTitle));
@@ -179,13 +179,19 @@ export function renderPromptDock() {
     dock.append(optList);
 
     const foot = el("div", "dock-footer");
-    foot.append(el("span", "", "↑↓ select  1-3 quick  enter submit  esc dismiss"));
+    foot.append(el("span", "dock-footer-note", "请选择授权范围"));
     const btns = el("div", "dock-footer-actions");
     const denyBtn = el("button", "tui-btn danger small", "拒绝");
     denyBtn.addEventListener("click", () => void submitApprovalDecision("deny"));
-    const allowBtn = el("button", "tui-btn primary small", "允许执行");
+    btns.append(denyBtn);
+    if (!item.requireExplicitConfirm) {
+      const sessionBtn = el("button", "tui-btn small", "本次会话允许");
+      sessionBtn.addEventListener("click", () => void submitApprovalDecision("allow_session"));
+      btns.append(sessionBtn);
+    }
+    const allowBtn = el("button", "tui-btn primary small", "允许一次");
     allowBtn.addEventListener("click", () => void submitApprovalDecision("allow"));
-    btns.append(denyBtn, allowBtn);
+    btns.append(allowBtn);
     foot.append(btns);
     dock.append(foot);
     return;
@@ -202,12 +208,12 @@ export function renderPromptDock() {
     const opts = getCurrentDockOptions();
     state.dockSelectedIdx = Math.max(0, Math.min(opts.length - 1, state.dockSelectedIdx));
 
-    dock.className = "prompt-dock";
+    dock.className = "prompt-dock kind-question";
     const headRow = el("div", "dock-header-row");
     const headerTitle = draft.questions.length > 1
-      ? `? Questions (${draft.qIdx + 1}/${draft.questions.length})${q.header ? ` · ${q.header}` : ""}`
-      : `? ${q.header || "Questions"}`;
-    headRow.append(el("span", "dock-header-title theme-text", headerTitle));
+      ? `${q.header || "问题确认"} (${draft.qIdx + 1}/${draft.questions.length})`
+      : `${q.header || "问题确认"}`;
+    headRow.append(el("span", "dock-header-title", headerTitle));
 
     if (draft.questions.length > 1) {
       const tabs = el("div", "dock-tabs");
@@ -235,15 +241,16 @@ export function renderPromptDock() {
       const checked = opt.isCustom
         ? draft.customInputs[draft.qIdx].trim() !== ""
         : draft.answers[draft.qIdx].has(opt.label);
-      const row = el("div", `dock-opt${selected ? " selected" : ""}`);
-      const prefix = q.multiple && !opt.isCustom ? (checked ? "[✓] " : "[ ] ") : (checked && !q.multiple ? "● " : "");
-      row.append(el("div", "dock-opt-main", `${i + 1}. ${prefix}${opt.label}`));
+      const row = el("div", `dock-opt${checked ? " active" : ""}${selected ? " selected" : ""}`);
+      const indicator = el("span", `dock-opt-indicator${q.multiple ? " multi" : ""}`, checked ? "✓" : "");
+      const content = el("div", "dock-opt-content");
+      content.append(el("div", "dock-opt-main", opt.label));
 
       if (opt.isCustom && draft.editingCustom) {
         const wrap = el("div", "dock-custom-wrap");
         const input = el("input", "dock-custom-input");
         input.type = "text";
-        input.placeholder = "输入自定义回答后按 Enter…";
+        input.placeholder = "输入自定义回答…";
         input.value = draft.customInputs[draft.qIdx];
         input.addEventListener("compositionstart", () => { state.imeComposing = true; });
         input.addEventListener("compositionend", () => { state.imeComposing = false; });
@@ -270,11 +277,12 @@ export function renderPromptDock() {
           }
         });
         wrap.append(input);
-        row.append(wrap);
+        content.append(wrap);
         setTimeout(() => input.focus(), 0);
       } else if (opt.description) {
-        row.append(el("div", "dock-opt-desc", opt.description));
+        content.append(el("div", "dock-opt-desc", opt.description));
       }
+      row.append(indicator, content);
 
       row.addEventListener("click", (ev) => {
         if (ev.target instanceof HTMLInputElement) return;
@@ -286,7 +294,7 @@ export function renderPromptDock() {
     dock.append(optList);
 
     const foot = el("div", "dock-footer");
-    foot.append(el("span", "", q.multiple ? "↑↓ select  click/enter toggle  ←→ tab  esc cancel" : "↑↓ select  1-9 quick  enter submit  esc cancel"));
+    foot.append(el("span", "dock-footer-note", q.multiple ? "可多选，选好后点击提交" : "点击选项即可提交"));
     const btns = el("div", "dock-footer-actions");
     const cancelBtn = el("button", "tui-btn small", "取消");
     cancelBtn.addEventListener("click", () => void submitQuestionAnswers(true));

@@ -34,25 +34,52 @@ function buildToolBoxNode(entry) {
   if (entry.name === "question" && entry.status !== "error") {
     const args = parseJsonObject(entry.rawArguments);
     const qCount = Array.isArray(args?.questions) ? Math.max(1, args.questions.length) : 1;
-    const qNoun = qCount === 1 ? "question" : "questions";
     const wrap = el("div", "tui-question-summary");
-    wrap.append(el("span", "q-arrow", "→"));
+    const ns = "http://www.w3.org/2000/svg";
+    const icon = document.createElementNS(ns, "svg");
+    icon.setAttribute("class", "q-summary-icon");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("width", "14");
+    icon.setAttribute("height", "14");
+    icon.setAttribute("fill", "none");
+    icon.setAttribute("stroke", "currentColor");
+    icon.setAttribute("stroke-width", "1.9");
+    icon.setAttribute("stroke-linecap", "round");
+    icon.setAttribute("stroke-linejoin", "round");
+    icon.setAttribute("aria-hidden", "true");
+    const circle = document.createElementNS(ns, "circle");
+    circle.setAttribute("cx", "12");
+    circle.setAttribute("cy", "12");
+    circle.setAttribute("r", "10");
+    const p1 = document.createElementNS(ns, "path");
+    p1.setAttribute("d", "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3");
+    const p2 = document.createElementNS(ns, "path");
+    p2.setAttribute("d", "M12 17h.01");
+    icon.append(circle, p1, p2);
+
+    const head = el("button", "q-summary-toggle");
+    head.type = "button";
+    head.append(icon);
     if (entry.status === "running") {
-      wrap.append(document.createTextNode(`Asking ${qCount} ${qNoun}...`));
+      head.append(el("span", "", `正在等待回答 ${qCount} 个问题…`));
+      wrap.append(head);
       return wrap;
     }
-    const elapsed = entry.elapsedMs !== undefined ? ` (${entry.elapsedMs}ms)` : "";
-    wrap.append(document.createTextNode(`Asked ${qCount} ${qNoun}${elapsed}`));
-    if (isToolExpandable(entry)) {
-      const toggle = el("button", "q-toggle", entry.collapsed ? "[Ctrl+O 展开]" : "[Ctrl+O 收起]");
-      toggle.addEventListener("click", () => {
+    const sec = entry.elapsedMs !== undefined ? ` · ${(entry.elapsedMs / 1000).toFixed(1)}s` : "";
+    head.append(el("span", "", `已提问 ${qCount} 个问题${sec}`));
+    const expandable = isToolExpandable(entry);
+    if (expandable) {
+      const chev = el("span", "q-summary-chev", entry.collapsed ? "›" : "⌄");
+      head.append(chev);
+      head.addEventListener("click", () => {
         entry.collapsed = !entry.collapsed;
         renderTranscript();
       });
-      wrap.append(toggle);
-      if (!entry.collapsed && entry.fullOutput) {
-        wrap.append(el("div", "q-detail", entry.fullOutput));
-      }
+    }
+    wrap.append(head);
+    if (expandable && !entry.collapsed && entry.fullOutput) {
+      const detail = el("div", "q-detail", entry.fullOutput);
+      wrap.append(detail);
     }
     return wrap;
   }
@@ -192,6 +219,114 @@ function buildToolGroupNode(group) {
   return wrap;
 }
 
+function buildQuestionAnswerCard(rawText) {
+  const body = rawText.replace(/^#\s*Questions\r?\n+/i, "").trim();
+  if (!body) return null;
+  const blocks = body.split(/\r?\n\r?\n+/).map((b) => b.trim()).filter(Boolean);
+  if (blocks.length === 0) return null;
+
+  const card = el("div", "qa-answer-card");
+  const head = el("div", "qa-answer-head");
+  head.append(el("span", "qa-answer-badge", "✓ 已回答"));
+  card.append(head);
+
+  const list = el("div", "qa-answer-list");
+  for (const block of blocks) {
+    const lines = block.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const item = el("div", "qa-answer-item");
+    if (lines.length >= 2) {
+      item.append(
+        el("div", "qa-answer-q", lines[0]),
+        el("div", "qa-answer-a", lines.slice(1).join("、"))
+      );
+    } else {
+      item.append(el("div", "qa-answer-a", lines[0]));
+    }
+    list.append(item);
+  }
+  card.append(list);
+  return card;
+}
+
+function isProcessEntry(entry) {
+  if (!entry) return false;
+  if (entry.kind === "reasoning" || entry.kind === "thinking") return true;
+  if (entry.kind === "tool" && entry.name !== "question") return true;
+  return false;
+}
+
+function formatDurationZh(ms) {
+  const sec = Math.max(1, Math.round(ms / 1000));
+  if (sec < 60) return `${sec}秒`;
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return rem > 0 ? `${min}分${rem}秒` : `${min}分钟`;
+}
+
+function buildUnifiedProcessGroup(group, isTailOfTimeline) {
+  const anchor = group[0];
+  const expanded = anchor._processExpanded === true;
+  const running =
+    group.some((e) => e.kind === "thinking" || (e.kind === "tool" && e.status === "running")) ||
+    (state.isRunning && isTailOfTimeline);
+  const hasError = group.some((e) => e.kind === "tool" && e.status === "error");
+  const totalToolMs = group.reduce((acc, e) => acc + (e.kind === "tool" && typeof e.elapsedMs === "number" ? e.elapsedMs : 0), 0);
+
+  let statusLabel = "已完成";
+  if (running) {
+    statusLabel = "执行中…";
+  } else if (totalToolMs > 0) {
+    statusLabel = `${hasError ? "已结束" : "已完成"}，用时 ${formatDurationZh(totalToolMs)}`;
+  } else if (hasError) {
+    statusLabel = "执行结束";
+  }
+
+  const wrap = el("div", `turn-process-group${expanded ? " expanded" : ""}${running ? " running" : ""}`);
+  const toggle = el("button", "turn-process-toggle");
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+
+  const ns = "http://www.w3.org/2000/svg";
+  const chev = document.createElementNS(ns, "svg");
+  chev.setAttribute("class", "turn-process-chev");
+  chev.setAttribute("viewBox", "0 0 24 24");
+  chev.setAttribute("width", "14");
+  chev.setAttribute("height", "14");
+  chev.setAttribute("fill", "none");
+  chev.setAttribute("stroke", "currentColor");
+  chev.setAttribute("stroke-width", "1.9");
+  chev.setAttribute("stroke-linecap", "round");
+  chev.setAttribute("stroke-linejoin", "round");
+  chev.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(ns, "path");
+  p.setAttribute("d", "m6 9 6 6 6-6");
+  chev.append(p);
+
+  toggle.append(el("span", "turn-process-label", statusLabel), chev);
+  toggle.addEventListener("click", () => {
+    anchor._processExpanded = !expanded;
+    renderTranscript();
+  });
+  wrap.append(toggle);
+
+  if (expanded) {
+    const body = el("div", "turn-process-body");
+    for (const item of group) {
+      if (item.kind === "reasoning") {
+        if (item.text && item.text.trim()) {
+          body.append(el("div", "turn-process-reasoning", item.text));
+        }
+      } else if (item.kind === "thinking") {
+        body.append(el("div", "turn-process-thinking", item.text || "思考中…"));
+      } else if (item.kind === "tool") {
+        body.append(buildToolBoxNode(item));
+      }
+    }
+    wrap.append(body);
+  }
+  return wrap;
+}
+
 export function renderTranscript() {
   hooks.onSyncViewMode();
   const timeline = $("timeline");
@@ -201,7 +336,15 @@ export function renderTranscript() {
   for (let i = 0; i < state.entries.length; i++) {
     const entry = state.entries[i];
     if (entry.kind === "user") {
-      timeline.append(el("div", "tui-user-entry", entry.text));
+      const rawText = String(entry.text ?? "");
+      if (rawText.startsWith("# Questions\n") || rawText.startsWith("# Questions\r\n")) {
+        const qaCard = buildQuestionAnswerCard(rawText);
+        if (qaCard) {
+          timeline.append(qaCard);
+          continue;
+        }
+      }
+      timeline.append(el("div", "tui-user-entry", rawText));
       continue;
     }
     if (entry.kind === "assistant") {
@@ -211,16 +354,16 @@ export function renderTranscript() {
       timeline.append(box);
       continue;
     }
-    if (entry.kind === "thinking") {
-      timeline.append(el("div", "tui-thinking-entry", entry.text || "⟳ 思考中..."));
-      continue;
-    }
-    if (entry.kind === "reasoning") {
-      const box = el("div", "tui-reasoning-entry");
-      const stepLabel = entry.step > 0 ? ` · Step ${entry.step}` : "";
-      box.append(el("div", "tui-reasoning-label", `◇ 思考过程${stepLabel}`));
-      box.append(el("div", "tui-reasoning-text", entry.text ?? ""));
-      timeline.append(box);
+    if (isProcessEntry(entry)) {
+      const group = [entry];
+      let j = i + 1;
+      while (j < state.entries.length && isProcessEntry(state.entries[j])) {
+        group.push(state.entries[j]);
+        j++;
+      }
+      const isTail = j >= state.entries.length;
+      timeline.append(buildUnifiedProcessGroup(group, isTail));
+      i = j - 1;
       continue;
     }
     if (entry.kind === "note") {
@@ -309,18 +452,7 @@ export function renderTranscript() {
       continue;
     }
     if (entry.kind === "tool") {
-      const group = [entry];
-      let j = i + 1;
-      while (j < state.entries.length && state.entries[j].kind === "tool") {
-        group.push(state.entries[j]);
-        j++;
-      }
-      if (group.length >= 2) {
-        timeline.append(buildToolGroupNode(group));
-        i = j - 1;
-      } else {
-        timeline.append(buildToolBoxNode(entry));
-      }
+      timeline.append(buildToolBoxNode(entry));
     }
   }
 

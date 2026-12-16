@@ -78,6 +78,7 @@ const FORWARDED_EVENTS: readonly string[] = [
   "session:deleted",
   "session:cleared",
   "session:active-deleted",
+  "models:updated",
   "plugins:changed",
   "subagent:spawned",
   "subagent:progress",
@@ -406,8 +407,22 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         }
         running = true;
         const displayHost = config.host === "::1" ? "[::1]" : config.host;
-        // 启动横幅仅输出一次；令牌通过 URL hash 传递，前端读取后立即抹除地址栏
-        ctx.logger.info(`[web-ui] 服务已启动: http://${displayHost}:${actualPort}/#token=${authToken}`);
+        const baseUrl = `http://${displayHost}:${actualPort}/`;
+        if (process.env["LINCODE_DESKTOP_HOST"] === "1") {
+          // 桌面宿主模式：严禁将令牌写入日志、标准输出或 URL，仅输出就绪元信息供宿主校验端口与 PID
+          ctx.logger.info(`[web-ui] 桌面宿主模式已启动: ${baseUrl}`);
+          process.stdout.write(
+            `LINCODE_DESKTOP_READY ${JSON.stringify({
+              host: config.host,
+              port: actualPort,
+              url: baseUrl,
+              pid: process.pid
+            })}\n`
+          );
+        } else {
+          // 浏览器模式：启动横幅仅输出一次；令牌通过 URL hash 传递，前端读取后立即抹除地址栏
+          ctx.logger.info(`[web-ui] 服务已启动: ${baseUrl}#token=${authToken}`);
+        }
       };
 
       stopImpl = cleanup;

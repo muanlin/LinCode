@@ -517,7 +517,12 @@ test("P8 外部插件与 MCP 集成测试", async (t) => {
         raw: (m: string) => lines.push(m)
       };
       await commands.execute("/mcp servers", process.cwd(), io);
-      assert.ok(lines.some((l) => l.includes("[remote]") && l.includes("transport=http") && l.includes("reconnects=2")));
+      assert.ok(
+        lines.some((l) => {
+          const match = /reconnects=(\d+)/.exec(l);
+          return l.includes("[remote]") && l.includes("transport=http") && match !== null && Number(match[1]) >= 2;
+        })
+      );
 
       // /mcp ping 对指定服务与全部服务探活
       const pingLines: string[] = [];

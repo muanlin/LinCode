@@ -7,6 +7,7 @@
  */
 
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
+import { loadClientPrefs, saveClientPrefsPatch } from "../config/client-prefs.ts";
 import {
   CommandRegistryKey,
   DialogServiceKey,
@@ -65,8 +66,10 @@ export function createModeManagerPlugin(): PluginDefinition<ModeManagerConfig> {
     },
 
     activate(ctx, config) {
-      let currentMode: RuntimeMode = config.defaultMode;
-      let currentPermission: PermissionPolicyMode = config.defaultPermission;
+      const persisted = loadClientPrefs();
+      let currentMode: RuntimeMode = persisted.defaultMode ?? config.defaultMode;
+      let currentPermission: PermissionPolicyMode =
+        persisted.defaultPermission ?? config.defaultPermission;
       const listeners = new Set<(mode: RuntimeMode) => void>();
       const permissionListeners = new Set<(mode: PermissionPolicyMode) => void>();
 
@@ -114,6 +117,7 @@ export function createModeManagerPlugin(): PluginDefinition<ModeManagerConfig> {
           }
           const prev = currentMode;
           currentMode = mode;
+          saveClientPrefsPatch({ defaultMode: mode });
           notify(prev, currentMode);
         },
 
@@ -148,6 +152,7 @@ export function createModeManagerPlugin(): PluginDefinition<ModeManagerConfig> {
           }
           const prev = currentPermission;
           currentPermission = mode;
+          saveClientPrefsPatch({ defaultPermission: mode });
           notifyPermission(prev, currentPermission);
         },
 

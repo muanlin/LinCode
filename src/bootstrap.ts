@@ -725,9 +725,22 @@ export async function runBootstrap(input: string | ApplicationHostOptions = {}):
   const hasCliTui =
     !cli.web && appConfig.plugins.some((p) => p.id === "cli-tui" && p.enabled !== false);
   if (!hasCliTui) {
-    process.once("SIGINT", () => {
+    let shuttingDown = false;
+    const shutdownOnce = (): void => {
+      if (shuttingDown) {
+        return;
+      }
+      shuttingDown = true;
       void runtime.shutdown();
-    });
+    };
+    process.once("SIGINT", shutdownOnce);
+    process.once("SIGTERM", shutdownOnce);
+    if (process.env["LINCODE_DESKTOP_HOST"] === "1") {
+      // 桌面宿主通过关闭子进程 stdin 管道请求优雅停机，避免孤儿进程残留
+      process.stdin.resume();
+      process.stdin.once("end", shutdownOnce);
+      process.stdin.once("close", shutdownOnce);
+    }
   }
 }
 

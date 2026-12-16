@@ -21,6 +21,12 @@ import type {
 } from "../contracts/model.ts";
 import { cloneBuiltinProviders, cloneProvider, resolveThinkingLevels } from "./builtin-providers.ts";
 import { deleteUserCredential, saveUserCredential, type CredentialStoreOptions } from "./user-credentials.ts";
+import {
+  loadClientPrefs,
+  resolveClientPrefsPath,
+  saveClientPrefsPatch,
+  type ClientScope
+} from "../config/client-prefs.ts";
 
 const PROVIDER_ID_PATTERN = /^[a-z][a-z0-9-]*$/;
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -35,6 +41,9 @@ const THINKING_STYLES = new Set<ThinkingWireStyle>(["none", "toggle", "deepseek-
 export interface ModelStoreOptions {
   /** 显式指定 models.json 路径；false 表示仅内存态 */
   path?: string | false | undefined;
+  /** 显式指定客户端偏好文件路径（隔离 CLI / Desktop 各自选中的默认模型）；false 表示回退写入 models.json */
+  clientPrefsPath?: string | false | undefined;
+  clientScope?: ClientScope | undefined;
   env?: Readonly<Record<string, string | undefined>> | undefined;
   warn?: ((message: string) => void) | undefined;
   /** 凭证存储选项（默认使用与全局一致的用户凭证文件/内存态） */
@@ -300,6 +309,7 @@ function stripProviderForStorage(provider: ModelProviderConfig): Record<string, 
 
 export class ModelStore {
   private readonly filePath: string | undefined;
+  private readonly clientPrefsPath: string | undefined;
   private readonly warn: (message: string) => void;
   private readonly builtins: readonly ModelProviderConfig[];
   private readonly credentialOptions: CredentialStoreOptions;
@@ -308,14 +318,21 @@ export class ModelStore {
 
   constructor(options: ModelStoreOptions = {}) {
     this.warn = options.warn ?? (() => {});
+    const env = options.env ?? process.env;
     this.filePath =
       options.path === false
         ? undefined
         : typeof options.path === "string"
           ? options.path
-          : resolveModelsConfigPath(options.env ?? process.env);
+          : resolveModelsConfigPath(env);
+    this.clientPrefsPath =
+      options.clientPrefsPath === false
+        ? undefined
+        : typeof options.clientPrefsPath === "string"
+          ? options.clientPrefsPath
+          : resolveClientPrefsPath({ scope: options.clientScope, env });
     this.builtins = cloneBuiltinProviders();
-    this.credentialOptions = options.credentials ?? { env: options.env ?? process.env };
+    this.credentialOptions = options.credentials ?? { env };
     this.load();
   }
 
@@ -323,22 +340,31 @@ export class ModelStore {
   load(): void {
     this.overrides = new Map();
     this.active = undefined;
-    if (!this.filePath || !existsSync(this.filePath)) {
-      return;
+    if (this.filePath && existsSync(this.filePath)) {
+      this.loadSharedModelsFile(this.filePath);
     }
+    if (this.clientPrefsPath) {
+      const scopedActive = loadClientPrefs({ path: this.clientPrefsPath }).activeModel;
+      if (scopedActive) {
+        this.active = scopedActive;
+      }
+    }
+  }
+
+  private loadSharedModelsFile(filePath: string): void {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(readFileSync(this.filePath, "utf8")) as unknown;
+      parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
     } catch (err: unknown) {
       this.warn(
-        `模型配置 '${this.filePath}' 解析失败，已降级为仅使用内置提供商: ${
+        `模型配置 '${filePath}' 解析失败，已降级为仅使用内置提供商: ${
           err instanceof Error ? err.message : String(err)
         }`
       );
       return;
     }
     if (!isRecord(parsed)) {
-      this.warn(`模型配置 '${this.filePath}' 格式非法，已降级为仅使用内置提供商`);
+      this.warn(`模型配置 '${filePath}' 格式非法，已降级为仅使用内置提供商`);
       return;
     }
     const providers = parsed["providers"];
@@ -384,6 +410,14 @@ export class ModelStore {
     }
   }
 
+  private saveActive(): void {
+    if (this.clientPrefsPath) {
+      saveClientPrefsPatch({ activeModel: this.active }, { path: this.clientPrefsPath });
+      return;
+    }
+    this.save();
+  }
+
   private save(): void {
     if (!this.filePath) {
       return;
@@ -394,7 +428,7 @@ export class ModelStore {
     }
     const payload: StoredModelsFile = {
       version: 1,
-      ...(this.active ? { active: this.active } : {}),
+      ...(!this.clientPrefsPath && this.active ? { active: this.active } : {}),
       providers
     };
     const text = `${JSON.stringify(payload, null, 2)}\n`;
@@ -471,7 +505,7 @@ export class ModelStore {
       modelId,
       thinkingLevel: thinkingLevel ?? null
     };
-    this.save();
+    this.saveActive();
     return { ...this.active };
   }
 
@@ -480,12 +514,12 @@ export class ModelStore {
       return;
     }
     this.active = { ...this.active, thinkingLevel };
-    this.save();
+    this.saveActive();
   }
 
   clearActive(): void {
     this.active = undefined;
-    this.save();
+    this.saveActive();
   }
 
   private upsertOverride(provider: ModelProviderConfig): void {
@@ -539,6 +573,7 @@ export class ModelStore {
     this.overrides.delete(providerId);
     if (this.active?.providerId === providerId) {
       this.active = undefined;
+      this.saveActive();
     }
     this.save();
     return true;
@@ -566,7 +601,7 @@ export class ModelStore {
         if (!provider.models[0]) {
           this.active = undefined;
         }
-        this.save();
+        this.saveActive();
       }
     }
     return provider;

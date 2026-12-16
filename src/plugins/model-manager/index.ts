@@ -6,6 +6,8 @@
  * 单一配置文件：~/.lincode/models.json（可被 LINCODE_MODELS_CONFIG_PATH 覆盖）。
  */
 
+import { existsSync, mkdirSync, watch, type FSWatcher } from "node:fs";
+import { basename, dirname } from "node:path";
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../../contracts/plugin.ts";
 import type {
   DiscoveredModelInfo,
@@ -30,7 +32,7 @@ import {
   type SlashCommandIo,
   type ModelSwitcherService
 } from "../../contracts/services.ts";
-import { ModelStore, type ModelStoreOptions } from "../../model/model-store.ts";
+import { ModelStore, resolveModelsConfigPath, type ModelStoreOptions } from "../../model/model-store.ts";
 import { resolveThinkingLevels } from "../../model/builtin-providers.ts";
 import { createProtocolProvider } from "../../model/provider-factory.ts";
 import { discoverAvailableModels, filterDiscoveredModels, isModelApiProtocol } from "../../model/model-discovery.ts";
@@ -39,6 +41,7 @@ import {
   deleteUserCredential,
   getMaskedUserCredential,
   getUserCredentialSource,
+  resolveCredentialsPath,
   resolveUserCredential,
   saveUserCredential,
   type CredentialStoreOptions
@@ -652,7 +655,70 @@ export function createModelManagerPlugin(): PluginDefinition<ModelManagerConfig>
 
       ctx.provide(ModelProviderKey, dynamicProvider);
       ctx.provide(ModelSwitcherKey, service);
+
+      // 监听 ~/.lincode/models.json 与 credentials.json 外部变更，实时重载并广播 models:updated
+      const watchedFiles = new Set<string>();
+      const watchDirs = new Set<string>();
+      const modelsFilePath = config.configPath ?? resolveModelsConfigPath();
+      const credsFilePath = config.credentialsPath ?? resolveCredentialsPath();
+      if (modelsFilePath) {
+        watchedFiles.add(basename(modelsFilePath).toLowerCase());
+        watchDirs.add(dirname(modelsFilePath));
+      }
+      if (credsFilePath) {
+        watchedFiles.add(basename(credsFilePath).toLowerCase());
+        watchDirs.add(dirname(credsFilePath));
+      }
+      const watchers: FSWatcher[] = [];
+      let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+      const scheduleExternalReload = (): void => {
+        if (reloadTimer) clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => {
+          reloadTimer = undefined;
+          try {
+            store.load();
+            activeSelection = store.getActive();
+            normalizeActive(false);
+            rebuildUnderlying();
+            void ctx.emit("models:updated", { reason: "config-file-changed" });
+          } catch (err: unknown) {
+            ctx.logger.warn(`热重载模型配置失败: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }, 250);
+        reloadTimer.unref?.();
+      };
+      for (const dir of watchDirs) {
+        try {
+          if (!existsSync(dir)) {
+            mkdirSync(dir, { recursive: true });
+          }
+          const watcher = watch(dir, { persistent: false }, (_eventType, filename) => {
+            if (!filename || watchedFiles.has(String(filename).toLowerCase())) {
+              scheduleExternalReload();
+            }
+          });
+          watcher.on("error", () => {
+            // 忽略平台文件监听瞬时错误
+          });
+          watchers.push(watcher);
+        } catch {
+          // 不可写或不支持监听的目录静默跳过
+        }
+      }
+
       ctx.onDispose(() => {
+        if (reloadTimer) {
+          clearTimeout(reloadTimer);
+          reloadTimer = undefined;
+        }
+        for (const watcher of watchers) {
+          try {
+            watcher.close();
+          } catch {
+            // ignore
+          }
+        }
+        watchers.length = 0;
         listeners.clear();
       });
 

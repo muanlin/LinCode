@@ -49,16 +49,17 @@ export async function openModelsModal(pushHistory = false) {
   }
 
   openModal({
-    title: "模型切换 (Models)",
-    subtitle: `当前: ${formatModelDisplayName(state.currentModel?.name ?? "LinCode")}`,
-    size: "large",
+    title: "模型切换",
+    subtitle: `当前模型：${formatModelDisplayName(state.currentModel?.name ?? "LinCode")}`,
+    size: "medium",
     searchable: true,
-    searchPlaceholder: "搜索模型或提供商…",
+    searchPlaceholder: "搜索模型或服务商…",
+    emptyText: "当前暂无可切换的在线模型（如处于离线 Mock 模式，可点击下方「提供商管理」查看或添加模型服务商）",
     items,
-    footerHint: "Enter 切换模型 · 未配置 Key 自动跳转录入 · Ctrl+K / 按钮配 Key",
+    footerHint: "点击模型即可切换，未配置密钥时将自动引导录入",
     actions: [
       {
-        label: "配置 API Key (Ctrl+K)",
+        label: "配置 API Key",
         onClick: (item) => {
           const target = item?.entry ?? state.models.find((e) => e.envNames.length > 0);
           if (!target || target.envNames.length === 0) {
@@ -111,7 +112,7 @@ export function openApiKeyModal(entry, pushHistory = true) {
     maskInput: true,
     inputHint: `请输入 ${envName}：将保存到服务端用户目录的受限权限凭证文件（~/.lincode/credentials.json，仅当前用户可读写），绝不写入日志或工作区配置`,
     inputPlaceholder: "粘贴 API Key…",
-    footerHint: "Enter 保存并刷新 · Esc 返回",
+    footerHint: "保存后将自动刷新可用模型列表",
     onSubmitInput: async (val) => {
       if (!val.trim()) return;
       try {
@@ -140,9 +141,10 @@ export async function openThinkingModal(pushHistory = false) {
   const choices = [null, ...supported];
   const cur = state.currentModel?.thinkingLevel ?? null;
   openModal({
-    title: "思考强度 (Thinking effort)",
+    title: "思考强度",
     subtitle: formatModelDisplayName(state.currentModel?.name ?? ""),
     size: "compact",
+    footerHint: "点击档位即可立即生效",
     items: choices.map((lv) => ({
       id: lv ?? "__default__",
       label: formatThinkingLabel(lv).text,
@@ -199,8 +201,8 @@ export async function openProviderManagerModal(pushHistory = true) {
   await hooks.onRefreshModels();
   const providers = state.modelProviders ?? [];
   openModal({
-    title: "提供商管理 (Providers)",
-    subtitle: `共 ${providers.length} 个提供商 · 当前: ${state.currentModel?.name ?? "未配置模型"}`,
+    title: "提供商管理",
+    subtitle: `共 ${providers.length} 个提供商 · 当前：${state.currentModel?.name ?? "未配置模型"}`,
     size: "large",
     items: providers.map((p) => ({
       id: p.id,
@@ -212,7 +214,7 @@ export async function openProviderManagerModal(pushHistory = true) {
       badgeWarn: !p.hasApiKey,
       provider: p
     })),
-    footerHint: "Enter 编辑 · 下方按钮可添加/发现模型/删除或重置",
+    footerHint: "点击列表项编辑，或通过下方按钮添加与发现模型",
     actions: [
       {
         label: "添加提供商",
@@ -470,26 +472,31 @@ export async function openDiscoverModal(provider, pushHistory = true) {
 export async function openSessionsModal(pushHistory = false) {
   await hooks.onRefreshSessions();
   openModal({
-    title: "会话管理 (Sessions)",
-    subtitle: `共 ${state.sessions.length} 个会话 · 当前: ${state.sessionId}`,
+    title: "会话管理",
+    subtitle: `共 ${state.sessions.length} 个会话 · 当前：${state.sessionId}`,
     size: "large",
     searchable: true,
     searchPlaceholder: "搜索会话 ID 或摘要…",
     items: state.sessions.map((s) => ({
       id: s.sessionId,
-      label: s.sessionId,
-      description: s.preview || `${s.messageCount} 条消息`,
-      badge: s.active ? "✓ 当前" : `${s.messageCount} msgs`,
+      label: (s.preview && s.preview.trim()) ? s.preview.trim() : s.sessionId,
+      description: `${s.sessionId} · ${s.messageCount} 条消息`,
+      badge: s.active ? "✓ 当前" : `${s.messageCount} 条`,
       session: s
     })),
+    footerHint: "点击会话切换；如需删除指定会话，建议在左侧会话行点击 ⋮ 菜单",
     actions: [
       {
         label: "+ 新建",
         onClick: async () => {
-          await post("/api/sessions", {});
-          closeModal();
-          await hooks.onRefreshSessions();
-          await hooks.onReloadCurrentMessages();
+          try {
+            await post("/api/sessions", {});
+            closeModal();
+            await hooks.onRefreshSessions();
+            await hooks.onReloadCurrentMessages();
+          } catch (err) {
+            showToast(`新建会话失败: ${err.message}`, "error");
+          }
         }
       },
       {
@@ -519,14 +526,21 @@ export async function openSessionsModal(pushHistory = false) {
         }
       },
       {
-        label: "删除",
+        label: "删除当前选中",
         danger: true,
         onClick: async (item) => {
           if (!item) return;
-          await api(`/api/sessions/${encodeURIComponent(item.id)}`, { method: "DELETE" });
-          showToast(`已删除会话 ${item.id}`);
-          await openSessionsModal(false);
-          await hooks.onReloadCurrentMessages();
+          try {
+            await api(`/api/sessions/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+            showToast(`已删除会话 ${item.id}`);
+            await openSessionsModal(false);
+            await hooks.onReloadCurrentMessages();
+          } catch (err) {
+            const msg = err?.message || "删除会话失败";
+            state.modal.statusMessage = `✗ ${msg}`;
+            renderModal();
+            showToast(msg, "error");
+          }
         }
       }
     ],

@@ -40,6 +40,8 @@ import type { ChatMessage as ModelChatMessage, ContentPart, ThinkingLevel } from
 import { inferMimeTypeFromFilename, validateContentParts } from "../context/attachments.ts";
 import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
 import { listSafeWorkspaceFiles } from "../context/project-memory.ts";
+import { resolveModelsConfigPath } from "../model/model-store.ts";
+import { resolveCredentialsPath } from "../model/user-credentials.ts";
 import { APP_VERSION } from "../version.ts";
 import { normalizeModelProviderConfig } from "../model/model-store.ts";
 import { isModelApiProtocol } from "../model/model-discovery.ts";
@@ -105,7 +107,8 @@ const STATIC_FILES: Readonly<Record<string, { file: string; contentType: string 
   "/modals.js": { file: "modals.js", contentType: "text/javascript; charset=utf-8" },
   "/prompt-dock.js": { file: "prompt-dock.js", contentType: "text/javascript; charset=utf-8" },
   "/state.js": { file: "state.js", contentType: "text/javascript; charset=utf-8" },
-  "/transcript.js": { file: "transcript.js", contentType: "text/javascript; charset=utf-8" }
+  "/transcript.js": { file: "transcript.js", contentType: "text/javascript; charset=utf-8" },
+  "/favicon.svg": { file: "favicon.svg", contentType: "image/svg+xml; charset=utf-8" }
 };
 
 function asRecord(raw: unknown): Record<string, unknown> {
@@ -529,7 +532,11 @@ export function createWebApiHandler(
       const switcher = requireService(deps.modelSwitcher, "模型管理");
       sendJson(res, 200, {
         providers: switcher.listProviders(),
-        active: switcher.getActiveSelection?.() ?? null
+        active: switcher.getActiveSelection?.() ?? null,
+        configFiles: {
+          modelsPath: resolveModelsConfigPath() ?? null,
+          credentialsPath: resolveCredentialsPath() ?? null
+        }
       });
       return;
     }
@@ -959,26 +966,43 @@ export function createWebApiHandler(
           return;
         }
         if (method === "DELETE" && action === undefined && segments.length === 3) {
-          if (deps.sessionManager) {
-            if (sessionId === currentSessionId() && deps.sessionManager.deleteActiveSession) {
-              const deleteActive = deps.sessionManager.deleteActiveSession.bind(deps.sessionManager);
-              const switched = await withIdle(() => deleteActive());
-              sendJson(res, 200, {
-                deleted: true,
-                activeReset: true,
-                sessionId: switched.sessionId
-              });
+          try {
+            if (deps.sessionManager) {
+              if (sessionId === currentSessionId() && deps.sessionManager.deleteActiveSession) {
+                const deleteActive = deps.sessionManager.deleteActiveSession.bind(deps.sessionManager);
+                const switched = await withIdle(() => deleteActive());
+                sendJson(res, 200, {
+                  deleted: true,
+                  activeReset: true,
+                  sessionId: switched.sessionId
+                });
+                return;
+              }
+              const deleteSession = deps.sessionManager.deleteSession.bind(deps.sessionManager);
+              await withIdle(() => deleteSession(sessionId));
+              sendJson(res, 200, { deleted: true });
               return;
             }
-            const deleteSession = deps.sessionManager.deleteSession.bind(deps.sessionManager);
-            await withIdle(() => deleteSession(sessionId));
-            sendJson(res, 200, { deleted: true });
+            const deleter = deps.sessionService.deleteSession?.bind(deps.sessionService);
+            const deleted = deleter ? await withIdle(async () => deleter(sessionId)) : false;
+            sendJson(res, 200, { deleted });
             return;
+          } catch (err: unknown) {
+            if (err instanceof HttpError) {
+              throw err;
+            }
+            const code =
+              err instanceof Error && "code" in err
+                ? String((err as NodeJS.ErrnoException).code ?? "")
+                : "";
+            if (code === "EPERM" || code === "EACCES") {
+              throw new HttpError(
+                403,
+                "无法删除会话文件：目录权限拒绝删除（请检查工作区 .lincode/sessions 的文件系统权限）"
+              );
+            }
+            throw new HttpError(400, err instanceof Error ? err.message : "删除会话失败");
           }
-          const deleter = deps.sessionService.deleteSession?.bind(deps.sessionService);
-          const deleted = deleter ? await withIdle(async () => deleter(sessionId)) : false;
-          sendJson(res, 200, { deleted });
-          return;
         }
       }
 
