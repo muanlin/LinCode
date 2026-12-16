@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.5.6",
-  "generatedAt": "2026-12-16T05:06:05.993Z",
+  "version": "1.5.7",
+  "generatedAt": "2026-12-16T05:15:41.763Z",
   "minNodeVersion": "24.0.0",
   "pluginApiVersion": "1.0",
   "repo": "muanlin/LinCode",
@@ -52,6 +52,7 @@
         "plugin:tool-files-edit",
         "plugin:tool-files-read",
         "plugin:tool-files-write",
+        "plugin:tool-lsp",
         "plugin:tool-native-c",
         "plugin:tool-question",
         "plugin:tool-shell",
@@ -590,6 +591,16 @@
         "src/plugins/tool-files-write.ts"
       ]
     },
+    "plugin:tool-lsp": {
+      "description": "内置插件 tool-lsp",
+      "requires": [
+        "kernel",
+        "tools"
+      ],
+      "files": [
+        "src/plugins/tool-lsp.ts"
+      ]
+    },
     "plugin:tool-native-c": {
       "description": "内置插件 tool-native-c",
       "requires": [
@@ -734,6 +745,7 @@
         "src/tools/files-read.ts",
         "src/tools/files-write.ts",
         "src/tools/html-text.ts",
+        "src/tools/lsp-client.ts",
         "src/tools/mcp-transport.ts",
         "src/tools/native-bridge.ts",
         "src/tools/path-suggest.ts",
@@ -753,6 +765,7 @@
         "storage"
       ],
       "files": [
+        "src/cli/acp-server.ts",
         "src/cli/headless.ts",
         "src/cli/session-export.ts",
         "src/ui/dialog-controller.ts",
@@ -812,13 +825,18 @@
     },
     "src/bootstrap.ts": {
       "module": "app",
-      "sha256": "7e1aee6c14e800f23adb89aa6ea1961ed3c311d6b39c38eef82888c05c4c790b",
-      "size": 27753
+      "sha256": "80a4a7f6b61f2bcb6a950413d8db949db9c273aa41949a589f4b3ddcb5a3460b",
+      "size": 28084
     },
     "src/catalog.ts": {
       "module": "app",
-      "sha256": "09d3347a95f611ffe612aaeaf6ddcb2bad7f029b472c6d1650ed706229269f2b",
-      "size": 8494
+      "sha256": "36ee9e99035b3ce9e38e5ba2482fa23aa9c3733930593caeaf8f64262e6439e8",
+      "size": 8663
+    },
+    "src/cli/acp-server.ts": {
+      "module": "ui",
+      "sha256": "be0b24eea8eec45024859c54b8392f50b052fc8631074bf6e054cda052bec536",
+      "size": 7453
     },
     "src/cli/headless.ts": {
       "module": "ui",
@@ -837,8 +855,8 @@
     },
     "src/config/cli-args.ts": {
       "module": "config",
-      "sha256": "86c712998bfe1545b0cf6b8922d5788f716f72f3008197428d9c4a16eb08573d",
-      "size": 16459
+      "sha256": "74332effeeed0204637ddc1d7c5c18a2ea2d837deef6344e79242ec313065bb7",
+      "size": 16863
     },
     "src/config/host-workspace.ts": {
       "module": "config",
@@ -907,8 +925,8 @@
     },
     "src/contracts/services/agent-ext.ts": {
       "module": "kernel",
-      "sha256": "f94aeb7b14f4c2dcc2fa94e7c67e1128ddf26ddd594ec231c5da1e8e2bb9b7ca",
-      "size": 11618
+      "sha256": "cdee24586cc8c8adc8bc591f804dcb47a38e3f793c91a84aed29d71b608f8c07",
+      "size": 12081
     },
     "src/contracts/services/core.ts": {
       "module": "kernel",
@@ -1157,8 +1175,8 @@
     },
     "src/plugins/compaction-basic.ts": {
       "module": "plugin:compaction-basic",
-      "sha256": "c427b44c8d26e4365bc96c14fb08fd1bbca20b4d1ff7e717048f24ecd9620c98",
-      "size": 18437
+      "sha256": "867b1a08721164fb31deedbaaccdb8791fb50170934863f0f53bbe0bb6ef36ed",
+      "size": 18854
     },
     "src/plugins/context-basic.ts": {
       "module": "plugin:context-basic",
@@ -1197,8 +1215,8 @@
     },
     "src/plugins/model-manager/index.ts": {
       "module": "plugin:model-manager",
-      "sha256": "c5590e32162c87bb4f64e5fe7eacdb210c3117685dd8645c6997169a351982b3",
-      "size": 37953
+      "sha256": "43278e7b87cbec56f955426a324c7ab59aa42a7400dff4b07c17593cb1a46210",
+      "size": 41144
     },
     "src/plugins/model-manager/modals.ts": {
       "module": "plugin:model-manager",
@@ -1334,6 +1352,11 @@
       "module": "plugin:tool-files-write",
       "sha256": "1cf40e0833568ca196cde802849acc10676c5395d7bebef70fc33481d34b449f",
       "size": 2421
+    },
+    "src/plugins/tool-lsp.ts": {
+      "module": "plugin:tool-lsp",
+      "sha256": "9d50237c2b670d5cd913068ac6ff8466b00e817eeb737e08cc3124bdaf411576",
+      "size": 5796
     },
     "src/plugins/tool-native-c.ts": {
       "module": "plugin:tool-native-c",
@@ -1589,6 +1612,11 @@
       "module": "tools",
       "sha256": "3500fb7e146e647f8bf6d99c2befeb85725677b08d0ea2f9ebd61ac1f07ea379",
       "size": 6576
+    },
+    "src/tools/lsp-client.ts": {
+      "module": "tools",
+      "sha256": "1b624f1ada52b4f4bd1d0e7d14f84c94f4bf79906049808833c5dd1f54e49237",
+      "size": 19556
     },
     "src/tools/mcp-transport.ts": {
       "module": "tools",

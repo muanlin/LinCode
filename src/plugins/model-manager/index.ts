@@ -217,6 +217,8 @@ export function createModelManagerPlugin(): PluginDefinition<ModelManagerConfig>
       }
       normalizeActive(false);
 
+      let fastModelTarget: string | undefined;
+      let fastProviderCache: { target: string; provider: ModelProvider } | undefined;
       const rebuildUnderlying = (): void => {
         underlying = undefined;
         const current = activeProviderAndModel();
@@ -596,6 +598,50 @@ export function createModelManagerPlugin(): PluginDefinition<ModelManagerConfig>
         getMaskedApiKey(envName: string) {
           return getMaskedUserCredential(envName, process.env, credentialOptions);
         },
+        getFastModel(): ModelProvider | undefined {
+          const target = fastModelTarget ?? process.env["LINCODE_FAST_MODEL"]?.trim();
+          if (!target) {
+            return undefined;
+          }
+          if (fastProviderCache && fastProviderCache.target === target) {
+            return fastProviderCache.provider;
+          }
+          try {
+            const { provider, model } = resolveTarget(target);
+            const apiKey = resolveProviderKey(provider);
+            if (!apiKey) {
+              return undefined;
+            }
+            const built = createProtocolProvider(provider, model, apiKey, undefined);
+            fastProviderCache = { target, provider: built };
+            return built;
+          } catch {
+            return undefined;
+          }
+        },
+        getFastModelId(): string | undefined {
+          return fastModelTarget ?? process.env["LINCODE_FAST_MODEL"]?.trim() ?? undefined;
+        },
+        setFastModel(target: string | null) {
+          if (target === null || target.trim() === "") {
+            fastModelTarget = undefined;
+            fastProviderCache = undefined;
+            return {};
+          }
+          const { provider, model } = resolveTarget(target.trim());
+          const apiKey = resolveProviderKey(provider);
+          if (!apiKey) {
+            const envNames = providerKeyEnvNames(provider);
+            throw new Error(
+              `配置轻量辅助模型 '${provider.id}/${model.id}' 失败：未检测到 API Key (${envNames.join(" / ")})`
+            );
+          }
+          const canonical = `${provider.id}/${model.id}`;
+          const built = createProtocolProvider(provider, model, apiKey, undefined);
+          fastModelTarget = canonical;
+          fastProviderCache = { target: canonical, provider: built };
+          return { provider: built, entry: entryFor(provider, model, false) };
+        },
         onChange(listener: (provider: ModelProvider) => void): Disposer {
           listeners.add(listener);
           return () => {
@@ -777,6 +823,30 @@ export function createModelManagerPlugin(): PluginDefinition<ModelManagerConfig>
         }
         const parts = raw.split(/\s+/);
         const sub = (parts[0] ?? "").toLowerCase();
+        if (sub === "fast") {
+          const arg = parts.slice(1).join(" ").trim();
+          if (!arg) {
+            const curFast = service.getFastModelId?.();
+            io.info(
+              curFast
+                ? `当前轻量辅助模型（用于上下文压缩/摘要）: ${curFast}。使用 /models fast off 关闭。`
+                : "当前未配置轻量辅助模型（默认复用主模型）。用法: /models fast <provider/model> | /models fast off"
+            );
+            return;
+          }
+          if (arg.toLowerCase() === "off" || arg.toLowerCase() === "clear" || arg.toLowerCase() === "none") {
+            service.setFastModel?.(null);
+            io.info("已关闭轻量辅助模型路由，上下文压缩将复用当前主模型。");
+            return;
+          }
+          try {
+            const res = service.setFastModel?.(arg);
+            io.info(`已设置轻量辅助模型: ${res?.entry?.id ?? arg}（上下文压缩与摘要将自动路由至该模型）。`);
+          } catch (err: unknown) {
+            io.error(err instanceof Error ? err.message : String(err));
+          }
+          return;
+        }
         if (sub === "providers") {
           printProviders(io);
           return;

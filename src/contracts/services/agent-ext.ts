@@ -51,6 +51,12 @@ export interface ModelSwitcherService {
     apiKey: string
   ): { updatedEnvName: string; reloadedActive: boolean };
   getMaskedApiKey?(envName: string): string | undefined;
+  /** 获取轻量辅助模型（用于上下文压缩/摘要等后台任务，未配置时返回 undefined 并回退主模型） */
+  getFastModel?(): ModelProvider | undefined;
+  /** 获取当前配置的轻量辅助模型标识（如 `deepseek/deepseek-chat`） */
+  getFastModelId?(): string | undefined;
+  /** 设置或清除（传 null）轻量辅助模型 */
+  setFastModel?(target: string | null): { provider?: ModelProvider; entry?: ModelCatalogEntry };
   onChange(listener: (provider: ModelProvider) => void): Disposer;
 }
 

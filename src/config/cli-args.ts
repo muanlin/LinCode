@@ -45,6 +45,7 @@ export interface BootstrapCliArgs {
   rollbackUpdate: boolean;
   noUpdateCheck: boolean;
   web: boolean;
+  acp: boolean;
   port?: number | undefined;
   print: boolean;
   prompt?: string | undefined;
@@ -106,6 +107,7 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
   let rollbackUpdate = false;
   let noUpdateCheck = false;
   let web = false;
+  let acp = false;
   let port: number | undefined;
   let print = false;
   let prompt: string | undefined;
@@ -129,6 +131,10 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
       const sub = arg.toLowerCase();
       if (sub === "web") {
         web = true;
+        continue;
+      }
+      if (sub === "acp") {
+        acp = true;
         continue;
       }
       if (sub === "run") {
@@ -209,6 +215,8 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
       noUpdateCheck = true;
     } else if (arg === "--web") {
       web = true;
+    } else if (arg === "--acp") {
+      acp = true;
     } else if (arg === "-c" || arg === "--continue") {
       continueSession = true;
     } else if (arg === "--no-local-config") {
@@ -310,6 +318,9 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
   if (web && print) {
     throw new Error("CLI 参数 --web 与 --print 不能同时使用");
   }
+  if (acp && (web || print)) {
+    throw new Error("CLI 参数 --acp 不能与 --web 或 --print 同时使用");
+  }
   if (continueSession && sessionId !== undefined) {
     throw new Error("CLI 参数 --continue (-c) 与 --session / --resume 不能同时使用");
   }
@@ -332,6 +343,7 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
     rollbackUpdate,
     noUpdateCheck,
     web,
+    acp,
     port,
     print,
     prompt,
@@ -356,6 +368,7 @@ export function formatCliHelpText(version: string): string {
     "用法:",
     "  lincode [选项]                    启动全屏交互终端 (TUI)",
     "  lincode web [--port <port>]       一键启动 Web UI 浏览器工作台",
+    "  lincode acp                       以 ACP (Agent Client Protocol) Stdio 模式启动（供编辑器接入）",
     "  lincode run <prompt> [选项]       无头单轮执行任务并退出（等价 --print）",
     "  lincode update [选项]             检查并更新 LinCode 框架",
     "  lincode doctor                    执行环境与安全配置自检",

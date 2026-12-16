@@ -15,6 +15,7 @@ import {
   CommandRegistryKey,
   CompactionServiceKey,
   ModelProviderKey,
+  ModelSwitcherKey,
   SessionServiceKey,
   type CompactionOptions,
   type CompactionResult,
@@ -78,7 +79,7 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
     requires: [ModelProviderKey, SessionServiceKey],
-    optionalRequires: [CommandRegistryKey],
+    optionalRequires: [CommandRegistryKey, ModelSwitcherKey],
     provides: [CompactionServiceKey],
 
     validateConfig(raw: unknown): CompactionBasicConfig {
@@ -375,23 +376,31 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
           let usedFallbackSummary = false;
 
           if (config.enableLlmSummary) {
-            try {
-              const promptMessages = buildCompactionSummaryPrompt(
-                split.newGroupsToCompact,
-                existingState?.summary,
-                options?.instructions
-              );
-              const response = await model.complete({
-                messages: promptMessages,
-                maxTokens: 2048,
-                signal: options?.signal
-              });
-              summaryText = response.content.trim();
-            } catch (err: unknown) {
-              if (options?.signal?.aborted) {
-                throw err;
+            const fastModel = ctx.getOptional(ModelSwitcherKey)?.getFastModel?.();
+            const promptMessages = buildCompactionSummaryPrompt(
+              split.newGroupsToCompact,
+              existingState?.summary,
+              options?.instructions
+            );
+            const candidates: ModelProvider[] =
+              fastModel && fastModel !== model ? [fastModel, model] : [model];
+            for (const candidate of candidates) {
+              try {
+                const response = await candidate.complete({
+                  messages: promptMessages,
+                  maxTokens: 2048,
+                  signal: options?.signal
+                });
+                summaryText = response.content.trim();
+                if (summaryText !== "") {
+                  break;
+                }
+              } catch (err: unknown) {
+                if (options?.signal?.aborted) {
+                  throw err;
+                }
+                summaryText = "";
               }
-              summaryText = "";
             }
           }
 

@@ -20,6 +20,7 @@ import { createFilesEditToolPlugin } from "./plugins/tool-files-edit.ts";
 import { createFilesWriteToolPlugin } from "./plugins/tool-files-write.ts";
 import { createFilesDeleteToolPlugin } from "./plugins/tool-files-delete.ts";
 import { createCodeSearchToolPlugin } from "./plugins/tool-code-search.ts";
+import { createLspToolPlugin } from "./plugins/tool-lsp.ts";
 import { createWebToolsPlugin } from "./plugins/tool-web.ts";
 import { createShellToolPlugin } from "./plugins/tool-shell.ts";
 import { createQuestionToolPlugin } from "./plugins/tool-question.ts";
@@ -80,6 +81,7 @@ export function createBuiltinCatalog(
   catalog.set("tool-files-write", () => createFilesWriteToolPlugin() as PluginDefinition<unknown>);
   catalog.set("tool-files-delete", () => createFilesDeleteToolPlugin() as PluginDefinition<unknown>);
   catalog.set("tool-code-search", () => createCodeSearchToolPlugin() as PluginDefinition<unknown>);
+  catalog.set("tool-lsp", () => createLspToolPlugin(workspace?.workspaceDir) as PluginDefinition<unknown>);
   catalog.set("tool-web", () => createWebToolsPlugin() as PluginDefinition<unknown>);
   catalog.set("tool-shell", () => createShellToolPlugin() as PluginDefinition<unknown>);
   catalog.set("tool-question", () => createQuestionToolPlugin());

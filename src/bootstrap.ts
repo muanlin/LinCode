@@ -33,6 +33,7 @@ import {
   parseBootstrapCliArgs
 } from "./config/cli-args.ts";
 import { resolveHeadlessPrompt, runHeadlessPrintTurn } from "./cli/headless.ts";
+import { runAcpStdioServer } from "./cli/acp-server.ts";
 import { parseSessionExportArgs, runSessionExport, SESSION_EXPORT_USAGE } from "./cli/session-export.ts";
 import { resolveLinCodePackageRoot } from "./core/shared/package-root.ts";
 import { isSeaRuntime } from "./core/shared/sea-assets.ts";
@@ -598,6 +599,7 @@ export async function runBootstrap(input: string | ApplicationHostOptions = {}):
   const canPrompt =
     trustMode === "prompt" &&
     !cli.print &&
+    !cli.acp &&
     !cli.web &&
     process.stdin.isTTY === true &&
     process.stdout.isTTY === true;
@@ -657,7 +659,7 @@ export async function runBootstrap(input: string | ApplicationHostOptions = {}):
     conflictStrategy: resolved.appConfig.update?.conflictStrategy,
     checkIntervalMinutes: resolved.appConfig.update?.checkIntervalMinutes,
     timeoutMs: resolved.appConfig.update?.timeoutMs,
-    headless: cli.print,
+    headless: cli.print || cli.acp,
     disableUpdateCheck: cli.noUpdateCheck || applicationRootDir !== undefined
   });
   if (startupUpdate.relaunched) {
@@ -674,9 +676,20 @@ export async function runBootstrap(input: string | ApplicationHostOptions = {}):
   const appConfig = applyCliConfigOverrides(resolved.appConfig, {
     web: cli.web,
     port: cli.port,
-    headless: cli.print,
+    headless: cli.print || cli.acp,
     sessionId: effectiveSessionId
   });
+
+  if (cli.acp) {
+    const runtime = await startFromAppConfig(appConfig, {
+      includeCli: false,
+      silentLogger: true,
+      ...hostStart,
+      workspaceTrusted
+    });
+    await runAcpStdioServer({ runtime });
+    return;
+  }
 
   if (cli.print) {
     const cliAttachments = createPathAttachments([...cli.images, ...cli.files]);

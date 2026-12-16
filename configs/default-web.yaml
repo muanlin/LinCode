@@ -16,6 +16,7 @@ plugins:
   - id: tool-files-write
   - id: tool-files-delete
   - id: tool-code-search
+  - id: tool-lsp
   - id: tool-web
     config:
       searchProvider: auto
