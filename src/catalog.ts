@@ -98,7 +98,7 @@ export function createBuiltinCatalog(
   catalog.set("storage-jsonl", () => createJsonlSessionPlugin() as PluginDefinition<unknown>);
   catalog.set("commands", () => createCommandsPlugin());
   catalog.set("mode-manager", () => createModeManagerPlugin() as PluginDefinition<unknown>);
-  catalog.set("task-plan", () => createTaskPlanPlugin());
+  catalog.set("task-plan", () => createTaskPlanPlugin(workspace?.workspaceDir));
   catalog.set("session-manager", () => createSessionManagerPlugin() as PluginDefinition<unknown>);
   catalog.set("context-basic", () => createBasicContextPlugin() as PluginDefinition<unknown>);
   catalog.set("compaction-basic", () => createCompactionBasicPlugin() as PluginDefinition<unknown>);

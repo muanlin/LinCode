@@ -54,6 +54,7 @@ import { RawTuiInput, type SgrMouseEvent } from "./input.ts";
 import { copyTextToClipboard } from "./clipboard.ts";
 import {
   captureClipboardImage,
+  cleanupExpiredTempImages,
   createStagedImageAttachment,
   downloadImageUrlToWorkspace,
   extractPastedImagePath,
@@ -221,6 +222,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       const sessionTokenTotals = new Map<string, number>();
       const stagedAttachmentViews: StagedAttachmentView[] = [];
       let nextAttachmentSeq = 0;
+      void cleanupExpiredTempImages(cwd, workspaceStateDir).catch(() => {});
 
       const syncAttachmentsToRenderer = (): void => {
         // 重新编号 Image #1, #2... 保持连续可读
@@ -948,6 +950,14 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         permPopupOpen = true;
         renderer.setPermissionPopupState(true, permPopupSelectedIdx);
       };
+
+      ctx.on<{ messages?: readonly import("../../contracts/model.ts").ChatMessage[] }>(
+        "session:restored",
+        (ev) => {
+          const history = ev.messages ? [...ev.messages] : session.getHistory();
+          renderer.loadSessionMessages(history);
+        }
+      );
 
       ctx.on<{ sessionId: string; created?: boolean }>("session:switched", (ev) => {
         sessionAlwaysAllowed.clear();

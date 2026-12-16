@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.5.4",
-  "generatedAt": "2026-12-15T16:03:07.777Z",
+  "version": "1.5.5",
+  "generatedAt": "2026-12-16T04:59:22.311Z",
   "minNodeVersion": "24.0.0",
   "pluginApiVersion": "1.0",
   "repo": "muanlin/LinCode",
@@ -510,7 +510,8 @@
     "plugin:task-plan": {
       "description": "内置插件 task-plan",
       "requires": [
-        "kernel"
+        "kernel",
+        "storage"
       ],
       "files": [
         "src/plugins/task-plan.ts"
@@ -692,7 +693,8 @@
         "src/storage/session-markdown.ts",
         "src/storage/session-migrations.ts",
         "src/storage/session-transcript.ts",
-        "src/storage/trajectory-recorder.ts"
+        "src/storage/trajectory-recorder.ts",
+        "src/storage/turn-snapshot.ts"
       ]
     },
     "subagent": {
@@ -813,8 +815,8 @@
     },
     "src/catalog.ts": {
       "module": "app",
-      "sha256": "875abe4830b2666b26dffbafd13c9c844f87cc768293f101ddc7dff8e2543153",
-      "size": 8471
+      "sha256": "09d3347a95f611ffe612aaeaf6ddcb2bad7f029b472c6d1650ed706229269f2b",
+      "size": 8494
     },
     "src/cli/headless.ts": {
       "module": "ui",
@@ -833,8 +835,8 @@
     },
     "src/config/cli-args.ts": {
       "module": "config",
-      "sha256": "f38d3d39dfa0f4088065e9ea0a8a84339bb91577443b25962b2af97cd92531cf",
-      "size": 15515
+      "sha256": "86c712998bfe1545b0cf6b8922d5788f716f72f3008197428d9c4a16eb08573d",
+      "size": 16459
     },
     "src/config/host-workspace.ts": {
       "module": "config",
@@ -1088,13 +1090,13 @@
     },
     "src/plugins/cli-tui/image-paste.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "b011962e39d86631ce612f918ce4053176d60527228964eba4c27d2979ce011a",
-      "size": 21475
+      "sha256": "77d13a6e9023998967af80219c070a83ab501d2eb9cc877ded3515395bc1936d",
+      "size": 22427
     },
     "src/plugins/cli-tui/index.ts": {
       "module": "plugin:cli-tui",
-      "sha256": "a92cb44c66a38c7c316e71e1026efe7b8bec5876bb2a6c4be1f84359a6ef33e3",
-      "size": 67226
+      "sha256": "ca955c70427f460583019b3b6ecab59cfdbdfaf7083d5cc35df8f7720fb4792e",
+      "size": 67615
     },
     "src/plugins/cli-tui/input.ts": {
       "module": "plugin:cli-tui",
@@ -1288,8 +1290,8 @@
     },
     "src/plugins/task-plan.ts": {
       "module": "plugin:task-plan",
-      "sha256": "55d8e5f488438b14a956ec9fbdd23f7b1aa4d342dd34c2ba2dd55e72d0725d01",
-      "size": 13757
+      "sha256": "4196e319584f913820cca3aeda14b8b76bd780a828258c5331ebf727fd01238e",
+      "size": 19540
     },
     "src/plugins/tool-calculator.ts": {
       "module": "plugin:tool-calculator",
@@ -1475,6 +1477,11 @@
       "module": "storage",
       "sha256": "f1fe6e2ad47ee31f1076b70ca5a1c10d7db53345acfe16e0f09a5f431426c2d7",
       "size": 7240
+    },
+    "src/storage/turn-snapshot.ts": {
+      "module": "storage",
+      "sha256": "d379eeccead4be8c4b1058f959c8cce9fbb92c882726604a3350e94f0c0f74c9",
+      "size": 8848
     },
     "src/subagent/budget.ts": {
       "module": "subagent",

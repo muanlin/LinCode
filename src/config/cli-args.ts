@@ -124,6 +124,26 @@ export function parseBootstrapCliArgs(argv: readonly string[]): BootstrapCliArgs
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
+    // 首位快捷子命令语法糖（如 `lincode web` / `lincode run "任务"` / `lincode update` / `lincode doctor`）
+    if (i === 0 && !arg.startsWith("-")) {
+      const sub = arg.toLowerCase();
+      if (sub === "web") {
+        web = true;
+        continue;
+      }
+      if (sub === "run") {
+        print = true;
+        continue;
+      }
+      if (sub === "update") {
+        update = true;
+        continue;
+      }
+      if (sub === "doctor") {
+        doctor = true;
+        continue;
+      }
+    }
     if (arg === "--help" || arg === "-h") {
       help = true;
     } else if (arg === "--version" || arg === "-v") {
@@ -334,9 +354,13 @@ export function formatCliHelpText(version: string): string {
     `LinCode v${version} - 插件化本地 Coding Agent`,
     "",
     "用法:",
-    "  lincode [选项]",
-    "  lin [选项]",
+    "  lincode [选项]                    启动全屏交互终端 (TUI)",
+    "  lincode web [--port <port>]       一键启动 Web UI 浏览器工作台",
+    "  lincode run <prompt> [选项]       无头单轮执行任务并退出（等价 --print）",
+    "  lincode update [选项]             检查并更新 LinCode 框架",
+    "  lincode doctor                    执行环境与安全配置自检",
     "  lincode export [sessionId] [--format transcript|jsonl|md] [--out <path>]",
+    "  lin [子命令|选项]                 lincode 短别名",
     "",
     "选项:",
     "  --config <path>      指定应用配置文件（支持 .json / .yaml / .yml）",

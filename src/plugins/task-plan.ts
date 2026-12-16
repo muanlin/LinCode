@@ -6,17 +6,24 @@
  * 3. 注册只读协同工具 `update_plan`（Plan / Build 模式均可使用）与 `/tasks` 命令。
  */
 
+import type { ChatMessage } from "../contracts/model.ts";
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
+  SessionServiceKey,
   TaskPlanServiceKey,
   ToolRegistryKey,
   type FileChangeDiffRecord,
+  type SessionService,
   type TaskPlanService,
   type TaskPlanSnapshot,
   type TaskStepItem,
   type TaskStepStatus
 } from "../contracts/services.ts";
+import {
+  extractMutatedPathsFromToolArgs,
+  TurnSnapshotManager
+} from "../storage/turn-snapshot.ts";
 
 const VALID_STEP_STATUSES = new Set<TaskStepStatus>([
   "pending",
@@ -42,15 +49,17 @@ function cloneFileChanges(changes: readonly FileChangeDiffRecord[]): FileChangeD
   return changes.map((c) => ({ ...c, diffLines: [...c.diffLines] }));
 }
 
-export function createTaskPlanPlugin(): PluginDefinition {
+export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
   return {
     id: "task-plan",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
-    optionalRequires: [ToolRegistryKey, CommandRegistryKey],
+    optionalRequires: [ToolRegistryKey, CommandRegistryKey, SessionServiceKey],
     provides: [TaskPlanServiceKey],
 
     activate(ctx) {
+      const rootDir = workspaceDir ?? process.cwd();
+      const snapshots = new TurnSnapshotManager({ workspaceDir: rootDir });
       let currentPlan: TaskPlanSnapshot = {
         steps: [],
         updatedAt: new Date().toISOString()
@@ -221,17 +230,51 @@ export function createTaskPlanPlugin(): PluginDefinition {
 
       ctx.provide(TaskPlanServiceKey, service);
 
+      const getSession = () => ctx.getOptional(SessionServiceKey);
+
+      const restoreSessionMessages = (
+        session: SessionService,
+        messages: readonly ChatMessage[]
+      ): ChatMessage[] => {
+        session.clear();
+        const base = session.getHistory();
+        const startIdx =
+          base.length > 0 && base[0]?.role === "system" && messages[0]?.role === "system" ? 1 : 0;
+        for (let i = startIdx; i < messages.length; i += 1) {
+          session.append(messages[i]!);
+        }
+        return [...session.getHistory()];
+      };
+
+      ctx.on<{ userInput?: string }>("agent:turn:start", (ev) => {
+        snapshots.beginTurn(ev.userInput ?? "", getSession()?.getHistory().length ?? 0);
+      });
+
+      ctx.on<{ name: string; rawArguments: string }>("agent:tool:start", async (ev) => {
+        const paths = extractMutatedPathsFromToolArgs(ev.name, ev.rawArguments);
+        for (const p of paths) {
+          await snapshots.captureFileBefore(p);
+        }
+      });
+
+      ctx.on("agent:turn:end", async () => {
+        await snapshots.commitTurn(getSession()?.getHistory() ?? []);
+      });
+
       ctx.on("session:switched", () => {
         service.clearPlan();
         service.clearFileChanges();
+        snapshots.clear();
       });
       ctx.on("session:cleared", () => {
         service.clearPlan();
         service.clearFileChanges();
+        snapshots.clear();
       });
       ctx.on("session:active-deleted", () => {
         service.clearPlan();
         service.clearFileChanges();
+        snapshots.clear();
       });
 
       ctx.onDispose(() => {
@@ -239,6 +282,7 @@ export function createTaskPlanPlugin(): PluginDefinition {
         fileListeners.clear();
         fileChangesMap.clear();
         createdPathsSet.clear();
+        snapshots.clear();
       });
 
       const tools = ctx.getOptional(ToolRegistryKey);
@@ -366,6 +410,101 @@ export function createTaskPlanPlugin(): PluginDefinition {
                   cmdCtx.io.raw(`  ${c.path} (+${c.addedLines} / -${c.removedLines})`);
                 }
               }
+            }
+          })
+        );
+        ctx.onDispose(
+          commands.register({
+            name: "/undo",
+            description: "回滚上一轮文件修改与对话（支持 /undo list | /undo --files）",
+            usage: "/undo [list|--files]",
+            async execute(cmdCtx) {
+              const arg = cmdCtx.rawArgs.trim().toLowerCase();
+              if (arg === "list") {
+                const list = snapshots.listUndo();
+                if (list.length === 0) {
+                  cmdCtx.io.info("当前会话暂无可回滚的回合快照。");
+                  return;
+                }
+                cmdCtx.io.info(`可回滚回合快照 (${list.length} 个，最新在前)：`);
+                for (const item of [...list].reverse()) {
+                  const fileSummary =
+                    item.files.length > 0
+                      ? `${item.files.length} 个文件 (${item.files.map((f) => f.path).slice(0, 3).join(", ")}${item.files.length > 3 ? " 等" : ""})`
+                      : "仅对话消息";
+                  cmdCtx.io.raw(`  #${item.id}  ${item.promptPreview}  [${fileSummary}]`);
+                }
+                return;
+              }
+
+              const filesOnly = arg === "--files" || arg === "--files-only";
+              const res = await snapshots.undo();
+              if (!res) {
+                cmdCtx.io.warn("没有可回滚的回合记录。");
+                return;
+              }
+
+              const session = getSession();
+              if (!filesOnly && session) {
+                const targetMessages = session.getHistory().slice(0, res.entry.messageCountBefore);
+                const restored = restoreSessionMessages(session, targetMessages);
+                await ctx.emit("session:restored", { messages: restored });
+              }
+
+              const parts: string[] = [];
+              if (res.restoredFiles.length > 0) {
+                parts.push(`恢复 ${res.restoredFiles.length} 个文件`);
+              }
+              if (res.deletedFiles.length > 0) {
+                parts.push(`移除新建 ${res.deletedFiles.length} 个文件`);
+              }
+              if (!filesOnly && session) {
+                parts.push("回退对话记录");
+              }
+              const detail = parts.length > 0 ? parts.join("，") : "无文件变动";
+              cmdCtx.io.info(
+                `已回滚回合 #${res.entry.id}（${res.entry.promptPreview}）：${detail}。可使用 /redo 恢复。`
+              );
+              if (res.skippedFiles.length > 0) {
+                cmdCtx.io.warn(`以下文件回滚失败并已跳过: ${res.skippedFiles.join(", ")}`);
+              }
+            }
+          })
+        );
+
+        ctx.onDispose(
+          commands.register({
+            name: "/redo",
+            description: "重做最近一次 /undo 回滚的文件修改与对话",
+            usage: "/redo [--files]",
+            async execute(cmdCtx) {
+              const arg = cmdCtx.rawArgs.trim().toLowerCase();
+              const filesOnly = arg === "--files" || arg === "--files-only";
+              const res = await snapshots.redo();
+              if (!res) {
+                cmdCtx.io.warn("没有可重做的回滚记录。");
+                return;
+              }
+
+              const session = getSession();
+              if (!filesOnly && session) {
+                const restored = restoreSessionMessages(session, res.entry.messagesAfter);
+                await ctx.emit("session:restored", { messages: restored });
+              }
+
+              const parts: string[] = [];
+              if (res.restoredFiles.length > 0) {
+                parts.push(`重应用 ${res.restoredFiles.length} 个文件`);
+              }
+              if (res.deletedFiles.length > 0) {
+                parts.push(`重删除 ${res.deletedFiles.length} 个文件`);
+              }
+              if (!filesOnly && session) {
+                parts.push("恢复对话记录");
+              }
+              cmdCtx.io.info(
+                `已重做回合 #${res.entry.id}（${res.entry.promptPreview}）：${parts.join("，") || "完成"}。`
+              );
             }
           })
         );

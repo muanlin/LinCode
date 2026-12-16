@@ -4,11 +4,12 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import {
+  cleanupExpiredTempImages,
   createStagedImageAttachment,
   downloadImageUrlToWorkspace,
   extractPastedImagePath,
@@ -235,5 +236,32 @@ describe("TUI 图片粘贴、网页图片缓存与轻量胶囊栏", () => {
     assert.equal(currentBuf, "hello world");
 
     input.stop();
+  });
+
+  it("cleanupExpiredTempImages 仅清理过期临时图片，保留新图片与非图片文件", async () => {
+    const ws = await mkdtemp(join(tmpdir(), "lincode-tmpclean-"));
+    try {
+      const tmpDir = join(ws, ".lincode", "tmp");
+      await mkdir(tmpDir, { recursive: true });
+      const oldImg = join(tmpDir, "old.png");
+      const freshImg = join(tmpDir, "fresh.png");
+      const keepTxt = join(tmpDir, "note.txt");
+      await writeFile(oldImg, "old");
+      await writeFile(freshImg, "fresh");
+      await writeFile(keepTxt, "note");
+
+      const now = Date.now();
+      const tenDaysAgo = new Date(now - 10 * 24 * 60 * 60 * 1000);
+      await utimes(oldImg, tenDaysAgo, tenDaysAgo);
+      await utimes(keepTxt, tenDaysAgo, tenDaysAgo);
+
+      const removed = await cleanupExpiredTempImages(ws, ".lincode", 7 * 24 * 60 * 60 * 1000, now);
+      assert.equal(removed, 1);
+      await assert.rejects(() => stat(oldImg));
+      assert.equal(await readFile(freshImg, "utf-8"), "fresh");
+      assert.equal(await readFile(keepTxt, "utf-8"), "note");
+    } finally {
+      await rm(ws, { recursive: true, force: true });
+    }
   });
 });

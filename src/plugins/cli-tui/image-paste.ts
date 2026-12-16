@@ -11,7 +11,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ContentPart, ImageMediaType } from "../../contracts/model.ts";
@@ -569,6 +569,43 @@ export function parseImageDimensions(
   }
 
   return undefined;
+}
+
+/**
+ * 清理 `.lincode/tmp/` 中超过指定天数的过期临时图片缓存（默认 7 天），静默容错不阻塞启动。
+ */
+export async function cleanupExpiredTempImages(
+  cwd: string,
+  workspaceStateDir = ".lincode",
+  maxAgeMs = 7 * 24 * 60 * 60 * 1000,
+  nowMs = Date.now()
+): Promise<number> {
+  const tmpDir = resolve(cwd, workspaceStateDir, "tmp");
+  let entries: string[];
+  try {
+    entries = await readdir(tmpDir);
+  } catch {
+    return 0;
+  }
+
+  let removed = 0;
+  for (const name of entries) {
+    const ext = extname(name).toLowerCase();
+    if (!IMAGE_EXTENSIONS.has(ext)) {
+      continue;
+    }
+    const fullPath = join(tmpDir, name);
+    try {
+      const st = await stat(fullPath);
+      if (st.isFile() && nowMs - st.mtimeMs > maxAgeMs) {
+        await unlink(fullPath);
+        removed += 1;
+      }
+    } catch {
+      // 忽略单个文件权限或并发删除异常
+    }
+  }
+  return removed;
 }
 
 /**
