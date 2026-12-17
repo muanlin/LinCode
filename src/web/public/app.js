@@ -836,6 +836,7 @@ async function refreshState() {
     applyBrand(data.brand);
   }
   state.panels = data.panels ?? [];
+  state.settingsSections = data.settingsSections ?? [];
   state.pendingApprovals = data.pendingApprovals ?? [];
   state.pendingQuestions = data.pendingQuestions ?? [];
   if (data.contextPressure) {
@@ -1282,6 +1283,7 @@ async function switchSession(sessionId) {
   try {
     const res = await post(`/api/sessions/${encodeURIComponent(sessionId)}/switch`);
     state.sessionId = res.sessionId;
+    setStatusMsg("");
     loadHistoryIntoEntries(res.messages ?? []);
     await refreshSessions();
     await refreshState();
@@ -1343,6 +1345,7 @@ function handleSseEvent(name, data) {
     case "agent:turn:start":
       state.turnStartMs = Date.now();
       setRunning(true);
+      setStatusMsg("");
       setWelcomeNotice("");
       if (!state.sessionTitle && data.userInput) {
         const line = String(data.userInput).replace(/\s+/g, " ").trim();
@@ -1470,7 +1473,12 @@ function handleSseEvent(name, data) {
       if (data.status === "error" && data.error) {
         state.entries.push({ kind: "note", level: "error", text: `✗ 回合异常: ${data.error}` });
       }
-      setStatusMsg(`回合结束: ${data.status}`);
+      const endStatusLabel =
+        data.status === "completed" ? "已完成"
+          : data.status === "cancelled" ? "已取消"
+            : data.status === "error" ? "执行异常"
+              : (data.status || "已完成");
+      setStatusMsg(`回合结束: ${endStatusLabel}`);
       renderTranscript();
       renderSidebar();
       void refreshSessions();
@@ -1481,6 +1489,7 @@ function handleSseEvent(name, data) {
       state.optimisticTurnPending = false;
       state.entries = state.entries.filter((e) => e.kind !== "thinking");
       setRunning(false);
+      setStatusMsg("回合执行异常");
       if (data.error) {
         state.entries.push({ kind: "note", level: "error", text: `✗ 执行错误: ${data.error}` });
         renderTranscript();
@@ -1784,6 +1793,7 @@ async function sendCurrentInput() {
             void refreshState().then(() => {
               if (!state.isRunning) {
                 state.entries = state.entries.filter((e) => e.kind !== "thinking");
+                setStatusMsg("");
                 renderTranscript();
                 void reloadCurrentMessages();
               }
@@ -1843,6 +1853,7 @@ async function sendCurrentInput() {
     state.entries.push({ kind: "thinking", text: "⟳ 正在请求模型..." });
     state.userScrolledUp = false;
     setRunning(true);
+    setStatusMsg("");
     setWelcomeNotice("");
     renderTranscript();
     renderSidebar();
@@ -2147,10 +2158,34 @@ function closeSettingsModal() {
   $("settings-modal")?.classList.add("hidden");
 }
 
+function syncPluginSettingsNav() {
+  const nav = document.querySelector(".settings-nav");
+  if (!nav) return;
+  nav.querySelectorAll('[data-plugin-settings="1"]').forEach((node) => node.remove());
+  const sections = Array.isArray(state.settingsSections) ? state.settingsSections : [];
+  if (sections.length === 0) return;
+  const anchor = nav.querySelector('[data-settings-tab="models"]');
+  let insertAfter = anchor;
+  for (const sec of sections) {
+    const btn = el("button", "settings-nav-item", sec.navLabel || sec.title);
+    btn.type = "button";
+    btn.setAttribute("data-settings-tab", `plugin:${sec.id}`);
+    btn.setAttribute("data-plugin-settings", "1");
+    btn.addEventListener("click", () => void openSettingsModal(`plugin:${sec.id}`));
+    if (insertAfter && insertAfter.parentNode === nav) {
+      insertAfter.insertAdjacentElement("afterend", btn);
+      insertAfter = btn;
+    } else {
+      nav.append(btn);
+    }
+  }
+}
+
 async function openSettingsModal(initialTab = "general") {
   closeContextMenu();
   closeModelPopup();
   togglePermPopup(false);
+  syncPluginSettingsNav();
   settingsActiveTab = initialTab;
   $("settings-modal")?.classList.remove("hidden");
   document.querySelectorAll(".settings-nav-item").forEach((btn) => {
@@ -2168,6 +2203,15 @@ function renderSettingsPanel(tab) {
   const body = $("settings-panel-body");
   if (!body || !titleEl || !subEl) return;
   body.replaceChildren();
+
+  if (tab.startsWith("plugin:")) {
+    const secId = tab.slice("plugin:".length);
+    const section = (state.settingsSections ?? []).find((s) => s.id === secId);
+    if (section) {
+      void renderPluginSettingsPanel(section, titleEl, subEl, body);
+      return;
+    }
+  }
 
   if (tab === "general") {
     titleEl.textContent = "通用与外观";
@@ -2659,6 +2703,154 @@ function renderSettingsPanel(tab) {
   body.append(listBox);
 }
 
+async function renderPluginSettingsPanel(section, titleEl, subEl, body, preloadedData = null) {
+  titleEl.textContent = section.title || section.navLabel;
+  subEl.textContent = section.description || "";
+  body.replaceChildren(el("div", "settings-empty", "正在检测当前配置状态…"));
+
+  let data = preloadedData;
+  if (!data) {
+    try {
+      data = await api(section.statusApiPath);
+    } catch (err) {
+      body.replaceChildren(el("div", "settings-empty", `加载失败: ${err?.message || err}`));
+      return;
+    }
+  }
+
+  body.replaceChildren();
+
+  // 1. 当前状态卡片
+  const statusSec = el("div", "settings-section");
+  statusSec.append(el("div", "settings-sec-title", "当前状态"));
+  const statusCard = el("div", "settings-card-list");
+  const statusRow = el("div", "settings-row");
+  const statusInfo = el("div", "settings-row-info");
+  const titleLine = el("div", "settings-row-title-line");
+  const level = data.statusLevel || (data.ok ? "ok" : "error");
+  titleLine.append(
+    el("span", `settings-pill ${level}`, data.statusBadge || (data.ok ? "已就绪" : "未配置")),
+    el("span", "settings-row-title", data.statusText || (data.ok ? "配置正常" : "尚未配置"))
+  );
+  statusInfo.append(titleLine);
+  if (data.detail) {
+    const desc = el("div", "settings-row-desc settings-desc-wrap", data.detail);
+    statusInfo.append(desc);
+  }
+  statusRow.append(statusInfo);
+  statusCard.append(statusRow);
+  statusSec.append(statusCard);
+
+  if (Array.isArray(data.guide) && data.guide.length > 0) {
+    const guideBox = el("div", "settings-guide");
+    for (const line of data.guide) {
+      guideBox.append(el("div", "settings-guide-line", String(line)));
+    }
+    statusSec.append(guideBox);
+  }
+  body.append(statusSec);
+
+  // 2. 配置表单与操作按钮
+  const formSec = el("div", "settings-section");
+  formSec.append(el("div", "settings-sec-title", "路径与配置"));
+  const formCard = el("div", "settings-card-list");
+  const fieldInputs = new Map();
+  const initialValues = data.values && typeof data.values === "object" ? data.values : {};
+
+  for (const field of section.fields ?? []) {
+    const fieldRow = el("div", "settings-field-stack");
+    fieldRow.append(el("div", "settings-row-title", field.label));
+    if (field.description) {
+      fieldRow.append(el("div", "settings-row-desc settings-desc-wrap", field.description));
+    }
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "ui-input";
+    input.autocomplete = "off";
+    input.placeholder = field.placeholder || "";
+    input.value = typeof initialValues[field.key] === "string" ? initialValues[field.key] : "";
+    fieldInputs.set(field.key, input);
+    fieldRow.append(input);
+    formCard.append(fieldRow);
+  }
+  formSec.append(formCard);
+
+  const toolbar = el("div", "settings-toolbar");
+  const saveBtn = el("button", "ui-btn primary small", section.saveLabel || "测试并保存");
+  saveBtn.type = "button";
+  const submitValues = async (overrideValues = null) => {
+    const values = overrideValues ?? Object.fromEntries(
+      Array.from(fieldInputs.entries()).map(([k, inp]) => [k, inp.value.trim()])
+    );
+    saveBtn.disabled = true;
+    try {
+      const res = await post(section.saveApiPath, { values });
+      showToast(res?.message || (res?.ok ? "配置已保存" : "配置校验未通过"), res?.ok === false ? "error" : "info");
+      await renderPluginSettingsPanel(section, titleEl, subEl, body, res?.state ?? null);
+    } catch (err) {
+      showToast(`保存失败: ${err?.message || err}`, "error");
+    } finally {
+      saveBtn.disabled = false;
+    }
+  };
+  saveBtn.addEventListener("click", () => void submitValues());
+  toolbar.append(saveBtn);
+
+  for (const act of section.actions ?? []) {
+    const variantCls = act.variant === "primary" ? "primary " : act.variant === "danger" ? "danger " : "";
+    const actBtn = el("button", `ui-btn ${variantCls}small`, act.label);
+    actBtn.type = "button";
+    actBtn.addEventListener("click", async () => {
+      actBtn.disabled = true;
+      const origText = actBtn.textContent;
+      actBtn.textContent = "处理中…";
+      try {
+        const res = (act.method || "POST") === "GET" ? await api(act.apiPath) : await post(act.apiPath, {});
+        showToast(res?.message || "操作已完成", res?.ok === false ? "error" : "info");
+        await renderPluginSettingsPanel(section, titleEl, subEl, body, res?.state ?? null);
+      } catch (err) {
+        showToast(`操作失败: ${err?.message || err}`, "error");
+        actBtn.disabled = false;
+        actBtn.textContent = origText;
+      }
+    });
+    toolbar.append(actBtn);
+  }
+  formSec.append(toolbar);
+  body.append(formSec);
+
+  // 3. 自动探测候选列表（如有）
+  if (Array.isArray(data.candidates) && data.candidates.length > 0) {
+    const candSec = el("div", "settings-section");
+    candSec.append(el("div", "settings-sec-title", `已发现的候选路径 (${data.candidates.length})`));
+    const candBox = el("div", "settings-card-list");
+    const primaryFieldKey = section.fields?.[0]?.key || "cliPath";
+    for (const c of data.candidates) {
+      const row = el("div", "settings-row");
+      const info = el("div", "settings-row-info");
+      const line = el("div", "settings-row-title-line");
+      line.append(el("span", "settings-row-title", c.path));
+      if (c.version) line.append(el("span", "settings-pill ok", `v${c.version}`));
+      info.append(line);
+      if (c.source) {
+        info.append(el("div", "settings-row-desc", c.source));
+      }
+      const useBtn = el("button", "ui-btn small", c.active ? "当前使用" : "选用此路径");
+      useBtn.type = "button";
+      useBtn.disabled = Boolean(c.active);
+      useBtn.addEventListener("click", () => {
+        const inp = fieldInputs.get(primaryFieldKey);
+        if (inp) inp.value = c.path;
+        void submitValues({ [primaryFieldKey]: c.path });
+      });
+      row.append(info, useBtn);
+      candBox.append(row);
+    }
+    candSec.append(candBox);
+    body.append(candSec);
+  }
+}
+
 function renderOverviewWidget(steps, done, orderedFiles) {
   const diffStatsEl = $("ov-diff-stats");
   if (diffStatsEl) {
@@ -3096,6 +3288,7 @@ function bindEvents() {
     if (ev.key === "Enter" && !ev.shiftKey) {
       ev.preventDefault();
       ev.stopPropagation();
+      if (state.isRunning) return;
       markEnterSubmitted();
       void sendCurrentInput();
     }

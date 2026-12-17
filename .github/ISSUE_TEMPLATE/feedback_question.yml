@@ -1,0 +1,29 @@
+name: "💬 使用反馈、提问与插件分享 / Feedback, Question & Showcase"
+description: 分享使用体验、底座集成疑问或你基于 LinCode 编写的插件与案例
+title: "[Feedback]: "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        非常欢迎任何形式的使用反馈、设计讨论、提问或社区插件分享！
+
+  - type: dropdown
+    id: topic
+    attributes:
+      label: 主题类型 / Topic
+      options:
+        - 使用体验与改进建议 (General Feedback)
+        - 底座嵌入与插件开发提问 (SDK / Host Question)
+        - 社区插件或下游项目分享 (Plugin / Project Showcase)
+        - 文档改进或翻译建议 (Docs & Translation)
+    validations:
+      required: true
+
+  - type: textarea
+    id: content
+    attributes:
+      label: 详细内容 / Details
+      description: 请描述你的问题、反馈或想要分享的插件/项目链接与简介。
+    validations:
+      required: true

@@ -213,7 +213,10 @@ export {
   type WebPluginRouteRequest,
   type WebPluginRouteResponse,
   type WebServerInfo,
-  type WebServerService
+  type WebServerService,
+  type WebSettingsActionSpec,
+  type WebSettingsFieldSpec,
+  type WebSettingsSectionSpec
 } from "./contracts/services.ts";
 
 export {

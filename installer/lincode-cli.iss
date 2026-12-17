@@ -5,7 +5,7 @@
 ; - 卸载重装保留 %USERPROFILE%\.lincode\ 下的模型配置与 CLI 偏好
 
 #ifndef AppVersion
-  #define AppVersion "1.6.1"
+  #define AppVersion "1.6.2"
 #endif
 
 #define AppName "LinCode CLI"

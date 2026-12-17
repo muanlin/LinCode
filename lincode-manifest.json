@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.6.1",
-  "generatedAt": "2026-12-17T07:42:43.911Z",
+  "version": "1.6.2",
+  "generatedAt": "2026-12-17T08:25:51.952Z",
   "minNodeVersion": "24.0.0",
   "pluginApiVersion": "1.0",
   "repo": "muanlin/LinCode",
@@ -949,8 +949,8 @@
     },
     "src/contracts/services/ui.ts": {
       "module": "kernel",
-      "sha256": "5232435d7f5fada5a979b67c0b967232cc416d410a7cce992193f5dd55fe7526",
-      "size": 7364
+      "sha256": "44d2dc6655d3dc56cb6055507bfa7120d1ae01ad9f2c0fcbca15808a990609e2",
+      "size": 8579
     },
     "src/contracts/tool.ts": {
       "module": "kernel",
@@ -1404,8 +1404,8 @@
     },
     "src/plugins/web-ui.ts": {
       "module": "plugin:web-ui",
-      "sha256": "d97918a749600c30ae60d3aae391f28e2eb646749970f799e3c557358426bbc7",
-      "size": 17626
+      "sha256": "e2337df180499c7c0263039d358693bd89e2855feeb70c19b84f61400db05f1f",
+      "size": 18501
     },
     "src/rag/bm25-index.ts": {
       "module": "rag",
@@ -1479,8 +1479,8 @@
     },
     "src/sdk.ts": {
       "module": "kernel",
-      "sha256": "b00a08c812a4fcd6d7725bea54f61fda57573b74944b3b3d5d0c823562a2c78e",
-      "size": 5177
+      "sha256": "0e9c1c79791b5dd36df01b10ec11135df21a1d923fcb28a7dfd294e2972ee20c",
+      "size": 5267
     },
     "src/storage/fork-helper.ts": {
       "module": "storage",
@@ -1749,8 +1749,8 @@
     },
     "src/web/api-router.ts": {
       "module": "web",
-      "sha256": "c4000fa65c917a223efa2d2f48aded29e99c19745dd93b88464ee798a0612bc7",
-      "size": 44888
+      "sha256": "21488f5061ac192696c859d244dff6dfcba791428aab38e9537cdd6c8ffc9414",
+      "size": 45081
     },
     "src/web/approval-bridge.ts": {
       "module": "web",
@@ -1759,8 +1759,8 @@
     },
     "src/web/public/app.js": {
       "module": "web",
-      "sha256": "244268933cb1322d3701fc4a23433a981be7e62419de996b1e4b2064c72e823a",
-      "size": 133496
+      "sha256": "762f1f53315b5699a8fdf19f53a28fd7443699e19464e45e9e4377ad0e54e683",
+      "size": 141295
     },
     "src/web/public/favicon.svg": {
       "module": "web",
@@ -1804,8 +1804,8 @@
     },
     "src/web/public/styles.css": {
       "module": "web",
-      "sha256": "da1b2c0594a6ff6a133a7f4dc94772ac1d59d3ab31de7ea6810b76c8964e8e74",
-      "size": 71321
+      "sha256": "a8351d0785644c85766442cc9b8317a7be407aefeb7d1bc7e571f938118e1579",
+      "size": 72085
     },
     "src/web/public/transcript.js": {
       "module": "web",

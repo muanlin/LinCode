@@ -208,6 +208,38 @@ export interface WebPanelSpec {
   apiPath?: string | undefined;
 }
 
+/** 业务插件向 Web 设置弹窗声明的单个表单字段 */
+export interface WebSettingsFieldSpec {
+  readonly key: string;
+  readonly label: string;
+  readonly description?: string | undefined;
+  readonly type: "text" | "path";
+  readonly placeholder?: string | undefined;
+}
+
+/** 业务插件向 Web 设置弹窗声明的快捷操作按钮 */
+export interface WebSettingsActionSpec {
+  readonly id: string;
+  readonly label: string;
+  readonly variant?: "default" | "primary" | "danger" | undefined;
+  readonly apiPath: string;
+  readonly method?: "POST" | "GET" | undefined;
+}
+
+/** 业务插件向 Web 设置弹窗注册的独立配置页描述 */
+export interface WebSettingsSectionSpec {
+  readonly id: string;
+  readonly pluginId: string;
+  readonly navLabel: string;
+  readonly title: string;
+  readonly description?: string | undefined;
+  readonly statusApiPath: string;
+  readonly saveApiPath: string;
+  readonly saveLabel?: string | undefined;
+  readonly fields: readonly WebSettingsFieldSpec[];
+  readonly actions?: readonly WebSettingsActionSpec[] | undefined;
+}
+
 /** Web 控制面服务契约；getAuthToken 仅供进程内测试/集成方读取，严禁写入日志 */
 export interface WebServerService {
   getInfo(): WebServerInfo;
@@ -215,6 +247,8 @@ export interface WebServerService {
   registerRoute?(route: WebPluginRoute): Disposer;
   registerPanel?(panel: WebPanelSpec): Disposer;
   listPanels?(): readonly WebPanelSpec[];
+  registerSettingsSection?(section: WebSettingsSectionSpec): Disposer;
+  listSettingsSections?(): readonly WebSettingsSectionSpec[];
 }
 
 export const CommandRegistryKey = defineServiceKey<CommandRegistry>("command.registry");

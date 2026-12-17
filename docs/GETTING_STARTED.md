@@ -9,7 +9,7 @@
 - **Node.js**：`>= 24.0.0`（检查命令：`node -v`）
 - **包管理器**：随 Node.js 自带的 `npm`（Windows PowerShell 如受执行策略限制可使用 `npm.cmd`）
 
-安装开发依赖（LinCode 零第三方运行时依赖，仅安装 `typescript` 与 `@types/node`）：
+安装开发依赖（LinCode 运行时零第三方依赖，仅安装编译与打包所需的 `devDependencies`）：
 
 ```bash
 npm install
@@ -31,21 +31,22 @@ npm test
 ### 2.1 全屏终端交互（TUI）
 
 ```bash
-npm run dev:tui
+npm run dev:mock:tui
 ```
 
 常用快捷键与命令：
 - `Tab`：在 **Plan（只读规划）** 与 **Build（受控读写）** 模式间切换；
 - `Shift+Tab`：切换权限档位（`ask` / `auto-safe` / `allow-all` / `deny-all`）；
+- `Ctrl+J` 换行、`Enter` 发送，`Ctrl+N` 开关多行粘贴模式；
 - `/help`、`/tools`、`/plugins`、`/models`、`/sessions`、`/trajectory`、`/exit`。
 
 ### 2.2 本地浏览器工作台（Web UI）
 
 ```bash
-npm run dev:web
+npm run dev:mock:web
 ```
 
-启动后控制台会输出本地访问地址与一次性认证令牌（默认绑定 `127.0.0.1:3847`）。
+启动后控制台会输出本地访问地址与一次性认证令牌（默认绑定 `127.0.0.1:3847`）。配置真实模型后可使用 `npm run dev:tui` 与 `npm run dev:web`。
 
 ### 2.2.1 完整能力终端
 
@@ -111,6 +112,7 @@ lincode --version
 
 ---
 
-## 5. 下一步：编写你的第一个插件
+## 5. 下一步：编写插件或参与构建开发
 
-现在你可以直接阅读 [插件开发指南](PLUGIN_BUILDING_GUIDE.md)，用不到 30 行 TypeScript 编写并挂载自己的第一个原生插件！
+- 编写自定义插件：阅读 [插件开发指南](PLUGIN_BUILDING_GUIDE.md)，用不到 30 行 TypeScript 编写并挂载自己的第一个原生插件；
+- 源码构建、桌面端打包与底座嵌入：阅读 [开发与构建指南](DEVELOPMENT.md) 与 [贡献指南](../CONTRIBUTING.md)。

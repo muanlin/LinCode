@@ -34,7 +34,8 @@ import {
   type QuestionUiEvent,
   type WebPanelSpec,
   type WebPluginRoute,
-  type WebServerService
+  type WebServerService,
+  type WebSettingsSectionSpec
 } from "../contracts/services.ts";
 import { createWebApiHandler } from "../web/api-router.ts";
 import { WebApprovalBridge } from "../web/approval-bridge.ts";
@@ -264,6 +265,7 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
       let cleanedUp = false;
       const pluginRoutes = new Map<string, WebPluginRoute>();
       const pluginPanels = new Map<string, WebPanelSpec>();
+      const pluginSettingsSections = new Map<string, WebSettingsSectionSpec>();
 
       const normalizeSubpath = (raw: string): string =>
         raw.trim().replace(/^\/+/, "").replace(/\/+$/, "");
@@ -286,6 +288,7 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         toolRegistry: ctx.getOptional(ToolRegistryKey),
         pluginRoutes,
         pluginPanels,
+        pluginSettingsSections,
         sseHub,
         approvalBridge,
         questionBridge,
@@ -391,6 +394,24 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         },
         listPanels() {
           return Array.from(pluginPanels.values());
+        },
+        registerSettingsSection(section: WebSettingsSectionSpec) {
+          const sectionId = section.id.trim();
+          if (!sectionId) {
+            throw new Error("WebSettingsSectionSpec.id 不能为空");
+          }
+          if (pluginSettingsSections.has(sectionId)) {
+            throw new Error(`Web 设置分区 ID 冲突: '${sectionId}' 已被注册`);
+          }
+          pluginSettingsSections.set(sectionId, section);
+          return () => {
+            if (pluginSettingsSections.get(sectionId) === section) {
+              pluginSettingsSections.delete(sectionId);
+            }
+          };
+        },
+        listSettingsSections() {
+          return Array.from(pluginSettingsSections.values());
         }
       };
 

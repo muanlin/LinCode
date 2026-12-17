@@ -1,0 +1,82 @@
+name: "🐛 Bug 报告 / Bug Report"
+description: 反馈框架微内核、内置插件、交互界面或构建脚本的异常行为
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先搜索是否已有类似 Issue。**请务必对日志脱敏，切勿粘贴真实 API Key 或认证令牌。**
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: 影响模块 / Affected Area
+      options:
+        - TUI (全屏终端)
+        - Web UI (本地浏览器工作台)
+        - Windows Desktop (WebView2 桌面端)
+        - Headless CLI (-p / --json)
+        - Microkernel / SDK / Host (底座与公共契约)
+        - Built-in Plugin (模型 / 工具 / 权限 / 存储 / MCP)
+        - Build / Packaging (构建与安装包)
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述 / Describe the Bug
+      description: 简要、清晰地描述遇到的问题。
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤 / Steps to Reproduce
+      description: 包括使用的配置文件（如 `configs/mock-tui.json`、`configs/mock-web.yaml`）、执行的命令与输入。
+      placeholder: |
+        1. 使用配置：`configs/mock-web.yaml`
+        2. 执行命令：`npm run dev:mock:web`
+        3. 操作步骤与观察到的异常...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为与实际结果 / Expected vs Actual Behavior
+      placeholder: 预期发生什么，实际发生了什么？
+
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统 / OS
+      placeholder: 例如 Windows 11 / Ubuntu 24.04 / macOS 15
+    validations:
+      required: true
+
+  - type: input
+    id: node_version
+    attributes:
+      label: Node.js 版本 (`node -v`, 需 >= 24.0.0)
+      placeholder: 例如 v24.x.x
+    validations:
+      required: true
+
+  - type: input
+    id: lincode_version
+    attributes:
+      label: LinCode 版本或 Commit (`lincode --version`)
+      placeholder: 例如 1.6.2 或 commit hash
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志 / Sanitized Logs
+      description: 可选。请确认不包含任何 API Key、Bearer Token 或私密路径。
+      render: text

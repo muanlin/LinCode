@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 🔒 报告安全漏洞 / Report a Security Vulnerability
+    url: https://github.com/muanlin/LinCode/security/advisories/new
+    about: 如发现路径越界、沙箱逃逸、XSS 或凭证泄露等安全问题，请勿公开提交 Issue，请通过私密安全通道上报。
+  - name: 📖 开发与插件文档 / Documentation & Plugin Guide
+    url: https://github.com/muanlin/LinCode/blob/HEAD/docs/GETTING_STARTED.md
+    about: 快速上手、配置手册、插件开发指南与构建文档。
+  - name: 🤝 贡献指南 / Contributing Guide
+    url: https://github.com/muanlin/LinCode/blob/HEAD/CONTRIBUTING.md
+    about: 了解本地验证命令、架构边界规范与 Pull Request 提交流程。

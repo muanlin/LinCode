@@ -1,0 +1,57 @@
+name: "✨ 功能或契约建议 / Feature & Contract Request"
+description: 提议新的公共契约、内置插件、交互体验改进或底座扩展能力
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出改进想法！LinCode 遵循「牢固微内核 + 可插拔业务插件」原则，请在下方说明场景与期望的扩展方式。
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: 建议范围 / Proposal Scope
+      options:
+        - Microkernel / SDK Contract (`lincode/sdk`, `lincode/host`)
+        - Built-in Plugin (模型 / 工具 / 权限 / 存储 / MCP)
+        - UI Surface (TUI / Web UI / Windows Desktop)
+        - Build & Packaging (构建 / SEA / 安装包)
+        - Documentation / Examples
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: 背景与使用场景 / Problem & Use Case
+      description: 你希望解决什么问题？如果是基于 LinCode 底座构建下游 Agent，也欢迎简述业务场景。
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案 / Proposed Solution
+      description: 描述期望的契约设计、CLI/TUI/Web 交互或插件扩展接口。
+    validations:
+      required: true
+
+  - type: dropdown
+    id: plugin_feasibility
+    attributes:
+      label: 是否可作为独立外部插件实现？ / External Plugin Feasibility
+      options:
+        - 需在微内核或公共契约 (`src/contracts/` / `src/sdk.ts`) 中支持
+        - 可作为独立外部插件实现
+        - 不确定，欢迎讨论
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: 参与意向 / Contribution
+      options:
+        - label: 如果方案达成一致，我愿意尝试提交 PR 实现此特性

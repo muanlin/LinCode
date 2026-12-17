@@ -34,7 +34,8 @@ import type {
   ToolRegistry,
   TrajectoryService,
   WebPanelSpec,
-  WebPluginRoute
+  WebPluginRoute,
+  WebSettingsSectionSpec
 } from "../contracts/services.ts";
 import type { ChatMessage as ModelChatMessage, ContentPart, ThinkingLevel } from "../contracts/model.ts";
 import { inferMimeTypeFromFilename, validateContentParts } from "../context/attachments.ts";
@@ -75,6 +76,7 @@ export interface WebApiDeps {
   toolRegistry?: ToolRegistry | undefined;
   pluginRoutes?: ReadonlyMap<string, WebPluginRoute> | undefined;
   pluginPanels?: ReadonlyMap<string, WebPanelSpec> | undefined;
+  pluginSettingsSections?: ReadonlyMap<string, WebSettingsSectionSpec> | undefined;
   sseHub: SseHub;
   approvalBridge: WebApprovalBridge;
   questionBridge?: WebQuestionBridge | undefined;
@@ -415,7 +417,8 @@ export function createWebApiHandler(
         subagents: deps.subagentService?.listRuns() ?? [],
         subagentBudget: deps.subagentService?.getBudgetSnapshot?.() ?? null,
         plugins: deps.pluginManager?.listPlugins() ?? [],
-        panels: Array.from(deps.pluginPanels?.values() ?? [])
+        panels: Array.from(deps.pluginPanels?.values() ?? []),
+        settingsSections: Array.from(deps.pluginSettingsSections?.values() ?? [])
       });
       return;
     }

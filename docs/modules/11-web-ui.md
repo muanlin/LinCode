@@ -31,7 +31,7 @@
 
 ## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
-- **提供**：`WebServerServiceKey`（`"ui.web.server"`），接口 `WebServerService`（`getInfo(): WebServerInfo`、`getAuthToken()` 仅供进程内集成方读取，严禁写入日志）。
+- **提供**：`WebServerServiceKey`（`"ui.web.server"`），接口 `WebServerService`（`getInfo(): WebServerInfo`、`getAuthToken()` 仅供进程内集成方读取，严禁写入日志；插件扩展入口 `registerRoute`、`registerPanel` / `listPanels`、`registerSettingsSection` / `listSettingsSections`）。
 - **必需消费**：`AgentRunnerKey`、`SessionServiceKey`。
 - **可选消费**：`SessionManagerKey`、`ModeServiceKey`、`PermissionServiceKey`、`TaskPlanServiceKey`、`ModelSwitcherKey`、`TrajectoryServiceKey`、`PluginManagerKey`、`SubagentServiceKey`、`CompactionServiceKey`、`RagServiceKey`、`HookServiceKey`、`CommandRegistryKey`、`ToolRegistryKey`（未装配时对应 API 返回 `null`/`[]` 或 `501`）。
 - **审批与提问协作**：复用 `approval-tui` 发出的 `ui:approval:request`（`ApprovalUiEvent`）与 `tool-question` 发出的 `ui:question:request`（`QuestionUiEvent`），不直接依赖具体端口或工具实现。
