@@ -266,18 +266,26 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       await sse.waitFor((ev) => ev.event === "agent:text:delta", 10_000, "agent:text:delta");
       await sse.waitFor((ev) => ev.event === "agent:turn:end", 10_000, "agent:turn:end");
 
-      // 7. 磁盘真实写入 + /api/state 聚合快照
+      // 7. 磁盘真实写入 + /api/state 聚合快照（等待 api-router .finally() 清理 activeTurnController）
       const written = await readFile(join(dir, "hello-web.txt"), "utf-8");
       assert.equal(written, "hello from web ui\n");
-      const stateRes = await api("/api/state");
-      assert.equal(stateRes.status, 200);
-      const snapshot = (await stateRes.json()) as {
+      let snapshot!: {
         sessionId: string;
         mode: string;
         isRunning: boolean;
         fileDiffs: { path: string }[];
         pendingApprovals: unknown[];
       };
+      const idleDeadline1 = Date.now() + 2_000;
+      while (true) {
+        const stateRes = await api("/api/state");
+        assert.equal(stateRes.status, 200);
+        snapshot = (await stateRes.json()) as typeof snapshot;
+        if (!snapshot.isRunning || Date.now() >= idleDeadline1) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 15));
+      }
       assert.equal(snapshot.sessionId, "web-e2e");
       assert.equal(snapshot.mode, "build");
       assert.equal(snapshot.isRunning, false);
@@ -492,6 +500,15 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
 
       // 等待整轮结束（第二次 write_file 应被 session_memory 自动放行）
       await sse.waitFor((ev) => ev.event === "agent:turn:end", 10_000, "agent:turn:end");
+      const idleDeadline2 = Date.now() + 2_000;
+      while (Date.now() < idleDeadline2) {
+        const stRes = await api("/api/state");
+        if (stRes.status === 200) {
+          const st = (await stRes.json()) as { isRunning?: boolean };
+          if (st.isRunning === false) break;
+        }
+        await new Promise((r) => setTimeout(r, 15));
+      }
       assert.equal(await readFile(join(dir, "a.txt"), "utf-8"), "first\n");
       assert.equal(await readFile(join(dir, "b.txt"), "utf-8"), "second\n");
       assert.equal(

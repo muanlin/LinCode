@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.6.0",
-  "generatedAt": "2026-12-16T09:58:53.567Z",
+  "version": "1.6.1",
+  "generatedAt": "2026-12-17T07:42:43.911Z",
   "minNodeVersion": "24.0.0",
   "pluginApiVersion": "1.0",
   "repo": "muanlin/LinCode",
@@ -829,8 +829,8 @@
     },
     "src/bootstrap.ts": {
       "module": "app",
-      "sha256": "90e8ecbca0fc15c2475e2ad27e9282a01606851518a4fe727fa9c03b1099caa0",
-      "size": 28567
+      "sha256": "ef768b5e48c9973fbb04cc067329455fa407fd9f4b364e577c51bf220d2fcce2",
+      "size": 30740
     },
     "src/catalog.ts": {
       "module": "app",
@@ -864,8 +864,8 @@
     },
     "src/config/client-prefs.ts": {
       "module": "config",
-      "sha256": "d7034d2577c38737b9a28193dba1d331b00dedeb2831407e215aaf6ab295c2d2",
-      "size": 7110
+      "sha256": "c8c530f4d11fbd7a7d0162cc6602b8d5d96901b101a36f5233431c9619fd1578",
+      "size": 7656
     },
     "src/config/host-workspace.ts": {
       "module": "config",
@@ -879,8 +879,8 @@
     },
     "src/config/workspace-trust.ts": {
       "module": "config",
-      "sha256": "e0242c2abdaa2962a061dd2ce649a2467042c3d3111176295a3686f32e0e49ba",
-      "size": 7555
+      "sha256": "694dbf5eea5de55c4c1e78c4454e037925ed30b887f4b56d9580dcbb86b3b22a",
+      "size": 7625
     },
     "src/context/attachments.ts": {
       "module": "context",
@@ -1064,8 +1064,8 @@
     },
     "src/model/model-store.ts": {
       "module": "model",
-      "sha256": "623f4476df75ed5f074554f954ed24e5857a86df31ab1dbed323477c668b1436",
-      "size": 23384
+      "sha256": "3ae18d257d3ceb7bb2ce3641ae0b873879e4fe15f21165b85feee839e3c84988",
+      "size": 23454
     },
     "src/model/openai-compatible-provider.ts": {
       "module": "model",
@@ -1079,8 +1079,8 @@
     },
     "src/model/user-credentials.ts": {
       "module": "model",
-      "sha256": "3ceb705aaa5eaaa191f903269e1ecbcf06b648a85892dfa0e56d3312ab28d84a",
-      "size": 6893
+      "sha256": "bc3d085a97f57803cc17f8e25c049fcfb1bf82d7047c0844f3f50d6007f88d05",
+      "size": 6963
     },
     "src/plugins/agent-instructions.ts": {
       "module": "plugin:agent-instructions",
@@ -1404,8 +1404,8 @@
     },
     "src/plugins/web-ui.ts": {
       "module": "plugin:web-ui",
-      "sha256": "f8cae1cfc60e95799a8f6a7f7786e17c0e73d4488d24755b5147fac4533786cd",
-      "size": 15574
+      "sha256": "d97918a749600c30ae60d3aae391f28e2eb646749970f799e3c557358426bbc7",
+      "size": 17626
     },
     "src/rag/bm25-index.ts": {
       "module": "rag",
@@ -1749,8 +1749,8 @@
     },
     "src/web/api-router.ts": {
       "module": "web",
-      "sha256": "07f526b078d5415a2cf923fbb7d0b9592d8d29a054cfd8bccb276f2b9583b281",
-      "size": 44256
+      "sha256": "c4000fa65c917a223efa2d2f48aded29e99c19745dd93b88464ee798a0612bc7",
+      "size": 44888
     },
     "src/web/approval-bridge.ts": {
       "module": "web",
@@ -1759,8 +1759,8 @@
     },
     "src/web/public/app.js": {
       "module": "web",
-      "sha256": "971e6f13055506f0f3fb77a868c8c951c0237a489539489792ae2ad4633ac85d",
-      "size": 130606
+      "sha256": "244268933cb1322d3701fc4a23433a981be7e62419de996b1e4b2064c72e823a",
+      "size": 133496
     },
     "src/web/public/favicon.svg": {
       "module": "web",
@@ -1769,18 +1769,18 @@
     },
     "src/web/public/formatters.js": {
       "module": "web",
-      "sha256": "e54621d8c41e26fb48e4f44940266b76b26e0eba2c3be1a90d4594625538696b",
-      "size": 9523
+      "sha256": "c66497f6535f184f6ddb2a7bd251f6bc6634a815755f0066d9f50817ee9084d6",
+      "size": 9475
     },
     "src/web/public/index.html": {
       "module": "web",
-      "sha256": "7f0fccb0c9fb2976acf98a00ef19ccb30550add26a777e64911c4e3c12820834",
-      "size": 30335
+      "sha256": "4eb610890a6ccdd3ac8e2973089488d0521ebd95cdc450e101d81db900a120dd",
+      "size": 30323
     },
     "src/web/public/markdown.js": {
       "module": "web",
-      "sha256": "45cdc6df17144e1f063b3302ad9d9ccb120643d5b1633fd6748e8990bde1314e",
-      "size": 11518
+      "sha256": "446662bc16e132ad73989bb8a24b967c8e553cc1137e75e85dcbf037007d54b9",
+      "size": 13326
     },
     "src/web/public/modal-engine.js": {
       "module": "web",
@@ -1804,8 +1804,8 @@
     },
     "src/web/public/styles.css": {
       "module": "web",
-      "sha256": "a63b16931c72417745b2fdcfe126476d77575945e010edd010e71c6d83b4429a",
-      "size": 70981
+      "sha256": "da1b2c0594a6ff6a133a7f4dc94772ac1d59d3ab31de7ea6810b76c8964e8e74",
+      "size": 71321
     },
     "src/web/public/transcript.js": {
       "module": "web",

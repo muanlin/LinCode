@@ -1,6 +1,6 @@
 {
   "name": "lincode",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "license": "MIT",
   "author": "muanlin",
   "homepage": "https://github.com/muanlin/LinCode#readme",
@@ -52,6 +52,9 @@
   "files": [
     "dist",
     "configs",
+    "desktop/LinCode.Desktop/*.cs",
+    "desktop/LinCode.Desktop/LinCode.Desktop.csproj",
+    "desktop/LinCode.Desktop/brand.json",
     "lincode-manifest.json",
     "README.md"
   ],

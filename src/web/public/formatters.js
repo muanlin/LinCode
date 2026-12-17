@@ -73,12 +73,12 @@ export function formatModelDisplayName(rawName) {
 
 export function formatThinkingLabel(level) {
   switch (level) {
-    case "enabled": return { text: "思考: 开启", isDefault: false };
-    case "disabled": return { text: "思考: 关闭", isDefault: false };
-    case "low": return { text: "思考: 低", isDefault: false };
-    case "medium": return { text: "思考: 中", isDefault: false };
-    case "high": return { text: "思考: 高", isDefault: false };
-    case "max": return { text: "思考: 最高", isDefault: false };
+    case "enabled": return { text: "开启", isDefault: false };
+    case "disabled": return { text: "关闭", isDefault: false };
+    case "low": return { text: "低", isDefault: false };
+    case "medium": return { text: "中", isDefault: false };
+    case "high": return { text: "高", isDefault: false };
+    case "max": return { text: "最高", isDefault: false };
     default: return { text: "默认", isDefault: true };
   }
 }

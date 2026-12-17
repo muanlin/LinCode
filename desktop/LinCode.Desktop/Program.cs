@@ -14,7 +14,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "LinCode Desktop 参数错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(ex.Message, $"{DesktopBrandConfig.Current.ProductName} Desktop 参数错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
 
@@ -23,9 +23,66 @@ internal static class Program
             return RunSmokeTest(options).GetAwaiter().GetResult();
         }
 
-        ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm(options));
-        return 0;
+        try
+        {
+            EnsureWritableTempDir();
+            InitializeWinFormsSafely();
+            Application.Run(new MainForm(options));
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"{DesktopBrandConfig.Current.ProductName} 桌面端启动异常：\n\n{ex.Message}",
+                $"{DesktopBrandConfig.Current.ProductName} Desktop 启动失败",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// 在受控文件夹访问或严格 ACL 环境下，%LOCALAPPDATA%\Temp 可能拒绝未签名可执行文件写入，
+    /// 导致 WinForms EnableVisualStyles() 抛出 UnauthorizedAccessException。
+    /// 启动前探测并按需将当前进程 TEMP/TMP 切到可写目录。
+    /// </summary>
+    private static void EnsureWritableTempDir()
+    {
+        try
+        {
+            string probe = Path.Combine(Path.GetTempPath(), $".{DesktopBrandConfig.Current.CliCommand}-tmp-probe-{Environment.ProcessId}.tmp");
+            File.WriteAllText(probe, "ok");
+            File.Delete(probe);
+            return;
+        }
+        catch
+        {
+            // 回退到 DesktopPaths 可写子目录
+        }
+
+        try
+        {
+            string fallbackTemp = DesktopPaths.ResolveWritableSubDir("Temp");
+            Environment.SetEnvironmentVariable("TEMP", fallbackTemp);
+            Environment.SetEnvironmentVariable("TMP", fallbackTemp);
+        }
+        catch
+        {
+            // 后续 InitializeWinFormsSafely 继续降级保护
+        }
+    }
+
+    private static void InitializeWinFormsSafely()
+    {
+        try
+        {
+            ApplicationConfiguration.Initialize();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.SetCompatibleTextRenderingDefault(false);
+        }
     }
 
     private static DesktopLaunchOptions ParseArgs(string[] args)

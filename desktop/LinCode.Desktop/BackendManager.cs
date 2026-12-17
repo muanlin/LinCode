@@ -76,7 +76,19 @@ internal sealed class BackendManager : IDisposable
             StandardErrorEncoding = Encoding.UTF8
         };
 
-        // 桌面宿主模式：令牌走子进程环境，不经由命令行/URL/日志；并标记独立客户端作用域
+        // 桌面宿主模式：令牌走子进程环境，不经由命令行/URL/日志；并确保用户数据目录可写（受控文件夹拦截时自动回退）
+        DesktopBrandConfig brand = DesktopBrandConfig.Current;
+        string? homeDir = Environment.GetEnvironmentVariable(brand.HomeDirEnvVar);
+        if (string.IsNullOrWhiteSpace(homeDir))
+        {
+            string preferredHome = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                brand.HomeDirName);
+            homeDir = DesktopPaths.TryEnsureWritableDirectory(preferredHome)
+                ? preferredHome
+                : DesktopPaths.ResolveWritableSubDir("UserHome");
+        }
+        psi.Environment["LINCODE_HOME_DIR"] = homeDir;
         psi.Environment["LINCODE_WEB_TOKEN"] = AuthToken;
         psi.Environment["LINCODE_DESKTOP_HOST"] = "1";
         psi.Environment["LINCODE_CLIENT_SCOPE"] = "desktop";
@@ -128,7 +140,7 @@ internal sealed class BackendManager : IDisposable
             if (!readyTcs.Task.IsCompleted)
             {
                 readyTcs.TrySetException(new InvalidOperationException(
-                    $"LinCode 后端进程提前退出（退出码 {code}）。\n{GetSanitizedLogs()}"));
+                    $"{DesktopBrandConfig.Current.ProductName} 后端进程提前退出（退出码 {code}）。\n{GetSanitizedLogs()}"));
             }
             else if (!_stopping)
             {
@@ -151,10 +163,10 @@ internal sealed class BackendManager : IDisposable
         proc.BeginErrorReadLine();
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
         using var reg = timeoutCts.Token.Register(() =>
             readyTcs.TrySetException(new TimeoutException(
-                $"等待 LinCode 后端就绪超时（15 秒）。\n{GetSanitizedLogs()}")));
+                $"等待 {DesktopBrandConfig.Current.ProductName} 后端就绪超时（20 秒）。\n{GetSanitizedLogs()}")));
 
         BackendReadyInfo ready = await readyTcs.Task.ConfigureAwait(false);
         await VerifyHealthAsync(ready.Url, timeoutCts.Token).ConfigureAwait(false);
@@ -304,9 +316,10 @@ internal sealed class BackendManager : IDisposable
 
     private (string FileName, string Arguments, string WorkingDir, string BackendKind) ResolveBackendCommand()
     {
+        DesktopBrandConfig brand = DesktopBrandConfig.Current;
         string exeDir = AppContext.BaseDirectory;
-        string? explicitExe = _options.BackendExePath ?? Environment.GetEnvironmentVariable("LINCODE_BACKEND_EXE");
-        string defaultConfigName = _options.UseLiveConfig ? "default-web.yaml" : "mock-web.yaml";
+        string? explicitExe = _options.BackendExePath ?? Environment.GetEnvironmentVariable(brand.BackendExeEnvVar);
+        string defaultConfigName = _options.UseLiveConfig ? brand.DefaultLiveConfig : brand.DefaultMockConfig;
 
         // 1. 显式指定的 SEA 可执行文件
         if (!string.IsNullOrWhiteSpace(explicitExe))
@@ -323,8 +336,8 @@ internal sealed class BackendManager : IDisposable
             return (resolvedExe, $"--config \"{configArg}\" --web --port 0 --no-update-check", workDir, "sea-exe");
         }
 
-        // 2. 同目录伴随 SEA 后端（lincode-backend.exe 或 lincode.exe）
-        foreach (string candidateName in new[] { "lincode-backend.exe", "lincode.exe" })
+        // 2. 同目录伴随 SEA 后端
+        foreach (string candidateName in brand.BackendExeNames)
         {
             string adjacent = Path.Combine(exeDir, candidateName);
             if (File.Exists(adjacent))
@@ -337,22 +350,23 @@ internal sealed class BackendManager : IDisposable
             }
         }
 
-        // 3. 开发仓库回退：向上查找 src/bootstrap.ts，使用 node 启动
-        string? repoRoot = FindRepoRoot(exeDir) ?? FindRepoRoot(Environment.CurrentDirectory);
+        // 3. 开发仓库回退：向上查找开发入口文件，使用 node 启动
+        string? repoRoot = FindRepoRoot(exeDir, brand.DevEntryRelPath) ?? FindRepoRoot(Environment.CurrentDirectory, brand.DevEntryRelPath);
         if (repoRoot is not null)
         {
-            string bootstrapTs = Path.Combine(repoRoot, "src", "bootstrap.ts");
+            string entryFile = Path.Combine(repoRoot, brand.DevEntryRelPath.Replace('/', Path.DirectorySeparatorChar));
             string configPath = !string.IsNullOrWhiteSpace(_options.ConfigPath)
                 ? Path.GetFullPath(_options.ConfigPath!)
                 : Path.Combine(repoRoot, "configs", defaultConfigName);
             string workDir = !string.IsNullOrWhiteSpace(_options.WorkingDirectory)
                 ? Path.GetFullPath(_options.WorkingDirectory!)
                 : repoRoot;
-            return ("node", $"\"{bootstrapTs}\" --config \"{configPath}\" --web --port 0 --no-update-check", workDir, "node-dev");
+            string nodePrefix = string.IsNullOrWhiteSpace(brand.DevNodeArgs) ? "" : $"{brand.DevNodeArgs} ";
+            return ("node", $"{nodePrefix}\"{entryFile}\" --config \"{configPath}\" --web --port 0 --no-update-check", workDir, "node-dev");
         }
 
         throw new FileNotFoundException(
-            "未找到 LinCode 后端程序（同目录缺少 lincode.exe / lincode-backend.exe，且当前不在 LinCode 源码仓库中）。");
+            $"未找到 {brand.ProductName} 后端程序（同目录缺少 {string.Join(" / ", brand.BackendExeNames)}，且当前不在 {brand.ProductName} 源码仓库中）。");
     }
 
     private string ResolveSafeWorkingDirectory(string exeDir)
@@ -373,12 +387,13 @@ internal sealed class BackendManager : IDisposable
         return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     }
 
-    private static string? FindRepoRoot(string startDir)
+    private static string? FindRepoRoot(string startDir, string devEntryRelPath)
     {
+        string normalizedEntry = devEntryRelPath.Replace('/', Path.DirectorySeparatorChar);
         DirectoryInfo? dir = new(startDir);
         for (int i = 0; i < 8 && dir is not null; i++)
         {
-            if (File.Exists(Path.Combine(dir.FullName, "src", "bootstrap.ts")) &&
+            if (File.Exists(Path.Combine(dir.FullName, normalizedEntry)) &&
                 File.Exists(Path.Combine(dir.FullName, "package.json")))
             {
                 return dir.FullName;

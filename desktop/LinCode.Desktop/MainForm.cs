@@ -26,8 +26,9 @@ internal sealed class MainForm : Form
 
     public MainForm(DesktopLaunchOptions options)
     {
+        DesktopBrandConfig brand = DesktopBrandConfig.Current;
         _options = options;
-        Text = "LinCode";
+        Text = brand.WindowTitle;
         BackColor = Color.FromArgb(0x18, 0x18, 0x1B);
         ForeColor = Color.FromArgb(0xEC, 0xEC, 0xF0);
         try
@@ -47,7 +48,7 @@ internal sealed class MainForm : Form
 
         _loadingLabel = new Label
         {
-            Text = "正在启动 LinCode 工作台…",
+            Text = brand.LoadingText,
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleCenter,
             Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Regular),
@@ -106,11 +107,12 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex)
         {
+            DesktopBrandConfig brand = DesktopBrandConfig.Current;
             _loadingLabel.Text = $"启动失败：{ex.Message}";
             MessageBox.Show(
                 this,
-                $"LinCode 桌面端启动失败：\n\n{ex.Message}\n\n您仍可使用终端命令 `lincode` 或 `lincode --web` 访问。",
-                "LinCode 启动失败",
+                $"{brand.ProductName} 桌面端启动失败：\n\n{ex.Message}\n\n您仍可使用终端命令 `{brand.CliCommand}` 或 `{brand.CliCommand} --web` 访问。",
+                $"{brand.ProductName} 启动失败",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
@@ -230,7 +232,7 @@ internal sealed class MainForm : Form
     {
         using var dialog = new FolderBrowserDialog
         {
-            Description = "选择 LinCode 工作区目录",
+            Description = DesktopBrandConfig.Current.PickWorkspaceDescription,
             UseDescriptionForTitle = true,
             ShowNewFolderButton = true
         };
@@ -272,7 +274,7 @@ internal sealed class MainForm : Form
         catch (Exception ex)
         {
             _loadingLabel.Text = $"切换工作区失败：{ex.Message}";
-            MessageBox.Show(this, $"切换工作区失败：\n\n{ex.Message}", "LinCode", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, $"切换工作区失败：\n\n{ex.Message}", DesktopBrandConfig.Current.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -280,25 +282,34 @@ internal sealed class MainForm : Form
     {
         try
         {
-            string lincodeDir = Path.GetFullPath(Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".lincode"));
-            string defaultModelsPath = Path.Combine(lincodeDir, "models.json");
+            DesktopBrandConfig brand = DesktopBrandConfig.Current;
+            string? envHome = Environment.GetEnvironmentVariable(brand.HomeDirEnvVar);
+            string homeDir = !string.IsNullOrWhiteSpace(envHome)
+                ? Path.GetFullPath(envHome)
+                : Path.GetFullPath(Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    brand.HomeDirName));
+            string fallbackHome = Path.GetFullPath(DesktopPaths.ResolveWritableSubDir("UserHome"));
+            string defaultModelsPath = Path.Combine(
+                DesktopPaths.TryEnsureWritableDirectory(homeDir) ? homeDir : fallbackHome,
+                "models.json");
             string target = string.IsNullOrWhiteSpace(requestedPath)
                 ? defaultModelsPath
                 : Path.GetFullPath(requestedPath);
 
-            // 严格安全边界：仅允许打开 ~/.lincode 目录下的 models.json / credentials.json
+            // 严格安全边界：仅允许打开用户配置目录下的 models.json / credentials.json
             string fileName = Path.GetFileName(target);
-            bool inLincodeDir = target.StartsWith(lincodeDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            bool inAllowedDir =
+                target.StartsWith(homeDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                target.StartsWith(fallbackHome + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
             bool allowedFile = string.Equals(fileName, "models.json", StringComparison.OrdinalIgnoreCase) ||
                                string.Equals(fileName, "credentials.json", StringComparison.OrdinalIgnoreCase);
-            if (!inLincodeDir || !allowedFile)
+            if (!inAllowedDir || !allowedFile)
             {
                 return;
             }
 
-            Directory.CreateDirectory(lincodeDir);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             if (!File.Exists(target) && string.Equals(fileName, "models.json", StringComparison.OrdinalIgnoreCase))
             {
                 File.WriteAllText(target, "{\n  \"version\": 1,\n  \"providers\": {}\n}\n");
@@ -347,6 +358,7 @@ internal sealed class MainForm : Form
                 return;
             }
             _isAgentRunning = false;
+            DesktopBrandConfig brand = DesktopBrandConfig.Current;
             string escapedLogs = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(logs) ? "(无输出)" : logs);
             string html = $$"""
                 <!doctype html>
@@ -359,8 +371,8 @@ internal sealed class MainForm : Form
                   pre{background:#131316;padding:12px;border-radius:8px;overflow:auto;max-height:260px;font-size:12px;color:#D4D4D8;}
                 </style></head>
                 <body><div class="card">
-                  <h2>LinCode 本地服务意外退出（退出码 {{exitCode}}）</h2>
-                  <p>当前窗口的后端进程已终止。请关闭并重新打开 LinCode 桌面端，或在终端运行 <code>lincode --doctor</code> 排查环境。</p>
+                  <h2>{{brand.ProductName}} 本地服务意外退出（退出码 {{exitCode}}）</h2>
+                  <p>当前窗口的后端进程已终止。请关闭并重新打开 {{brand.ProductName}} 桌面端，或在终端运行 <code>{{brand.CliCommand}} --doctor</code> 排查环境。</p>
                   <pre>{{escapedLogs}}</pre>
                 </div></body></html>
                 """;
@@ -381,10 +393,11 @@ internal sealed class MainForm : Form
 
         if (_isAgentRunning)
         {
+            DesktopBrandConfig brand = DesktopBrandConfig.Current;
             DialogResult result = MessageBox.Show(
                 this,
-                "当前仍有任务正在执行，确定要停止任务并退出 LinCode 吗？",
-                "确认退出 LinCode",
+                $"当前仍有任务正在执行，确定要停止任务并退出 {brand.ProductName} 吗？",
+                $"确认退出 {brand.ProductName}",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2);
@@ -438,12 +451,13 @@ internal sealed class MainForm : Form
 
     private void ShowMissingWebView2Guidance()
     {
+        DesktopBrandConfig brand = DesktopBrandConfig.Current;
         DialogResult res = MessageBox.Show(
             this,
-            "未检测到 Microsoft Edge WebView2 运行时，无法启动 LinCode 桌面窗口。\n\n" +
+            $"未检测到 Microsoft Edge WebView2 运行时，无法启动 {brand.ProductName} 桌面窗口。\n\n" +
             "请选择：\n" +
             "• 点击「是」打开微软官方页面下载安装 WebView2 Evergreen 运行时；\n" +
-            "• 点击「否」关闭窗口（您仍可继续在终端使用 `lincode` 或 `lincode --web`）。",
+            $"• 点击「否」关闭窗口（您仍可继续在终端使用 `{brand.CliCommand}` 或 `{brand.CliCommand} --web`）。",
             "缺少 WebView2 运行时",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Information);

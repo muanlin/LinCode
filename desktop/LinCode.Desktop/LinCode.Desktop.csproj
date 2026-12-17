@@ -9,16 +9,22 @@
     <AssemblyName>LinCodeDesktop</AssemblyName>
     <RootNamespace>LinCode.Desktop</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.6.0</Version>
+    <Version>1.6.1</Version>
     <Product>LinCode</Product>
-    <AssemblyTitle>LinCode Desktop</AssemblyTitle>
-    <Company>linmuan</Company>
-    <Description>LinCode local TypeScript AI Agent desktop workspace</Description>
-    <Copyright>Copyright (c) linmuan</Copyright>
+    <AssemblyTitle>$(Product) Desktop</AssemblyTitle>
+    <Company>muanlin</Company>
+    <Description>$(Product) local AI Agent desktop workspace</Description>
+    <Copyright>Copyright (c) muanlin</Copyright>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ApplicationIcon>..\..\assets\icons\lincode.ico</ApplicationIcon>
+    <BrandConfigPath>brand.json</BrandConfigPath>
     <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(BrandConfigPath)" LogicalName="LinCode.Desktop.brand.json" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />

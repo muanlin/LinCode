@@ -46,7 +46,8 @@ export function resolveTrustStorePath(env: Readonly<Record<string, string | unde
   if (override) {
     return override;
   }
-  return join(homedir(), ".lincode", "trusted-workspaces.json");
+  const homeBase = env["LINCODE_HOME_DIR"]?.trim() || join(homedir(), ".lincode");
+  return join(homeBase, "trusted-workspaces.json");
 }
 
 /** 信任记录以解析后的绝对路径为键；Windows 文件系统不区分大小写，统一小写 */

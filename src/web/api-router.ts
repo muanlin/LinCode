@@ -83,6 +83,14 @@ export interface WebApiDeps {
   maxBodyBytes: number;
   publicDir: string;
   cwd?: string | undefined;
+  brand?: {
+    readonly productName?: string | undefined;
+    readonly productVersion?: string | undefined;
+    readonly tagline?: string | undefined;
+    readonly cliCommand?: string | undefined;
+    readonly stateDir?: string | undefined;
+    readonly welcomeChips?: readonly { readonly label: string; readonly prompt: string }[] | undefined;
+  } | undefined;
   hostCheck: { host: string; port: number; allowRemote: boolean };
   /** 异步 Turn 失败时的脱敏日志出口（不含令牌） */
   onTurnError?: ((message: string) => void) | undefined;
@@ -343,9 +351,13 @@ export function createWebApiHandler(
   ): Promise<void> => {
     const method = req.method ?? "GET";
 
-    // 免鉴权探活端点
+    // 免鉴权探活端点（附带公开品牌元信息，供首屏/令牌门禁零额外请求渲染）
     if (method === "GET" && pathname === "/api/health") {
-      sendJson(res, 200, { ok: true, version: APP_VERSION });
+      sendJson(res, 200, {
+        ok: true,
+        version: deps.brand?.productVersion ?? APP_VERSION,
+        ...(deps.brand ? { brand: deps.brand } : {})
+      });
       return;
     }
 
@@ -380,7 +392,8 @@ export function createWebApiHandler(
         ? deps.compactionService.evaluatePressure(deps.sessionService.getHistory(), sid || undefined)
         : null;
       sendJson(res, 200, {
-        version: APP_VERSION,
+        version: deps.brand?.productVersion ?? APP_VERSION,
+        ...(deps.brand ? { brand: deps.brand } : {}),
         cwd: deps.cwd ?? process.cwd(),
         sessionId: sid,
         mode: deps.modeService?.getMode() ?? null,

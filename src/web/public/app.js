@@ -185,7 +185,7 @@ function renderHeaderAndMeta() {
   const thinkingBtn = $("meta-thinking-btn");
   if (thinkingBtn) {
     const info = formatThinkingLabel(state.currentModel?.thinkingLevel);
-    thinkingBtn.textContent = info.isDefault ? "思考强度" : info.text;
+    thinkingBtn.textContent = info.isDefault ? "强度" : info.text;
   }
 
   const permBtn = $("meta-perm-btn");
@@ -832,6 +832,9 @@ async function refreshState() {
   state.subagents = data.subagents ?? [];
   state.subagentBudget = data.subagentBudget ?? null;
   state.plugins = data.plugins ?? [];
+  if (data.brand && typeof data.brand === "object") {
+    applyBrand(data.brand);
+  }
   state.panels = data.panels ?? [];
   state.pendingApprovals = data.pendingApprovals ?? [];
   state.pendingQuestions = data.pendingQuestions ?? [];
@@ -955,7 +958,9 @@ function workspaceBasename(p) {
 function requestSwitchWorkspace(targetPath) {
   const desktopWebView = window.chrome?.webview;
   if (!desktopWebView) {
-    showToast("请在 LinCode 桌面端窗口中切换工作区，或在目标目录运行 lincode --web");
+    const bName = state.brand?.productName || "LinCode";
+    const bCli = state.brand?.cliCommand || "lincode";
+    showToast(`请在 ${bName} 桌面端窗口中切换工作区，或在目标目录运行 ${bCli} --web`);
     return;
   }
   if (targetPath) {
@@ -1991,7 +1996,7 @@ function renderModelPopup() {
     }
     const cur = state.currentModel?.thinkingLevel ?? null;
     const panel = el("div", "model-popup-main compact");
-    panel.append(el("div", "model-popup-head", "思考强度"));
+    panel.append(el("div", "model-popup-head", "强度"));
     for (const lv of [null, ...supported]) {
       const active = lv === cur;
       const row = el("button", `model-opt${active ? " active" : ""}`);
@@ -2042,7 +2047,7 @@ function renderModelPopup() {
       return;
     }
     submenu.replaceChildren();
-    submenu.append(el("div", "model-popup-head", "思考强度"));
+    submenu.append(el("div", "model-popup-head", "强度"));
     const activeLv = entry.active ? (state.currentModel?.thinkingLevel ?? null) : null;
     for (const lv of [null, ...levels]) {
       const isCur = entry.active && lv === activeLv;
@@ -2065,30 +2070,49 @@ function renderModelPopup() {
     );
   } else {
     const list = el("div", "model-popup-list");
+    // 按提供商分组展示，与 DeepSeek harness 候选界面保持一致
+    const groups = new Map();
     for (const entry of configuredModels) {
-      const hasLevels = Array.isArray(entry.thinkingLevels) && entry.thinkingLevels.length > 0;
-      const row = el("button", `model-opt${entry.active ? " active" : ""}`);
-      row.type = "button";
-      const left = el("div", "model-opt-left");
-      left.append(el("span", "model-opt-name", formatModelDisplayName(entry.model)));
-      if (entry.active && state.currentModel?.thinkingLevel) {
-        left.append(el("span", "model-opt-sub", formatThinkingLabel(state.currentModel.thinkingLevel).text));
+      const groupKey = entry.providerLabel || entry.provider || "其他提供商";
+      let bucket = groups.get(groupKey);
+      if (!bucket) {
+        bucket = [];
+        groups.set(groupKey, bucket);
       }
-      row.append(left);
-      const right = el("div", "model-opt-right");
-      if (entry.active) right.append(el("span", "model-opt-check", "✓"));
-      if (hasLevels) right.append(el("span", "model-opt-chev", "›"));
-      row.append(right);
+      bucket.push(entry);
+    }
 
-      row.addEventListener("mouseenter", () => {
-        if (hasLevels) showThinkingSubmenu(entry);
-        else submenu.classList.add("hidden");
-      });
-      row.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        void selectModelAndThinking(entry, undefined);
-      });
-      list.append(row);
+    let groupIndex = 0;
+    for (const [providerTitle, items] of groups) {
+      const groupEl = el("div", `model-group${groupIndex > 0 ? " has-divider" : ""}`);
+      groupEl.append(el("div", "model-group-head", providerTitle));
+      for (const entry of items) {
+        const hasLevels = Array.isArray(entry.thinkingLevels) && entry.thinkingLevels.length > 0;
+        const row = el("button", `model-opt${entry.active ? " active" : ""}`);
+        row.type = "button";
+        const left = el("div", "model-opt-left");
+        left.append(el("span", "model-opt-name", formatModelDisplayName(entry.model)));
+        if (entry.active && state.currentModel?.thinkingLevel) {
+          left.append(el("span", "model-opt-sub", formatThinkingLabel(state.currentModel.thinkingLevel).text));
+        }
+        row.append(left);
+        const right = el("div", "model-opt-right");
+        if (entry.active) right.append(el("span", "model-opt-check", "✓"));
+        if (hasLevels) right.append(el("span", "model-opt-chev", "›"));
+        row.append(right);
+
+        row.addEventListener("mouseenter", () => {
+          if (hasLevels) showThinkingSubmenu(entry);
+          else submenu.classList.add("hidden");
+        });
+        row.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          void selectModelAndThinking(entry, undefined);
+        });
+        groupEl.append(row);
+      }
+      list.append(groupEl);
+      groupIndex += 1;
     }
     main.append(list);
   }
@@ -2616,7 +2640,7 @@ function renderSettingsPanel(tab) {
   verRow.append(
     (() => {
       const i = el("div", "settings-row-info");
-      i.append(el("div", "settings-row-title", `LinCode ${state.version ? `v${state.version}` : ""}`), el("div", "settings-row-desc", state.cwd || ""));
+      i.append(el("div", "settings-row-title", `${state.brand?.productName || "LinCode"} ${state.version ? `v${state.version}` : ""}`), el("div", "settings-row-desc", state.cwd || ""));
       return i;
     })(),
     (() => {
@@ -2730,13 +2754,13 @@ function openAddPluginGuideModal() {
       {
         id: "enable-builder",
         label: builderEnabled ? "插件构建器已启用" : "启用插件构建器 (plugin-builder)",
-        description: "启用后可直接在对话中描述需求，让 LinCode 自动编写并热挂载插件",
+        description: `启用后可直接在对话中描述需求，让 ${state.brand?.productName || "LinCode"} 自动编写并热挂载插件`,
         badge: builderEnabled ? "已启用" : "点击启用"
       },
       {
         id: "local-dir",
-        label: "本地插件目录 (.lincode/plugins/)",
-        description: "将符合契约的 .ts / .js 插件文件放入当前工作区 .lincode/plugins/ 后点击「刷新」即可自动加载"
+        label: `本地插件目录 (${state.brand?.stateDir || ".lincode"}/plugins/)`,
+        description: `将符合契约的 .ts / .js 插件文件放入当前工作区 ${state.brand?.stateDir || ".lincode"}/plugins/ 后点击「刷新」即可自动加载`
       }
     ],
     onSelect: async (item) => {
@@ -3380,26 +3404,72 @@ async function bootstrap() {
   await connectSse();
 }
 
-const wLogo = $("welcome-logo");
-if (wLogo) wLogo.replaceChildren(createLinCodeLogoSvg("lincode-logo-hero"));
-const wWordmark = $("welcome-brand-wordmark");
-if (wWordmark) wWordmark.replaceChildren(createLinCodeWordmarkSvg("lincode-wordmark-hero"));
-const dLogo = $("drawer-brand-logo");
-if (dLogo) dLogo.replaceChildren(createLinCodeLogoSvg("lincode-logo"));
-const sWordmark = $("sidebar-brand-wordmark");
-if (sWordmark) sWordmark.replaceChildren(createLinCodeWordmarkSvg("lincode-wordmark-nav"));
-const tLogo = $("token-brand-logo");
-if (tLogo) tLogo.replaceChildren(createLinCodeLogoSvg("lincode-logo"));
+function applyBrand(brand) {
+  if (!brand || typeof brand !== "object") return;
+  state.brand = brand;
+  const name = typeof brand.productName === "string" && brand.productName.trim() ? brand.productName.trim() : "LinCode";
+  document.title = name;
+  const wLogo = $("welcome-logo");
+  if (wLogo) wLogo.replaceChildren(createLinCodeLogoSvg("lincode-logo-hero", name));
+  const wWordmark = $("welcome-brand-wordmark");
+  if (wWordmark) {
+    wWordmark.setAttribute("aria-label", name);
+    wWordmark.replaceChildren(createLinCodeWordmarkSvg("lincode-wordmark-hero", name));
+  }
+  const dLogo = $("drawer-brand-logo");
+  if (dLogo) dLogo.replaceChildren(createLinCodeLogoSvg("lincode-logo", name));
+  const sWordmark = $("sidebar-brand-wordmark");
+  if (sWordmark) {
+    sWordmark.setAttribute("aria-label", name);
+    sWordmark.replaceChildren(createLinCodeWordmarkSvg("lincode-wordmark-nav", name));
+  }
+  const tLogo = $("token-brand-logo");
+  if (tLogo) tLogo.replaceChildren(createLinCodeLogoSvg("lincode-logo", name));
+  const tokenHeading = document.querySelector("#token-gate .token-brand h2");
+  if (tokenHeading) tokenHeading.textContent = name;
+  const onboardingStrong = document.querySelector("#onboarding-banner .onboarding-text strong");
+  if (onboardingStrong) onboardingStrong.textContent = `欢迎使用 ${name}`;
+  if (typeof brand.tagline === "string" && brand.tagline.trim()) {
+    const greeting = document.querySelector(".welcome-greeting");
+    if (greeting) greeting.textContent = brand.tagline.trim();
+  }
+  if (Array.isArray(brand.welcomeChips) && brand.welcomeChips.length > 0) {
+    const chipsBox = document.querySelector(".welcome-prompt-chips");
+    if (chipsBox) {
+      chipsBox.replaceChildren();
+      for (const chip of brand.welcomeChips) {
+        if (!chip || typeof chip.label !== "string" || typeof chip.prompt !== "string") continue;
+        const btn = el("button", "prompt-chip", chip.label);
+        btn.type = "button";
+        btn.dataset.draft = chip.prompt;
+        btn.addEventListener("click", () => {
+          const input = $("chat-input");
+          if (input) {
+            input.value = chip.prompt;
+            input.dispatchEvent(new Event("input"));
+            input.focus();
+          }
+        });
+        chipsBox.append(btn);
+      }
+    }
+  }
+}
+
+applyBrand({ productName: "LinCode" });
 
 initTheme();
 bindEvents();
 syncViewMode();
 renderHeaderAndMeta();
 
-// 启动时优先从免鉴权 /api/health 拉取运行时真实版本号，避免未鉴权阶段显示过期版本
+// 启动时优先从免鉴权 /api/health 拉取运行时真实版本号与品牌信息，避免未鉴权阶段显示过期内容
 fetch("/api/health")
   .then((r) => (r.ok ? r.json() : null))
   .then((data) => {
+    if (data && data.brand && typeof data.brand === "object") {
+      applyBrand(data.brand);
+    }
     if (data && typeof data.version === "string" && data.version && !state.version) {
       state.version = data.version;
       renderHeaderAndMeta();

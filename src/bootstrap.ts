@@ -91,6 +91,13 @@ export interface StartAppOptions {
    * 直接调用本函数的宿主默认信任（由宿主自行管理信任），CLI 启动入口会先完成首次信任确认。
    */
   workspaceTrusted?: boolean | undefined;
+  /**
+   * 下游应用宿主静态注入的额外插件工厂表（用于 SEA 单文件态或零磁盘扫描装配应用内插件）。
+   */
+  extraBuiltinPlugins?:
+    | ReadonlyMap<string, () => PluginDefinition<unknown>>
+    | Readonly<Record<string, () => PluginDefinition<unknown>>>
+    | undefined;
 }
 
 export interface ApplicationHostOptions {
@@ -101,6 +108,8 @@ export interface ApplicationHostOptions {
   argv?: readonly string[] | undefined;
   /** 首次进入含本地插件/配置的工作区时的处理方式，默认 prompt（仅在交互式终端弹出确认） */
   workspaceTrust?: WorkspaceTrustMode | undefined;
+  /** 下游应用宿主静态注入的额外插件工厂表 */
+  extraBuiltinPlugins?: StartAppOptions["extraBuiltinPlugins"];
 }
 
 export interface ResolveBootstrapAppConfigOptions extends Pick<ApplicationHostOptions, "workspaceDir" | "workspaceStateDir"> {
@@ -152,6 +161,19 @@ export async function startFromAppConfig(
     undefined,
     { workspaceDir: rootDir, workspaceStateDir: stateName }
   );
+
+  const extraPluginMap = new Map<string, () => PluginDefinition<unknown>>();
+  if (options.extraBuiltinPlugins) {
+    const entries = options.extraBuiltinPlugins instanceof Map
+      ? Array.from(options.extraBuiltinPlugins.entries())
+      : Object.entries(options.extraBuiltinPlugins);
+    for (const [id, factory] of entries) {
+      extraPluginMap.set(id, factory);
+      if (!catalog.has(id)) {
+        catalog.set(id, factory);
+      }
+    }
+  }
 
   const listToolNames = (): readonly string[] => {
     if (!runtime.hasService(ToolRegistryKey)) {
@@ -242,6 +264,38 @@ export async function startFromAppConfig(
     }
 
     if (entry.packageName !== undefined) {
+      const staticFactory = extraPluginMap.get(entry.id);
+      if (staticFactory) {
+        const def = staticFactory();
+        explicitIds.add(entry.id);
+        explicitIds.add(def.id);
+        if (explicitDisabled) {
+          inventorySeeds.push({
+            id: entry.id,
+            version: def.version,
+            source: "builtin",
+            enabled: false,
+            config: entry.config,
+            provides: (def.provides ?? []).map((k) => k.id),
+            requires: (def.requires ?? []).map((k) => k.id),
+            protected: isProtected
+          });
+          continue;
+        }
+        inventorySeeds.push({
+          id: def.id,
+          version: def.version,
+          source: "builtin",
+          enabled: true,
+          config: entry.config,
+          provides: (def.provides ?? []).map((k) => k.id),
+          requires: (def.requires ?? []).map((k) => k.id),
+          protected: isProtected
+        });
+        explicitRegistrations.push({ plugin: def, config: entry.config });
+        continue;
+      }
+
       explicitIds.add(entry.id);
       const npmPackage = {
         rootDir: isWorkspacePluginEntry(entry) ? rootDir : applicationRootDir,
@@ -475,9 +529,16 @@ export async function runBootstrap(input: string | ApplicationHostOptions = {}):
   const applicationRootDir = host.applicationRootDir ? resolve(host.applicationRootDir) : undefined;
   const defaultConfigPath = host.defaultConfigPath === undefined
     ? undefined
-    : resolve(applicationRootDir ?? process.cwd(), host.defaultConfigPath);
+    : host.defaultConfigPath.startsWith("sea:")
+      ? host.defaultConfigPath
+      : resolve(applicationRootDir ?? process.cwd(), host.defaultConfigPath);
   const workspaceStateDir = normalizeWorkspaceStateDir(host.workspaceStateDir);
-  const hostStart = { rootDir: workspaceDir, applicationRootDir, workspaceStateDir };
+  const hostStart = {
+    rootDir: workspaceDir,
+    applicationRootDir,
+    workspaceStateDir,
+    ...(host.extraBuiltinPlugins ? { extraBuiltinPlugins: host.extraBuiltinPlugins } : {})
+  };
   if (argv[0] === "export") {
     const options = parseSessionExportArgs(argv.slice(1));
     if (options.help) {
@@ -508,7 +569,7 @@ export async function runBootstrap(input: string | ApplicationHostOptions = {}):
   }
 
   const configPath = cli.configPath
-    ? resolve(workspaceDir, cli.configPath)
+    ? (cli.configPath.startsWith("sea:") ? cli.configPath : resolve(workspaceDir, cli.configPath))
     : defaultConfigPath ?? resolve(applicationRootDir ?? workspaceDir, "configs/mock-readonly.json");
 
   if (cli.doctor) {

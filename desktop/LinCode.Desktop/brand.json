@@ -1,0 +1,17 @@
+{
+  "productName": "LinCode",
+  "windowTitle": "LinCode",
+  "loadingText": "正在启动 LinCode 工作台…",
+  "cliCommand": "lincode",
+  "dataDirName": "LinCode",
+  "homeDirName": ".lincode",
+  "homeDirEnvVar": "LINCODE_HOME_DIR",
+  "dataDirEnvVar": "LINCODE_DESKTOP_DATA_DIR",
+  "backendExeEnvVar": "LINCODE_BACKEND_EXE",
+  "backendExeNames": ["lincode-backend.exe", "lincode.exe"],
+  "devEntryRelPath": "src/bootstrap.ts",
+  "devNodeArgs": "",
+  "defaultLiveConfig": "default-web.yaml",
+  "defaultMockConfig": "mock-web.yaml",
+  "pickWorkspaceDescription": "选择 LinCode 工作区目录"
+}

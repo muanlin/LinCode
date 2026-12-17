@@ -58,15 +58,16 @@ export function renderDiffLinesInto(pre, lines) {
 
 let logoGradientCounter = 0;
 
-export function createLinCodeLogoSvg(className) {
+export function createLinCodeLogoSvg(className, brandName = "LinCode") {
   const ns = "http://www.w3.org/2000/svg";
   const uid = `lc-lg-${++logoGradientCounter}`;
+  const isEda = brandName === "LinEDA";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("viewBox", "0 0 64 64");
   svg.setAttribute("class", className || "lincode-logo");
   svg.setAttribute("fill", "none");
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "LinCode");
+  svg.setAttribute("aria-label", brandName || "LinCode");
 
   // 多层次艺术线性渐变（Build 模式为紫韵渐变，Plan 模式由 CSS 变量无缝切换为蓝韵渐变）
   const defs = document.createElementNS(ns, "defs");
@@ -122,17 +123,54 @@ export function createLinCodeLogoSvg(className) {
     `${uid}-foot`
   );
 
+  if (isEda) {
+    // LinEDA 硬件过孔与走线微标识（复用品牌渐变色系，保持与 LinCode 视觉家族一致）
+    const trace = document.createElementNS(ns, "path");
+    trace.setAttribute("d", "M34 22H44L49 27V33");
+    trace.setAttribute("stroke", `url(#${uid}-corner)`);
+    trace.setAttribute("stroke-width", "3.2");
+    trace.setAttribute("stroke-linecap", "round");
+    trace.setAttribute("stroke-linejoin", "round");
+    svg.append(trace);
+
+    const padOuter = document.createElementNS(ns, "circle");
+    padOuter.setAttribute("cx", "49");
+    padOuter.setAttribute("cy", "15");
+    padOuter.setAttribute("r", "5.5");
+    padOuter.setAttribute("fill", `url(#${uid}-core)`);
+    svg.append(padOuter);
+
+    const padHole = document.createElementNS(ns, "circle");
+    padHole.setAttribute("cx", "49");
+    padHole.setAttribute("cy", "15");
+    padHole.setAttribute("r", "2.3");
+    padHole.setAttribute("fill", "var(--bg-base, #18181b)");
+    svg.append(padHole);
+
+    const via2 = document.createElementNS(ns, "circle");
+    via2.setAttribute("cx", "49");
+    via2.setAttribute("cy", "34.5");
+    via2.setAttribute("r", "3.2");
+    via2.setAttribute("fill", `url(#${uid}-foot)`);
+    svg.append(via2);
+  }
+
   return svg;
 }
 
-export function createLinCodeWordmarkSvg(className) {
+export function createLinCodeWordmarkSvg(className, brandName = "LinCode") {
   const ns = "http://www.w3.org/2000/svg";
+  const label = brandName || "LinCode";
+  const isEda = label === "LinEDA";
+  if (label !== "LinCode" && !isEda) {
+    return el("span", className || "lincode-wordmark", label);
+  }
   const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 164 40");
+  svg.setAttribute("viewBox", isEda ? "0 0 156 40" : "0 0 164 40");
   svg.setAttribute("class", className || "lincode-wordmark");
   svg.setAttribute("fill", "none");
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "LinCode");
+  svg.setAttribute("aria-label", label);
 
   const g = document.createElementNS(ns, "g");
   g.setAttribute("stroke", "currentColor");
@@ -154,15 +192,23 @@ export function createLinCodeWordmarkSvg(className) {
     parent.append(c);
   };
 
-  // 几何圆润笔画字标：L i n C o d e
+  // 几何圆润笔画字标：共用 L i n 前缀
   addPath("M9 8v23h13");
   addPath("M32 17v14");
   addPath("M43 31V17m0 5.5c0-4 2.8-6 6.8-6s6.7 2.2 6.7 6.5V31");
-  addPath("M84 12.2A11 11 0 1 0 84 26.8");
-  addCircle(99.5, 24, 7);
-  addCircle(122.5, 24, 7);
-  addPath("M129.5 8v23");
-  addPath("M140.5 23.8h13.5c0-4.2-3-6.8-6.8-6.8a7 7 0 1 0 5.4 11.4");
+
+  if (isEda) {
+    // E D A（与 LinCode 同笔画粗细与圆角风格）
+    addPath("M83 8H69v23h14M69 19.5h11.5");
+    addPath("M94 8v23h6.5c6.8 0 11.5-4.7 11.5-11.5S107.3 8 100.5 8H94Z");
+    addPath("M122 31l10-23 10 23M125.5 23.5h13");
+  } else {
+    addPath("M84 12.2A11 11 0 1 0 84 26.8");
+    addCircle(99.5, 24, 7);
+    addCircle(122.5, 24, 7);
+    addPath("M129.5 8v23");
+    addPath("M140.5 23.8h13.5c0-4.2-3-6.8-6.8-6.8a7 7 0 1 0 5.4 11.4");
+  }
   svg.append(g);
 
   // i 上方的几何品牌点（随 Build 紫 / Plan 蓝呼应）

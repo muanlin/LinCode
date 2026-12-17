@@ -33,7 +33,8 @@ export function resolveCredentialsPath(
   if (env["NODE_TEST_CONTEXT"] !== undefined) {
     return undefined;
   }
-  return join(homedir(), ".lincode", "credentials.json");
+  const homeBase = env["LINCODE_HOME_DIR"]?.trim() || join(homedir(), ".lincode");
+  return join(homeBase, "credentials.json");
 }
 
 function resolvePath(options: CredentialStoreOptions | undefined): string | undefined {

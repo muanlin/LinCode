@@ -67,7 +67,8 @@ export function resolveModelsConfigPath(
   if (env["NODE_TEST_CONTEXT"] !== undefined) {
     return undefined;
   }
-  return join(homedir(), ".lincode", "models.json");
+  const homeBase = env["LINCODE_HOME_DIR"]?.trim() || join(homedir(), ".lincode");
+  return join(homeBase, "models.json");
 }
 
 export function isValidProviderId(id: string): boolean {

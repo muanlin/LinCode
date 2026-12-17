@@ -42,6 +42,20 @@ import { WebQuestionBridge } from "../web/question-bridge.ts";
 import { generateAuthToken, SseTicketStore } from "../web/security.ts";
 import { SseHub } from "../web/sse-hub.ts";
 
+export interface WebUiWelcomeChip {
+  readonly label: string;
+  readonly prompt: string;
+}
+
+export interface WebUiBrandConfig {
+  readonly productName?: string | undefined;
+  readonly productVersion?: string | undefined;
+  readonly tagline?: string | undefined;
+  readonly cliCommand?: string | undefined;
+  readonly stateDir?: string | undefined;
+  readonly welcomeChips?: readonly WebUiWelcomeChip[] | undefined;
+}
+
 export interface WebUiPluginConfig {
   host: string;
   port: number;
@@ -51,6 +65,7 @@ export interface WebUiPluginConfig {
   maxBodyBytes: number;
   heartbeatIntervalMs: number;
   cwd?: string | undefined;
+  brand?: WebUiBrandConfig | undefined;
 }
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -176,6 +191,30 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
             ? r["rootDir"].trim()
             : undefined;
 
+      const rawBrand = typeof r["brand"] === "object" && r["brand"] !== null && !Array.isArray(r["brand"])
+        ? (r["brand"] as Record<string, unknown>)
+        : undefined;
+      const optStr = (v: unknown): string | undefined =>
+        typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
+      let brand: WebUiBrandConfig | undefined;
+      if (rawBrand) {
+        const chipsRaw = Array.isArray(rawBrand["welcomeChips"]) ? rawBrand["welcomeChips"] : undefined;
+        const welcomeChips: WebUiWelcomeChip[] | undefined = chipsRaw
+          ? chipsRaw
+              .filter((c): c is Record<string, unknown> => typeof c === "object" && c !== null && !Array.isArray(c))
+              .map((c) => ({ label: optStr(c["label"]) ?? "", prompt: optStr(c["prompt"]) ?? "" }))
+              .filter((c) => c.label !== "" && c.prompt !== "")
+          : undefined;
+        brand = {
+          ...(optStr(rawBrand["productName"]) ? { productName: optStr(rawBrand["productName"]) } : {}),
+          ...(optStr(rawBrand["productVersion"]) ? { productVersion: optStr(rawBrand["productVersion"]) } : {}),
+          ...(optStr(rawBrand["tagline"]) ? { tagline: optStr(rawBrand["tagline"]) } : {}),
+          ...(optStr(rawBrand["cliCommand"]) ? { cliCommand: optStr(rawBrand["cliCommand"]) } : {}),
+          ...(optStr(rawBrand["stateDir"]) ? { stateDir: optStr(rawBrand["stateDir"]) } : {}),
+          ...(welcomeChips && welcomeChips.length > 0 ? { welcomeChips } : {})
+        };
+      }
+
       return {
         host,
         port,
@@ -184,7 +223,8 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         approvalTimeoutMs: readPositiveInt(r["approvalTimeoutMs"], 120_000, 1000, 600_000, "approvalTimeoutMs"),
         maxBodyBytes: readPositiveInt(r["maxBodyBytes"], 262_144, 1024, 64 * 1024 * 1024, "maxBodyBytes"),
         heartbeatIntervalMs: readPositiveInt(r["heartbeatIntervalMs"], 15_000, 1000, 300_000, "heartbeatIntervalMs"),
-        ...(rawCwd ? { cwd: resolve(rawCwd) } : {})
+        ...(rawCwd ? { cwd: resolve(rawCwd) } : {}),
+        ...(brand ? { brand } : {})
       };
     },
 
@@ -254,6 +294,7 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         maxBodyBytes: config.maxBodyBytes,
         publicDir,
         cwd: config.cwd ?? process.cwd(),
+        ...(config.brand ? { brand: config.brand } : {}),
         hostCheck,
         onTurnError: (message) => {
           ctx.logger.error(`对话回合执行失败: ${message}`);

@@ -69,7 +69,8 @@ export function resolveClientPrefsPath(
   }
   const scope = options.scope ?? resolveClientScope(env);
   const fileName = scope === "desktop" ? "desktop-prefs.json" : "cli-prefs.json";
-  return join(homedir(), ".lincode", fileName);
+  const homeBase = env["LINCODE_HOME_DIR"]?.trim() || join(homedir(), ".lincode");
+  return join(homeBase, fileName);
 }
 
 /** 解析桌面端持久化会话目录（默认 ~/.lincode/sessions，位于系统用户盘，卸载重装可保留） */
@@ -81,7 +82,8 @@ export function resolveDesktopSessionsDir(
     return resolve(override);
   }
   if (env["LINCODE_DESKTOP_HOST"] === "1" && env["NODE_TEST_CONTEXT"] === undefined) {
-    return join(homedir(), ".lincode", "sessions");
+    const homeBase = env["LINCODE_HOME_DIR"]?.trim() || join(homedir(), ".lincode");
+    return join(homeBase, "sessions");
   }
   return undefined;
 }
@@ -179,17 +181,26 @@ export function saveClientPrefsPatch(
     }
   }
   const text = `${JSON.stringify(next, null, 2)}\n`;
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
   try {
-    writeFileSync(tmp, text, { encoding: "utf8", mode: 0o600 });
-    renameSync(tmp, filePath);
-  } catch {
-    writeFileSync(filePath, text, { encoding: "utf8", mode: 0o600 });
+    mkdirSync(dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
     try {
-      unlinkSync(tmp);
+      writeFileSync(tmp, text, { encoding: "utf8", mode: 0o600 });
+      renameSync(tmp, filePath);
     } catch {
-      // 忽略临时文件清理失败
+      writeFileSync(filePath, text, { encoding: "utf8", mode: 0o600 });
+      try {
+        unlinkSync(tmp);
+      } catch {
+        // 忽略临时文件清理失败
+      }
     }
+  } catch (err: unknown) {
+    const code = typeof err === "object" && err !== null && "code" in err ? (err as { code?: unknown }).code : undefined;
+    if (code === "EPERM" || code === "EACCES" || code === "EROFS") {
+      // 受控文件夹/只读目录限制时降级为仅内存生效，不阻断运行期模式与模型切换
+      return;
+    }
+    throw err;
   }
 }

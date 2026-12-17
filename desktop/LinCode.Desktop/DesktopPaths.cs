@@ -19,13 +19,15 @@ internal static class DesktopPaths
             }
         }
 
+        DesktopBrandConfig brand = DesktopBrandConfig.Current;
         throw new UnauthorizedAccessException(
-            $"无法在任何候选位置创建可写数据目录（{subDirName}）。请检查目录权限或设置环境变量 LINCODE_DESKTOP_DATA_DIR。");
+            $"无法在任何候选位置创建可写数据目录（{subDirName}）。请检查目录权限或设置环境变量 {brand.DataDirEnvVar}。");
     }
 
     private static IEnumerable<string> GetCandidateBaseDirs()
     {
-        string? envDir = Environment.GetEnvironmentVariable("LINCODE_DESKTOP_DATA_DIR");
+        DesktopBrandConfig brand = DesktopBrandConfig.Current;
+        string? envDir = Environment.GetEnvironmentVariable(brand.DataDirEnvVar);
         if (!string.IsNullOrWhiteSpace(envDir))
         {
             yield return Path.GetFullPath(envDir);
@@ -34,19 +36,19 @@ internal static class DesktopPaths
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (!string.IsNullOrWhiteSpace(localAppData))
         {
-            yield return Path.Combine(localAppData, "LinCode");
+            yield return Path.Combine(localAppData, brand.DataDirName);
         }
 
         string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (!string.IsNullOrWhiteSpace(userProfile))
         {
-            yield return Path.Combine(userProfile, ".lincode", "desktop");
+            yield return Path.Combine(userProfile, brand.HomeDirName, "desktop");
         }
 
-        yield return Path.Combine(AppContext.BaseDirectory, ".lincode-desktop-data");
+        yield return Path.Combine(AppContext.BaseDirectory, $".{brand.CliCommand}-desktop-data");
     }
 
-    private static bool TryEnsureWritableDirectory(string path)
+    internal static bool TryEnsureWritableDirectory(string path)
     {
         try
         {

@@ -2112,11 +2112,29 @@ body:not(.collapse-right) .overview-widget {
   color: var(--text-muted);
 }
 .model-popup-list {
-  max-height: 260px;
+  max-height: 320px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+.model-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.model-group.has-divider {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.model-group-head {
+  padding: 4px 10px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+  user-select: none;
 }
 .model-opt {
   width: 100%;

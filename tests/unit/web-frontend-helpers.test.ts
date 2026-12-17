@@ -24,7 +24,7 @@ test("P22 Web 前端 ESM 纯函数单元测试 (formatters.js)", () => {
   assert.equal(formatModelDisplayName("openai:gpt-4o-mini"), "GPT 4o Mini");
   assert.equal(formatModelDisplayName(""), "LinCode");
 
-  assert.deepEqual(formatThinkingLabel("high"), { text: "思考: 高", isDefault: false });
+  assert.deepEqual(formatThinkingLabel("high"), { text: "高", isDefault: false });
   assert.deepEqual(formatThinkingLabel(undefined), { text: "默认", isDefault: true });
 
   const preview = formatArgsPreview(JSON.stringify({ path: "src/index.ts", text: "a".repeat(60) }));
