@@ -28,7 +28,21 @@ if (process.platform !== "win32") {
 }
 
 if (existsSync(outDir)) {
-  rmSync(outDir, { recursive: true, force: true });
+  for (const entry of readdirSync(outDir, { withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name.endsWith("-desktop-data")) {
+      continue;
+    }
+    try {
+      rmSync(join(outDir, entry.name), { recursive: true, force: true });
+    } catch (err) {
+      const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
+      if (code === "EPERM" || code === "EBUSY") {
+        console.error("[build:desktop] 清理旧产物失败：请先关闭正在运行的 LinCodeDesktop.exe 再重试。");
+        process.exit(1);
+      }
+      throw err;
+    }
+  }
 }
 
 console.log(
@@ -77,6 +91,9 @@ let totalBytes = 0;
 let fileCount = 0;
 function walkSizes(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (dir === outDir && entry.isDirectory() && entry.name.endsWith("-desktop-data")) {
+      continue;
+    }
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       walkSizes(full);

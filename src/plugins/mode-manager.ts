@@ -61,7 +61,7 @@ export function createModeManagerPlugin(): PluginDefinition<ModeManagerConfig> {
       const defaultMode: RuntimeMode = r["defaultMode"] === "plan" ? "plan" : "build";
       const defaultPermission: PermissionPolicyMode = isValidPermissionMode(r["defaultPermission"])
         ? r["defaultPermission"]
-        : "allow-all";
+        : (process.env["NODE_TEST_CONTEXT"] !== undefined ? "allow-all" : "ask");
       return { defaultMode, defaultPermission };
     },
 

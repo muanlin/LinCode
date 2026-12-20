@@ -90,6 +90,7 @@
         </button>
       </div>
     </aside>
+    <div id="left-resize-handle" class="sidebar-resize-handle left-handle" role="separator" aria-orientation="vertical" title="拖动调整左侧导航宽度"></div>
 
     <!-- 中央与右侧工作区容器 -->
     <div class="workspace-stage">
@@ -208,7 +209,25 @@
             <div class="chat-body-stage">
               <div id="timeline" class="timeline" tabindex="0"></div>
               <aside id="overview-widget" class="overview-widget" aria-label="任务概览">
-                <div class="ov-header">Overview</div>
+                <div class="ov-header">
+                  <span>Overview</span>
+                  <span id="ov-status-pill" class="ov-status-pill">空闲</span>
+                </div>
+                <div class="ov-metrics-grid" aria-label="实时运行指标">
+                  <div class="ov-metric-card" title="本次任务总耗时">
+                    <span class="ov-metric-label">总用时</span>
+                    <span id="ov-elapsed-time" class="ov-metric-val">00:00</span>
+                  </div>
+                  <div class="ov-metric-card" title="累计 Token 消耗">
+                    <span class="ov-metric-label">Token</span>
+                    <span id="ov-tokens-count" class="ov-metric-val">0</span>
+                  </div>
+                  <div class="ov-metric-card" title="已执行工具次数">
+                    <span class="ov-metric-label">工具</span>
+                    <span id="ov-tools-count" class="ov-metric-val">0</span>
+                  </div>
+                </div>
+                <div class="ov-divider"></div>
                 <button id="ov-review-btn" class="ov-row" type="button" title="打开右侧变更审查面板">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 15h6"/></svg>
                   <span class="ov-row-label">变更</span>
@@ -243,7 +262,8 @@
             </div>
           </main>
 
-          <!-- 右侧按需审查面板（320px，默认折叠，支持 任务 / 变更 / Agents 三标签，对齐 desktop-review.jpg） -->
+          <!-- 右侧可拖拽分隔条与按需审查面板 -->
+          <div id="right-resize-handle" class="sidebar-resize-handle right-handle" role="separator" aria-orientation="vertical" title="拖动调整右侧面板宽度"></div>
           <aside id="right-sidebar" class="right-sidebar" aria-label="任务与变更审查">
             <div class="review-tabs" role="tablist">
               <button class="review-tab active" type="button" role="tab" data-review-tab="tasks" aria-selected="true">任务</button>

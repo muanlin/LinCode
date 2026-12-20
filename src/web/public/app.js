@@ -71,13 +71,17 @@ import {
 } from "./state.js";
 import {
   configureTranscript,
+  isProgrammaticScroll,
   loadHistoryIntoEntries,
   patchStreamingAssistantText,
+  patchStreamingReasoningText,
   renderTranscript,
   scheduleTranscriptRender,
+  scrollTimelineToBottom,
   toggleAllToolGroups,
   toggleAllToolOutputs,
-  updateJumpLatestPill
+  updateJumpLatestPill,
+  updateLiveProcessTimers
 } from "./transcript.js";
 
 configurePromptDock({ onSyncViewMode: syncViewMode });
@@ -336,11 +340,16 @@ function setRunning(running) {
       if (bar) {
         bar.textContent = `${"·".repeat(pos)}■■${"·".repeat(6 - pos)}`;
       }
+      if (state.pulseFrame % 6 === 0) {
+        updateLiveProcessTimers();
+        renderOverviewTelemetry();
+      }
     }, 110);
   } else {
     if (bar) bar.classList.add("hidden");
   }
   renderHeaderAndMeta();
+  renderOverviewTelemetry();
   try {
     window.chrome?.webview?.postMessage({ type: "lincode:desktop-state", isRunning: Boolean(running) });
   } catch {
@@ -488,8 +497,14 @@ function renderSidebar() {
     const ch = ordered[i];
     const row = el("div", `sb-file-row${i === state.selectedFileIndex ? " selected" : ""}`);
     const nameWrap = el("span", "sb-file-name", `${i === state.selectedFileIndex ? "▸ " : "  "}${ch.path}`);
+    nameWrap.title = ch.path;
     const statWrap = el("span", "sb-file-stat");
-    statWrap.append(el("span", "stat-add", `+${ch.addedLines}`), el("span", "stat-del", `-${ch.removedLines}`));
+    if ((ch.addedLines || 0) === 0 && (ch.removedLines || 0) === 0) {
+      const tag = ch.kind === "delete" ? "已删除" : ch.kind === "create" ? "产物/新建" : "已更新";
+      statWrap.append(el("span", "sb-file-tag", tag));
+    } else {
+      statWrap.append(el("span", "stat-add", `+${ch.addedLines}`), el("span", "stat-del", `-${ch.removedLines}`));
+    }
     row.append(nameWrap, statWrap);
     row.addEventListener("click", () => {
       state.selectedFileIndex = i;
@@ -521,6 +536,49 @@ function getAtMentionMatch(text, cursorPos) {
   return { query, start: atIdx, end: cursorPos };
 }
 
+const SLASH_ARG_DESC = {
+  on: "开启",
+  off: "关闭",
+  status: "查看当前状态",
+  detect: "自动探测路径",
+  set: "设置自定义路径",
+  clear: "清除已保存配置",
+  md: "导出为 Markdown",
+  json: "导出为 JSON",
+  initial: "恢复默认设置",
+  rely: "更新 LinCode 框架依赖"
+};
+
+function parseSlashUsageArgs(cmd) {
+  const usage = String(cmd?.usage || "").trim();
+  const cmdName = String(cmd?.name || "").trim();
+  if (!usage || !cmdName) {
+    return { hasArgs: false, enumOptions: [], usageText: cmdName };
+  }
+  const rest = usage.startsWith(cmdName) ? usage.slice(cmdName.length).trim() : "";
+  if (!rest) {
+    return { hasArgs: false, enumOptions: [], usageText: usage };
+  }
+  const bracketMatch = rest.match(/^\[([^\]]+)\]/);
+  const enumOptions = [];
+  if (bracketMatch && bracketMatch[1].includes("|")) {
+    for (const rawPart of bracketMatch[1].split("|")) {
+      const display = rawPart.trim();
+      if (!display) continue;
+      const spaceIdx = display.indexOf(" ");
+      const value = spaceIdx === -1 ? display : display.slice(0, spaceIdx);
+      const needsMore = spaceIdx !== -1 || display.includes("<");
+      enumOptions.push({
+        value,
+        display,
+        needsMore,
+        description: SLASH_ARG_DESC[value.toLowerCase()] || (needsMore ? `带参数：${display}` : `选项：${display}`)
+      });
+    }
+  }
+  return { hasArgs: true, enumOptions, usageText: usage };
+}
+
 function applyAutocompleteSelection(chosen, submitIfSlash = false) {
   const input = $("chat-input");
   if (!chosen || !input) return;
@@ -537,15 +595,29 @@ function applyAutocompleteSelection(chosen, submitIfSlash = false) {
     input.focus();
     return;
   }
-  closeSlashPopup();
-  if (submitIfSlash) {
+  if (state.popupKind === "slash_arg") {
+    input.value = `${chosen.cmdName} ${chosen.name}${chosen.needsMore ? " " : ""}`;
+    autoResizeInput();
+    closeSlashPopup();
+    input.focus();
+    return;
+  }
+  const argInfo = parseSlashUsageArgs(chosen);
+  if (submitIfSlash && !argInfo.hasArgs) {
+    closeSlashPopup();
     input.value = "";
     autoResizeInput();
     void runSlashCommand(chosen.name);
-  } else {
-    input.value = `${chosen.name} `;
-    autoResizeInput();
+    return;
   }
+  input.value = argInfo.hasArgs ? `${chosen.name} ` : chosen.name;
+  autoResizeInput();
+  if (argInfo.hasArgs) {
+    updateSlashPopupFromInput();
+  } else {
+    closeSlashPopup();
+  }
+  input.focus();
 }
 
 function updateSlashPopupFromInput() {
@@ -553,12 +625,61 @@ function updateSlashPopupFromInput() {
   const val = input.value;
   clearTimeout(state.mentionFetchTimer);
 
-  if (val.startsWith("/") && !val.includes("\n") && !val.includes(" ")) {
-    state.popupKind = "slash";
+  if (val.startsWith("/") && !val.includes("\n")) {
+    const firstSpace = val.indexOf(" ");
+    if (firstSpace === -1) {
+      state.popupKind = "slash";
+      state.slashArgMeta = null;
+      state.mentionRange = null;
+      state.slashItems = getMergedSlashCommands(val);
+      state.slashOpen = state.slashItems.length > 0;
+      state.slashSelectedIdx = 0;
+      renderSlashPopup();
+      return;
+    }
+    const cmdName = val.slice(0, firstSpace).toLowerCase();
+    const argRest = val.slice(firstSpace + 1);
+    const matchedCmd = getMergedSlashCommands("/").find((c) => c.name.toLowerCase() === cmdName);
+    if (!matchedCmd) {
+      closeSlashPopup();
+      return;
+    }
+    const argInfo = parseSlashUsageArgs(matchedCmd);
+    if (!argInfo.hasArgs) {
+      closeSlashPopup();
+      return;
+    }
     state.mentionRange = null;
-    state.slashItems = getMergedSlashCommands(val);
-    state.slashOpen = state.slashItems.length > 0;
-    state.slashSelectedIdx = Math.max(0, Math.min(state.slashItems.length - 1, state.slashSelectedIdx));
+    if (argInfo.enumOptions.length > 0 && !argRest.includes(" ")) {
+      const needle = argRest.trim().toLowerCase();
+      const filtered = argInfo.enumOptions.filter((o) => !needle || o.value.toLowerCase().startsWith(needle));
+      state.popupKind = "slash_arg";
+      state.slashArgMeta = {
+        cmd: matchedCmd,
+        usageText: argInfo.usageText,
+        unmatched: filtered.length === 0 && needle !== ""
+      };
+      state.slashItems = filtered.map((opt) => ({
+        name: opt.value,
+        display: opt.display,
+        needsMore: opt.needsMore,
+        description: opt.description,
+        cmdName: matchedCmd.name
+      }));
+      state.slashOpen = true;
+      state.slashSelectedIdx = 0;
+      renderSlashPopup();
+      return;
+    }
+    state.popupKind = "slash_hint";
+    state.slashArgMeta = {
+      cmd: matchedCmd,
+      usageText: argInfo.usageText,
+      unmatched: false
+    };
+    state.slashItems = [];
+    state.slashOpen = true;
+    state.slashSelectedIdx = 0;
     renderSlashPopup();
     return;
   }
@@ -643,6 +764,31 @@ function renderSlashPopup() {
     return;
   }
 
+  if (state.popupKind === "slash_arg" || state.popupKind === "slash_hint") {
+    const meta = state.slashArgMeta;
+    const headerText = meta?.unmatched
+      ? `未匹配可选参数 · 用法：${meta.usageText}`
+      : `参数提示 · ${meta?.usageText || ""}`;
+    popup.append(el("div", `slash-group-title${meta?.unmatched ? " slash-arg-warn" : ""}`, headerText));
+    if (state.popupKind === "slash_hint") {
+      popup.append(el("div", "slash-hint-row", meta?.cmd?.description || "输入参数后按回车执行"));
+      return;
+    }
+    state.slashItems.forEach((item, idx) => {
+      const row = el("button", `slash-item${idx === state.slashSelectedIdx ? " selected" : ""}`);
+      row.type = "button";
+      const left = el("div", "slash-item-left");
+      left.append(
+        el("span", "slash-label", item.display || item.name),
+        el("span", "slash-slug", item.cmdName)
+      );
+      row.append(left, el("span", "slash-desc", item.description || ""));
+      row.addEventListener("click", () => applyAutocompleteSelection(item, false));
+      popup.append(row);
+    });
+    return;
+  }
+
   // DeepSeek Harness 风格分组命令候选（图标 + 中文名 + 弱化英文命令 + 右侧说明）
   let lastGroup = "";
   state.slashItems.forEach((item, idx) => {
@@ -660,7 +806,7 @@ function renderSlashPopup() {
       el("span", "slash-slug", item.name.replace(/^\//, ""))
     );
     row.append(left, el("span", "slash-desc", item.description || ""));
-    row.addEventListener("click", () => applyAutocompleteSelection(item, true));
+    row.addEventListener("click", () => applyAutocompleteSelection(item, false));
     popup.append(row);
   });
 }
@@ -841,11 +987,29 @@ async function refreshState() {
   state.pendingQuestions = data.pendingQuestions ?? [];
   if (data.contextPressure) {
     state.maxContextTokens = data.contextPressure.maxContextTokens || 128000;
-    state.lastTokens = data.contextPressure.estimatedTokens || state.lastTokens;
+    state.contextTokens = data.contextPressure.estimatedTokens ?? 0;
+  } else {
+    state.contextTokens = 0;
+  }
+  if (data.uiPrefs && typeof data.uiPrefs === "object") {
+    if (data.uiPrefs.archivedSessions && typeof data.uiPrefs.archivedSessions === "object") {
+      state.archivedSessionsMap = data.uiPrefs.archivedSessions;
+      try {
+        localStorage.setItem(ARCHIVED_SESSIONS_KEY, JSON.stringify(state.archivedSessionsMap));
+      } catch { /* ignore */ }
+    }
+    const root = document.documentElement;
+    if (typeof data.uiPrefs.leftSidebarWidth === "number" && data.uiPrefs.leftSidebarWidth >= 180 && data.uiPrefs.leftSidebarWidth <= 460) {
+      root.style.setProperty("--sidebar-width", `${data.uiPrefs.leftSidebarWidth}px`);
+    }
+    if (typeof data.uiPrefs.rightSidebarWidth === "number" && data.uiPrefs.rightSidebarWidth >= 280 && data.uiPrefs.rightSidebarWidth <= 640) {
+      root.style.setProperty("--review-width", `${data.uiPrefs.rightSidebarWidth}px`);
+    }
   }
   setRunning(Boolean(data.isRunning));
   renderHeaderAndMeta();
   renderSidebar();
+  renderSessionDrawer();
   syncViewMode();
 }
 
@@ -1018,6 +1182,9 @@ function getArchiveScopeKey() {
 }
 
 function readArchiveMap() {
+  if (state.archivedSessionsMap && typeof state.archivedSessionsMap === "object") {
+    return state.archivedSessionsMap;
+  }
   try {
     const raw = localStorage.getItem(ARCHIVED_SESSIONS_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
@@ -1034,13 +1201,15 @@ function getArchivedSessionSet() {
 }
 
 function saveArchivedSessionSet(set) {
+  const map = { ...readArchiveMap() };
+  map[getArchiveScopeKey()] = [...set];
+  state.archivedSessionsMap = map;
   try {
-    const map = readArchiveMap();
-    map[getArchiveScopeKey()] = [...set];
     localStorage.setItem(ARCHIVED_SESSIONS_KEY, JSON.stringify(map));
   } catch {
     /* ignore */
   }
+  void post("/api/ui-prefs", { archivedSessions: map }).catch(() => {});
 }
 
 async function archiveSessionById(sessionId) {
@@ -1344,6 +1513,7 @@ function handleSseEvent(name, data) {
   switch (name) {
     case "agent:turn:start":
       state.turnStartMs = Date.now();
+      state.turnStepTokens = 0;
       setRunning(true);
       setStatusMsg("");
       setWelcomeNotice("");
@@ -1356,15 +1526,16 @@ function handleSseEvent(name, data) {
         const lastUser = [...state.entries].reverse().find((e) => e.kind === "user" && e.optimistic);
         if (lastUser) {
           lastUser.text = data.userInput ?? lastUser.text;
+          lastUser.turnStartMs = state.turnStartMs;
           delete lastUser.optimistic;
         } else {
-          state.entries.push({ kind: "user", text: data.userInput ?? "" });
+          state.entries.push({ kind: "user", text: data.userInput ?? "", turnStartMs: state.turnStartMs });
         }
         if (!state.entries.some((e) => e.kind === "thinking")) {
           state.entries.push({ kind: "thinking", text: "⟳ 正在请求模型..." });
         }
       } else {
-        state.entries.push({ kind: "user", text: data.userInput ?? "" });
+        state.entries.push({ kind: "user", text: data.userInput ?? "", turnStartMs: state.turnStartMs });
         state.entries.push({ kind: "thinking", text: "⟳ 正在请求模型..." });
       }
       state.userScrolledUp = false;
@@ -1374,6 +1545,8 @@ function handleSseEvent(name, data) {
 
     case "agent:text:delta": {
       state.entries = state.entries.filter((e) => e.kind !== "thinking");
+      const prevReasoning = [...state.entries].reverse().find((e) => e.kind === "reasoning" && !e.endedAt);
+      if (prevReasoning) prevReasoning.endedAt = Date.now();
       const last = state.entries[state.entries.length - 1];
       let fullText;
       if (last && last.kind === "assistant" && last.step === data.step) {
@@ -1392,18 +1565,35 @@ function handleSseEvent(name, data) {
 
     case "agent:reasoning:delta": {
       state.entries = state.entries.filter((e) => e.kind !== "thinking");
+      const now = Date.now();
       const last = state.entries[state.entries.length - 1];
+      let fullReasoning;
       if (last && last.kind === "reasoning" && last.step === data.step) {
         last.text += data.delta ?? "";
+        last.endedAt = now;
+        fullReasoning = last.text;
       } else {
-        state.entries.push({ kind: "reasoning", step: data.step, text: data.delta ?? "" });
+        fullReasoning = data.delta ?? "";
+        state.entries.push({ kind: "reasoning", step: data.step, text: fullReasoning, startedAt: now, endedAt: now });
       }
-      scheduleTranscriptRender();
+      if (!patchStreamingReasoningText(data.step, fullReasoning)) {
+        scheduleTranscriptRender();
+      }
+      break;
+    }
+
+    case "agent:step:end": {
+      if (data.usage?.totalTokens) {
+        state.turnStepTokens = (state.turnStepTokens || 0) + data.usage.totalTokens;
+        renderOverviewTelemetry();
+      }
       break;
     }
 
     case "agent:tool:start": {
       state.entries = state.entries.filter((e) => e.kind !== "thinking");
+      const prevReasoning = [...state.entries].reverse().find((e) => e.kind === "reasoning" && !e.endedAt);
+      if (prevReasoning) prevReasoning.endedAt = Date.now();
       state.entries.push({
         kind: "tool",
         callId: data.callId,
@@ -1454,12 +1644,28 @@ function handleSseEvent(name, data) {
       state.optimisticTurnPending = false;
       state.entries = state.entries.filter((e) => e.kind !== "thinking");
       setRunning(false);
-      if (data.usage?.totalTokens) {
-        state.lastTokens += data.usage.totalTokens;
+      let turnTokens = data.usage?.totalTokens ?? state.turnStepTokens ?? 0;
+      if (turnTokens === 0) {
+        // 回合被提前取消且服务端未返回 usage 时，按本轮已输出字符数估算 token 消耗（避免显示 0）
+        const lastUserIdx = state.entries.findLastIndex((e) => e.kind === "user");
+        const turnEntries = lastUserIdx >= 0 ? state.entries.slice(lastUserIdx + 1) : state.entries;
+        const streamedChars = turnEntries.reduce((acc, e) => {
+          if (e.kind === "reasoning" || e.kind === "assistant") return acc + String(e.text || "").length;
+          return acc;
+        }, 0);
+        if (streamedChars > 0) turnTokens = Math.max(1, Math.ceil(streamedChars / 2.5));
       }
-      const elapsedSec = ((Date.now() - (state.turnStartMs || Date.now())) / 1000).toFixed(2);
+      state.sessionTotalTokens = (state.sessionTotalTokens || 0) + turnTokens;
+      state.lastTokens = state.sessionTotalTokens;
+      state.turnStepTokens = 0;
+      const elapsedMs = Math.max(0, Date.now() - (state.turnStartMs || Date.now()));
+      state.turnStartMs = 0;
+      state.lastTurnElapsedMs = elapsedMs;
+      state.sessionElapsedMs = (state.sessionElapsedMs || 0) + elapsedMs;
+      const elapsedSec = (elapsedMs / 1000).toFixed(2);
       state.entries.push({
         kind: "turn_summary",
+        elapsedMs,
         elapsedSec,
         summary: {
           mode: state.mode,
@@ -1849,7 +2055,7 @@ async function sendCurrentInput() {
       const line = displayText.replace(/\s+/g, " ").trim();
       state.sessionTitle = line.length > 36 ? `${line.slice(0, 33)}...` : line;
     }
-    state.entries.push({ kind: "user", text: displayText, optimistic: true });
+    state.entries.push({ kind: "user", text: displayText, optimistic: true, turnStartMs: state.turnStartMs });
     state.entries.push({ kind: "thinking", text: "⟳ 正在请求模型..." });
     state.userScrolledUp = false;
     setRunning(true);
@@ -2851,16 +3057,105 @@ async function renderPluginSettingsPanel(section, titleEl, subEl, body, preloade
   }
 }
 
+function formatOverviewDuration(ms) {
+  const sec = Math.max(0, Math.floor((ms || 0) / 1000));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
+  if (m > 0) return `${m}m ${String(s).padStart(2, "0")}s`;
+  return `00:${String(s).padStart(2, "0")}`;
+}
+
+function formatOverviewTokens(n) {
+  const num = Number(n) || 0;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}k`;
+  return String(num);
+}
+
+function renderOverviewTelemetry() {
+  const elapsedEl = $("ov-elapsed-time");
+  const tokensEl = $("ov-tokens-count");
+  const toolsEl = $("ov-tools-count");
+  const statusPill = $("ov-status-pill");
+  const liveTurnMs = state.isRunning && state.turnStartMs ? Math.max(0, Date.now() - state.turnStartMs) : 0;
+  const totalMs = (state.sessionElapsedMs || 0) + liveTurnMs;
+  if (elapsedEl) {
+    elapsedEl.textContent = formatOverviewDuration(totalMs);
+    elapsedEl.title = `累计用时 ${formatOverviewDuration(totalMs)}${liveTurnMs > 0 ? `（本轮 ${formatOverviewDuration(liveTurnMs)}）` : ""}`;
+  }
+  if (tokensEl) {
+    const liveTokens = (state.sessionTotalTokens || 0) + (state.isRunning ? (state.turnStepTokens || 0) : 0);
+    const displayTokens = liveTokens > 0 ? liveTokens : (state.contextTokens || 0);
+    const ctxPct = state.contextTokens > 0 && state.maxContextTokens > 0
+      ? ` · 当前上下文约 ${formatOverviewTokens(state.contextTokens)} (${Math.min(100, Math.round((state.contextTokens / state.maxContextTokens) * 100))}%)`
+      : "";
+    tokensEl.textContent = formatOverviewTokens(displayTokens);
+    tokensEl.title = `本会话累计消耗 ${displayTokens.toLocaleString()} tokens${ctxPct}`;
+  }
+  if (toolsEl) {
+    const executedTools = (state.entries ?? []).filter((e) => e.kind === "tool").length;
+    toolsEl.textContent = String(executedTools);
+  }
+  if (statusPill) {
+    statusPill.textContent = state.isRunning ? "执行中" : (totalMs > 0 ? "已完成" : "空闲");
+    statusPill.classList.toggle("running", Boolean(state.isRunning));
+  }
+}
+
+function initSidebarResizers() {
+  const root = document.documentElement;
+  const savedLeft = Number(localStorage.getItem("lincode.leftSidebarWidth") || "0");
+  const savedRight = Number(localStorage.getItem("lincode.rightSidebarWidth") || "0");
+  if (savedLeft >= 180 && savedLeft <= 460) root.style.setProperty("--sidebar-width", `${savedLeft}px`);
+  if (savedRight >= 280 && savedRight <= 640) root.style.setProperty("--review-width", `${savedRight}px`);
+
+  const bindHandle = (handleId, cssVar, storageKey, prefKey, minW, maxW, isRight) => {
+    const handle = $(handleId);
+    if (!handle) return;
+    handle.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      handle.classList.add("dragging");
+      document.body.classList.add("resizing-sidebar");
+      const onMove = (e) => {
+        const raw = isRight ? window.innerWidth - e.clientX : e.clientX;
+        const clamped = Math.max(minW, Math.min(maxW, Math.round(raw)));
+        root.style.setProperty(cssVar, `${clamped}px`);
+      };
+      const onUp = () => {
+        handle.classList.remove("dragging");
+        document.body.classList.remove("resizing-sidebar");
+        const val = parseInt(getComputedStyle(root).getPropertyValue(cssVar), 10);
+        if (val >= minW && val <= maxW) {
+          try { localStorage.setItem(storageKey, String(val)); } catch { /* ignore */ }
+          void post("/api/ui-prefs", { [prefKey]: val }).catch(() => {});
+        }
+        document.removeEventListener("pointermove", onMove);
+        document.removeEventListener("pointerup", onUp);
+      };
+      document.addEventListener("pointermove", onMove);
+      document.addEventListener("pointerup", onUp);
+    });
+  };
+  bindHandle("left-resize-handle", "--sidebar-width", "lincode.leftSidebarWidth", "leftSidebarWidth", 180, 460, false);
+  bindHandle("right-resize-handle", "--review-width", "lincode.rightSidebarWidth", "rightSidebarWidth", 280, 640, true);
+}
+
 function renderOverviewWidget(steps, done, orderedFiles) {
   const diffStatsEl = $("ov-diff-stats");
   if (diffStatsEl) {
-    const adds = orderedFiles.reduce((acc, f) => acc + (f.added || 0), 0);
-    const dels = orderedFiles.reduce((acc, f) => acc + (f.removed || 0), 0);
+    const adds = orderedFiles.reduce((acc, f) => acc + (f.addedLines ?? f.added ?? 0), 0);
+    const dels = orderedFiles.reduce((acc, f) => acc + (f.removedLines ?? f.removed ?? 0), 0);
     diffStatsEl.replaceChildren();
     if (orderedFiles.length === 0) {
       diffStatsEl.append(el("span", "ov-count", "0"));
+    } else if (adds === 0 && dels === 0) {
+      diffStatsEl.append(el("span", "ov-count", `${orderedFiles.length} 项`));
     } else {
       diffStatsEl.append(
+        el("span", "ov-count", `${orderedFiles.length} · `),
         el("span", "stat-add", `+${adds}`),
         document.createTextNode(" "),
         el("span", "stat-del", `-${dels}`)
@@ -2869,7 +3164,7 @@ function renderOverviewWidget(steps, done, orderedFiles) {
   }
 
   const ratioEl = $("ov-plan-ratio");
-  if (ratioEl) ratioEl.textContent = steps.length > 0 ? `${done}/${steps.length}` : "无";
+  if (ratioEl) ratioEl.textContent = steps.length > 0 ? `${done}/${steps.length}` : (state.isRunning ? "进行中" : "无");
   const barWrap = $("ov-plan-bar-wrap");
   const barFill = $("ov-plan-bar-fill");
   if (barWrap && barFill) {
@@ -2881,20 +3176,26 @@ function renderOverviewWidget(steps, done, orderedFiles) {
   const stepsEl = $("ov-plan-steps");
   if (stepsEl) {
     stepsEl.replaceChildren();
-    for (const s of steps.slice(0, 4)) {
+    if (steps.length === 0) {
+      stepsEl.append(el("div", "ov-step-more", state.isRunning ? "正在执行任务…" : "等待模型提交规划"));
+    }
+    for (const s of steps.slice(0, 6)) {
       const icon = s.status === "done" ? "✓" : s.status === "in_progress" ? "◉" : s.status === "failed" ? "✗" : "○";
       const cls = s.status === "done" ? "done" : s.status === "in_progress" ? "active" : s.status === "failed" ? "failed" : "";
       const row = el("div", `ov-step ${cls}`);
-      row.append(el("span", "ov-step-ic", icon), el("span", "ov-step-text truncate", s.title || s.content || ""));
+      const txt = el("span", "ov-step-text truncate", s.title || s.content || "");
+      txt.title = s.title || s.content || "";
+      row.append(el("span", "ov-step-ic", icon), txt);
       stepsEl.append(row);
     }
-    if (steps.length > 4) {
-      stepsEl.append(el("div", "ov-step-more", `还有 ${steps.length - 4} 项…`));
+    if (steps.length > 6) {
+      stepsEl.append(el("div", "ov-step-more", `还有 ${steps.length - 6} 项…`));
     }
   }
 
   const agentsEl = $("ov-agents-count");
   if (agentsEl) agentsEl.textContent = String((state.subagents ?? []).length);
+  renderOverviewTelemetry();
 }
 
 const PLUGIN_FRIENDLY_META = {
@@ -3242,24 +3543,56 @@ function bindEvents() {
 
     if (state.slashOpen) {
       if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
-        ev.preventDefault();
-        state.slashSelectedIdx = (state.slashSelectedIdx + (ev.key === "ArrowDown" ? 1 : -1) + state.slashItems.length) % state.slashItems.length;
-        renderSlashPopup();
-        return;
+        if (state.slashItems.length > 0) {
+          ev.preventDefault();
+          state.slashSelectedIdx = (state.slashSelectedIdx + (ev.key === "ArrowDown" ? 1 : -1) + state.slashItems.length) % state.slashItems.length;
+          renderSlashPopup();
+          return;
+        }
       }
       if (ev.key === "Tab") {
-        ev.preventDefault();
-        const chosen = state.slashItems[state.slashSelectedIdx];
-        applyAutocompleteSelection(chosen, false);
-        return;
+        if (state.slashItems.length > 0) {
+          ev.preventDefault();
+          const chosen = state.slashItems[state.slashSelectedIdx];
+          applyAutocompleteSelection(chosen, false);
+          return;
+        }
       }
       if (ev.key === "Enter" && !ev.shiftKey) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        markEnterSubmitted();
         const chosen = state.slashItems[state.slashSelectedIdx];
-        applyAutocompleteSelection(chosen, state.popupKind === "slash");
-        return;
+        const curVal = input.value.trim().toLowerCase();
+        // 两段式回车：前缀未补全或选中带参命令/参数候选时先补全到输入框；已完整输入时直接放行执行
+        if (state.popupKind === "mention" && chosen) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          markEnterSubmitted();
+          applyAutocompleteSelection(chosen, false);
+          return;
+        }
+        if (state.popupKind === "slash" && chosen) {
+          const argInfo = parseSlashUsageArgs(chosen);
+          const alreadyExactNoArg = curVal === chosen.name.toLowerCase() && !argInfo.hasArgs;
+          if (!alreadyExactNoArg) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            markEnterSubmitted();
+            applyAutocompleteSelection(chosen, false);
+            return;
+          }
+          closeSlashPopup();
+        } else if (state.popupKind === "slash_arg" && chosen) {
+          const fullWithArg = `${chosen.cmdName} ${chosen.name}`.toLowerCase();
+          if (curVal !== fullWithArg) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            markEnterSubmitted();
+            applyAutocompleteSelection(chosen, false);
+            return;
+          }
+          closeSlashPopup();
+        } else {
+          closeSlashPopup();
+        }
       }
       if (ev.key === "Escape") {
         ev.preventDefault();
@@ -3395,16 +3728,38 @@ function bindEvents() {
   $("dialog-back-btn")?.addEventListener("click", () => closeModal(true));
   $("dialog-close-btn")?.addEventListener("click", () => closeModal(false));
 
-  // 时间线滚动侦听 + Jump to latest
+  // 时间线滚动侦听 + Jump to latest（支持流式输出期间随时自由上滑查看历史）
   const timeline = $("timeline");
+  timeline?.addEventListener("wheel", (ev) => {
+    if (ev.deltaY < 0) {
+      state.userScrolledUp = true;
+      updateJumpLatestPill();
+    }
+  }, { passive: true });
+  let touchStartY = 0;
+  timeline?.addEventListener("touchstart", (ev) => {
+    touchStartY = ev.touches?.[0]?.clientY ?? 0;
+  }, { passive: true });
+  timeline?.addEventListener("touchmove", (ev) => {
+    const curY = ev.touches?.[0]?.clientY ?? 0;
+    if (curY > touchStartY + 4) {
+      state.userScrolledUp = true;
+      updateJumpLatestPill();
+    }
+  }, { passive: true });
   timeline?.addEventListener("scroll", () => {
+    if (isProgrammaticScroll()) return;
     const dist = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight;
-    state.userScrolledUp = dist > 28;
+    if (dist <= 20) {
+      state.userScrolledUp = false;
+    } else if (dist > 28) {
+      state.userScrolledUp = true;
+    }
     updateJumpLatestPill();
-  });
+  }, { passive: true });
   $("jump-latest-btn")?.addEventListener("click", () => {
     state.userScrolledUp = false;
-    timeline.scrollTop = timeline.scrollHeight;
+    scrollTimelineToBottom(timeline);
     updateJumpLatestPill();
   });
 
@@ -3510,6 +3865,7 @@ function bindEvents() {
   $("open-drawer-btn")?.addEventListener("click", () => toggleDrawer());
   $("welcome-sidebar-btn")?.addEventListener("click", () => toggleDrawer(true));
   $("close-drawer-btn")?.addEventListener("click", () => toggleDrawer(false));
+  initSidebarResizers();
   $("drawer-backdrop")?.addEventListener("click", () => toggleDrawer(false));
   $("nav-plugins-btn")?.addEventListener("click", () => {
     if (window.innerWidth < 900) toggleDrawer(false);

@@ -86,3 +86,181 @@ test("P6-4 上下文裁剪与工具输出截断测试", async (t) => {
     await rt.shutdown();
   });
 });
+
+test("可选历史工具压缩保留最近三组、参数、失败线索和当前用户要求", async () => {
+  const runtime = await startFromAppConfig(
+    { plugins: [{ id: "context-basic", config: {
+      historicalToolChars: 10, recentToolGroups: 3, maxToolOutputChars: 1000,
+      maxMessages: 30, maxTotalChars: 10000
+    } }] },
+    { includeCli: false, silentLogger: true }
+  );
+  try {
+    const history: ChatMessage[] = [
+      { role: "system", content: "系统" },
+      { role: "user", content: "当前要求" }
+    ];
+    for (let i = 0; i < 4; i++) {
+      history.push(
+        { role: "assistant", content: "", reasoningContent: "思考", toolCalls: [
+          { id: String(i), name: "read", rawArguments: JSON.stringify({ index: i }) }
+        ] },
+        { role: "tool", toolCallId: String(i), content: "HEAD_0123456789_TAIL", toolStatus: i === 0 ? "error" : "completed" }
+      );
+    }
+    const original = JSON.stringify(history);
+    const view = runtime.getService(ContextBuilderKey).buildMessages(history);
+    assert.equal(view[1]?.content, "当前要求");
+    assert.equal(view[2]?.toolCalls?.[0]?.rawArguments, '{"index":0}');
+    assert.equal(view[2]?.reasoningContent, "思考");
+    assert.match(view[3]?.content ?? "", /已省略/);
+    assert.match(view[3]?.content ?? "", /error/);
+    assert.match(view[3]?.content ?? "", /TAIL$/);
+    assert.equal(view[5]?.content, "HEAD_0123456789_TAIL");
+    assert.equal(JSON.stringify(history), original);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+test("启用压缩时预算不足仍保留最近用户要求，推理计入预算", async () => {
+  const runtime = await startFromAppConfig(
+    { plugins: [{ id: "context-basic", config: {
+      historicalToolChars: 10, maxMessages: 2, maxTotalChars: 20
+    } }] },
+    { includeCli: false, silentLogger: true }
+  );
+  try {
+    const view = runtime.getService(ContextBuilderKey).buildMessages([
+      { role: "system", content: "系统" },
+      { role: "user", content: "当前要求" },
+      { role: "assistant", content: "旧回答" },
+      { role: "assistant", content: "回答", reasoningContent: "思".repeat(30) }
+    ]);
+    assert.deepEqual(view.map((m) => m.content), ["系统", "当前要求", "回答"]);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+test("historicalToolArgChars 与 historicalReasoningChars 仅压缩历史工具组且保持合法 JSON", async () => {
+  const runtime = await startFromAppConfig(
+    {
+      plugins: [
+        {
+          id: "context-basic",
+          config: {
+            historicalToolChars: 120,
+            historicalToolArgChars: 200,
+            historicalReasoningChars: 40,
+            recentToolGroups: 2,
+            maxToolOutputChars: 4000,
+            maxMessages: 40,
+            maxTotalChars: 50000
+          }
+        }
+      ]
+    },
+    { includeCli: false, silentLogger: true }
+  );
+  try {
+    const bigDesign = { components: Array.from({ length: 20 }, (_, i) => ({ ref: `R${i}`, value: "10k" })) };
+    const history: ChatMessage[] = [
+      { role: "system", content: "系统" },
+      { role: "user", content: "设计 555 呼吸灯" }
+    ];
+    for (let i = 0; i < 4; i++) {
+      history.push(
+        {
+          role: "assistant",
+          content: "",
+          reasoningContent: `第${i}轮推理开始_${"长思考内容".repeat(20)}_结尾${i}`,
+          toolCalls: [
+            {
+              id: `tc-${i}`,
+              name: "eda_verify_all",
+              rawArguments: JSON.stringify({ projectDir: `output/p${i}`, designSpec: bigDesign })
+            }
+          ]
+        },
+        { role: "tool", toolCallId: `tc-${i}`, content: `结果_${i}_${"x".repeat(300)}` }
+      );
+    }
+    const original = JSON.stringify(history);
+    const view = runtime.getService(ContextBuilderKey).buildMessages(history);
+
+    // 历史第 0 组：参数被压缩为合法 JSON 且保留 projectDir，推理被精简且非空
+    const oldAsst = view[2];
+    assert.equal(oldAsst?.role, "assistant");
+    const oldArgs = oldAsst?.toolCalls?.[0]?.rawArguments ?? "";
+    const parsedOldArgs = JSON.parse(oldArgs) as Record<string, unknown>;
+    assert.equal(parsedOldArgs["projectDir"], "output/p0");
+    assert.deepEqual(parsedOldArgs["_omittedArgs"], ["designSpec"]);
+    assert.ok(typeof parsedOldArgs["_originalChars"] === "number" && parsedOldArgs["_originalChars"] > 200);
+    assert.match(oldAsst?.reasoningContent ?? "", /历史推理已精简/);
+    assert.match(oldAsst?.reasoningContent ?? "", /结尾0$/);
+
+    // 近期第 3 组：参数和推理均保持原样
+    const recentAsst = view[view.length - 2];
+    assert.equal(recentAsst?.role, "assistant");
+    assert.equal(recentAsst?.toolCalls?.[0]?.rawArguments, history[history.length - 2]?.toolCalls?.[0]?.rawArguments);
+    assert.equal(recentAsst?.reasoningContent, history[history.length - 2]?.reasoningContent);
+
+    // 原始历史不被修改
+    assert.equal(JSON.stringify(history), original);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+test("historicalBatchSize 分桶冻结前缀以保持 KV Prefix Cache 稳定", async () => {
+  const runtime = await startFromAppConfig(
+    {
+      plugins: [
+        {
+          id: "context-basic",
+          config: {
+            historicalToolChars: 20,
+            recentToolGroups: 2,
+            historicalBatchSize: 4,
+            maxToolOutputChars: 4000,
+            maxMessages: 40,
+            maxTotalChars: 50000
+          }
+        }
+      ]
+    },
+    { includeCli: false, silentLogger: true }
+  );
+  try {
+    const builder = runtime.getService(ContextBuilderKey);
+    const makeHistory = (groups: number): ChatMessage[] => {
+      const h: ChatMessage[] = [
+        { role: "system", content: "系统" },
+        { role: "user", content: "需求" }
+      ];
+      for (let i = 0; i < groups; i++) {
+        h.push(
+          { role: "assistant", content: "", toolCalls: [{ id: `t${i}`, name: "fn", rawArguments: "{}" }] },
+          { role: "tool", toolCallId: `t${i}`, content: `OUTPUT_${i}_${"Z".repeat(80)}` }
+        );
+      }
+      return h;
+    };
+
+    // 5 组时 rawHistoricalCount = 3 < 4 => cutoff = 0，全部不压缩
+    const v5 = builder.buildMessages(makeHistory(5));
+    assert.ok(!v5.some((m) => m.role === "tool" && m.content.includes("已省略")));
+
+    // 6 组时 rawHistoricalCount = 4 => cutoff = 4，前 4 组一起压缩
+    const v6 = builder.buildMessages(makeHistory(6));
+    const compressed6 = v6.filter((m) => m.role === "tool" && m.content.includes("已省略"));
+    assert.equal(compressed6.length, 4);
+
+    // 7 组时 rawHistoricalCount = 5 => cutoff 仍为 4，前 6 组前缀与 v6 完全一致
+    const v7 = builder.buildMessages(makeHistory(7));
+    assert.deepEqual(v7.slice(0, v6.length), v6);
+  } finally {
+    await runtime.shutdown();
+  }
+});

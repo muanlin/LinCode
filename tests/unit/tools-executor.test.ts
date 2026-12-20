@@ -191,6 +191,11 @@ describe("ToolExecutor 超时竞态与全局输出截断", () => {
       });
       assert.equal(discovered.ok, true);
       assert.match(discovered.output, /large_output/);
+      const exact = await executor.execute({
+        id: "discover-exact", name: "discover_tools", rawArguments: '{"query":"large_output, read_tool_output"}'
+      });
+      assert.deepEqual(JSON.parse(exact.output).map((item: { name: string }) => item.name).sort(),
+        ["large_output", "read_tool_output"]);
       const mixed = await executor.execute({
         id: "discover-mixed",
         name: "discover_tools",

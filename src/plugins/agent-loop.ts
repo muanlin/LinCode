@@ -46,6 +46,8 @@ import type { ToolCall, ToolResult } from "../contracts/tool.ts";
 import { extractPartialWriteCall, saveInterruptedWriteDraft } from "../tools/atomic-write.ts";
 
 export interface AgentLoopPluginConfig {
+  initialTools?: readonly string[] | undefined;
+  discoveryTool?: string | undefined;
   maxSteps: number;
   maxToolCalls: number;
   /** 剩余推理步数不低于该值前注入一次预算收尾提醒 */
@@ -188,7 +190,18 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       for (const key of ["workspaceRules", "inheritLinCodeRules"]) {
         if (r[key] !== undefined && typeof r[key] !== "boolean") throw new Error("agent-loop." + key + " 必须是布尔值");
       }
+      const initialTools = r["initialTools"];
+      if (initialTools !== undefined && (!Array.isArray(initialTools) ||
+          !initialTools.every((name: unknown) => typeof name === "string" && name.trim() !== ""))) {
+        throw new Error("agent-loop.initialTools 必须为工具名数组");
+      }
+      const discoveryTool = r["discoveryTool"];
+      if (discoveryTool !== undefined && (typeof discoveryTool !== "string" || !discoveryTool.trim())) {
+        throw new Error("agent-loop.discoveryTool 必须为非空工具名");
+      }
       return {
+        initialTools,
+        discoveryTool,
         maxSteps,
         maxToolCalls,
         budgetRunwaySteps,
@@ -378,12 +391,14 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let budgetWarningInjected = false;
           let actualToolExecutions = 0;
           let progressRevision = 0;
-          const toolProjection =
-            turnOptions?.toolNames === undefined
-              ? undefined
-              : new Set(turnOptions.toolNames.filter((name) => registry.get(name) !== undefined));
+          let lastFailure: { tool: string; message: string; count: number } | undefined;
+          let blockedSteps = 0;
+          const initialTools = turnOptions?.toolNames ?? config.initialTools;
+          const toolProjection = initialTools === undefined ? undefined : new Set(initialTools);
+          const discoveryTools = new Set(["discover_tools"]);
+          if (config.discoveryTool && turnOptions?.toolNames === undefined) discoveryTools.add(config.discoveryTool);
           if (toolProjection) {
-            for (const name of ["discover_tools", "read_tool_output"]) {
+            for (const name of [...discoveryTools, "read_tool_output"]) {
               if (registry.get(name)) {
                 toolProjection.add(name);
               }
@@ -631,7 +646,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               const insertAt = transientSystems.length + baseMessages.filter((message) => message.role === "system").length;
               messages.splice(insertAt, 0, ...instructions.map((content) => ({ role: "system" as const, content })));
             }
-            const modelToolSpecs = getModelToolSpecs();
+            const modelToolSpecs = budgetWrapupDone ? [] : getModelToolSpecs();
             await ctx.emit("agent:prompt:built", {
               step: steps,
               messageCount: messages.length,
@@ -831,6 +846,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             };
 
             let hitBudget = false;
+            let blockedCalls = 0;
             const pendingUserMessages: string[] = [];
 
             const executeSingleToolCall = async (
@@ -902,6 +918,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 previous.progressRevision === progressRevision &&
                 previous.retryAdvice !== "safe"
               ) {
+                blockedCalls += 1;
                 const output =
                   `错误: 已拦截工具 '${call.name}' 的无进展重复调用；上次结果为：` +
                   `${previous.output.slice(0, 240)}。请先修正参数、核对/推进工程状态，或改为合法只读轮询后再试。`;
@@ -1025,11 +1042,13 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 result.toolName === "question" &&
                 result.ok &&
                 normalizedOutput.startsWith("# Questions\n");
-              if (toolProjection && call.name === "discover_tools" && result.ok) {
+              if (toolProjection && discoveryTools.has(call.name) && result.ok) {
                 try {
                   const discovered: unknown = JSON.parse(normalizedOutput);
-                  if (Array.isArray(discovered)) {
-                    for (const item of discovered) {
+                  const items = typeof discovered === "object" && discovered !== null && "tools" in discovered
+                    ? discovered.tools : discovered;
+                  if (Array.isArray(items)) {
+                    for (const item of items) {
                       if (
                         typeof item === "object" &&
                         item !== null &&
@@ -1063,6 +1082,24 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               }
             ): Promise<void> => {
               const { result, normalizedOutput, isQuestionAnswered, executed } = execRes;
+              // 参数变化（如事务名）不能掩盖同一业务错误。按消息顺序统计，安全轮询不受限。
+              const outcome = result.outcome;
+              if (executed && outcome?.category === "business" && outcome.status !== "succeeded" && outcome.stopToolCalls) {
+                hitBudget = true;
+                toolBudgetEndReason ??= `${result.toolName} 报告本轮无法安全继续，请依据工具结果说明阻碍`;
+              }
+              if (executed && registry.get(result.toolName)?.metadata?.readOnly !== true &&
+                  outcome?.category === "business" && outcome.status !== "succeeded" &&
+                  outcome.retryAdvice !== "safe" && outcome.message) {
+                const count = lastFailure?.tool === result.toolName && lastFailure.message === outcome.message
+                  ? lastFailure.count + 1 : 1;
+                lastFailure = { tool: result.toolName, message: outcome.message, count };
+                if (count >= 2) {
+                  steeringHint = `[重复失败] ${result.toolName} 连续 ${count} 次返回同一业务错误。先核对状态和根因。没有新证据时报告阻碍，勿重复写入。`;
+                }
+              } else if (executed) {
+                lastFailure = undefined;
+              }
               if (isQuestionAnswered) {
                 pendingUserMessages.push(normalizedOutput);
               }
@@ -1112,6 +1149,13 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 );
               }
 
+              if (budgetWrapupDone || hitBudget || (lastFailure?.count ?? 0) >= 4) {
+                hitBudget = true;
+                toolBudgetEndReason ??= "相同业务错误连续出现 4 次，停止重复调用";
+                append({ role: "tool", toolCallId: call.id, toolName: call.name, toolStatus: "error", content: toolBudgetEndReason });
+                callIndex += 1;
+                continue;
+              }
               if (toolCallsExecuted >= config.maxToolCalls) {
                 hitBudget = true;
                 toolBudgetEndReason = `已达到单轮工具调用上限 (${config.maxToolCalls} 次)`;
@@ -1180,6 +1224,13 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             if (signal?.aborted) {
               return savePartialAndCancel();
             }
+            blockedSteps = blockedCalls === toolCalls.length ? blockedSteps + 1 : 0;
+            if (blockedSteps >= 4 || (lastFailure?.count ?? 0) >= 4) {
+              hitBudget = true;
+              toolBudgetEndReason ??= blockedSteps >= 4
+                ? "连续 4 步只有被拦截的重复调用"
+                : "相同业务错误连续出现 4 次，停止重复调用";
+            }
             if (hitBudget) {
               // 额度用尽后给模型一次机会输出交接摘要；此后任何工具调用都不会执行
               if (
@@ -1190,7 +1241,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               ) {
                 budgetWrapupDone = true;
                 budgetWrapupHint =
-                  `[工具额度收尾] 本轮工具调用额度（${config.maxToolCalls} 次）已用完，之后的工具调用都不会执行。` +
+                  `[工具额度收尾] ${toolBudgetEndReason}，之后的工具调用都不会执行。` +
                   "请不要再调用工具，直接用一段简短文字回复用户：已完成的内容、工程目录与关键文件路径、尚未完成的事项、建议的下一步。";
                 continue;
               }

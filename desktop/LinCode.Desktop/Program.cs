@@ -42,33 +42,22 @@ internal static class Program
     }
 
     /// <summary>
-    /// 在受控文件夹访问或严格 ACL 环境下，%LOCALAPPDATA%\Temp 可能拒绝未签名可执行文件写入，
-    /// 导致 WinForms EnableVisualStyles() 抛出 UnauthorizedAccessException。
-    /// 启动前探测并按需将当前进程 TEMP/TMP 切到可写目录。
+    /// 优先将桌面进程 TEMP/TMP 指向项目本地或程序旁的可写 Temp 目录，避免启动期向
+    /// %LOCALAPPDATA%\Temp 写入时触发系统保护驱动（如 ahflt / 受控文件夹访问）拦截与告警提示音；
+    /// 若不可写则安全回退系统默认 Temp 目录。
     /// </summary>
     private static void EnsureWritableTempDir()
     {
         try
         {
-            string probe = Path.Combine(Path.GetTempPath(), $".{DesktopBrandConfig.Current.CliCommand}-tmp-probe-{Environment.ProcessId}.tmp");
-            File.WriteAllText(probe, "ok");
-            File.Delete(probe);
+            string localTemp = DesktopPaths.ResolveWritableSubDir("Temp");
+            Environment.SetEnvironmentVariable("TEMP", localTemp);
+            Environment.SetEnvironmentVariable("TMP", localTemp);
             return;
         }
         catch
         {
-            // 回退到 DesktopPaths 可写子目录
-        }
-
-        try
-        {
-            string fallbackTemp = DesktopPaths.ResolveWritableSubDir("Temp");
-            Environment.SetEnvironmentVariable("TEMP", fallbackTemp);
-            Environment.SetEnvironmentVariable("TMP", fallbackTemp);
-        }
-        catch
-        {
-            // 后续 InitializeWinFormsSafely 继续降级保护
+            // 回退至系统默认 Temp 目录
         }
     }
 

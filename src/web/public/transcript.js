@@ -248,11 +248,23 @@ function buildQuestionAnswerCard(rawText) {
   return card;
 }
 
-function isProcessEntry(entry) {
-  if (!entry) return false;
-  if (entry.kind === "reasoning" || entry.kind === "thinking") return true;
-  if (entry.kind === "tool" && entry.name !== "question") return true;
-  return false;
+let programmaticScroll = false;
+
+export function isProgrammaticScroll() {
+  return programmaticScroll;
+}
+
+export function scrollTimelineToBottom(timeline = $("timeline")) {
+  if (!timeline) return;
+  programmaticScroll = true;
+  timeline.scrollTop = timeline.scrollHeight;
+  requestAnimationFrame(() => {
+    programmaticScroll = false;
+  });
+}
+
+function isThinkingOnlyEntry(entry) {
+  return Boolean(entry && (entry.kind === "reasoning" || entry.kind === "thinking"));
 }
 
 function formatDurationZh(ms) {
@@ -263,28 +275,57 @@ function formatDurationZh(ms) {
   return rem > 0 ? `${min}分${rem}秒` : `${min}分钟`;
 }
 
-function buildUnifiedProcessGroup(group, isTailOfTimeline) {
+function buildThinkingChainGroup(group, isLive) {
   const anchor = group[0];
-  const expanded = anchor._processExpanded === true;
-  const running =
-    group.some((e) => e.kind === "thinking" || (e.kind === "tool" && e.status === "running")) ||
-    (state.isRunning && isTailOfTimeline);
-  const hasError = group.some((e) => e.kind === "tool" && e.status === "error");
-  const totalToolMs = group.reduce((acc, e) => acc + (e.kind === "tool" && typeof e.elapsedMs === "number" ? e.elapsedMs : 0), 0);
+  const expanded = anchor._thinkingExpanded === true;
+  const hasThinkingPlaceholder = group.some((e) => e.kind === "thinking");
+  const running = Boolean(isLive || hasThinkingPlaceholder);
 
-  let statusLabel = "已完成";
-  if (running) {
-    statusLabel = "执行中…";
-  } else if (totalToolMs > 0) {
-    statusLabel = `${hasError ? "已结束" : "已完成"}，用时 ${formatDurationZh(totalToolMs)}`;
-  } else if (hasError) {
-    statusLabel = "执行结束";
+  let minStart = Infinity;
+  let maxEnd = 0;
+  let totalChars = 0;
+  for (const item of group) {
+    if (item.kind === "reasoning" && typeof item.text === "string") {
+      totalChars += item.text.trim().length;
+    }
+    if (typeof item.startedAt === "number" && item.startedAt < minStart) {
+      minStart = item.startedAt;
+    }
+    if (typeof item.endedAt === "number" && item.endedAt > maxEnd) {
+      maxEnd = item.endedAt;
+    }
   }
+  const elapsedMs = running
+    ? Number.isFinite(minStart)
+      ? Math.max(0, Date.now() - minStart)
+      : 0
+    : Number.isFinite(minStart) && maxEnd >= minStart
+      ? maxEnd - minStart
+      : 0;
 
-  const wrap = el("div", `turn-process-group${expanded ? " expanded" : ""}${running ? " running" : ""}`);
+  const statusMain = running ? "思考中…" : "已深度思考";
+  const metaParts = [];
+  if (totalChars > 0) metaParts.push(`${totalChars} 字`);
+
+  const wrap = el("div", `turn-process-group thinking-only-group${expanded ? " expanded" : ""}${running ? " running" : ""}`);
   const toggle = el("button", "turn-process-toggle");
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+
+  const statusDot = el("span", `turn-process-dot${running ? " running" : " ok"}`, running ? "" : "✦");
+  toggle.append(statusDot);
+  toggle.append(el("span", "turn-process-label", statusMain));
+
+  if (metaParts.length > 0) {
+    toggle.append(el("span", "turn-process-meta", `· ${metaParts.join(" · ")}`));
+  }
+
+  const elapsedSpan = el("span", "turn-process-elapsed", elapsedMs >= 500 ? `用时 ${formatDurationZh(elapsedMs)}` : "");
+  if (running && Number.isFinite(minStart)) {
+    elapsedSpan.setAttribute("data-live-process-timer", "true");
+    elapsedSpan.setAttribute("data-turn-start", String(minStart));
+  }
+  toggle.append(elapsedSpan);
 
   const ns = "http://www.w3.org/2000/svg";
   const chev = document.createElementNS(ns, "svg");
@@ -302,27 +343,52 @@ function buildUnifiedProcessGroup(group, isTailOfTimeline) {
   p.setAttribute("d", "m6 9 6 6 6-6");
   chev.append(p);
 
-  toggle.append(el("span", "turn-process-label", statusLabel), chev);
+  toggle.append(chev);
   toggle.addEventListener("click", () => {
-    anchor._processExpanded = !expanded;
+    anchor._thinkingExpanded = !expanded;
     renderTranscript();
   });
   wrap.append(toggle);
 
   if (expanded) {
-    const body = el("div", "turn-process-body");
+    const scrollWrap = el("div", "thinking-scroll-container");
+    const body = el("div", "thinking-scroll-body");
+    if (typeof anchor._thinkingScrollTop === "number") {
+      requestAnimationFrame(() => {
+        if (anchor._thinkingUserScrolled) {
+          body.scrollTop = anchor._thinkingScrollTop;
+        } else if (running) {
+          body.scrollTop = body.scrollHeight;
+        }
+      });
+    }
+    body.addEventListener("scroll", () => {
+      anchor._thinkingScrollTop = body.scrollTop;
+      const dist = body.scrollHeight - body.scrollTop - body.clientHeight;
+      anchor._thinkingUserScrolled = dist > 20;
+    }, { passive: true });
+
     for (const item of group) {
       if (item.kind === "reasoning") {
         if (item.text && item.text.trim()) {
-          body.append(el("div", "turn-process-reasoning", item.text));
+          const rNode = el("div", "turn-process-reasoning", item.text);
+          if (item.step !== undefined) rNode.setAttribute("data-reasoning-step", String(item.step));
+          body.append(rNode);
         }
       } else if (item.kind === "thinking") {
         body.append(el("div", "turn-process-thinking", item.text || "思考中…"));
-      } else if (item.kind === "tool") {
-        body.append(buildToolBoxNode(item));
       }
     }
-    wrap.append(body);
+    scrollWrap.append(body);
+
+    const footerCollapse = el("button", "thinking-collapse-footer", "收起思考内容 ∧");
+    footerCollapse.type = "button";
+    footerCollapse.addEventListener("click", () => {
+      anchor._thinkingExpanded = false;
+      renderTranscript();
+    });
+    scrollWrap.append(footerCollapse);
+    wrap.append(scrollWrap);
   }
   return wrap;
 }
@@ -331,6 +397,9 @@ export function renderTranscript() {
   hooks.onSyncViewMode();
   const timeline = $("timeline");
   if (!timeline) return;
+  const prevScrollTop = timeline.scrollTop;
+
+  programmaticScroll = true;
   timeline.replaceChildren();
 
   for (let i = 0; i < state.entries.length; i++) {
@@ -347,6 +416,21 @@ export function renderTranscript() {
       timeline.append(el("div", "tui-user-entry", rawText));
       continue;
     }
+
+    // 仅折叠隐藏思考链（reasoning / thinking），展开时独立滚动；工具调用与模型正文直接显示
+    if (isThinkingOnlyEntry(entry)) {
+      const group = [entry];
+      let j = i + 1;
+      while (j < state.entries.length && isThinkingOnlyEntry(state.entries[j])) {
+        group.push(state.entries[j]);
+        j++;
+      }
+      const isTail = j >= state.entries.length;
+      timeline.append(buildThinkingChainGroup(group, Boolean(state.isRunning && isTail)));
+      i = j - 1;
+      continue;
+    }
+
     if (entry.kind === "assistant") {
       const box = el("div", "tui-assistant-entry");
       box.setAttribute("data-step", String(entry.step ?? ""));
@@ -354,22 +438,12 @@ export function renderTranscript() {
       timeline.append(box);
       continue;
     }
-    if (isProcessEntry(entry)) {
-      const group = [entry];
-      let j = i + 1;
-      while (j < state.entries.length && isProcessEntry(state.entries[j])) {
-        group.push(state.entries[j]);
-        j++;
-      }
-      const isTail = j >= state.entries.length;
-      timeline.append(buildUnifiedProcessGroup(group, isTail));
-      i = j - 1;
-      continue;
-    }
+
     if (entry.kind === "note") {
       timeline.append(el("div", `tui-note ${entry.level || ""}`, entry.text));
       continue;
     }
+
     if (entry.kind === "turn_summary") {
       const s = entry.summary;
       const row = el("div", "tui-turn-summary");
@@ -380,17 +454,21 @@ export function renderTranscript() {
           ? "⚠ cancelled"
           : `⚠ ${s.status}`;
       row.append(el("span", `summary-status ${modeCls}`, modeLabel));
+      const elapsedMs = typeof entry.elapsedMs === "number"
+        ? entry.elapsedMs
+        : Math.round((Number.parseFloat(String(entry.elapsedSec ?? "0")) || 0) * 1000);
       const parts = [
-        `${s.steps} step${s.steps === 1 ? "" : "s"}`,
-        `${s.toolCallsExecuted} tool${s.toolCallsExecuted === 1 ? "" : "s"}`
+        `${s.steps} 步`,
+        `${s.toolCallsExecuted} 次工具调用`
       ];
       if (s.usage) parts.push(`${s.usage.totalTokens} tokens`);
-      parts.push(`${entry.elapsedSec}s`);
+      parts.push(`总用时 ${elapsedMs > 0 ? formatDurationZh(elapsedMs) : `${entry.elapsedSec}s`}`);
       if (s.endReason) parts.push(s.endReason);
       row.append(document.createTextNode(`· ${parts.join(" · ")}`));
       timeline.append(row);
       continue;
     }
+
     if (entry.kind === "artifact") {
       const card = el("div", "artifact-card");
       const head = el("div", "artifact-head");
@@ -430,7 +508,6 @@ export function renderTranscript() {
             : `data:${art.mimeType || "image/png"};base64,${art.content}`;
           item.append(img);
         } else if (art.kind === "svg" && typeof art.content === "string" && art.content) {
-          // 通过 data:image/svg+xml 渲染在 <img> 内，彻底隔离 SVG 脚本防 XSS
           const img = document.createElement("img");
           img.className = "artifact-img";
           img.alt = art.title || "svg";
@@ -451,6 +528,7 @@ export function renderTranscript() {
       timeline.append(card);
       continue;
     }
+
     if (entry.kind === "tool") {
       timeline.append(buildToolBoxNode(entry));
     }
@@ -458,7 +536,13 @@ export function renderTranscript() {
 
   if (!state.userScrolledUp) {
     timeline.scrollTop = timeline.scrollHeight;
+  } else {
+    const maxScroll = Math.max(0, timeline.scrollHeight - timeline.clientHeight);
+    timeline.scrollTop = Math.min(prevScrollTop, maxScroll);
   }
+  requestAnimationFrame(() => {
+    programmaticScroll = false;
+  });
   updateJumpLatestPill();
 }
 
@@ -479,14 +563,65 @@ export function patchStreamingAssistantText(step, text) {
   if (typeof step !== "number" || !Number.isFinite(step)) return false;
   const timeline = $("timeline");
   if (!timeline) return false;
-  const node = timeline.querySelector(`.tui-assistant-entry[data-step="${step}"]`);
+  const nodes = timeline.querySelectorAll(`.tui-assistant-entry[data-step="${step}"]`);
+  const node = nodes.length > 0 ? nodes[nodes.length - 1] : null;
   if (!node) return false;
   renderSafeMarkdown(node, text);
   if (!state.userScrolledUp) {
-    timeline.scrollTop = timeline.scrollHeight;
+    scrollTimelineToBottom(timeline);
   }
   updateJumpLatestPill();
   return true;
+}
+
+/**
+ * 流式思考增量补丁：思考卡片折叠时仅更新字数与状态；展开时在独立滚动容器内原地更新思考文本，
+ * 既避免全量 replaceChildren 锁定主会话滚动，也让超长思考链在固定高度内平滑滚动。
+ */
+export function patchStreamingReasoningText(step, text) {
+  const timeline = $("timeline");
+  if (!timeline) return false;
+  const groups = timeline.querySelectorAll(".thinking-only-group");
+  const lastGroup = groups.length > 0 ? groups[groups.length - 1] : null;
+  if (!lastGroup) return false;
+  const meta = lastGroup.querySelector(".turn-process-meta");
+  const charLen = String(text || "").trim().length;
+  if (meta && charLen > 0) {
+    meta.textContent = `· ${charLen} 字`;
+  }
+  if (!lastGroup.classList.contains("expanded")) {
+    const label = lastGroup.querySelector(".turn-process-label");
+    if (label && label.textContent !== "思考中…") {
+      label.textContent = "思考中…";
+    }
+    return true;
+  }
+  const scrollBody = lastGroup.querySelector(".thinking-scroll-body");
+  const rNodes = lastGroup.querySelectorAll(`.turn-process-reasoning[data-reasoning-step="${step}"]`);
+  const rNode = rNodes.length > 0 ? rNodes[rNodes.length - 1] : null;
+  if (!rNode) return false;
+  const wasNearBottom = scrollBody
+    ? (scrollBody.scrollHeight - scrollBody.scrollTop - scrollBody.clientHeight <= 24)
+    : false;
+  rNode.textContent = text;
+  if (scrollBody && wasNearBottom) {
+    scrollBody.scrollTop = scrollBody.scrollHeight;
+  }
+  return true;
+}
+
+export function updateLiveProcessTimers() {
+  const timeline = $("timeline");
+  if (!timeline) return;
+  const nodes = timeline.querySelectorAll('[data-live-process-timer="true"]');
+  const now = Date.now();
+  for (const node of nodes) {
+    const start = Number(node.getAttribute("data-turn-start") || state.turnStartMs || 0);
+    if (start > 0) {
+      const elapsed = Math.max(0, now - start);
+      node.textContent = elapsed >= 500 ? `用时 ${formatDurationZh(elapsed)}` : "";
+    }
+  }
 }
 
 export function updateJumpLatestPill() {
@@ -507,29 +642,18 @@ export function toggleAllToolOutputs() {
 }
 
 export function toggleAllToolGroups() {
-  const groups = [];
+  const anchors = [];
   for (let i = 0; i < state.entries.length; i++) {
-    if (state.entries[i].kind !== "tool") continue;
-    const g = [state.entries[i]];
+    if (!isThinkingOnlyEntry(state.entries[i])) continue;
+    anchors.push(state.entries[i]);
     let j = i + 1;
-    while (j < state.entries.length && state.entries[j].kind === "tool") {
-      g.push(state.entries[j]);
-      j++;
-    }
-    if (g.length >= 2) groups.push(g);
+    while (j < state.entries.length && isThinkingOnlyEntry(state.entries[j])) j++;
     i = j - 1;
   }
-  if (groups.length === 0) return;
-  const shouldExpand = groups.some((g) => isToolGroupCollapsed(g));
-  for (const g of groups) {
-    const id = g[0].callId;
-    if (shouldExpand) {
-      state.collapsedToolGroups.delete(id);
-      state.expandedToolGroups.add(id);
-    } else {
-      state.expandedToolGroups.delete(id);
-      state.collapsedToolGroups.add(id);
-    }
+  if (anchors.length === 0) return;
+  const shouldExpand = anchors.some((a) => a._thinkingExpanded !== true);
+  for (const a of anchors) {
+    a._thinkingExpanded = shouldExpand;
   }
   renderTranscript();
 }
@@ -542,8 +666,12 @@ export function loadHistoryIntoEntries(messages) {
   state.sessionTitle = "";
 
   let restoredTokens = 0;
+  let restoredElapsedMs = 0;
   const toolById = new Map();
   for (const m of messages) {
+    if (m.time && typeof m.time.start === "number" && typeof m.time.end === "number" && m.time.end >= m.time.start) {
+      restoredElapsedMs += m.time.end - m.time.start;
+    }
     if (m.role === "user") {
       if (!state.sessionTitle) {
         const line = m.content.replace(/\s+/g, " ").trim();
@@ -585,12 +713,19 @@ export function loadHistoryIntoEntries(messages) {
           target.status = "error";
         }
         if (m.time && typeof m.time.start === "number" && typeof m.time.end === "number") {
+          target.timeStart = m.time.start;
+          target.timeEnd = m.time.end;
           target.elapsedMs = Math.max(0, m.time.end - m.time.start);
         }
       }
     }
   }
+  state.sessionElapsedMs = restoredElapsedMs;
+  state.turnStartMs = 0;
+  state.turnStepTokens = 0;
+  state.sessionTotalTokens = restoredTokens;
   state.lastTokens = restoredTokens;
+  state.contextTokens = 0;
   renderTranscript();
   hooks.onRenderSidebar();
 }

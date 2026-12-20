@@ -61,6 +61,7 @@ function readBusinessOutcome(value: unknown): ToolBusinessOutcome | undefined {
     raw === null ||
     (raw as { version?: unknown }).version !== 1 ||
     !["succeeded", "failed", "unknown"].includes(String((raw as { status?: unknown }).status)) ||
+    ("stopToolCalls" in raw && typeof raw.stopToolCalls !== "boolean") ||
     !["safe", "correct-input", "approval-required", "verify-first", "do-not-replay"].includes(
       String((raw as { retryAdvice?: unknown }).retryAdvice)
     ) ||
@@ -301,8 +302,10 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
             if (query === "") {
               throw new Error("参数校验失败: query 必须是非空字符串");
             }
-            const terms = [...new Set(query.split(/\s+/u))];
-            const matches = registry.list()
+            const terms = [...new Set(query.split(/[\s,，、]+/u).filter(Boolean))];
+            const tools = registry.list();
+            const exact = tools.filter((tool) => terms.includes(tool.name.toLowerCase()));
+            const matches = (exact.length ? exact : tools)
               .map((tool) => {
                 const name = tool.name.toLowerCase();
                 const text = `${name}\n${tool.description}\n${tool.metadata?.category ?? ""}`.toLowerCase();

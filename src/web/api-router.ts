@@ -7,6 +7,7 @@
  */
 
 import { readFile, stat } from "node:fs/promises";
+import { loadClientPrefs, saveClientPrefsPatch } from "../config/client-prefs.ts";
 import { getSeaAssetBuffer } from "../core/shared/sea-assets.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, join } from "node:path";
@@ -393,6 +394,7 @@ export function createWebApiHandler(
       const contextPressure = deps.compactionService
         ? deps.compactionService.evaluatePressure(deps.sessionService.getHistory(), sid || undefined)
         : null;
+      const clientPrefs = loadClientPrefs();
       sendJson(res, 200, {
         version: deps.brand?.productVersion ?? APP_VERSION,
         ...(deps.brand ? { brand: deps.brand } : {}),
@@ -400,6 +402,11 @@ export function createWebApiHandler(
         sessionId: sid,
         mode: deps.modeService?.getMode() ?? null,
         permissionMode: deps.permissionService?.getPermissionMode() ?? null,
+        uiPrefs: {
+          archivedSessions: clientPrefs.archivedSessions ?? {},
+          ...(clientPrefs.leftSidebarWidth !== undefined ? { leftSidebarWidth: clientPrefs.leftSidebarWidth } : {}),
+          ...(clientPrefs.rightSidebarWidth !== undefined ? { rightSidebarWidth: clientPrefs.rightSidebarWidth } : {})
+        },
         isRunning: isTurnRunning(),
         model: currentModel
           ? {
@@ -516,6 +523,33 @@ export function createWebApiHandler(
       }
       requireService(deps.permissionService, "权限档位").setPermissionMode(permissionMode);
       sendJson(res, 200, { permissionMode });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/ui-prefs") {
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+      const patch: {
+        archivedSessions?: Record<string, string[]>;
+        leftSidebarWidth?: number;
+        rightSidebarWidth?: number;
+      } = {};
+      if (typeof body["archivedSessions"] === "object" && body["archivedSessions"] !== null && !Array.isArray(body["archivedSessions"])) {
+        const cleaned: Record<string, string[]> = {};
+        for (const [k, v] of Object.entries(body["archivedSessions"] as Record<string, unknown>)) {
+          if (Array.isArray(v)) {
+            cleaned[k] = v.filter((id): id is string => typeof id === "string" && id.trim() !== "");
+          }
+        }
+        patch.archivedSessions = cleaned;
+      }
+      if (typeof body["leftSidebarWidth"] === "number" && Number.isFinite(body["leftSidebarWidth"])) {
+        patch.leftSidebarWidth = Math.max(180, Math.min(460, Math.round(body["leftSidebarWidth"])));
+      }
+      if (typeof body["rightSidebarWidth"] === "number" && Number.isFinite(body["rightSidebarWidth"])) {
+        patch.rightSidebarWidth = Math.max(280, Math.min(640, Math.round(body["rightSidebarWidth"])));
+      }
+      saveClientPrefsPatch(patch);
+      sendJson(res, 200, { ok: true, ...patch });
       return;
     }
 

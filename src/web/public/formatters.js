@@ -3,10 +3,10 @@
  */
 
 export const PERMISSION_OPTIONS = [
-  { mode: "ask", icon: "⚑", label: "每次询问", badge: "默认", description: "写入与命令均弹窗确认" },
-  { mode: "auto-safe", icon: "◈", label: "自动审批", description: "安全写入与只读命令自动放行" },
-  { mode: "allow-all", icon: "⚡", label: "全部允许", description: "除高危确认外均自动放行" },
-  { mode: "deny-all", icon: "✕", label: "严格拦截", description: "仅允许只读分析工具" }
+  { mode: "ask", icon: "⚑", label: "每次询问", description: "文件写入与终端命令均弹窗确认" },
+  { mode: "auto-safe", icon: "◈", label: "自动审批", description: "当前模型独立审查安全性，放行或拒绝并建议替代方案" },
+  { mode: "allow-all", icon: "⚡", label: "全部允许", description: "除高危破坏性操作外均自动放行" },
+  { mode: "deny-all", icon: "✕", label: "严格拦截", description: "仅允许只读分析与查询工具" }
 ];
 
 export const COMMAND_ORDER = [

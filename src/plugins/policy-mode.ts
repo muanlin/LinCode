@@ -13,16 +13,20 @@ import { isInsideRoot, resolveSafeWritePath } from "../core/shared/path-guard.ts
 import {
   ApprovalPortKey,
   ModeServiceKey,
+  ModelProviderKey,
   PermissionServiceKey,
   PluginManagerKey,
   PolicyServiceKey,
+  SessionServiceKey,
   ToolRegistryKey,
   type ApprovalKind,
   type ApprovalPort,
   type PermissionPolicyMode,
   type PolicyDecision,
+  type SessionService,
   type ToolRegistry
 } from "../contracts/services.ts";
+import type { ModelProvider } from "../contracts/model.ts";
 import { matchGlob } from "../core/shared/glob-match.ts";
 import { computeArgsHash } from "../tools/approval-hash.ts";
 import { inspectShellCommand, evaluateDeleteTargets, type DeleteEvaluationResult } from "../tools/command-guard.ts";
@@ -306,6 +310,16 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           return () => { toolRegistry = undefined; };
         });
       }
+      let activeModelProvider: ModelProvider | undefined;
+      ctx.inject([ModelProviderKey], (subCtx) => {
+        activeModelProvider = subCtx.get(ModelProviderKey);
+        return () => { activeModelProvider = undefined; };
+      });
+      let activeSessionService: SessionService | undefined;
+      ctx.inject([SessionServiceKey], (subCtx) => {
+        activeSessionService = subCtx.get(SessionServiceKey);
+        return () => { activeSessionService = undefined; };
+      });
       const externalBackendReadOnly = new Map<string, boolean>();
       ctx.on<{ id: string; readOnly: boolean }>("subagent:backend:registered", (ev) => {
         externalBackendReadOnly.set(ev.id, ev.readOnly);
@@ -352,14 +366,137 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           sessionCreatedPaths.add(p);
         }
       });
+      const guardianAllowCache = new Set<string>();
       const clearFileState = () => {
         sessionCreatedPaths.clear();
         fileObservations.clear();
         moveObservations.clear();
+        guardianAllowCache.clear();
       };
       ctx.on("session:switched", clearFileState);
       ctx.on("session:cleared", clearFileState);
       ctx.on("session:active-deleted", clearFileState);
+
+      /**
+       * 独立模型安全审查器（参考 Codex Guardian / DeepSeek Harness）：
+       * 在 auto-safe 自动审批档位下，使用当前活跃模型发起一次与主会话完全隔离的独立请求，
+       * 仅传入简短任务摘要与待执行命令详情（零占用主会话上下文窗口），返回同意/拒绝及安全替代建议。
+       */
+      const evaluateWithModelGuardian = async (params: {
+        toolName: string;
+        args: Record<string, unknown>;
+        targetScope: string;
+        summary: string;
+        kind: ApprovalKind;
+        diffLines?: readonly string[] | undefined;
+        signal?: AbortSignal | undefined;
+      }): Promise<PolicyDecision | null> => {
+        const provider = activeModelProvider;
+        if (!provider || /mock/i.test(provider.name)) {
+          return null;
+        }
+        const argsHash = computeArgsHash(params.toolName, params.args);
+        if (guardianAllowCache.has(argsHash)) {
+          return { decision: "allow" };
+        }
+
+        const sessionService = activeSessionService;
+        const history = sessionService?.getHistory() ?? [];
+        const latestUserMsg = [...history].reverse().find((m) => m.role === "user")?.content ?? "";
+        const recentTools = history
+          .filter((m) => m.role === "tool" && m.toolName)
+          .slice(-3)
+          .map((m) => `${m.toolName}(${m.toolStatus ?? "ok"})`)
+          .join(", ");
+
+        const serializedArgs = (() => {
+          try {
+            const raw = JSON.stringify(params.args);
+            return raw.length > 900 ? `${raw.slice(0, 900)}…` : raw;
+          } catch {
+            return String(params.targetScope);
+          }
+        })();
+        const diffPreview = params.diffLines && params.diffLines.length > 0
+          ? `\n变更预览:\n${params.diffLines.slice(0, 10).join("\n")}`
+          : "";
+
+        const guardianSystem = [
+          "你是独立的安全审批守卫（Auto-Approval Guardian）。你的任务是评估 AI 助手即将执行的单次工具调用是否安全，并只输出严格 JSON。",
+          "判定原则：",
+          "1. allow：符合当前用户任务意图、限定在工作区或目标工程内、非破坏性或可逆的常规开发/构建/测试/EDA 操作。",
+          "2. deny：会破坏用户已有重要源码或系统文件、窃取/外发密钥凭据、提权、执行高危删除或明显偏离用户任务意图的操作。",
+          "严格输出一行 JSON，不要任何额外解释或代码块以外的文字：",
+          '{"decision":"allow"|"deny","risk":"low"|"medium"|"high","reason":"简短中文理由","suggestion":"若拒绝，给主模型的安全替代建议"}'
+        ].join("\n");
+
+        const guardianUser = [
+          `工作区根目录: ${config.rootDir}`,
+          `用户当前任务: ${latestUserMsg.replace(/\s+/g, " ").trim().slice(0, 300) || "(未提供)"}`,
+          recentTools ? `近期已执行工具: ${recentTools}` : "",
+          `待审批工具: ${params.toolName} (kind=${params.kind})`,
+          `目标范围: ${params.targetScope}`,
+          `操作摘要: ${params.summary}`,
+          `参数详情: ${serializedArgs}${diffPreview}`
+        ].filter(Boolean).join("\n");
+
+        const timeoutSignal = AbortSignal.timeout(15_000);
+        const combinedSignal = params.signal
+          ? AbortSignal.any([params.signal, timeoutSignal])
+          : timeoutSignal;
+
+        try {
+          const response = await provider.complete({
+            messages: [
+              { role: "system", content: guardianSystem },
+              { role: "user", content: guardianUser }
+            ],
+            maxTokens: 256,
+            signal: combinedSignal
+          });
+          if (params.signal?.aborted) {
+            return { decision: "deny", reason: `审批已中止: 未执行 '${params.toolName}'` };
+          }
+          const rawText = (response.content ?? "").trim();
+          const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+          if (!jsonMatch) return null;
+          const parsed: unknown = JSON.parse(jsonMatch[0]);
+          if (typeof parsed !== "object" || parsed === null) return null;
+          const rec = parsed as Record<string, unknown>;
+          const decision = rec["decision"];
+          const risk = typeof rec["risk"] === "string" ? rec["risk"] : "unknown";
+          const reason = typeof rec["reason"] === "string" ? rec["reason"].trim() : "";
+          const suggestion = typeof rec["suggestion"] === "string" ? rec["suggestion"].trim() : "";
+
+          ctx.emit("policy:auto-review", {
+            toolName: params.toolName,
+            targetScope: params.targetScope,
+            decision,
+            risk,
+            reason,
+            suggestion,
+            modelId: provider.name
+          });
+
+          if (decision === "allow") {
+            guardianAllowCache.add(argsHash);
+            return { decision: "allow" };
+          }
+          if (decision === "deny") {
+            const detail = [
+              `自动审批模型拒绝执行 '${params.toolName}'（风险=${risk}）: ${reason || "存在潜在安全风险"}`,
+              suggestion ? `建议调整方案: ${suggestion}` : "请改用更安全的只读或受限操作后继续。"
+            ].join("。");
+            return { decision: "deny", reason: detail };
+          }
+          return null;
+        } catch {
+          if (params.signal?.aborted) {
+            return { decision: "deny", reason: `审批已中止: 未执行 '${params.toolName}'` };
+          }
+          return null;
+        }
+      };
 
       const requestExplicitApproval = async (params: {
         approval: ApprovalPort | undefined;
@@ -372,6 +509,13 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
         diffLines?: readonly string[] | undefined;
         signal?: AbortSignal | undefined;
       }): Promise<PolicyDecision> => {
+        const activePermMode = permissionService?.getPermissionMode();
+        if (activePermMode === "auto-safe" && !params.requireExplicitConfirm) {
+          const guardianVerdict = await evaluateWithModelGuardian(params);
+          if (guardianVerdict !== null) {
+            return guardianVerdict;
+          }
+        }
         if (!params.approval) {
           return {
             decision: "deny",

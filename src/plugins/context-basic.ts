@@ -23,6 +23,15 @@ export interface BasicContextConfig {
   /** 显式固定最大消息数（省略时随当前模型上下文窗口动态放大，避免长任务提前失忆） */
   maxMessages?: number | undefined;
   maxToolOutputChars: number;
+  /** 启用历史工具输出压缩时保留最近的工具调用组数。 */
+  recentToolGroups?: number | undefined;
+  historicalToolChars?: number | undefined;
+  /** 历史工具调用参数（assistant.toolCalls.rawArguments）的最大保留字符数；超出时替换为合法 JSON 摘要桩。 */
+  historicalToolArgChars?: number | undefined;
+  /** 历史助手推理内容（assistant.reasoningContent）的最大保留字符数；保留非空首尾摘要以兼容思考链协议。 */
+  historicalReasoningChars?: number | undefined;
+  /** 历史压缩分桶步长（默认 1；设为 4 等正整数时按桶冻结历史前缀，提高模型 KV Prefix Cache 命中率）。 */
+  historicalBatchSize?: number | undefined;
   /** 显式固定最大字符数（省略时随模型上下文窗口动态计算） */
   maxTotalChars?: number | undefined;
 }
@@ -32,7 +41,7 @@ const DEFAULT_MAX_TOOL_OUTPUT_CHARS = 12_000;
 const DEFAULT_MAX_TOTAL_CHARS = 240_000;
 
 function estimateMessageChars(msg: ChatMessage): number {
-  let chars = msg.content.length;
+  let chars = msg.content.length + (msg.reasoningContent?.length ?? 0);
   if (msg.toolCalls) {
     for (const tc of msg.toolCalls) {
       chars += tc.name.length + tc.rawArguments.length;
@@ -59,6 +68,107 @@ function projectMessage(
     };
   }
   return { ...msg };
+}
+
+const PRESERVED_ARG_KEYS = new Set([
+  "projectDir",
+  "designId",
+  "planId",
+  "draftId",
+  "doc",
+  "action",
+  "net",
+  "query",
+  "lcsc",
+  "path",
+  "filePath",
+  "save",
+  "saveReport",
+  "runClientChecks",
+  "mode",
+  "domain"
+]);
+
+function compactHistoricalToolArguments(toolName: string, rawArguments: string, maxChars: number): string {
+  if (rawArguments.length <= maxChars) return rawArguments;
+  try {
+    const parsed: unknown = JSON.parse(rawArguments);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>;
+      const kept: Record<string, unknown> = {};
+      const omittedKeys: string[] = [];
+      for (const [k, v] of Object.entries(record)) {
+        if (PRESERVED_ARG_KEYS.has(k)) {
+          const serialized = JSON.stringify(v);
+          if (serialized !== undefined && serialized.length <= 160) {
+            kept[k] = v;
+            continue;
+          }
+        }
+        omittedKeys.push(k);
+      }
+      const summary = JSON.stringify({
+        ...kept,
+        _omittedArgs: omittedKeys,
+        _originalChars: rawArguments.length
+      });
+      if (summary.length <= Math.max(maxChars, 160)) {
+        return summary;
+      }
+    }
+  } catch {
+    // 非法 JSON 参数回退到最小合法摘要桩
+  }
+  return JSON.stringify({
+    _omitted: true,
+    tool: toolName,
+    _originalChars: rawArguments.length
+  });
+}
+
+function projectHistoricalAssistant(
+  msg: ChatMessage,
+  historicalToolArgChars?: number,
+  historicalReasoningChars?: number
+): ChatMessage {
+  let next: ChatMessage = { ...msg };
+  if (historicalToolArgChars !== undefined && msg.toolCalls?.length) {
+    let changed = false;
+    const compactedCalls = msg.toolCalls.map((tc) => {
+      const compacted = compactHistoricalToolArguments(tc.name, tc.rawArguments, historicalToolArgChars);
+      if (compacted !== tc.rawArguments) changed = true;
+      return compacted !== tc.rawArguments ? { ...tc, rawArguments: compacted } : tc;
+    });
+    if (changed) {
+      next = { ...next, toolCalls: compactedCalls };
+    }
+  }
+  if (
+    historicalReasoningChars !== undefined &&
+    msg.reasoningContent &&
+    msg.reasoningContent.length > historicalReasoningChars
+  ) {
+    const head = Math.ceil(historicalReasoningChars / 2);
+    const tail = Math.floor(historicalReasoningChars / 2);
+    next = {
+      ...next,
+      reasoningContent: `${msg.reasoningContent.slice(0, head)}\n...[历史推理已精简，原文 ${msg.reasoningContent.length} 字符]...\n${tail ? msg.reasoningContent.slice(-tail) : ""}`
+    };
+  }
+  return next;
+}
+
+function projectHistoricalTool(msg: ChatMessage, maxChars: number): ChatMessage {
+  if (msg.role !== "tool" || msg.content.length <= maxChars) return { ...msg };
+  const head = Math.ceil(maxChars / 2);
+  const tail = Math.floor(maxChars / 2);
+  const failure = msg.toolStatus === "error" || msg.toolStatus === "cancelled" ||
+    (msg.toolOutcome && msg.toolOutcome.status !== "succeeded")
+    ? `\n[工具状态 ${msg.toolStatus ?? ""} ${msg.toolOutcome?.status ?? ""} ${msg.toolOutcome?.retryAdvice ?? ""}] ${msg.toolOutcome?.message?.slice(0, 240) ?? ""}` : "";
+  return {
+    ...msg,
+    content: `${failure}\n${msg.content.slice(0, head)}\n... [历史工具输出已省略，原文共 ${msg.content.length} 字符] ...\n${tail ? msg.content.slice(-tail) : ""}`
+  };
 }
 
 function* groupsFromNewest(messages: readonly ChatMessage[]): Generator<readonly ChatMessage[]> {
@@ -103,7 +213,31 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
         typeof r["maxTotalChars"] === "number" && r["maxTotalChars"] > 0
           ? Math.floor(r["maxTotalChars"])
           : undefined;
-      return { maxMessages, maxToolOutputChars, maxTotalChars };
+      const historicalToolChars =
+        typeof r["historicalToolChars"] === "number" && Number.isFinite(r["historicalToolChars"]) && r["historicalToolChars"] >= 1
+          ? Math.floor(r["historicalToolChars"]) : undefined;
+      const historicalToolArgChars =
+        typeof r["historicalToolArgChars"] === "number" && Number.isFinite(r["historicalToolArgChars"]) && r["historicalToolArgChars"] >= 1
+          ? Math.floor(r["historicalToolArgChars"]) : undefined;
+      const historicalReasoningChars =
+        typeof r["historicalReasoningChars"] === "number" && Number.isFinite(r["historicalReasoningChars"]) && r["historicalReasoningChars"] >= 1
+          ? Math.floor(r["historicalReasoningChars"]) : undefined;
+      const historicalBatchSize =
+        typeof r["historicalBatchSize"] === "number" && Number.isFinite(r["historicalBatchSize"]) && r["historicalBatchSize"] >= 1
+          ? Math.floor(r["historicalBatchSize"]) : 1;
+      const recentToolGroups =
+        typeof r["recentToolGroups"] === "number" && Number.isFinite(r["recentToolGroups"]) && r["recentToolGroups"] >= 0
+          ? Math.floor(r["recentToolGroups"]) : 3;
+      return {
+        maxMessages,
+        maxToolOutputChars,
+        maxTotalChars,
+        historicalToolChars,
+        historicalToolArgChars,
+        historicalReasoningChars,
+        historicalBatchSize,
+        recentToolGroups
+      };
     },
 
     activate(ctx, config) {
@@ -183,21 +317,67 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
           let used = 0;
           let usedChars = systemChars;
 
-          for (const rawGroup of groupsFromNewest(activeDialogRaw)) {
+          const latestUser = activeDialogRaw.findLast((message) => message.role === "user");
+          let latestUserKept = false;
+          const allGroupsFromNewest = [...groupsFromNewest(activeDialogRaw)];
+          const totalToolGroups = allGroupsFromNewest.reduce(
+            (count, g) => count + (g[0]?.role === "assistant" && !!g[0].toolCalls?.length ? 1 : 0),
+            0
+          );
+          const recentLimit = config.recentToolGroups ?? 3;
+          const batchSize = config.historicalBatchSize ?? 1;
+          const rawHistoricalCount = Math.max(0, totalToolGroups - recentLimit);
+          // 分桶锚定压缩：每累计 batchSize 个历史工具组才推进一次压缩边界，避免每轮改写前缀破坏 KV Prefix Cache
+          const historicalCutoff = batchSize > 1
+            ? Math.floor(rawHistoricalCount / batchSize) * batchSize
+            : rawHistoricalCount;
+          const enableHistorical =
+            config.historicalToolChars !== undefined ||
+            config.historicalToolArgChars !== undefined ||
+            config.historicalReasoningChars !== undefined;
+          let seenToolGroupsFromNewest = 0;
+          for (const rawGroup of allGroupsFromNewest) {
             if (kept.length > 0 && used + rawGroup.length > budget) {
               break;
             }
-            const group = rawGroup.map((message) => projectMessage(message, config.maxToolOutputChars, pruneFn));
+            const isToolGroup = rawGroup[0]?.role === "assistant" && !!rawGroup[0].toolCalls?.length;
+            const toolGroupIndexFromOldest = isToolGroup
+              ? totalToolGroups - 1 - seenToolGroupsFromNewest
+              : -1;
+            const historical = isToolGroup && toolGroupIndexFromOldest < historicalCutoff;
+            if (isToolGroup) seenToolGroupsFromNewest += 1;
+            const group = rawGroup.map((message) => {
+              if (enableHistorical && isToolGroup && historical) {
+                if (message.role === "tool" && config.historicalToolChars !== undefined) {
+                  return projectHistoricalTool(message, Math.min(config.historicalToolChars, config.maxToolOutputChars));
+                }
+                if (message.role === "assistant") {
+                  return projectHistoricalAssistant(
+                    message,
+                    config.historicalToolArgChars,
+                    config.historicalReasoningChars
+                  );
+                }
+              }
+              return projectMessage(message, config.maxToolOutputChars, pruneFn);
+            });
             const groupChars = group.reduce((sum, m) => sum + estimateMessageChars(m), 0);
             if (kept.length > 0 && usedChars + groupChars > maxTotalChars) {
               break;
             }
+            if (latestUser && rawGroup.includes(latestUser)) latestUserKept = true;
             kept.push(group);
             used += group.length;
             usedChars += groupChars;
           }
 
-          return [...systemMsgs, ...kept.reverse().flat()];
+          const dialog = kept.reverse().flat();
+          if (enableHistorical) {
+            if (latestUser && !latestUserKept) {
+              dialog.unshift({ ...latestUser });
+            }
+          }
+          return [...systemMsgs, ...dialog];
         }
       });
     }

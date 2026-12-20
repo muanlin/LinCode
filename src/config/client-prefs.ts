@@ -22,6 +22,9 @@ export interface ClientPrefsData {
   activeModel?: ActiveModelSelection | undefined;
   defaultMode?: RuntimeMode | undefined;
   defaultPermission?: PermissionPolicyMode | undefined;
+  archivedSessions?: Record<string, string[]> | undefined;
+  leftSidebarWidth?: number | undefined;
+  rightSidebarWidth?: number | undefined;
 }
 
 export interface ClientPrefsOptions {
@@ -132,11 +135,32 @@ export function loadClientPrefs(options: ClientPrefsOptions = {}): ClientPrefsDa
       typeof rawPerm === "string" && PERMISSION_MODES.has(rawPerm as PermissionPolicyMode)
         ? (rawPerm as PermissionPolicyMode)
         : undefined;
+    let archivedSessions: Record<string, string[]> | undefined;
+    if (isPlainRecord(parsed["archivedSessions"])) {
+      const cleaned: Record<string, string[]> = {};
+      for (const [scopeKey, val] of Object.entries(parsed["archivedSessions"])) {
+        if (Array.isArray(val)) {
+          cleaned[scopeKey] = val.filter((x): x is string => typeof x === "string" && x.trim() !== "");
+        }
+      }
+      archivedSessions = cleaned;
+    }
+    const leftSidebarWidth =
+      typeof parsed["leftSidebarWidth"] === "number" && Number.isFinite(parsed["leftSidebarWidth"])
+        ? parsed["leftSidebarWidth"]
+        : undefined;
+    const rightSidebarWidth =
+      typeof parsed["rightSidebarWidth"] === "number" && Number.isFinite(parsed["rightSidebarWidth"])
+        ? parsed["rightSidebarWidth"]
+        : undefined;
     return {
       version: 1,
       ...(activeModel ? { activeModel } : {}),
       ...(defaultMode ? { defaultMode } : {}),
-      ...(defaultPermission ? { defaultPermission } : {})
+      ...(defaultPermission ? { defaultPermission } : {}),
+      ...(archivedSessions ? { archivedSessions } : {}),
+      ...(leftSidebarWidth !== undefined ? { leftSidebarWidth } : {}),
+      ...(rightSidebarWidth !== undefined ? { rightSidebarWidth } : {})
     };
   } catch {
     return { version: 1 };
@@ -157,7 +181,10 @@ export function saveClientPrefsPatch(
     version: 1,
     ...(current.activeModel ? { activeModel: current.activeModel } : {}),
     ...(current.defaultMode ? { defaultMode: current.defaultMode } : {}),
-    ...(current.defaultPermission ? { defaultPermission: current.defaultPermission } : {})
+    ...(current.defaultPermission ? { defaultPermission: current.defaultPermission } : {}),
+    ...(current.archivedSessions ? { archivedSessions: current.archivedSessions } : {}),
+    ...(current.leftSidebarWidth !== undefined ? { leftSidebarWidth: current.leftSidebarWidth } : {}),
+    ...(current.rightSidebarWidth !== undefined ? { rightSidebarWidth: current.rightSidebarWidth } : {})
   };
   if ("activeModel" in patch) {
     if (patch.activeModel) {
@@ -178,6 +205,27 @@ export function saveClientPrefsPatch(
       next.defaultPermission = patch.defaultPermission;
     } else {
       delete next.defaultPermission;
+    }
+  }
+  if ("archivedSessions" in patch) {
+    if (patch.archivedSessions) {
+      next.archivedSessions = patch.archivedSessions;
+    } else {
+      delete next.archivedSessions;
+    }
+  }
+  if ("leftSidebarWidth" in patch) {
+    if (typeof patch.leftSidebarWidth === "number" && Number.isFinite(patch.leftSidebarWidth)) {
+      next.leftSidebarWidth = patch.leftSidebarWidth;
+    } else {
+      delete next.leftSidebarWidth;
+    }
+  }
+  if ("rightSidebarWidth" in patch) {
+    if (typeof patch.rightSidebarWidth === "number" && Number.isFinite(patch.rightSidebarWidth)) {
+      next.rightSidebarWidth = patch.rightSidebarWidth;
+    } else {
+      delete next.rightSidebarWidth;
     }
   }
   const text = `${JSON.stringify(next, null, 2)}\n`;

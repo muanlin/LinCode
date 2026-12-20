@@ -32,6 +32,8 @@ async function startAgentRuntime(options: {
   maxSteps?: number;
   maxToolCalls?: number;
   toolTimeoutMs?: number;
+  initialTools?: string[];
+  discoveryTool?: string;
 }): Promise<PluginRuntime> {
   const modelPlugin: PluginDefinition<unknown> = {
     id: "test-model",
@@ -82,6 +84,8 @@ async function startAgentRuntime(options: {
     {
       plugin: createAgentLoopPlugin() as PluginDefinition<unknown>,
       config: {
+        initialTools: options.initialTools,
+        discoveryTool: options.discoveryTool,
         maxSteps: options.maxSteps ?? 8,
         maxToolCalls: options.maxToolCalls ?? 16
       }
@@ -603,6 +607,92 @@ test("插件化 Agent 循环与计算工具测试", async (t) => {
       await runtime.shutdown();
     }
   });
+
+  await t.test("应用的初始工具与检索结果只影响本轮，显式投影优先", async () => {
+    const provider = new MockModelProvider([
+      { content: "", finishReason: "tool_calls", toolCalls: [{ id: "1", name: "lookup", rawArguments: "{}" }] },
+      "ok", "ok"
+    ]);
+    const lookup: ToolDefinition = {
+      name: "lookup", description: "查找", parameters: { type: "object", properties: {} },
+      async execute() { return JSON.stringify({ tools: [{ name: "calculator" }, { name: "missing" }] }); }
+    };
+    const runtime = await startAgentRuntime({ provider, tools: [lookup, calculatorTool], initialTools: [], discoveryTool: "lookup" });
+    try {
+      const runner = runtime.getService(AgentRunnerKey);
+      await runner.runTurn("查询");
+      await runner.runTurn("新任务", undefined, { toolNames: [] });
+      const names = provider.recordedRequests.map((req) => req.tools?.map((tool) => tool.name).sort());
+      assert.deepEqual(names, [
+        ["discover_tools", "lookup", "read_tool_output"],
+        ["calculator", "discover_tools", "lookup", "read_tool_output"],
+        ["discover_tools", "read_tool_output"]
+      ]);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  await t.test("业务终止信号阻止同批后续写入并仅请求一次无工具摘要", async () => {
+    let writes = 0;
+    const stop: ToolDefinition = {
+      name: "route", description: "布线", parameters: { type: "object", properties: {} },
+      async execute() { throw new Error("unexpected"); },
+      async executeRich() {
+        return { output: "回读未确认", outcome: { version: 1, status: "unknown", retryAdvice: "verify-first", stopToolCalls: true } };
+      }
+    };
+    const pour: ToolDefinition = {
+      name: "pour", description: "调用 route 后铺铜", parameters: { type: "object", properties: {} },
+      async execute() { writes++; return "ok"; }
+    };
+    const provider = new MockModelProvider([{
+      content: "", finishReason: "tool_calls",
+      toolCalls: [stop, pour].map(({ name }) => ({ id: name, name, rawArguments: "{}" }))
+    }, "已停止"]);
+    const runtime = await startAgentRuntime({ provider, tools: [stop, pour] });
+    try {
+      const result = await runtime.getService(AgentRunnerKey).runTurn("执行");
+      assert.equal(writes, 0);
+      assert.equal(provider.recordedRequests.length, 2);
+      assert.equal(provider.recordedRequests.at(-1)?.tools?.length, 0);
+      assert.equal(result.status, "budget_exhausted");
+      assert.equal(result.reply, "已停止");
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  for (const vary of [true, false]) {
+    await t.test(`相同业务失败或连续拦截均提前收尾，变更参数=${vary}`, async () => {
+      let runs = 0;
+      const write: ToolDefinition = {
+        name: "apply_change", description: "写入", parameters: { type: "object", properties: { id: { type: "number" } } },
+        async execute() { throw new Error("unexpected"); },
+        async executeRich() {
+          runs++;
+          return { output: "已回滚", outcome: { version: 1, status: "failed", retryAdvice: "correct-input", message: "相同错误" } };
+        }
+      };
+      const provider = new MockModelProvider([
+        ...Array.from({ length: vary ? 4 : 5 }, (_, i) => ({
+          content: "", finishReason: "tool_calls" as const,
+          toolCalls: [{ id: String(i), name: write.name, rawArguments: JSON.stringify({ id: vary ? i : 1 }) }]
+        })),
+        "写入失败，已回滚"
+      ]);
+      const runtime = await startAgentRuntime({ provider, tools: [write] });
+      try {
+        const result = await runtime.getService(AgentRunnerKey).runTurn("修改");
+        assert.equal(result.status, "budget_exhausted");
+        assert.equal(runs, vary ? 4 : 1);
+        assert.equal(provider.recordedRequests.at(-1)?.tools?.length, 0);
+        assert.equal(runtime.getService(SessionServiceKey).getHistory().filter((m) => m.role === "tool").length, vary ? 4 : 5);
+      } finally {
+        await runtime.shutdown();
+      }
+    });
+  }
 
   await t.test("任务检查点在工具续跑后的后续模型请求中重新注入", async () => {
     const provider = new MockModelProvider([

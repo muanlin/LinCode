@@ -6,6 +6,7 @@
  * 3. 注册只读协同工具 `update_plan`（Plan / Build 模式均可使用）与 `/tasks` 命令。
  */
 
+import { isAbsolute, relative } from "node:path";
 import type { ChatMessage } from "../contracts/model.ts";
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
@@ -259,6 +260,37 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
 
       ctx.on("agent:turn:end", async () => {
         await snapshots.commitTurn(getSession()?.getHistory() ?? []);
+      });
+
+      ctx.on<{
+        toolName?: string;
+        artifacts?: ReadonlyArray<{
+          readonly title?: string;
+          readonly kind?: string;
+          readonly mimeType?: string;
+          readonly path?: string;
+        }>;
+      }>("agent:artifact:created", (ev) => {
+        for (const art of ev.artifacts ?? []) {
+          if (typeof art.path !== "string" || art.path.trim() === "") continue;
+          const rawPath = art.path.trim();
+          const relPath = isAbsolute(rawPath) ? relative(rootDir, rawPath) : rawPath;
+          const normPath = normalizeRel(relPath);
+          if (!normPath || normPath.startsWith("..")) continue;
+          const existing = fileChangesMap.get(normPath);
+          if (existing && (existing.addedLines > 0 || existing.removedLines > 0)) {
+            continue;
+          }
+          service.recordFileChange({
+            path: normPath,
+            kind: existing ? "edit" : "create",
+            addedLines: 0,
+            removedLines: 0,
+            diffLines: [
+              `[产物] ${art.title || normPath} (${art.kind || "file"}${art.mimeType ? ` · ${art.mimeType}` : ""})${ev.toolName ? ` · 来源: ${ev.toolName}` : ""}`
+            ]
+          });
+        }
       });
 
       ctx.on("session:switched", () => {

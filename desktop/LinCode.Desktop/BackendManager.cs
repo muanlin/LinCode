@@ -76,18 +76,8 @@ internal sealed class BackendManager : IDisposable
             StandardErrorEncoding = Encoding.UTF8
         };
 
-        // 桌面宿主模式：令牌走子进程环境，不经由命令行/URL/日志；并确保用户数据目录可写（受控文件夹拦截时自动回退）
-        DesktopBrandConfig brand = DesktopBrandConfig.Current;
-        string? homeDir = Environment.GetEnvironmentVariable(brand.HomeDirEnvVar);
-        if (string.IsNullOrWhiteSpace(homeDir))
-        {
-            string preferredHome = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                brand.HomeDirName);
-            homeDir = DesktopPaths.TryEnsureWritableDirectory(preferredHome)
-                ? preferredHome
-                : DesktopPaths.ResolveWritableSubDir("UserHome");
-        }
+        // 桌面宿主模式：令牌走子进程环境，不经由命令行/URL/日志；优先使用项目本地配置目录并保留安全回退
+        string homeDir = DesktopPaths.ResolveHomeDir();
         psi.Environment["LINCODE_HOME_DIR"] = homeDir;
         psi.Environment["LINCODE_WEB_TOKEN"] = AuthToken;
         psi.Environment["LINCODE_DESKTOP_HOST"] = "1";

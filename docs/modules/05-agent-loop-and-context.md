@@ -5,6 +5,12 @@
 - **负责**：`AgentRunner` 多轮 turn 执行（高上限默认预算 `maxSteps=80`/`maxToolCalls=200`、只读工具并发执行、Doom-Loop 防死循环纠偏、预算收尾软提醒（`budgetRunwaySteps` 默认 `3` / `budgetRunwayTools` 默认 `15` 时触发一次）、工具额度用尽后的一次收尾总结、上下文溢出自动强制压缩重试、`length` 截断写入拦截与草稿抢救）、随当前模型 `contextWindow` 动态缩放的上下文窗口与自动压缩（`ContextBuilderKey` / `CompactionServiceKey`）、结构化任务拆解与文件 Diff 追踪（`TaskPlanServiceKey`、`update_plan`）以及执行轨迹采集与回放（`TrajectoryServiceKey`、`/trajectory`）。
 - **不负责**：具体模型 HTTP 协议（见 `04-models.md`）、工具校验与权限审批细节（见 `06-tools-and-sandbox.md` 与 `07-policy-and-approval.md`）。
 
+应用可在 `agent-loop.initialTools` 配置每轮初始工具名。省略时仍提供全部工具，调用方传入的 `toolNames` 优先。宿主保留 `discover_tools` 和 `read_tool_output`，也可用 `discoveryTool` 指定应用的检索工具。检索成功后仅加载已注册的名称，支持数组和 `{ tools: [{ name }] }` 两种结果。工具展示范围不改变执行权限。
+
+当业务操作失败或结果未确认，且本轮已无法继续时，工具可在结构化 outcome 中设置 `stopToolCalls: true`。宿主阻止同批尚未发起的调用，只再请求一次无工具的交接摘要。普通失败和正文中的文本不触发该信号。
+
+同一非只读工具连续四次返回相同的不可安全重试业务错误，或连续四步只有重复调用被拦截时，宿主关闭本轮工具并请求一次总结。修正输入、正常只读轮询和新一轮用户请求有独立的处理路径。
+
 ## 2. 代码与测试白名单
 
 开发本板块时，**仅需按需读取以下文件**：
@@ -65,3 +71,5 @@
 node --test tests/unit/agent-loop.test.ts tests/unit/context-basic.test.ts tests/unit/trajectory.test.ts
 npm.cmd run typecheck
 ```
+
+启用历史工具输出压缩可在 `context-basic.config` 中设置 `historicalToolChars: 500` 和 `recentToolGroups: 3`。最近三组工具调用及结果按原有输出上限保留，较早结果保留头尾各约一半，并标记省略长度及已知失败状态。工具参数保持原始 JSON，原始会话历史不变。启用后即使预算裁剪也保留最近用户要求。省略 `historicalToolChars` 时沿用原有工具输出限制。推理文本计入字符预算。
