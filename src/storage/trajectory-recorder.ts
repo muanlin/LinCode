@@ -156,7 +156,7 @@ export class TrajectoryRecorder {
 
   onTurnEnd(
     sessionId: string,
-    status: "completed" | "cancelled" | "budget_exhausted" | "error"
+    status: "completed" | "cancelled" | "budget_exhausted" | "blocked" | "error"
   ): void {
     const turn = this.getCurrentTurn(sessionId);
     if (turn) {

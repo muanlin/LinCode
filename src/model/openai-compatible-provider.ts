@@ -32,6 +32,7 @@ export interface OpenAICompatibleOptions {
   maxOutputTokens?: number | undefined;
   maxCalls?: number | undefined;
   extraHeaders?: Record<string, string> | undefined;
+  requestEfforts?: readonly ThinkingLevel[];
   extraBody?: Record<string, unknown> | undefined;
   thinkingLevel?: ThinkingLevel | undefined;
   fetchImpl?: typeof fetch | undefined;
@@ -52,7 +53,11 @@ function parseUsage(raw: unknown): ModelUsage | undefined {
     typeof completionTokens === "number" &&
     typeof totalTokens === "number"
   ) {
-    return { promptTokens, completionTokens, totalTokens };
+    const details = raw["prompt_tokens_details"];
+    const cached = (isRecord(details) ? details["cached_tokens"] : undefined) ?? raw["prompt_cache_hit_tokens"];
+    return { promptTokens, completionTokens, totalTokens,
+      ...(typeof cached === "number" && Number.isSafeInteger(cached) && cached >= 0 && cached <= promptTokens
+        ? { cachedPromptTokens: cached } : {}) };
   }
   return undefined;
 }
@@ -225,6 +230,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
   private readonly defaultMaxTokens: number;
   private readonly maxCalls: number;
   private readonly extraHeaders: Record<string, string> | undefined;
+  private readonly requestEfforts: readonly ThinkingLevel[];
   private readonly extraBody: Record<string, unknown> | undefined;
   private readonly fetchImpl: typeof fetch;
   private callCount = 0;
@@ -253,6 +259,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     this.defaultMaxTokens = options.defaultMaxTokens ?? specs.defaultMaxTokens;
     this.maxCalls = options.maxCalls ?? DEFAULT_MAX_CALLS;
     this.extraHeaders = options.extraHeaders;
+    this.requestEfforts = options.requestEfforts ?? [];
     this.extraBody = options.extraBody;
     this.thinkingLevel = options.thinkingLevel;
     this.fetchImpl = options.fetchImpl ?? fetch;
@@ -285,6 +292,14 @@ export class OpenAICompatibleProvider implements ModelProvider {
       max_tokens: maxTokens,
       stream
     };
+    if (request.reasoningEffort && this.requestEfforts.includes(request.reasoningEffort)) {
+      payload["thinking"] = { type: "enabled" };
+      payload["reasoning_effort"] = request.reasoningEffort;
+      delete payload["temperature"];
+    }
+    if (stream && /^https:\/\/dashscope(?:-intl|-us)?\.aliyuncs\.com\//i.test(url) && payload["stream_options"] === undefined) {
+      payload["stream_options"] = { include_usage: true };
+    }
 
     if (request.tools && request.tools.length > 0) {
       payload["tools"] = request.tools.map((t) => ({

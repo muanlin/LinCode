@@ -1,5 +1,11 @@
 # LinCode 插件核心契约（v1.0）
 
+## 独立角色回合
+
+`lincode/sdk` 导出 `runRoleTurn`、`RoleTurnOptions` 和 `RoleTurnResult`。调用方提供本次模型、稳定的公共前缀、专业提示、当前任务、工具白名单、取消信号与回合预算。执行函数应委托 `ToolExecutorKey` 的 `execute`，沿用宿主权限和钩子。执行器不会读取父会话、工作区提示、工具发现记录或其他角色的消息。模型适配器收到 `ModelRequest.restrictTools` 时必须禁用自动附加的搜索等工具。
+
+返回的 `history` 只供同一角色续跑，不含系统前缀。调用方负责按任务和角色分开保存，跨角色传递经过校验的业务产物。审核应使用空历史。用量中的 `cachedPromptTokens` 为服务端报告的实际命中量，未报告时保留未知。公共前缀的顺序和内容应稳定，专业权限优先于缓存命中。
+
 本文档定义 LinCode 微内核（[src/runtime/plugin-runtime.ts](../src/runtime/plugin-runtime.ts)）与所有内置/第三方插件之间的公共协议。源码真相源位于 [src/contracts/plugin.ts](../src/contracts/plugin.ts)、[src/contracts/services.ts](../src/contracts/services.ts)、[src/contracts/events.ts](../src/contracts/events.ts) 与 [src/contracts/errors.ts](../src/contracts/errors.ts)，对外统一由 [src/sdk.ts](../src/sdk.ts)（`lincode/sdk`）导出。
 
 ---
@@ -108,3 +114,5 @@ export interface ToolRichOutput {
 
 - **多模态与文件附件（[src/contracts/model.ts](../src/contracts/model.ts)）**：`ChatMessage` 保留 `content: string` 向下兼容，新增可选 `parts?: readonly ContentPart[]`（支持 `text`、`image` base64/URL 以及 `file` text/base64/path）；`AgentRunner.runTurn(userInput, signal?, { attachments })` 自动经 `path-guard` 安全物化工作区路径附件并在 OpenAI 兼容与 Anthropic Provider 中原生序列化。
 - **Web UI 插件扩展点（[src/contracts/services/ui.ts](../src/contracts/services/ui.ts)）**：业务插件可通过 `WebServerService.registerRoute(route)` 在 `/api/plugins/<pluginId>/<subpath>` 挂载受控路由（自动继承 Bearer Token + Host/Origin 安全鉴权），或通过 `registerPanel(panel)` 声明自定义工作台预览面板，均返回 `Disposer` 随 `PluginScope` 自动卸载。
+
+角色调用可通过 RoleTurnOptions.reasoningEffort 指定 low、high 或 max。框架仅传入当次 ModelRequest，适配器按模型能力处理，省略时沿用提供方设置。

@@ -317,6 +317,8 @@ export function formatTurnSummaryLine(
       ? modeBadge
       : summary.status === "cancelled"
         ? s.yellow("⚠ cancelled")
+        : summary.status === "blocked"
+          ? s.yellow("⚠ blocked")
         : summary.status === "error" || summary.status === "failed"
           ? s.red("⚠ error")
           : s.yellow("⚠ budget exhausted");

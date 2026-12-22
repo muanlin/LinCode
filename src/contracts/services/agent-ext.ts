@@ -133,7 +133,7 @@ export interface TrajectoryTurnView {
   turnIndex: number;
   userInput: string;
   startedAt: string;
-  status: "running" | "completed" | "cancelled" | "budget_exhausted" | "error";
+  status: "running" | "completed" | "cancelled" | "budget_exhausted" | "blocked" | "error";
   steps: readonly TrajectoryStepView[];
   source: "live" | "history";
 }
@@ -189,6 +189,12 @@ export interface SubagentSpawnRequest {
 }
 
 export interface SubagentRunRecord {
+  timeline?: string[];
+  needsRevision?: boolean;
+  /** 发起任务的主会话，与子代理自己的 sessionId 分开。 */
+  ownerSessionId?: string | undefined;
+  progressTokens?: number | undefined;
+  tokensPartial?: boolean | undefined;
   runId: string;
   parentRunId?: string | undefined;
   backend: string;
@@ -236,15 +242,17 @@ export interface SubagentBackend {
       sessionId: string;
       depth: number;
       signal: AbortSignal;
+      onActivity?: (summary: string) => void;
       onProgress?:
         | ((
             message: string,
-            metrics?: { steps?: number | undefined; toolCallsExecuted?: number | undefined }
+            metrics?: { steps?: number | undefined; toolCallsExecuted?: number | undefined; totalTokens?: number | undefined; tokensPartial?: boolean | undefined }
           ) => void)
         | undefined;
     }
   ): Promise<{
     status: Exclude<SubagentStatus, "queued" | "running">;
+    needsRevision?: boolean;
     reply: string;
     steps: number;
     toolCallsExecuted: number;

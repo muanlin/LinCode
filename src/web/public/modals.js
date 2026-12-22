@@ -2,7 +2,7 @@
  * LinCode Web UI 业务弹窗集合（与 cli-tui 模态视图逐项对齐）
  */
 
-import { formatModelDisplayName, formatThinkingLabel } from "./formatters.js";
+import { formatAgentUsage, formatModelDisplayName, formatThinkingLabel } from "./formatters.js";
 import { showToast } from "./markdown.js";
 import { closeModal, getFilteredModalItems, openModal, renderModal } from "./modal-engine.js";
 import { api, post, state } from "./state.js";
@@ -762,14 +762,38 @@ export async function openRagModal(initialQuery = "", pushHistory = false) {
   }
 }
 
+function showAgentDetail(r, push) {
+  openModal({
+    kind: "agent-detail", runId: r.runId,
+    title: `子代理详情 · ${r.role || r.runId}`,
+    subtitle: `${r.runId} · ${r.status} · ${r.backend}`,
+    size: "large",
+    preLines: [
+      `Run ID: ${r.runId}`,
+      `状态: ${r.status} (depth=${r.depth ?? 1}, mode=${r.mode ?? "isolated"})`,
+      `统计: steps=${r.steps}, tools=${r.toolCallsExecuted}`,
+      formatAgentUsage(r),
+      ...(r.lastProgress ? [`最新进度: ${r.lastProgress}`] : []),
+      `任务: ${r.task}`,
+      ...(r.timeline?.length ? ["", "工作记录", ...r.timeline] : []),
+      "",
+      ...(r.reply || r.error || "(暂无输出)").split(/\r?\n/)
+    ]
+  }, push);
+}
+
 export async function refreshSubagentsQuiet() {
   try {
     const data = await api("/api/subagents");
+    if (data.sessionId !== state.sessionId) return;
     state.subagents = data.runs ?? [];
     state.subagentBudget = data.budget ?? null;
     hooks.onRenderSidebar();
     if (state.modal?.kind === "agents") {
       await openAgentsModal(false);
+    } else if (state.modal?.kind === 'agent-detail') {
+      const r = state.subagents.find(row => row.runId === state.modal.runId);
+      if (r) showAgentDetail(r, false);
     }
   } catch {
     /* 忽略刷新瞬断 */
@@ -778,6 +802,7 @@ export async function refreshSubagentsQuiet() {
 
 export async function openAgentsModal(pushHistory = false) {
   const data = await api("/api/subagents");
+  if (data.sessionId !== state.sessionId) return;
   const runs = data.runs ?? [];
   const backends = (data.backends ?? []).map((b) => (typeof b === "string" ? b : b.id));
   const b = data.budget;
@@ -794,28 +819,14 @@ export async function openAgentsModal(pushHistory = false) {
       id: r.runId,
       label: `${r.role || r.runId.slice(0, 8)} (d=${r.depth ?? 1})`,
       description: `${r.backend} · steps=${r.steps} · tools=${r.toolCallsExecuted}${r.lastProgress ? ` · ${r.lastProgress}` : ""} · ${r.task.slice(0, 48)}`,
-      badge: r.status,
+      badge: r.needsRevision ? "待修改" : r.status,
       badgeWarn: r.status === "failed" || r.status === "cancelled" || r.status === "budget_exhausted",
       run: r
     })),
     emptyText: "暂无子代理运行记录",
     onSelect: (item) => {
       if (!item?.run) return;
-      const r = item.run;
-      openModal({
-        title: `子代理详情 · ${r.role || r.runId}`,
-        subtitle: `${r.runId} · ${r.status} · ${r.backend}`,
-        size: "large",
-        preLines: [
-          `Run ID: ${r.runId}`,
-          `状态: ${r.status} (depth=${r.depth ?? 1}, mode=${r.mode ?? "isolated"})`,
-          `统计: steps=${r.steps}, tools=${r.toolCallsExecuted}`,
-          ...(r.lastProgress ? [`最新进度: ${r.lastProgress}`] : []),
-          `任务: ${r.task}`,
-          "",
-          ...(r.reply || r.error || "(暂无输出)").split(/\r?\n/)
-        ]
-      }, true);
+      showAgentDetail(item.run, true);
     },
     actions: [
       {

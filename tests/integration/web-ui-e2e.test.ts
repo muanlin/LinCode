@@ -7,7 +7,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
 import type { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
-import { WebServerServiceKey } from "../../src/contracts/services.ts";
+import { SubagentServiceKey, WebServerServiceKey } from "../../src/contracts/services.ts";
 
 interface SseEvent {
   event: string;
@@ -398,6 +398,7 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
             { id: "task-plan" },
             { id: "context-basic" },
             { id: "compaction-basic", config: { enableLlmSummary: false } },
+            { id: "subagent" },
             { id: "agent-loop", config: { rootDir: dir } },
             { id: "web-ui", config: { port: 0, approvalTimeoutMs: 30000, rootDir: dir } }
           ]
@@ -544,6 +545,25 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       assert.equal(subRes.status, 200);
       const subBody = (await subRes.json()) as { runs: unknown[]; budget: unknown };
       assert.ok(Array.isArray(subBody.runs));
+      const agents = runtime.getService(SubagentServiceKey);
+      const dispose = agents.registerBackend({
+        info: { id: "session-test", displayName: "test", description: "test", kind: "builtin", readOnly: true },
+        async execute(_, context) {
+          context.onProgress?.("busy", { totalTokens: 123, steps: 2, toolCallsExecuted: 1 });
+          return { status: "completed", reply: "ok", steps: 2, toolCallsExecuted: 1 };
+        }
+      });
+      const record = await agents.spawn({ backend: "session-test", role: "demo", task: "test", mode: "isolated" });
+      await dispose();
+      assert.equal(record.ownerSessionId, "p18-web");
+      assert.equal(record.progressTokens, 123);
+      const readRuns = async () => (await (await api("/api/subagents")).json() as { runs: {runId: string}[] }).runs;
+      assert.equal((await readRuns())[0]?.runId, record.runId);
+      assert.equal((await api("/api/sessions", { method: "POST", body: "{}" })).status, 200);
+      assert.deepEqual(await readRuns(), []);
+      assert.deepEqual((await (await api("/api/state")).json() as { subagents: unknown[] }).subagents, []);
+      assert.equal((await api("/api/sessions/p18-web/switch", { method: "POST", body: "{}" })).status, 200);
+      assert.equal((await readRuns())[0]?.runId, record.runId);
 
       const cancelAllRes = await api("/api/subagents/cancel-all", { method: "POST" });
       assert.equal(cancelAllRes.status, 200);

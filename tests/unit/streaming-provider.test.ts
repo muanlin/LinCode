@@ -24,6 +24,41 @@ async function collectEvents(stream: AsyncIterable<ModelStreamEvent>): Promise<M
 }
 
 describe("Streaming ModelProvider", () => {
+  it("百炼流式请求显式索取最终用量，空 choices 用量帧仍保留", async () => {
+    const model = new OpenAICompatibleProvider({
+      providerLabel: "DashScope", apiKey: "test", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "test",
+      fetchImpl: async (_, init) => {
+        assert.deepEqual(JSON.parse(String(init?.body)).stream_options, { include_usage: true });
+        return new Response(makeSseStream([
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n',
+          'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}\n\n',
+          "data: [DONE]\n\n"
+        ]));
+      }
+    });
+    const done = (await collectEvents(model.completeStream({ messages: [] }))).at(-1);
+    assert.ok(done?.type === "done");
+    assert.equal(done.response.usage?.totalTokens, 12);
+  });
+  it("正常请求保留供应商上报的缓存命中数，非法计数保持未知", async () => {
+    for (const [fields, expected] of [
+      [{ prompt_tokens_details: { cached_tokens: 0 } }, 0],
+      [{ prompt_cache_hit_tokens: 7 }, 7],
+      [{ prompt_tokens_details: { cached_tokens: 11 } }, undefined],
+      [{ prompt_cache_hit_tokens: 0.2 }, undefined],
+      [{}, undefined]
+    ] as const) {
+      const provider = new OpenAICompatibleProvider({
+        providerLabel: "Test", apiKey: "test", baseUrl: "https://api.example.com/v1", model: "test",
+        fetchImpl: async () => Response.json({
+          choices: [{ finish_reason: "stop", message: { content: "完成" } }],
+          usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12, ...fields }
+        })
+      });
+      const result = await provider.complete({ messages: [{ role: "user", content: "审核" }] });
+      assert.equal(result.usage?.cachedPromptTokens, expected);
+    }
+  });
   it("持续到达的数据刷新空闲期限，停止发送的数据触发超时", async () => {
     const request = { messages: [{ role: "user" as const, content: "hi" }] };
     const options = {

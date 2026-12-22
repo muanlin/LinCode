@@ -28,6 +28,7 @@ import {
 import type { ChatMessage, ModelProvider } from "../contracts/model.ts";
 import { buildForkSlice } from "../storage/fork-helper.ts";
 import { JsonlSessionStore } from "../storage/jsonl-store.ts";
+import { createSecretRedactor } from "../tools/secret-redact.ts";
 import { ConcurrencyLimiter, SharedBudgetTracker } from "../subagent/budget.ts";
 import { runIsolatedSubagentTurn } from "../subagent/runner.ts";
 
@@ -161,6 +162,7 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
       const registry = ctx.get(ToolRegistryKey);
       const executor = ctx.get(ToolExecutorKey);
       const session = ctx.get(SessionServiceKey);
+      const redact = createSecretRedactor(process.env);
       const contextBuilder = ctx.get(ContextBuilderKey);
       const modeService = ctx.getOptional(ModeServiceKey);
       const commands = ctx.getOptional(CommandRegistryKey);
@@ -206,6 +208,15 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
 
       ctx.on("agent:turn:end", () => {
         cancelAllActive();
+      });
+      ctx.on("session:cleared", () => {
+        const owner = session.getSessionId?.() ?? "";
+        for (const [id, run] of runs) {
+          if (run.ownerSessionId === owner && run.finishedAt) {
+            runs.delete(id);
+            childRunIds.delete(id);
+          }
+        }
       });
       ctx.on("session:active-deleted", () => {
         cancelAllActive();
@@ -344,6 +355,7 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
         }
 
         const record: SubagentRunRecord = {
+          ownerSessionId: parentRun?.ownerSessionId ?? session.getSessionId?.() ?? "",
           runId,
           parentRunId: request.parentRunId,
           backend: backendId,
@@ -381,7 +393,7 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
 
         let release: (() => void) | undefined;
         try {
-          await ctx.emit("subagent:spawned", { runId, role, backend: backendId, mode, depth });
+          await ctx.emit("subagent:spawned", { runId, ownerSessionId: record.ownerSessionId, startedAt: record.startedAt, role, backend: backendId, mode, depth });
           release = await limiter.acquire(combinedSignal);
 
           record.status = "running";
@@ -390,8 +402,16 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
             sessionId: childSessionId,
             depth,
             signal: combinedSignal,
+            onActivity: (summary) => {
+              const timeline = record.timeline ??= [];
+              const safe = redact(summary).replace(/("(?:api[_-]?key|token|password|authorization|cookie|secret)"\s*:\s*)"(?:\\.|[^"\\])*"/gi, '$1"***"');
+              timeline.push(new Date().toISOString() + " " + (safe.length > 1200 ? safe.slice(0, 1200) + "…" : safe));
+              if (timeline.length > 200) timeline.shift();
+            },
             onProgress: (message, metrics) => {
               record.lastProgress = message;
+              if (metrics?.totalTokens !== undefined) record.progressTokens = metrics.totalTokens;
+              if (metrics?.tokensPartial !== undefined) record.tokensPartial = metrics.tokensPartial;
               if (typeof metrics?.steps === "number") {
                 record.steps = metrics.steps;
               }
@@ -403,6 +423,9 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
                 role,
                 backend: backendId,
                 message,
+                ownerSessionId: record.ownerSessionId,
+                progressTokens: record.progressTokens,
+                tokensPartial: record.tokensPartial,
                 steps: record.steps,
                 toolCallsExecuted: record.toolCallsExecuted,
                 budget: service.getBudgetSnapshot?.()
@@ -411,6 +434,7 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
           });
 
           record.status = outcome.status;
+          if (outcome.needsRevision) record.needsRevision = true;
           record.reply = outcome.reply;
           record.steps = outcome.steps;
           record.toolCallsExecuted = outcome.toolCallsExecuted;

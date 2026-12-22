@@ -150,6 +150,7 @@ export interface TurnSummary {
   status:
     | "completed"
     | "budget_exhausted"
+    | "blocked"
     | "cancelled"
     // agent:turn:end 在模型请求失败时以 error 结束，需与预算耗尽区分展示
     | "error"

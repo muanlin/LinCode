@@ -12,6 +12,7 @@ import type {
   ThinkingLevel,
   ThinkingWireStyle
 } from "../contracts/model.ts";
+import { resolveThinkingLevels } from "./builtin-providers.ts";
 import { AnthropicMessagesProvider } from "./anthropic-provider.ts";
 import { OpenAICompatibleProvider } from "./openai-compatible-provider.ts";
 
@@ -102,6 +103,8 @@ export function createProtocolProvider(
     maxCalls: provider.maxCalls,
     extraHeaders,
     ...(extraBody ? { extraBody } : {}),
+    requestEfforts: provider.thinkingStyle === "deepseek-effort" && (thinkingLevel ?? model.thinking) !== "disabled"
+      ? resolveThinkingLevels(provider, model) : [],
     thinkingLevel,
     fetchImpl
   });

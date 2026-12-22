@@ -1266,6 +1266,12 @@ body:not(.collapse-right) .overview-widget {
   text-align: left;
   transition: background 0.12s ease, color 0.12s ease;
 }
+.ov-agent-runs { max-height: min(28vh, 226px); overflow-y: auto; }
+.ov-agent-run { padding: 6px 8px; border-left: 2px solid var(--border); font-size: 12px; }
+.ov-agent-run + .ov-agent-run { margin-top: 6px; }
+.ov-agent-run.running, .ov-agent-run.queued { border-color: var(--accent); }
+.ov-agent-run.failed { border-color: #dc6969; }
+.ov-agent-stats { color: var(--text-muted); font-variant-numeric: tabular-nums; margin-top: 3px; line-height: 1.5; }
 .ov-row:hover {
   background: var(--bg-hover);
   color: var(--text);

@@ -72,7 +72,7 @@ function validateEvent(rawInput: unknown, expectedSessionId: string, expectedSeq
   if (type === "turn_end") {
     if (
       typeof raw["modelId"] !== "string" ||
-      !["completed", "budget_exhausted", "cancelled", "error"].includes(String(raw["status"])) ||
+      !["completed", "budget_exhausted", "blocked", "cancelled", "error"].includes(String(raw["status"])) ||
       (raw["endReason"] !== undefined && typeof raw["endReason"] !== "string") ||
       !isRecord(raw["time"]) || typeof raw["time"]["start"] !== "number" || typeof raw["time"]["end"] !== "number"
     ) {

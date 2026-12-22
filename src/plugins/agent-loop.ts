@@ -43,6 +43,7 @@ import type {
   ModelUsage
 } from "../contracts/model.ts";
 import type { ToolCall, ToolResult } from "../contracts/tool.ts";
+import { addModelUsage } from "../runtime/model-usage.ts";
 import { extractPartialWriteCall, saveInterruptedWriteDraft } from "../tools/atomic-write.ts";
 
 export interface AgentLoopPluginConfig {
@@ -379,9 +380,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let steps = 0;
           const turnStartedAt = Date.now();
           let toolCallsExecuted = 0;
-          let totalPromptTokens = 0;
-          let totalCompletionTokens = 0;
-          let hasUsage = false;
+          let accumulatedUsage: ModelUsage | undefined;
+          let unknownCached = false;
           let emptyReplyRetries = 0;
           let emptyLengthRetries = 0;
           let nextMaxTokens: number | undefined;
@@ -423,6 +423,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let budgetWrapupHint: string | undefined;
           let budgetWrapupDone = false;
           let toolBudgetEndReason: string | undefined;
+          let stoppedByBusiness = false;
           const recentReadonlyResults = new Map<string, { output: string; step: number }>();
           const steeredReadonlyTools = new Set<string>();
 
@@ -454,14 +455,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             return savedPaths;
           };
 
-          const buildUsage = (): ModelUsage | undefined =>
-            hasUsage
-              ? {
-                  promptTokens: totalPromptTokens,
-                  completionTokens: totalCompletionTokens,
-                  totalTokens: totalPromptTokens + totalCompletionTokens
-                }
-              : undefined;
+          const buildUsage = (): ModelUsage | undefined => accumulatedUsage;
 
           const emitTurnEnd = async (payload: {
             status: AgentTurnResult["status"] | "error";
@@ -541,7 +535,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                   await ctx.emit("agent:reasoning:delta", { delta: ev.delta, step });
                 } else if (ev.type === "text_delta") {
                   stepStreamedText += ev.delta;
-                  await ctx.emit("agent:text:delta", { delta: ev.delta, step });
+                  // 收尾时先缓冲正文，避免将模型输出的伪工具调用流式显示给用户。
+                  if (!budgetWrapupDone) await ctx.emit("agent:text:delta", { delta: ev.delta, step });
                 } else if (ev.type === "done") {
                   finalResponse = ev.response;
                 }
@@ -557,7 +552,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             }
             if (res.content.length > 0) {
               stepStreamedText = res.content;
-              await ctx.emit("agent:text:delta", { delta: res.content, step });
+              if (!budgetWrapupDone) await ctx.emit("agent:text:delta", { delta: res.content, step });
             }
             return res;
           };
@@ -720,6 +715,15 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 throw stepErr;
               }
             }
+            if (budgetWrapupDone && toolBudgetEndReason !== undefined) {
+              // 收尾请求没有提供工具。即使供应商仍返回调用，也不执行或写入未配对的历史。
+              const markup = response.content.search(/<\s*[|｜]\s*DSML\s*[|｜]/i);
+              const summary = (markup < 0 ? response.content : response.content.slice(0, markup)).trim();
+              const reply = [summary, toolBudgetEndReason].filter(Boolean).join("\n\n");
+              response = { ...response, content: reply, toolCalls: undefined, finishReason: "stop" };
+              stepStreamedText = "";
+              await ctx.emit("agent:text:delta", { delta: reply, step: steps });
+            }
             await ctx.emit("agent:step:end", {
               step: steps,
               replyPreview: response.content.slice(0, 160),
@@ -728,10 +732,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             });
 
             if (response.usage) {
-              hasUsage = true;
-              totalPromptTokens += response.usage.promptTokens;
-              totalCompletionTokens += response.usage.completionTokens;
+              accumulatedUsage = addModelUsage(accumulatedUsage, response.usage);
+              if (unknownCached) delete accumulatedUsage.cachedPromptTokens;
               compactionService?.recordUsage(activeSessionId ?? "default", response.usage);
+            } else {
+              unknownCached = true;
+              if (accumulatedUsage) delete accumulatedUsage.cachedPromptTokens;
             }
 
             const toolCalls = response.toolCalls ?? [];
@@ -774,11 +780,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             });
 
             if (toolCalls.length === 0) {
-              // 工具额度已用尽：本次回复是收尾总结，终态仍为预算耗尽而非“已完成”
+              // 收尾总结保留原有阻断原因和终态。
               if (toolBudgetEndReason !== undefined) {
                 return finishTurn(
                   {
-                    status: "budget_exhausted",
+                    status: stoppedByBusiness ? "blocked" : "budget_exhausted",
                     reply: (accumulatedReply + response.content).trim() || toolBudgetEndReason,
                     steps,
                     toolCallsExecuted
@@ -1086,7 +1092,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               const outcome = result.outcome;
               if (executed && outcome?.category === "business" && outcome.status !== "succeeded" && outcome.stopToolCalls) {
                 hitBudget = true;
-                toolBudgetEndReason ??= `${result.toolName} 报告本轮无法安全继续，请依据工具结果说明阻碍`;
+                stoppedByBusiness = true;
+                toolBudgetEndReason ??= `${result.toolName} 报告本轮无法安全继续${outcome.message ? `：${outcome.message}` : `：${normalizedOutput.slice(0, 1000)}`}`;
               }
               if (executed && registry.get(result.toolName)?.metadata?.readOnly !== true &&
                   outcome?.category === "business" && outcome.status !== "succeeded" &&
@@ -1227,6 +1234,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             blockedSteps = blockedCalls === toolCalls.length ? blockedSteps + 1 : 0;
             if (blockedSteps >= 4 || (lastFailure?.count ?? 0) >= 4) {
               hitBudget = true;
+              stoppedByBusiness = true;
               toolBudgetEndReason ??= blockedSteps >= 4
                 ? "连续 4 步只有被拦截的重复调用"
                 : "相同业务错误连续出现 4 次，停止重复调用";
@@ -1241,13 +1249,13 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               ) {
                 budgetWrapupDone = true;
                 budgetWrapupHint =
-                  `[工具额度收尾] ${toolBudgetEndReason}，之后的工具调用都不会执行。` +
+                  `[${stoppedByBusiness ? "工具阻断" : "工具额度收尾"}] ${toolBudgetEndReason}，之后的工具调用都不会执行。` +
                   "请不要再调用工具，直接用一段简短文字回复用户：已完成的内容、工程目录与关键文件路径、尚未完成的事项、建议的下一步。";
                 continue;
               }
               return finishTurn(
                 {
-                  status: "budget_exhausted",
+                  status: stoppedByBusiness ? "blocked" : "budget_exhausted",
                   reply:
                     (accumulatedReply + response.content).trim() ||
                     `${toolBudgetEndReason ?? "已达到单轮工具调用上限"}，停止继续执行。`,
@@ -1277,7 +1285,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             if (toolBudgetEndReason !== undefined) {
               return finishTurn(
                 {
-                  status: "budget_exhausted",
+                  status: stoppedByBusiness ? "blocked" : "budget_exhausted",
                   reply: `${toolBudgetEndReason}，停止继续执行。`,
                   steps,
                   toolCallsExecuted

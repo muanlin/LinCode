@@ -656,12 +656,43 @@ test("插件化 Agent 循环与计算工具测试", async (t) => {
       assert.equal(writes, 0);
       assert.equal(provider.recordedRequests.length, 2);
       assert.equal(provider.recordedRequests.at(-1)?.tools?.length, 0);
-      assert.equal(result.status, "budget_exhausted");
-      assert.equal(result.reply, "已停止");
+      assert.equal(result.status, "blocked");
+      assert.match(result.reply, /已停止/);
+      assert.match(result.reply, /回读未确认/);
     } finally {
       await runtime.shutdown();
     }
   });
+
+  for (const markup of ["<｜DSML｜ calls>", "< | DSML | calls>"]) {
+    await t.test(`收尾丢弃伪调用并保留阻断原因 ${markup}`, async () => {
+      let runs = 0;
+      const stop: ToolDefinition = {
+        name: "route", description: "布线", parameters: { type: "object", properties: {} },
+        async execute() { throw new Error("unexpected"); },
+        async executeRich() {
+          runs++;
+          return { output: "详细日志", outcome: { version: 1, status: "unknown", retryAdvice: "verify-first", stopToolCalls: true, message: "客户端回读未确认" } };
+        }
+      };
+      const provider = new MockModelProvider([
+        { content: "", finishReason: "tool_calls", toolCalls: [{ id: "1", name: "route", rawArguments: "{}" }] },
+        { content: `${markup}\n<｜DSML｜ invoke name="route">`, finishReason: "tool_calls",
+          toolCalls: [{ id: "2", name: "route", rawArguments: "{}" }] }
+      ]);
+      const runtime = await startAgentRuntime({ provider, tools: [stop] });
+      try {
+        const result = await runtime.getService(AgentRunnerKey).runTurn("执行");
+        assert.equal(result.status, "blocked");
+        assert.equal(runs, 1);
+        assert.match(result.reply, /客户端回读未确认/);
+        assert.doesNotMatch(result.reply, /DSML/);
+        assert.doesNotMatch(runtime.getService(SessionServiceKey).getHistory().at(-1)?.content ?? "", /DSML/);
+      } finally {
+        await runtime.shutdown();
+      }
+    });
+  }
 
   for (const vary of [true, false]) {
     await t.test(`相同业务失败或连续拦截均提前收尾，变更参数=${vary}`, async () => {
@@ -684,7 +715,7 @@ test("插件化 Agent 循环与计算工具测试", async (t) => {
       const runtime = await startAgentRuntime({ provider, tools: [write] });
       try {
         const result = await runtime.getService(AgentRunnerKey).runTurn("修改");
-        assert.equal(result.status, "budget_exhausted");
+        assert.equal(result.status, "blocked");
         assert.equal(runs, vary ? 4 : 1);
         assert.equal(provider.recordedRequests.at(-1)?.tools?.length, 0);
         assert.equal(runtime.getService(SessionServiceKey).getHistory().filter((m) => m.role === "tool").length, vary ? 4 : 5);

@@ -1289,7 +1289,7 @@ export class TuiRenderer {
       this.lastTokens += summary.usage.totalTokens;
     }
     this.freezeTurnStats(
-      summary.status === "error" ? "failed" : summary.status,
+      summary.status === "error" || summary.status === "blocked" ? "failed" : summary.status,
       summary.usage?.totalTokens
     );
     const elapsedSec = ((Date.now() - this.turnStartMs) / 1000).toFixed(2);

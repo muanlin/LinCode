@@ -71,12 +71,17 @@ export interface ModelUsage {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  /** 已缓存的输入 Token 数，未报告时保持未知。 */
+  cachedPromptTokens?: number | undefined;
 }
 
 export interface ModelRequest {
+  /** 当前工具列表是完整授权范围，适配器不得隐式追加供应商工具。 */
+  restrictTools?: boolean | undefined;
   messages: readonly ChatMessage[];
   tools?: readonly ModelToolSpec[] | undefined;
   maxTokens?: number | undefined;
+  reasoningEffort?: "low" | "high" | "max" | undefined;
   signal?: AbortSignal | undefined;
 }
 

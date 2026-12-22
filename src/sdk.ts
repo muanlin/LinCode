@@ -31,6 +31,8 @@ export type {
   LinCodeEventName
 } from "./contracts/events.ts";
 
+export { runRoleTurn, type RoleTurnOptions, type RoleTurnResult } from "./runtime/role-turn.ts";
+
 export type {
   ChatMessage,
   ChatRole,

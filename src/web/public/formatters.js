@@ -2,6 +2,43 @@
  * LinCode Web UI 纯函数格式化与辅助计算模块（零 DOM 依赖，可直接在 Node 测试）
  */
 
+// 各 run 上报的是本轮快照。结束时用结算值替换进度值，不能把两者相加。
+export function formatAgentUsage(run) {
+  const u = run.usage;
+  if (!u) return "用量待返回";
+  const hits = u.cachedPromptTokens;
+  const cache = Number.isSafeInteger(hits) && hits >= 0 && hits <= u.promptTokens
+    ? "命中 " + hits + " · 未命中 " + (u.promptTokens - hits) : "缓存未报告";
+  return (run.tokensPartial ? "部分统计 · " : "") + "输入 " + u.promptTokens + " · 输出 " + u.completionTokens + " · " + cache;
+}
+
+export function overviewTotals(state) {
+  const mainTokens = (state.sessionTotalTokens ?? 0) + (state.isRunning ? state.turnStepTokens ?? 0 : 0);
+  const mainTools = (state.entries ?? []).filter(e => e.kind === "tool").length;
+  let agentTokens = 0, agentTools = 0, partial = false;
+  const seen = new Set();
+  for (const run of state.subagents ?? []) {
+    if (run.ownerSessionId != null && run.ownerSessionId !== state.sessionId) continue;
+    seen.add(run.runId);
+    const tokens = run.usage?.totalTokens ?? run.progressTokens;
+    agentTokens += tokens ?? 0;
+    agentTools += run.toolCallsExecuted ?? 0;
+    if (run.tokensPartial || tokens == null || run.status === "running") partial = true;
+  }
+  // 历史工具回执在会话重新加载后仍可结算，实时列表优先，同一运行仅计一次。
+  for (const entry of state.entries ?? []) {
+    const receipt = entry.subagentReceipt;
+    if (!receipt || !/^sub-[a-f0-9]{8}$/.test(receipt.runId) || seen.has(receipt.runId)) continue;
+    if (!Number.isSafeInteger(receipt.toolCallsExecuted) || receipt.toolCallsExecuted < 0) continue;
+    seen.add(receipt.runId);
+    agentTools += receipt.toolCallsExecuted;
+    if (Number.isSafeInteger(receipt.totalTokens) && receipt.totalTokens >= 0) agentTokens += receipt.totalTokens;
+    else partial = true;
+    if (receipt.tokensPartial) partial = true;
+  }
+  return { mainTokens, mainTools, agentTokens, agentTools, partial };
+}
+
 export const PERMISSION_OPTIONS = [
   { mode: "ask", icon: "⚑", label: "每次询问", description: "文件写入与终端命令均弹窗确认" },
   { mode: "auto-safe", icon: "◈", label: "自动审批", description: "当前模型独立审查安全性，放行或拒绝并建议替代方案" },

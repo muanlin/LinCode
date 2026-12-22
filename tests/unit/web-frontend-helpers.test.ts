@@ -9,6 +9,8 @@ import { join, resolve } from "node:path";
 import ts from "typescript";
 import {
   filterModalItems,
+  formatAgentUsage,
+  overviewTotals,
   formatArgsPreview,
   formatModelDisplayName,
   formatThinkingLabel,
@@ -18,6 +20,29 @@ import {
   resolveToolDisplay
   // @ts-expect-error 纯浏览器 ESM JS 模块，无 .d.ts 声明文件
 } from "../../src/web/public/formatters.js";
+
+test("用量区分零命中与未知缓存", () => {
+  const usage = { promptTokens: 100, completionTokens: 5 };
+  assert.match(formatAgentUsage({ usage }), /缓存未报告/);
+  assert.match(formatAgentUsage({ usage: { ...usage, cachedPromptTokens: 0 } }), /命中 0 · 未命中 100/);
+});
+
+test("Overview 汇总本会话主模型和各轮子代理，结算覆盖进度，取消保留已知用量", () => {
+  const state = { sessionId: "A", isRunning: true, sessionTotalTokens: 8000, turnStepTokens: 705,
+    entries: [{ kind: "tool" }, { kind: "assistant" }], subagents: [
+      { ownerSessionId: "A", status: "completed", progressTokens: 20, usage: { totalTokens: 30 }, toolCallsExecuted: 2 },
+      { ownerSessionId: "A", status: "running", progressTokens: 40, toolCallsExecuted: 3 },
+      { ownerSessionId: "B", status: "completed", usage: { totalTokens: 200 }, toolCallsExecuted: 8 }
+    ] };
+  assert.deepEqual(overviewTotals(state), { mainTokens: 8705, mainTools: 1, agentTokens: 70, agentTools: 5, partial: true });
+  assert.equal(overviewTotals({ ...state, subagents: state.subagents.slice(0, 1) }).partial, false);
+  assert.equal(overviewTotals({ ...state, isRunning: false, subagents: [{ status: "cancelled", progressTokens: 10, tokensPartial: true }] }).agentTokens, 10);
+  assert.equal(overviewTotals({ contextTokens: 50000 }).mainTokens, 0);
+  const receipt = { kind: "tool", subagentReceipt: { runId: "sub-abc12345", totalTokens: 25, toolCallsExecuted: 4 } };
+  const saved = { entries: [receipt, receipt] };
+  assert.equal(overviewTotals(saved).agentTokens, 25);
+  assert.equal(overviewTotals({ ...saved, subagents: [{ runId: "sub-abc12345", toolCallsExecuted: 4 }] }).agentTools, 4);
+});
 
 test("P22 Web 前端 ESM 纯函数单元测试 (formatters.js)", () => {
   assert.equal(formatModelDisplayName("deepseek:deepseek-flash"), "DeepSeek-V4.1-Flash-1017");

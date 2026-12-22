@@ -6,7 +6,7 @@
 ; - 卸载与重装默认保留 %USERPROFILE%\.lincode\ 下的全部会话、模型配置与凭证数据
 
 #ifndef AppVersion
-  #define AppVersion "1.6.3"
+  #define AppVersion "1.6.4"
 #endif
 
 #define AppName "LinCode"

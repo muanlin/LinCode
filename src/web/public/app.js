@@ -8,6 +8,9 @@
 
 import {
   PERMISSION_OPTIONS,
+  formatAgentUsage,
+  overviewTotals,
+  parseJsonObject,
   formatArgsPreview,
   formatModelDisplayName,
   formatThinkingLabel,
@@ -342,6 +345,7 @@ function setRunning(running) {
       }
       if (state.pulseFrame % 6 === 0) {
         updateLiveProcessTimers();
+        updateAgentClocks();
         renderOverviewTelemetry();
       }
     }, 110);
@@ -449,8 +453,8 @@ function renderSidebar() {
         const cls = r.status === "running" || r.status === "queued" ? "in_progress" : r.status === "completed" ? "done" : "failed";
         const row = el("div", `sb-step ${cls}`);
         row.append(
-          el("span", "sb-step-icon", icon),
-          el("span", "", `${r.role || r.runId.slice(0, 8)} [${r.status}]`)
+          el("span", "sb-step-icon", r.needsRevision ? "↻" : icon),
+          el("span", "", `${r.role || r.runId.slice(0, 8)} [${r.needsRevision ? "待修改" : r.status}]`)
         );
         if (r.status === "running" || r.status === "queued") {
           const stopBtn = el("button", "link-btn danger-text", "中止");
@@ -885,8 +889,9 @@ async function runSlashCommand(rawLine) {
     return;
   }
   if (cmd === "/new") {
-    await post("/api/sessions", {});
+    selectSession((await post("/api/sessions", {})).sessionId);
     await refreshSessions();
+    await refreshState();
     await reloadCurrentMessages();
     return;
   }
@@ -963,12 +968,25 @@ async function runSlashCommand(rawLine) {
 }
 
 // ── 数据刷新与 SSE 订阅 ──────────────────────────────────────────
+let stateRequest = 0;
+function selectSession(id) {
+  if (id === state.sessionId) return;
+  stateRequest++;
+  sessionsRequest++;
+  if (state.modal?.kind === "agents" || state.modal?.kind === "agent-detail") closeModal();
+  state.sessionId = id;
+  state.subagents = [];
+  state.subagentBudget = null;
+  renderSidebar();
+}
 async function refreshState() {
+  const request = ++stateRequest;
   const data = await api("/api/state");
+  if (request !== stateRequest) return;
   state.version = data.version || state.version;
   state.cwd = data.cwd || state.cwd;
   if (state.cwd) recordCurrentWorkspace(state.cwd);
-  state.sessionId = data.sessionId || "";
+  selectSession(data.sessionId || "");
   state.mode = data.mode || "build";
   state.permissionMode = data.permissionMode || "ask";
   state.toolNames = data.toolNames ?? [];
@@ -1013,10 +1031,16 @@ async function refreshState() {
   syncViewMode();
 }
 
+let sessionsRequest = 0;
 async function refreshSessions() {
+  const request = ++sessionsRequest;
   try {
     const data = await api("/api/sessions");
-    state.sessionId = data.currentSessionId || state.sessionId;
+    if (request !== sessionsRequest) return;
+    if (data.currentSessionId && data.currentSessionId !== state.sessionId) {
+      selectSession(data.currentSessionId);
+      void refreshState();
+    }
     state.sessions = data.sessions ?? [];
     renderSessionDrawer();
   } catch {
@@ -1266,7 +1290,7 @@ async function deleteSessionById(sessionId) {
 async function createNewTaskSession() {
   pluginsViewOpen = false;
   try {
-    await post("/api/sessions", {});
+    selectSession((await post("/api/sessions", {})).sessionId);
     await refreshSessions();
     await reloadCurrentMessages();
     syncViewMode();
@@ -1451,7 +1475,7 @@ async function switchSession(sessionId) {
   if (sessionId === state.sessionId) return;
   try {
     const res = await post(`/api/sessions/${encodeURIComponent(sessionId)}/switch`);
-    state.sessionId = res.sessionId;
+    selectSession(res.sessionId);
     setStatusMsg("");
     loadHistoryIntoEntries(res.messages ?? []);
     await refreshSessions();
@@ -1614,6 +1638,7 @@ function handleSseEvent(name, data) {
         target.status = data.ok ? "ok" : "error";
         target.elapsedMs = target.startedAt ? Date.now() - target.startedAt : undefined;
         target.fullOutput = data.fullOutput ?? data.outputPreview ?? "";
+        target.subagentReceipt = parseJsonObject(target.fullOutput)?.subagentReceipt;
         const compact = target.fullOutput.replace(/\r?\n/g, " ⏎ ").trim();
         target.resultPreview = compact.length > 72 ? `${compact.slice(0, 69)}...` : (compact || "done");
       }
@@ -1682,6 +1707,7 @@ function handleSseEvent(name, data) {
       const endStatusLabel =
         data.status === "completed" ? "已完成"
           : data.status === "cancelled" ? "已取消"
+            : data.status === "blocked" ? "已阻断"
             : data.status === "error" ? "执行异常"
               : (data.status || "已完成");
       setStatusMsg(`回合结束: ${endStatusLabel}`);
@@ -1792,9 +1818,12 @@ function handleSseEvent(name, data) {
       break;
 
     case "subagent:spawned": {
+      if (data.ownerSessionId != null && data.ownerSessionId !== state.sessionId) break;
       const idx = state.subagents.findIndex((r) => r.runId === data.runId);
       const entry = {
         runId: data.runId,
+        ownerSessionId: data.ownerSessionId,
+        startedAt: data.startedAt,
         role: data.role || "subagent",
         backend: data.backend || "builtin",
         mode: data.mode || "isolated",
@@ -1812,9 +1841,12 @@ function handleSseEvent(name, data) {
     }
 
     case "subagent:progress": {
+      if (data.ownerSessionId != null && data.ownerSessionId !== state.sessionId) break;
       if (data.budget) state.subagentBudget = data.budget;
       const target = state.subagents.find((r) => r.runId === data.runId);
       if (target) {
+        if (data.progressTokens != null) target.progressTokens = data.progressTokens;
+        target.tokensPartial = data.tokensPartial;
         if (typeof data.message === "string") target.lastProgress = data.message;
         if (typeof data.steps === "number") target.steps = data.steps;
         if (typeof data.toolCallsExecuted === "number") target.toolCallsExecuted = data.toolCallsExecuted;
@@ -1822,7 +1854,7 @@ function handleSseEvent(name, data) {
       } else if (data.budget) {
         renderSidebar();
       }
-      if (state.modal?.kind === "agents") {
+      if (state.modal?.kind === "agents" || state.modal?.kind === "agent-detail") {
         void refreshSubagentsQuiet();
       }
       break;
@@ -3085,21 +3117,23 @@ function renderOverviewTelemetry() {
     elapsedEl.textContent = formatOverviewDuration(totalMs);
     elapsedEl.title = `累计用时 ${formatOverviewDuration(totalMs)}${liveTurnMs > 0 ? `（本轮 ${formatOverviewDuration(liveTurnMs)}）` : ""}`;
   }
+  const { mainTokens, mainTools, agentTokens, agentTools, partial } = overviewTotals(state);
   if (tokensEl) {
-    const liveTokens = (state.sessionTotalTokens || 0) + (state.isRunning ? (state.turnStepTokens || 0) : 0);
-    const displayTokens = liveTokens > 0 ? liveTokens : (state.contextTokens || 0);
+    const displayTokens = mainTokens + agentTokens;
     const ctxPct = state.contextTokens > 0 && state.maxContextTokens > 0
       ? ` · 当前上下文约 ${formatOverviewTokens(state.contextTokens)} (${Math.min(100, Math.round((state.contextTokens / state.maxContextTokens) * 100))}%)`
       : "";
-    tokensEl.textContent = formatOverviewTokens(displayTokens);
-    tokensEl.title = `本会话累计消耗 ${displayTokens.toLocaleString()} tokens${ctxPct}`;
+    tokensEl.textContent = (partial ? "≥" : "") + formatOverviewTokens(displayTokens);
+    tokensEl.title = `本会话 ${displayTokens.toLocaleString()} Token · 主模型 ${mainTokens.toLocaleString()} · 子代理 ${agentTokens.toLocaleString()}${partial ? "（部分用量待返回或未报告）" : ""}${ctxPct}`;
   }
   if (toolsEl) {
-    const executedTools = (state.entries ?? []).filter((e) => e.kind === "tool").length;
-    toolsEl.textContent = String(executedTools);
+    toolsEl.textContent = String(mainTools + agentTools);
+    toolsEl.title = `主模型 ${mainTools} 次 · 子代理 ${agentTools} 次`;
   }
   if (statusPill) {
-    statusPill.textContent = state.isRunning ? "执行中" : (totalMs > 0 ? "已完成" : "空闲");
+    const lastStatus = state.entries.findLast(entry => entry.kind === "turn_summary")?.summary?.status;
+    const labels = { completed: "已完成", blocked: "已阻断", cancelled: "已取消", error: "执行异常", budget_exhausted: "预算耗尽" };
+    statusPill.textContent = state.isRunning ? "执行中" : (labels[lastStatus] ?? (totalMs > 0 ? "已结束" : "空闲"));
     statusPill.classList.toggle("running", Boolean(state.isRunning));
   }
 }
@@ -3141,6 +3175,37 @@ function initSidebarResizers() {
   };
   bindHandle("left-resize-handle", "--sidebar-width", "lincode.leftSidebarWidth", "leftSidebarWidth", 180, 460, false);
   bindHandle("right-resize-handle", "--review-width", "lincode.rightSidebarWidth", "rightSidebarWidth", 280, 640, true);
+}
+
+function updateAgentClocks() {
+  for (const clock of document.querySelectorAll("#ov-agent-runs [data-start]")) {
+    clock.textContent = formatOverviewDuration(Date.now() - Number(clock.dataset.start));
+  }
+}
+
+function renderAgentRuns() {
+  const list = $("ov-agent-runs");
+  if (!list) return;
+  const runs = state.subagents ?? [];
+  const scroll = list.scrollTop;
+  list.hidden = !runs.length;
+  list.replaceChildren();
+  for (const r of [...runs].reverse()) {
+    const row = el("div", "ov-agent-run " + r.status);
+    const status = { running: "运行中", queued: "排队中", completed: "已完成", failed: "失败", cancelled: "已取消" };
+    const title = el("div", "truncate", (r.role || "Agent") + " · " + (r.needsRevision ? "待修改" : status[r.status] ?? r.status));
+    const tokens = r.usage?.totalTokens ?? r.progressTokens;
+    const value = tokens == null ? "—" : (r.tokensPartial ? "≥" : "") + formatOverviewTokens(tokens);
+    const stats = el("div", "ov-agent-stats", "Token " + value + " · 工具 " + r.toolCallsExecuted + " · " + r.steps + " 步 · ");
+    const start = Date.parse(r.startedAt);
+    const clock = el("span", "", formatOverviewDuration((r.finishedAt ? Date.parse(r.finishedAt) : Date.now()) - start));
+    if (!r.finishedAt && Number.isFinite(start)) clock.dataset.start = String(start);
+    stats.append(clock);
+    row.append(title, stats);
+    if (r.usage) row.append(el("div", "ov-agent-stats", formatAgentUsage(r)));
+    list.append(row);
+  }
+  list.scrollTop = scroll;
 }
 
 function renderOverviewWidget(steps, done, orderedFiles) {
@@ -3193,6 +3258,7 @@ function renderOverviewWidget(steps, done, orderedFiles) {
     }
   }
 
+  renderAgentRuns();
   const agentsEl = $("ov-agents-count");
   if (agentsEl) agentsEl.textContent = String((state.subagents ?? []).length);
   renderOverviewTelemetry();

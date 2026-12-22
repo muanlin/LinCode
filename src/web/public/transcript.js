@@ -92,6 +92,14 @@ function buildToolBoxNode(entry) {
     top.append(el("span", "tool-args", `(${resolved.headerArgs})`));
   }
   box.append(top);
+  const dispatch = parseJsonObject(entry.rawArguments);
+  if (dispatch?.runId && Number.isInteger(dispatch.revision) && typeof dispatch.action === "string" &&
+      typeof dispatch.direction === "string") {
+    const decision = el("div", "ov-agent-run");
+    decision.append(el("strong", "", "主模型决策 · " + dispatch.action),
+      el("div", "", dispatch.direction));
+    box.append(decision);
+  }
 
   if (entry.status === "running") {
     const mid = el("div", "tui-tool-mid");
@@ -706,6 +714,7 @@ export function loadHistoryIntoEntries(messages) {
         const compact = m.content.replace(/\r?\n/g, " ⏎ ").trim();
         target.resultPreview = compact.length > 72 ? `${compact.slice(0, 69)}...` : (compact || "done");
         target.fullOutput = m.content;
+        target.subagentReceipt = parseJsonObject(m.content)?.subagentReceipt;
         // 优先使用已保存的状态与耗时，旧记录按结果前缀推断状态。
         if (m.toolStatus === "completed" || m.toolStatus === "error" || m.toolStatus === "cancelled") {
           target.status = m.toolStatus === "completed" ? "ok" : "error";

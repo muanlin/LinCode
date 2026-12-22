@@ -16,6 +16,7 @@ import type {
 import type { ToolDefinition, ToolResult } from "../contracts/tool.ts";
 import type { JsonlSessionStore } from "../storage/jsonl-store.ts";
 import type { SharedBudgetTracker } from "./budget.ts";
+import { addModelUsage } from "../runtime/model-usage.ts";
 
 const NESTED_SPAWN_TOOLS = new Set([
   "spawn_subagent",
@@ -38,7 +39,7 @@ export interface IsolatedSubagentRunOptions {
   onProgress?:
     | ((
         message: string,
-        metrics?: { steps?: number | undefined; toolCallsExecuted?: number | undefined }
+        metrics?: { steps?: number | undefined; toolCallsExecuted?: number | undefined; totalTokens?: number | undefined; tokensPartial?: boolean | undefined }
       ) => void)
     | undefined;
 }
@@ -133,18 +134,11 @@ export async function runIsolatedSubagentTurn(
 
   let steps = 0;
   let toolCallsExecuted = 0;
-  let totalPromptTokens = 0;
-  let totalCompletionTokens = 0;
-  let hasUsage = false;
+  let accumulatedUsage: ModelUsage | undefined;
+  let unknownCached = false;
+  let missingUsage = false;
 
-  const buildUsage = (): ModelUsage | undefined =>
-    hasUsage
-      ? {
-          promptTokens: totalPromptTokens,
-          completionTokens: totalCompletionTokens,
-          totalTokens: totalPromptTokens + totalCompletionTokens
-        }
-      : undefined;
+  const buildUsage = (): ModelUsage | undefined => accumulatedUsage;
 
   const allowedTools = filterAllowedTools(
     options.registry,
@@ -177,9 +171,12 @@ export async function runIsolatedSubagentTurn(
       const response = await runModelOnce(options.model, modelMessages, allowedTools, options.signal);
 
       if (response.usage) {
-        hasUsage = true;
-        totalPromptTokens += response.usage.promptTokens;
-        totalCompletionTokens += response.usage.completionTokens;
+        accumulatedUsage = addModelUsage(accumulatedUsage, response.usage);
+        if (unknownCached) delete accumulatedUsage.cachedPromptTokens;
+      } else {
+        missingUsage = true;
+        unknownCached = true;
+        if (accumulatedUsage) delete accumulatedUsage.cachedPromptTokens;
       }
 
       await appendMessage({
@@ -241,7 +238,7 @@ export async function runIsolatedSubagentTurn(
         }
 
         toolCallsExecuted += 1;
-        options.onProgress?.(`tool ${call.name}`, { steps, toolCallsExecuted });
+        options.onProgress?.(`tool ${call.name}`, { steps, toolCallsExecuted, totalTokens: accumulatedUsage?.totalTokens, tokensPartial: missingUsage });
         let result: ToolResult;
         try {
           result = await options.executor.execute(call, options.signal);

@@ -217,6 +217,9 @@ export function createWebApiHandler(
   const currentSessionId = (): string =>
     deps.sessionManager?.getCurrentSessionId() ?? deps.sessionService.getSessionId?.() ?? "";
 
+  const sessionRuns = (id: string) => (deps.subagentService?.listRuns() ?? []).filter(run =>
+    run.ownerSessionId === undefined || run.ownerSessionId === id);
+
   const requireService = <T>(service: T | undefined, name: string): T => {
     if (service === undefined) {
       throw new HttpError(501, `当前配置未装配 ${name} 服务`);
@@ -421,7 +424,7 @@ export function createWebApiHandler(
         fileDiffs: deps.taskPlanService?.getFileChanges() ?? [],
         pendingApprovals: deps.approvalBridge.listPending(),
         pendingQuestions: deps.questionBridge?.listPending() ?? [],
-        subagents: deps.subagentService?.listRuns() ?? [],
+        subagents: sessionRuns(sid),
         subagentBudget: deps.subagentService?.getBudgetSnapshot?.() ?? null,
         plugins: deps.pluginManager?.listPlugins() ?? [],
         panels: Array.from(deps.pluginPanels?.values() ?? []),
@@ -922,7 +925,8 @@ export function createWebApiHandler(
 
     if (method === "GET" && pathname === "/api/subagents") {
       sendJson(res, 200, {
-        runs: deps.subagentService?.listRuns() ?? [],
+        sessionId: currentSessionId(),
+        runs: sessionRuns(currentSessionId()),
         backends: deps.subagentService?.listBackends() ?? [],
         budget: deps.subagentService?.getBudgetSnapshot?.() ?? null
       });

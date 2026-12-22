@@ -90,6 +90,10 @@ describe("统一协议 Provider 工厂", () => {
     assert.equal(captured.url, "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions");
     assert.deepEqual(captured.body?.["thinking"], { type: "enabled" });
     assert.equal(captured.body?.["reasoning_effort"], "high");
+    await provider.complete({ messages: [], reasoningEffort: "low" });
+    assert.equal(captured.body?.["reasoning_effort"], "low");
+    await provider.complete({ messages: [] });
+    assert.equal(captured.body?.["reasoning_effort"], "high");
   });
 
   it("Anthropic Messages 协议由统一工厂构造并保留自定义请求头", async () => {

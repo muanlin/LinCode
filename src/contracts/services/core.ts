@@ -28,7 +28,7 @@ export const AgentInstructionRegistryKey =
   defineServiceKey<AgentInstructionRegistry>("agent.instructions");
 
 export interface AgentTurnResult {
-  status: "completed" | "budget_exhausted" | "cancelled";
+  status: "completed" | "budget_exhausted" | "blocked" | "cancelled";
   reply: string;
   steps: number;
   toolCallsExecuted: number;
@@ -142,7 +142,7 @@ export interface SessionTurnEndEvent {
   timestamp: string;
   type: "turn_end";
   modelId: string;
-  status: "completed" | "budget_exhausted" | "cancelled" | "error";
+  status: "completed" | "budget_exhausted" | "blocked" | "cancelled" | "error";
   endReason?: string | undefined;
   time: { readonly start: number; readonly end: number };
   usage?: ModelUsage | undefined;
