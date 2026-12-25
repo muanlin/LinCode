@@ -27,6 +27,19 @@ export interface AgentInstructionRegistry {
 export const AgentInstructionRegistryKey =
   defineServiceKey<AgentInstructionRegistry>("agent.instructions");
 
+/** 业务插件可否决越序操作和过早结束，不能替代宿主权限策略。 */
+export interface AgentGuard {
+  beforeTool(name: string, args: Readonly<Record<string, unknown>>): Promise<string | undefined>;
+  pending(): string | undefined;
+}
+
+export interface AgentGuardRegistry {
+  register(guard: AgentGuard): Disposer;
+  pending(): string | undefined;
+}
+
+export const AgentGuardRegistryKey = defineServiceKey<AgentGuardRegistry>("agent.guards");
+
 export interface AgentTurnResult {
   status: "completed" | "budget_exhausted" | "blocked" | "cancelled";
   reply: string;

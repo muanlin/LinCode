@@ -383,6 +383,24 @@ test("v1.4.0 文档读写引擎与全端附件闭环", async (t) => {
         const syntheticText = extractPdfTextFromBuffer(syntheticPdf);
         assert.equal(syntheticText, "中文\nAB");
 
+        // 回归测试：含截断大流、CR-only stream 与畸形 TJ 反斜杠序列的 PDF 不应发生正则回溯卡死
+        const hugeTruncated = "X".repeat(300_000);
+        const backslashStorm = `[${"\\".repeat(48)} no-close`;
+        const crContent = `BT /F1 12 Tf ${backslashStorm} (Supply 2V-15V) Tj ET`;
+        const adversarialPdf = Buffer.from(
+          [
+            "%PDF-1.4",
+            `1 0 obj << /Length ${hugeTruncated.length} >>\nstream\n${hugeTruncated}\nendobj`,
+            `2 0 obj << /Length ${crContent.length} >>\rstream\r${crContent}\rendstream\rendobj`,
+            "%%EOF"
+          ].join("\n"),
+          "latin1"
+        );
+        const started = Date.now();
+        const adversarialText = extractPdfTextFromBuffer(adversarialPdf);
+        assert.ok(Date.now() - started < 2000, "异常 PDF 解析耗时过长，疑似发生正则回溯");
+        assert.match(adversarialText, /Supply 2V-15V/);
+
         // .pptx -> .md 转换测试
         const samplePptx = createZipBuffer([
           {

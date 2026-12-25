@@ -7,6 +7,7 @@ export interface RoleTurnOptions {
   readonly commonPrefix: string;
   readonly rolePrompt: string;
   readonly task: string;
+  readonly taskParts?: ChatMessage["parts"];
   readonly reasoningEffort?: import("../contracts/model.ts").ModelRequest["reasoningEffort"];
   readonly tools: readonly ToolDefinition[];
   readonly execute: (call: ToolCall, signal: AbortSignal) => Promise<ToolResult>;
@@ -92,7 +93,7 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
     history.push({ ...message });
   }
   if (pending.size) throw new Error("角色续跑历史缺少工具结果");
-  history.push({ role: "user", content: task });
+  history.push({ role: "user", content: task, ...(options.taskParts?.length ? { parts: options.taskParts } : {}) });
   const prefix: ChatMessage[] = [{ role: "system", content: commonPrefix }, { role: "system", content: rolePrompt }];
   const specs = tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
   let callsExecuted = 0;

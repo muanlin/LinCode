@@ -15,6 +15,7 @@ import { matchGlob } from "../core/shared/glob-match.ts";
 
 export interface CodeSearchOptions {
   rootDir: string;
+  workspaceStateDir?: string | undefined;
   maxGlobResults?: number | undefined;
   maxGrepResults?: number | undefined;
   maxFileBytes?: number | undefined;
@@ -28,6 +29,7 @@ const IGNORED_DIRS = new Set([
   "node_modules",
   "dist",
   ".lincode",
+  ".lineda",
   ".venv",
   "__pycache__",
   "target",
@@ -37,16 +39,17 @@ const IGNORED_DIRS = new Set([
   "out"
 ]);
 
+interface CollectOptions {
+  signal?: AbortSignal | undefined;
+  ignoreRules: readonly GitignoreRule[];
+  ignoredDirs: ReadonlySet<string>;
+}
+
 interface GitignoreRule {
   pattern: string;
   negated: boolean;
   directoryOnly: boolean;
   anchored: boolean;
-}
-
-interface CollectOptions {
-  signal?: AbortSignal | undefined;
-  ignoreRules: readonly GitignoreRule[];
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -117,12 +120,20 @@ function isIgnoredByGitignore(
   return ignored;
 }
 
+function buildIgnoredDirs(workspaceStateDir?: string): Set<string> {
+  const dirs = new Set(IGNORED_DIRS);
+  if (workspaceStateDir && workspaceStateDir.trim() !== "") {
+    dirs.add(workspaceStateDir.trim().replace(/[\\/]+$/, ""));
+  }
+  return dirs;
+}
+
 async function collectWorkspaceFiles(
   realRoot: string,
   startDir: string,
   options: CollectOptions,
   visitedDirs = new Set<string>()
-): Promise<Array<{ absPath: string; relPosix: string }>> {
+): Promise<Array<{ absPath: string; relPosix: string; mtimeMs: number }>> {
   throwIfAborted(options.signal);
   const realStart = await realpath(startDir);
   if (!isInsideRoot(realRoot, realStart) || visitedDirs.has(realStart)) {
@@ -130,13 +141,13 @@ async function collectWorkspaceFiles(
   }
   visitedDirs.add(realStart);
 
-  const out: Array<{ absPath: string; relPosix: string }> = [];
+  const out: Array<{ absPath: string; relPosix: string; mtimeMs: number }> = [];
   const entries = await readdir(realStart, { withFileTypes: true });
   entries.sort((a, b) => a.name.localeCompare(b.name));
 
   for (const entry of entries) {
     throwIfAborted(options.signal);
-    if (IGNORED_DIRS.has(entry.name)) {
+    if (options.ignoredDirs.has(entry.name)) {
       continue;
     }
     const childPath = join(realStart, entry.name);
@@ -169,7 +180,7 @@ async function collectWorkspaceFiles(
       if (isIgnoredByGitignore(options.ignoreRules, relPosix, false)) {
         continue;
       }
-      out.push({ absPath: realChild, relPosix });
+      out.push({ absPath: realChild, relPosix, mtimeMs: info.mtimeMs });
     }
   }
   return out;
@@ -190,16 +201,22 @@ function matchesSearchGlob(pattern: string, relPosix: string, baseRel: string): 
 
 export function createGlobTool(options: CodeSearchOptions): ToolDefinition {
   const defaultMax = options.maxGlobResults ?? DEFAULT_MAX_GLOB_RESULTS;
+  const ignoredDirs = buildIgnoredDirs(options.workspaceStateDir);
 
   return {
     name: "glob",
-    description: "按 glob 模式在工作目录内高速检索文件路径（只读，如 '**/*.ts' 或 'src/*.json'）。",
+    description: "按 glob 模式在工作目录内高速检索文件路径（只读，默认按修改时间倒序，如 '**/*.ts' 或 'src/*.json'）。",
     metadata: { readOnly: true, category: "tool", shortDescription: "按 glob 模式检索文件路径" },
     parameters: {
       type: "object",
       properties: {
         pattern: { type: "string", description: "glob 匹配模式，如 '**/*.ts'、'*.md'" },
         path: { type: "string", description: "可选，起始相对目录，默认为 '.'" },
+        sort: {
+          type: "string",
+          enum: ["mtime", "path"],
+          description: "可选，排序方式：mtime（修改时间倒序，默认）或 path（字典序）"
+        },
         maxResults: {
           type: "number",
           description: `可选，最多返回条目数（1-500，默认 ${defaultMax}）`
@@ -211,13 +228,14 @@ export function createGlobTool(options: CodeSearchOptions): ToolDefinition {
 
     async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
       for (const key of Object.keys(args)) {
-        if (key !== "pattern" && key !== "path" && key !== "maxResults") {
+        if (key !== "pattern" && key !== "path" && key !== "sort" && key !== "maxResults") {
           throw new Error(`参数校验失败: 存在未知字段 '${key}'`);
         }
       }
 
       const pattern = args["pattern"];
       const rawPath = args["path"] ?? ".";
+      const sortMode = args["sort"] ?? "mtime";
       const maxReq = args["maxResults"] ?? defaultMax;
 
       if (typeof pattern !== "string" || pattern.trim() === "") {
@@ -225,6 +243,9 @@ export function createGlobTool(options: CodeSearchOptions): ToolDefinition {
       }
       if (typeof rawPath !== "string" || rawPath.trim() === "") {
         throw new Error("参数校验失败: path 必须是非空字符串");
+      }
+      if (sortMode !== "mtime" && sortMode !== "path") {
+        throw new Error("参数校验失败: sort 仅支持 'mtime' 或 'path'");
       }
       if (
         typeof maxReq !== "number" ||
@@ -244,14 +265,14 @@ export function createGlobTool(options: CodeSearchOptions): ToolDefinition {
       }
 
       const ignoreRules = await loadGitignoreRules(realRoot);
-      const files = await collectWorkspaceFiles(realRoot, targetDir, { signal, ignoreRules });
+      const files = await collectWorkspaceFiles(realRoot, targetDir, { signal, ignoreRules, ignoredDirs });
       const baseRel = relative(realRoot, targetDir).replace(/\\/g, "/");
 
-      const matched: string[] = [];
+      const matched: Array<{ relPosix: string; mtimeMs: number }> = [];
       for (const f of files) {
         throwIfAborted(signal);
         if (matchesSearchGlob(pattern.trim(), f.relPosix, baseRel)) {
-          matched.push(f.relPosix);
+          matched.push({ relPosix: f.relPosix, mtimeMs: f.mtimeMs });
         }
       }
 
@@ -259,8 +280,14 @@ export function createGlobTool(options: CodeSearchOptions): ToolDefinition {
         return `(未找到匹配 '${pattern}' 的文件)`;
       }
 
+      if (sortMode === "mtime") {
+        matched.sort((a, b) => (b.mtimeMs !== a.mtimeMs ? b.mtimeMs - a.mtimeMs : a.relPosix.localeCompare(b.relPosix)));
+      } else {
+        matched.sort((a, b) => a.relPosix.localeCompare(b.relPosix));
+      }
+
       const truncated = matched.length > maxReq;
-      const slice = matched.slice(0, maxReq);
+      const slice = matched.slice(0, maxReq).map((m) => m.relPosix);
       if (truncated) {
         slice.push(`... (已截断，仅展示前 ${maxReq} 项，共匹配 ${matched.length} 项)`);
       }
@@ -272,11 +299,12 @@ export function createGlobTool(options: CodeSearchOptions): ToolDefinition {
 export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
   const defaultMax = options.maxGrepResults ?? DEFAULT_MAX_GREP_RESULTS;
   const maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+  const ignoredDirs = buildIgnoredDirs(options.workspaceStateDir);
 
   return {
     name: "grep",
     description:
-      "在工作目录文件内容中搜索正则或关键词（只读），返回 `文件:行号: 内容` 匹配行。",
+      "在工作目录文件内容中搜索正则或关键词（只读），返回 `文件:行号: 内容` 匹配行（可选 contextLines 返回上下文行）。",
     metadata: { readOnly: true, category: "tool", shortDescription: "按正则搜索文件内容" },
     parameters: {
       type: "object",
@@ -286,6 +314,10 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
         glob: { type: "string", description: "可选，文件名过滤 glob（如 '*.ts'）" },
         caseSensitive: { type: "boolean", description: "是否区分大小写，默认 true" },
         literal: { type: "boolean", description: "是否按纯文本字面量匹配（不解析正则），默认 false" },
+        contextLines: {
+          type: "number",
+          description: "可选，每处匹配前后附带的上下文行数（0-5，默认 0）"
+        },
         maxResults: {
           type: "number",
           description: `可选，最多返回匹配行数（1-200，默认 ${defaultMax}）`
@@ -303,6 +335,7 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
           key !== "glob" &&
           key !== "caseSensitive" &&
           key !== "literal" &&
+          key !== "contextLines" &&
           key !== "maxResults"
         ) {
           throw new Error(`参数校验失败: 存在未知字段 '${key}'`);
@@ -314,6 +347,7 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
       const globFilter = args["glob"];
       const caseSensitive = args["caseSensitive"] ?? true;
       const literal = args["literal"] ?? false;
+      const contextLines = args["contextLines"] ?? 0;
       const maxReq = args["maxResults"] ?? defaultMax;
 
       if (typeof pattern !== "string" || pattern.length === 0) {
@@ -330,6 +364,14 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
       }
       if (typeof literal !== "boolean") {
         throw new Error("参数校验失败: literal 必须是布尔值");
+      }
+      if (
+        typeof contextLines !== "number" ||
+        !Number.isInteger(contextLines) ||
+        contextLines < 0 ||
+        contextLines > 5
+      ) {
+        throw new Error("参数校验失败: contextLines 必须是 0 到 5 之间的整数");
       }
       if (
         typeof maxReq !== "number" ||
@@ -356,8 +398,8 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
 
       const ignoreRules = await loadGitignoreRules(realRoot);
       const files = info.isFile()
-        ? [{ absPath: targetPath, relPosix: relative(realRoot, targetPath).replace(/\\/g, "/") }]
-        : await collectWorkspaceFiles(realRoot, targetPath, { signal, ignoreRules });
+        ? [{ absPath: targetPath, relPosix: relative(realRoot, targetPath).replace(/\\/g, "/"), mtimeMs: info.mtimeMs }]
+        : await collectWorkspaceFiles(realRoot, targetPath, { signal, ignoreRules, ignoredDirs });
 
       const matches: string[] = [];
       let totalMatches = 0;
@@ -388,14 +430,52 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
         }
 
         const lines = content.split(/\r?\n/);
+        const matchedIndices: number[] = [];
         for (let idx = 0; idx < lines.length; idx++) {
-          const line = lines[idx]!;
-          if (matcher.test(line)) {
-            totalMatches += 1;
-            if (matches.length < maxReq) {
-              const trimmed = line.length > 200 ? `${line.slice(0, 197)}...` : line;
-              matches.push(`${f.relPosix}:${idx + 1}: ${trimmed}`);
-            }
+          if (matcher.test(lines[idx]!)) {
+            matchedIndices.push(idx);
+          }
+        }
+        if (matchedIndices.length === 0) {
+          continue;
+        }
+        totalMatches += matchedIndices.length;
+
+        if (contextLines === 0) {
+          for (const idx of matchedIndices) {
+            if (matches.length >= maxReq) break;
+            const line = lines[idx]!;
+            const trimmed = line.length > 200 ? `${line.slice(0, 197)}...` : line;
+            matches.push(`${f.relPosix}:${idx + 1}: ${trimmed}`);
+          }
+          continue;
+        }
+
+        // 合并重叠的上下文窗口，匹配行用 `:` 分隔、上下文行用 `-` 分隔
+        const matchedSet = new Set(matchedIndices);
+        const windows: Array<{ start: number; end: number }> = [];
+        let emittedForBudget = 0;
+        for (const idx of matchedIndices) {
+          if (matches.filter((l) => l !== "--").length + emittedForBudget >= maxReq) break;
+          emittedForBudget += 1;
+          const start = Math.max(0, idx - contextLines);
+          const end = Math.min(lines.length - 1, idx + contextLines);
+          const last = windows[windows.length - 1];
+          if (last && start <= last.end + 1) {
+            last.end = Math.max(last.end, end);
+          } else {
+            windows.push({ start, end });
+          }
+        }
+        for (const win of windows) {
+          if (matches.length > 0 && matches[matches.length - 1] !== "--") {
+            matches.push("--");
+          }
+          for (let lineIdx = win.start; lineIdx <= win.end; lineIdx += 1) {
+            const line = lines[lineIdx]!;
+            const trimmed = line.length > 200 ? `${line.slice(0, 197)}...` : line;
+            const sep = matchedSet.has(lineIdx) ? ":" : "-";
+            matches.push(`${f.relPosix}${sep}${lineIdx + 1}${sep} ${trimmed}`);
           }
         }
       }

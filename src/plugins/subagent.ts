@@ -50,6 +50,7 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "file_info",
   "compare_files",
   "read_file",
+  "read_image",
   "read_document",
   "glob",
   "grep",

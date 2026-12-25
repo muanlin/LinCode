@@ -248,7 +248,7 @@ export function parseWebFetchArgs(args: Record<string, unknown>): {
 
 export async function fetchWebPage(
   rawUrl: string,
-  options: WebFetchOptions & { format?: WebFetchFormat; timeoutMs?: number } = {}
+  options: WebFetchOptions & { format?: WebFetchFormat; timeoutMs?: number; signal?: AbortSignal | undefined } = {}
 ): Promise<WebFetchResult> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const lookupImpl = options.lookupImpl ?? lookup;
@@ -259,12 +259,15 @@ export async function fetchWebPage(
 
   let current = await assertPublicHttpUrl(rawUrl, lookupImpl);
   let response: Response;
+  const reqSignal = options.signal
+    ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
+    : AbortSignal.timeout(timeoutMs);
 
   for (let redirect = 0; ; redirect += 1) {
     response = await fetchImpl(current, {
       method: "GET",
       redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: reqSignal,
       headers: {
         // 标明自动化客户端身份，不伪装成浏览器
         "User-Agent": "LinCode/web-fetch",
@@ -349,7 +352,7 @@ export function createWebFetchTool(options: WebFetchOptions = {}): ToolDefinitio
       required: ["url"],
       additionalProperties: false
     },
-    async execute(args: Record<string, unknown>): Promise<string> {
+    async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
       const parsed = parseWebFetchArgs(args);
       const result = await fetchWebPage(parsed.url, {
         timeoutMs: parsed.timeoutMs,
@@ -357,7 +360,8 @@ export function createWebFetchTool(options: WebFetchOptions = {}): ToolDefinitio
         maxRedirects: options.maxRedirects,
         fetchImpl: options.fetchImpl,
         lookupImpl: options.lookupImpl,
-        format: parsed.format
+        format: parsed.format,
+        signal
       });
       const { text, ...meta } = result;
       return `${JSON.stringify(meta)}${redirectedOriginOf(result.url, parsed.url)}\n${UNTRUSTED_CONTENT_NOTICE}\n\n${text}`;

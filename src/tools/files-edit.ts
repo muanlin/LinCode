@@ -56,8 +56,164 @@ function countOccurrences(haystack: string, needle: string): number {
   return count;
 }
 
+function dominantEol(text: string): "\r\n" | "\n" {
+  return text.includes("\r\n") ? "\r\n" : "\n";
+}
+
+function splitLinesWithOffsets(text: string): Array<{ text: string; start: number; end: number }> {
+  const result: Array<{ text: string; start: number; end: number }> = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const lf = text.indexOf("\n", cursor);
+    if (lf === -1) {
+      result.push({ text: text.slice(cursor), start: cursor, end: text.length });
+      break;
+    }
+    const lineEnd = lf > cursor && text[lf - 1] === "\r" ? lf - 1 : lf;
+    result.push({ text: text.slice(cursor, lineEnd), start: cursor, end: lineEnd });
+    cursor = lf + 1;
+  }
+  return result;
+}
+
+function commonIndentPrefix(lines: readonly string[]): string {
+  const nonEmpty = lines.filter((l) => l.trim().length > 0);
+  if (nonEmpty.length === 0) return "";
+  let prefix = /^[\t ]*/.exec(nonEmpty[0]!)?.[0] ?? "";
+  for (let i = 1; i < nonEmpty.length; i += 1) {
+    const indent = /^[\t ]*/.exec(nonEmpty[i]!)?.[0] ?? "";
+    let len = 0;
+    const maxLen = Math.min(prefix.length, indent.length);
+    while (len < maxLen && prefix[len] === indent[len]) len += 1;
+    prefix = prefix.slice(0, len);
+    if (prefix === "") break;
+  }
+  return prefix;
+}
+
+function dedentLines(lines: readonly string[]): { dedented: string[]; baseIndent: string } {
+  const baseIndent = commonIndentPrefix(lines);
+  const dedented = lines.map((line) =>
+    line.trim().length === 0 ? "" : line.slice(baseIndent.length).trimEnd()
+  );
+  return { dedented, baseIndent };
+}
+
+function reindentReplacement(
+  replacement: string,
+  targetBaseIndent: string,
+  fileBaseIndent: string,
+  eol: "\r\n" | "\n"
+): string {
+  const lines = replacement.split(/\r?\n/);
+  return lines
+    .map((line) => {
+      if (line.trim().length === 0) return "";
+      if (targetBaseIndent.length > 0 && line.startsWith(targetBaseIndent)) {
+        return fileBaseIndent + line.slice(targetBaseIndent.length);
+      }
+      if (targetBaseIndent.length === 0) {
+        return fileBaseIndent + line;
+      }
+      return line;
+    })
+    .join(eol);
+}
+
+interface MatchedSpan {
+  start: number;
+  end: number;
+  replacementText: string;
+}
+
+function findTrimEndMatches(
+  original: string,
+  target: string,
+  replacement: string,
+  eol: "\r\n" | "\n"
+): MatchedSpan[] {
+  const origLines = splitLinesWithOffsets(original);
+  const targetLines = target.split(/\r?\n/);
+  if (target.endsWith("\n") && targetLines.length > 1 && targetLines[targetLines.length - 1] === "") {
+    targetLines.pop();
+  }
+  if (targetLines.length === 0 || targetLines.length > origLines.length) return [];
+
+  const normalizedReplacement = replacement.replace(/\r?\n/g, eol);
+  const spans: MatchedSpan[] = [];
+  for (let i = 0; i <= origLines.length - targetLines.length; i += 1) {
+    let matched = true;
+    for (let j = 0; j < targetLines.length; j += 1) {
+      if (origLines[i + j]!.text.trimEnd() !== targetLines[j]!.trimEnd()) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) {
+      const start = origLines[i]!.start;
+      const end = origLines[i + targetLines.length - 1]!.end;
+      spans.push({ start, end, replacementText: normalizedReplacement });
+      i += targetLines.length - 1;
+    }
+  }
+  return spans;
+}
+
+function findIndentationFlexibleMatches(
+  original: string,
+  target: string,
+  replacement: string,
+  eol: "\r\n" | "\n"
+): MatchedSpan[] {
+  const origLines = splitLinesWithOffsets(original);
+  const targetLines = target.split(/\r?\n/);
+  if (target.endsWith("\n") && targetLines.length > 1 && targetLines[targetLines.length - 1] === "") {
+    targetLines.pop();
+  }
+  const nonEmptyCount = targetLines.filter((l) => l.trim().length > 0).length;
+  if (nonEmptyCount < 2 || targetLines.length > origLines.length) return [];
+
+  const targetNorm = dedentLines(targetLines);
+  const spans: MatchedSpan[] = [];
+  for (let i = 0; i <= origLines.length - targetLines.length; i += 1) {
+    const windowTexts = origLines.slice(i, i + targetLines.length).map((l) => l.text);
+    const windowNorm = dedentLines(windowTexts);
+    let matched = true;
+    for (let j = 0; j < targetLines.length; j += 1) {
+      if (windowNorm.dedented[j] !== targetNorm.dedented[j]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) {
+      const start = origLines[i]!.start;
+      const end = origLines[i + targetLines.length - 1]!.end;
+      const adjustedReplacement = reindentReplacement(
+        replacement,
+        targetNorm.baseIndent,
+        windowNorm.baseIndent,
+        eol
+      );
+      spans.push({ start, end, replacementText: adjustedReplacement });
+      i += targetLines.length - 1;
+    }
+  }
+  return spans;
+}
+
+function applySpans(original: string, spans: readonly MatchedSpan[]): string {
+  let out = "";
+  let cursor = 0;
+  for (const span of spans) {
+    out += original.slice(cursor, span.start) + span.replacementText;
+    cursor = span.end;
+  }
+  return out + original.slice(cursor);
+}
+
 /**
- * 在文本中应用精确字符串替换，并返回替换结果、首处行号范围及 Diff 预览。
+ * 在文本中应用精确字符串替换（失败时保守回退至行尾空白忽略与多行缩进弹性匹配），
+ * 并返回替换结果、首处行号范围及 Diff 预览。
  */
 export function applyTextEdit(
   original: string,
@@ -67,6 +223,9 @@ export function applyTextEdit(
 ): AppliedEditPreview {
   if (target === "") {
     throw new Error("参数校验失败: target 不能为空字符串");
+  }
+  if (target === replacement) {
+    throw new Error("编辑失败: target 与 replacement 完全相同（无实际修改）");
   }
 
   let effectiveTarget = target;
@@ -85,6 +244,51 @@ export function applyTextEdit(
   }
 
   if (count === 0) {
+    const eol = dominantEol(original);
+    // 回退 1：仅忽略行尾空白的逐行匹配（保留前导缩进）
+    const trimEndSpans = findTrimEndMatches(original, target, replacement, eol);
+    if (trimEndSpans.length > 0) {
+      if (trimEndSpans.length > 1 && !replaceAll) {
+        throw new Error(
+          `编辑失败: target 在文件中出现 ${trimEndSpans.length} 次（非唯一）。请补充更多上下文，或设置 replaceAll=true`
+        );
+      }
+      const chosen = replaceAll ? trimEndSpans : [trimEndSpans[0]!];
+      const nextContent = applySpans(original, chosen);
+      const startLine = original.slice(0, chosen[0]!.start).split(/\r?\n/).length;
+      const replacedLineCount = chosen[0]!.replacementText.split(/\r?\n/).length;
+      return {
+        nextContent,
+        replacements: chosen.length,
+        startLine,
+        endLine: startLine + Math.max(0, replacedLineCount - 1),
+        diffLines: formatUnifiedDiff(original, nextContent, 30)
+      };
+    }
+
+    // 回退 2：多行块缩进弹性匹配（仅在非 replaceAll 且全局唯一命中时生效）
+    if (!replaceAll) {
+      const indentSpans = findIndentationFlexibleMatches(original, target, replacement, eol);
+      if (indentSpans.length > 1) {
+        throw new Error(
+          `编辑失败: target 在文件中出现 ${indentSpans.length} 次（非唯一）。请补充更多上下文`
+        );
+      }
+      if (indentSpans.length === 1) {
+        const span = indentSpans[0]!;
+        const nextContent = applySpans(original, indentSpans);
+        const startLine = original.slice(0, span.start).split(/\r?\n/).length;
+        const replacedLineCount = span.replacementText.split(/\r?\n/).length;
+        return {
+          nextContent,
+          replacements: 1,
+          startLine,
+          endLine: startLine + Math.max(0, replacedLineCount - 1),
+          diffLines: formatUnifiedDiff(original, nextContent, 30)
+        };
+      }
+    }
+
     const hint = findClosestLineHint(original, target);
     throw new Error(`编辑失败: 未在目标文件中找到匹配的 target 内容${hint ? `（${hint}）` : ""}`);
   }

@@ -27,6 +27,7 @@ export const CONTRACT_SUMMARY = {
     { key: "ContextBuilderKey", id: "context.builder", dshNames: ["context", "context.builder"] },
     { key: "CompactionServiceKey", id: "context.compaction", dshNames: ["compaction", "context.compaction"] },
     { key: "AgentRunnerKey", id: "agent.runner", dshNames: ["agent", "agentRunner", "agent.runner"] },
+    { key: "AgentGuardRegistryKey", id: "agent.guards", dshNames: ["agent.guards"] },
     { key: "AgentInstructionRegistryKey", id: "agent.instructions", dshNames: ["agent.instructions"] },
     { key: "SubagentServiceKey", id: "agent.subagent", dshNames: ["subagent", "subagents", "agent.subagent"] },
     { key: "RagServiceKey", id: "rag.service", dshNames: ["rag", "rag.service"] },

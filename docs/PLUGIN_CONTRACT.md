@@ -6,6 +6,8 @@
 
 返回的 `history` 只供同一角色续跑，不含系统前缀。调用方负责按任务和角色分开保存，跨角色传递经过校验的业务产物。审核应使用空历史。用量中的 `cachedPromptTokens` 为服务端报告的实际命中量，未报告时保留未知。公共前缀的顺序和内容应稳定，专业权限优先于缓存命中。
 
+工具插件提供 `AgentGuardRegistryKey`。业务插件可注册 `beforeTool` 在权限与钩子放行后拒绝越序操作，并通过 `pending()` 返回当前任务仍缺的验收条件。未完成时主循环暂存正文，过早结束会收到一次相同条件的纠正机会，仍未通过则以 blocked 结束。无约束返回 undefined，注册句柄随插件释放。
+
 本文档定义 LinCode 微内核（[src/runtime/plugin-runtime.ts](../src/runtime/plugin-runtime.ts)）与所有内置/第三方插件之间的公共协议。源码真相源位于 [src/contracts/plugin.ts](../src/contracts/plugin.ts)、[src/contracts/services.ts](../src/contracts/services.ts)、[src/contracts/events.ts](../src/contracts/events.ts) 与 [src/contracts/errors.ts](../src/contracts/errors.ts)，对外统一由 [src/sdk.ts](../src/sdk.ts)（`lincode/sdk`）导出。
 
 ---

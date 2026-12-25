@@ -72,6 +72,7 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "file_info",
   "compare_files",
   "read_file",
+  "read_image",
   "read_document",
   "glob",
   "grep",
@@ -296,7 +297,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
         if (ev.toolName === "file_info" && ev.args.sha256 === true && typeof path === "string") {
           return moveObservations.recordRead(config.rootDir, path);
         }
-        if (ev.toolName === "read_file" && typeof path === "string") {
+        if ((ev.toolName === "read_file" || ev.toolName === "read_image") && typeof path === "string") {
           return fileObservations.recordRead(config.rootDir, path);
         }
         if (ev.toolName !== "write_file" && ev.toolName !== "edit_file") return;

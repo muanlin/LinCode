@@ -65,13 +65,47 @@ export function extractHtmlTitle(html: string): string | undefined {
 }
 
 /**
+ * 剥离常见隐藏 DOM 元素（防御网页中利用 display:none / visibility:hidden / hidden / aria-hidden
+ * 埋藏的不可见 Prompt Injection 文本）。
+ */
+function stripHiddenElements(html: string): string {
+  const withoutHiddenInputs = html.replace(/<input\b[^>]*\btype\s*=\s*["']?hidden["']?[^>]*\/?>/gi, "");
+  const hiddenOpenRe =
+    /<([a-z][a-z0-9]*)\b[^>]*?(?:\bhidden(?:\s*=\s*(?:["'][^"']*["']|[^\s>]+))?|\baria-hidden\s*=\s*["']true["']|\bstyle\s*=\s*["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))[^"']*["'])[^>]*>/gi;
+  return withoutHiddenInputs.replace(hiddenOpenRe, (openTag, tagName: string, offset: number, source: string) => {
+    if (openTag.endsWith("/>")) return "";
+    const lowerTag = tagName.toLowerCase();
+    // 尝试匹配最近闭合标签；仅对短小且无嵌套同名标签的隐藏块整段丢弃，避免误删页面正文
+    const closeTag = `</${lowerTag}>`;
+    const closeIdx = source.toLowerCase().indexOf(closeTag, offset + openTag.length);
+    if (closeIdx !== -1) {
+      return openTag;
+    }
+    return "";
+  });
+}
+
+function removeHiddenBlocks(html: string): string {
+  let out = stripHiddenElements(html);
+  const blockHiddenRe =
+    /<(div|span|p|section|aside|article|li|ul|ol|header|footer|nav|main|label|em|strong|b|i|small)\b[^>]*?(?:\bhidden(?:\s*=\s*(?:["'][^"']*["']|[^\s>]+))?|\baria-hidden\s*=\s*["']true["']|\bstyle\s*=\s*["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))[^"']*["'])[^>]*>[\s\S]*?<\/\1\s*>/gi;
+  // 最多迭代 3 轮处理浅层嵌套隐藏块
+  for (let round = 0; round < 3; round += 1) {
+    const next = out.replace(blockHiddenRe, "");
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+/**
  * 将 HTML 转为适合模型阅读的纯文本。
  * 链接文本与目标地址不一致时追加地址（绝对地址），便于模型引用来源。
  */
 export function htmlToText(html: string): string {
-  let text = html
+  let text = removeHiddenBlocks(html)
     // 非可见内容整体移除
-    .replace(/<(script|style|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<(script|style|noscript|template|svg|iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
     .replace(/<!--[\s\S]*?-->/g, "")
     // 文档头（样式、元信息、内联脚本）不含可见正文
     .replace(/<head\b[^>]*>[\s\S]*?<\/head\s*>/gi, "")
@@ -108,8 +142,8 @@ export function htmlToText(html: string): string {
  */
 export function htmlToMarkdown(html: string): string {
   const codeBlocks: string[] = [];
-  let text = html
-    .replace(/<(script|style|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+  let text = removeHiddenBlocks(html)
+    .replace(/<(script|style|noscript|template|svg|iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<head\b[^>]*>[\s\S]*?<\/head\s*>/gi, "");
 

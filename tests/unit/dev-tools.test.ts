@@ -123,6 +123,24 @@ describe("P11-2 edit_file 与 grep / glob 开发者工具", () => {
       );
       assert.equal(await readFile(join(dir, "batch.txt"), "utf-8"), beforeFailedBatch);
 
+      // 7. no-op 拒绝（target === replacement）
+      await assert.rejects(
+        () => edit.execute({ path: "batch.txt", target: "ALPHA", replacement: "ALPHA" }),
+        /完全相同/
+      );
+
+      // 8. 行尾空白容错与多行缩进弹性匹配（保留文件原有缩进）
+      await writeFile(join(dir, "indent.ts"), "function demo() {\n    const a = 1;  \n    const b = 2;\n}\n", "utf-8");
+      await edit.execute({
+        path: "indent.ts",
+        target: "  const a = 1;\n  const b = 2;",
+        replacement: "  const a = 10;\n  const b = 20;"
+      });
+      assert.equal(
+        await readFile(join(dir, "indent.ts"), "utf-8"),
+        "function demo() {\n    const a = 10;\n    const b = 20;\n}\n"
+      );
+
       // 互斥、空数组与未知字段校验
       await assert.rejects(
         () =>
@@ -214,7 +232,9 @@ describe("P11-2 edit_file 与 grep / glob 开发者工具", () => {
       await assert.rejects(() => globTool.execute({ pattern: "*", path: ".." }), /权限拒绝/);
       await assert.rejects(() => grepTool.execute({ pattern: "API", path: ".env" }), /敏感路径/);
 
-      // 6. 解析根 .gitignore（含目录与否定规则），并跳过默认构建目录
+      // 6. 解析根 .gitignore（含目录与否定规则），并跳过默认构建目录与 .lineda 状态目录
+      await mkdir(join(dir, ".lineda", "sessions"), { recursive: true });
+      await writeFile(join(dir, ".lineda", "sessions", "huge.jsonl"), "hello session\n", "utf-8");
       const allFiles = await globTool.execute({ pattern: "**/*" });
       assert.ok(allFiles.includes("keep.log"));
       assert.ok(allFiles.includes(".gitignore"));
@@ -222,6 +242,17 @@ describe("P11-2 edit_file 与 grep / glob 开发者工具", () => {
       assert.ok(!allFiles.includes("ignored_dir/hidden.ts"));
       assert.ok(!allFiles.includes("build/generated.ts"));
       assert.ok(!allFiles.includes("drop.log"));
+      assert.ok(!allFiles.includes(".lineda/sessions/huge.jsonl"));
+
+      // 6b. grep contextLines 返回前后上下文行
+      const ctxGrep = await grepTool.execute({
+        pattern: "return 'Hello'",
+        path: "src/index.ts",
+        contextLines: 1
+      });
+      assert.match(ctxGrep, /src\/index\.ts-1- export function main\(\)/);
+      assert.match(ctxGrep, /src\/index\.ts:2:   return 'Hello';/);
+      assert.match(ctxGrep, /src\/index\.ts-3- \}/);
 
       const logGrep = await grepTool.execute({
         pattern: "hello",

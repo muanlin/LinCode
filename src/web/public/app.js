@@ -103,8 +103,37 @@ configureModals({
 let pluginsViewOpen = false;
 let pluginsActiveTab = "all";
 let expandedPluginId = null;
+let archivedDeleteAllConfirming = false;
+
+function updatePluginsBackButton() {
+  const btn = $("plugins-back-btn");
+  if (!btn) return;
+  btn.replaceChildren();
+  btn.classList.toggle("is-running", Boolean(state.isRunning));
+  const label = state.isRunning
+    ? "← 返回运行中会话"
+    : state.entries.length > 0 || hasActiveDock()
+      ? "← 返回当前会话"
+      : "← 返回工作台";
+  if (state.isRunning) {
+    btn.append(el("span", "plugins-back-dot"));
+  }
+  btn.append(el("span", "plugins-back-label", label));
+  const titleText = (state.sessionTitle || "").trim();
+  if (titleText && (state.isRunning || state.entries.length > 0 || hasActiveDock())) {
+    btn.append(el("span", "plugins-back-session truncate", titleText));
+  }
+}
+
+function closePluginsPage() {
+  if (!pluginsViewOpen) return;
+  pluginsViewOpen = false;
+  syncViewMode();
+  renderSessionDrawer();
+}
 
 function syncViewMode() {
+  updatePluginsBackButton();
   if (pluginsViewOpen) {
     $("welcome-screen")?.classList.add("hidden");
     $("chat-screen")?.classList.add("hidden");
@@ -261,6 +290,7 @@ function renderHeaderAndMeta() {
   if (statusRight) {
     statusRight.textContent = state.isRunning ? "任务执行中" : "";
   }
+  updatePluginsBackButton();
 
   const sendBtn = $("send-btn");
   if (sendBtn) {
@@ -354,6 +384,7 @@ function setRunning(running) {
   }
   renderHeaderAndMeta();
   renderOverviewTelemetry();
+  renderSessionDrawer();
   try {
     window.chrome?.webview?.postMessage({ type: "lincode:desktop-state", isRunning: Boolean(running) });
   } catch {
@@ -971,13 +1002,18 @@ async function runSlashCommand(rawLine) {
 let stateRequest = 0;
 function selectSession(id) {
   if (id === state.sessionId) return;
-  stateRequest++;
-  sessionsRequest++;
+  if (state.sessionId !== "") {
+    stateRequest++;
+  }
   if (state.modal?.kind === "agents" || state.modal?.kind === "agent-detail") closeModal();
   state.sessionId = id;
+  if (Array.isArray(state.sessions) && state.sessions.length > 0) {
+    state.sessions = state.sessions.map((s) => ({ ...s, active: s.sessionId === id }));
+  }
   state.subagents = [];
   state.subagentBudget = null;
   renderSidebar();
+  renderSessionDrawer();
 }
 async function refreshState() {
   const request = ++stateRequest;
@@ -1037,14 +1073,17 @@ async function refreshSessions() {
   try {
     const data = await api("/api/sessions");
     if (request !== sessionsRequest) return;
+    const activeId = data.currentSessionId || state.sessionId;
     if (data.currentSessionId && data.currentSessionId !== state.sessionId) {
       selectSession(data.currentSessionId);
       void refreshState();
     }
-    state.sessions = data.sessions ?? [];
+    state.sessions = (data.sessions ?? []).map((s) => ({ ...s, active: s.sessionId === activeId }));
+    state.sessionsLoaded = true;
     renderSessionDrawer();
   } catch {
-    /* 静默 */
+    state.sessionsLoaded = true;
+    renderSessionDrawer();
   }
 }
 
@@ -1384,19 +1423,35 @@ function renderSessionDrawer() {
     ? stableSorted.filter((s) => s.sessionId.toLowerCase().includes(kw) || (s.preview ?? "").toLowerCase().includes(kw))
     : stableSorted;
   if (filtered.length === 0) {
-    list.append(el("li", "session-empty", kw ? "无匹配任务" : "暂无历史任务"));
+    const emptyText = kw
+      ? "无匹配任务"
+      : !state.sessionsLoaded
+        ? "正在加载历史会话…"
+        : "暂无历史任务";
+    list.append(el("li", "session-empty", emptyText));
     return;
   }
   for (const s of filtered) {
-    const li = el("li", `session-item${s.active ? " active" : ""}`);
+    const isCurrent = Boolean(s.active || s.sessionId === state.sessionId);
+    const li = el(
+      "li",
+      `session-item${isCurrent && !pluginsViewOpen ? " active" : ""}${isCurrent && pluginsViewOpen ? " is-current" : ""}`
+    );
     const title = (s.preview && s.preview.trim()) ? s.preview.trim() : `会话 ${s.sessionId.slice(0, 8)}`;
     li.title = title;
     li.append(el("div", "session-item-title", title));
+    if (isCurrent && state.isRunning) {
+      li.append(el("span", "session-running-badge", "执行中"));
+    }
     li.addEventListener("click", () => {
-      pluginsViewOpen = false;
       closeContextMenu();
-      void switchSession(s.sessionId);
       if (window.innerWidth < 900) toggleDrawer(false);
+      if (s.sessionId === state.sessionId) {
+        closePluginsPage();
+        return;
+      }
+      pluginsViewOpen = false;
+      void switchSession(s.sessionId);
     });
     li.addEventListener("contextmenu", (ev) => {
       ev.preventDefault();
@@ -1472,9 +1527,13 @@ async function refreshCommands() {
 }
 
 async function switchSession(sessionId) {
-  if (sessionId === state.sessionId) return;
+  if (sessionId === state.sessionId) {
+    closePluginsPage();
+    return;
+  }
   try {
     const res = await post(`/api/sessions/${encodeURIComponent(sessionId)}/switch`);
+    pluginsViewOpen = false;
     selectSession(res.sessionId);
     setStatusMsg("");
     loadHistoryIntoEntries(res.messages ?? []);
@@ -1884,6 +1943,7 @@ async function connectSse() {
       setConnection(true);
       if (wasDisconnected) {
         void refreshState().catch(() => {});
+        void refreshSessions().catch(() => {});
       }
     };
     source.onerror = () => {
@@ -2424,6 +2484,9 @@ async function openSettingsModal(initialTab = "general") {
   closeModelPopup();
   togglePermPopup(false);
   syncPluginSettingsNav();
+  if (initialTab !== settingsActiveTab) {
+    archivedDeleteAllConfirming = false;
+  }
   settingsActiveTab = initialTab;
   $("settings-modal")?.classList.remove("hidden");
   document.querySelectorAll(".settings-nav-item").forEach((btn) => {
@@ -2818,16 +2881,63 @@ function renderSettingsPanel(tab) {
 
     if (archivedSessions.length > 0) {
       const toolbar = el("div", "settings-toolbar");
-      const restoreAllBtn = el("button", "ui-btn small", "全部取消归档");
-      restoreAllBtn.type = "button";
-      restoreAllBtn.addEventListener("click", () => {
-        saveArchivedSessionSet(new Set());
-        renderSessionDrawer();
-        renderSettingsPanel("archived");
-        showToast("已恢复全部归档会话");
-      });
-      toolbar.append(restoreAllBtn);
+      if (!archivedDeleteAllConfirming) {
+        const restoreAllBtn = el("button", "ui-btn small", "全部取消归档");
+        restoreAllBtn.type = "button";
+        restoreAllBtn.addEventListener("click", () => {
+          saveArchivedSessionSet(new Set());
+          renderSessionDrawer();
+          renderSettingsPanel("archived");
+          showToast("已恢复全部归档会话");
+        });
+        const deleteAllBtn = el("button", "ui-btn small danger", "全部删除");
+        deleteAllBtn.type = "button";
+        deleteAllBtn.addEventListener("click", () => {
+          archivedDeleteAllConfirming = true;
+          renderSettingsPanel("archived");
+        });
+        toolbar.append(restoreAllBtn, deleteAllBtn);
+      } else {
+        const warnText = el(
+          "span",
+          "archived-confirm-hint",
+          `确定彻底删除全部 ${archivedSessions.length} 个已归档会话？此操作不可恢复`
+        );
+        const confirmBtn = el("button", "ui-btn small danger", `确认全部删除 (${archivedSessions.length})`);
+        confirmBtn.type = "button";
+        const cancelBtn = el("button", "ui-btn small", "取消");
+        cancelBtn.type = "button";
+        cancelBtn.addEventListener("click", () => {
+          archivedDeleteAllConfirming = false;
+          renderSettingsPanel("archived");
+        });
+        confirmBtn.addEventListener("click", async () => {
+          confirmBtn.disabled = true;
+          cancelBtn.disabled = true;
+          confirmBtn.textContent = "删除中…";
+          const targetIds = archivedSessions.map((s) => s.sessionId);
+          try {
+            const res = await post("/api/sessions/batch-delete", { sessionIds: targetIds });
+            saveArchivedSessionSet(new Set());
+            archivedDeleteAllConfirming = false;
+            await refreshSessions();
+            await refreshState();
+            await reloadCurrentMessages();
+            renderSettingsPanel("archived");
+            const count = typeof res?.deletedCount === "number" ? res.deletedCount : targetIds.length;
+            showToast(`已彻底删除 ${count} 个已归档会话`);
+          } catch (err) {
+            confirmBtn.disabled = false;
+            cancelBtn.disabled = false;
+            confirmBtn.textContent = `确认全部删除 (${targetIds.length})`;
+            showToast(`批量删除失败: ${err?.message || err}`, "error");
+          }
+        });
+        toolbar.append(warnText, confirmBtn, cancelBtn);
+      }
       body.append(toolbar);
+    } else {
+      archivedDeleteAllConfirming = false;
     }
 
     const listBox = el("div", "settings-card-list");
@@ -3264,32 +3374,116 @@ function renderOverviewWidget(steps, done, orderedFiles) {
   renderOverviewTelemetry();
 }
 
-const PLUGIN_FRIENDLY_META = {
-  "subagent": { title: "子智能体", desc: "支持派发独立子代理并发执行复杂子任务", color: "#3b82f6", cat: "tools" },
-  "tool-web": { title: "网页搜索与获取", desc: "联网检索与抓取网页内容", color: "#06b6d4", cat: "tools" },
-  "agent-loop": { title: "Agent 循环", desc: "控制多步工具调用与上下文流转", color: "#a855f7", cat: "core" },
-  "tool-shell": { title: "终端命令", desc: "在受控沙箱内执行本地 Shell / PowerShell 命令", color: "#64748b", cat: "tools" },
-  "tool-files-read": { title: "文件读取", desc: "安全读取工作区源码、文本与目录结构", color: "#10b981", cat: "tools" },
-  "tool-files-edit": { title: "文件精准编辑", desc: "对工作区文件执行局部差分修改", color: "#10b981", cat: "tools" },
-  "tool-files-write": { title: "文件创建与写入", desc: "新建或覆写工作区文件", color: "#10b981", cat: "tools" },
-  "tool-files-delete": { title: "文件删除", desc: "受审批保护的文件删除能力", color: "#ef4444", cat: "tools" },
-  "tool-code-search": { title: "代码检索", desc: "在工作区内高速搜索文件名与代码片段", color: "#8b5cf6", cat: "tools" },
-  "tool-lsp": { title: "代码语言服务 (LSP)", desc: "提供类型诊断、跳转定义与引用查找", color: "#6366f1", cat: "tools" },
-  "tool-document": { title: "文档解析与生成", desc: "读取与生成 PDF、Word、Excel 等办公文档", color: "#f59e0b", cat: "tools" },
-  "tool-question": { title: "交互式提问", desc: "任务不确定时向用户发起结构化选项确认", color: "#ec4899", cat: "tools" },
-  "rag-basic": { title: "工作区语义检索 (RAG)", desc: "基于索引的混合代码语义检索", color: "#8b5cf6", cat: "tools" },
-  "mcp-client": { title: "MCP 协议客户端", desc: "连接外部 MCP 工具服务器与资源", color: "#0ea5e9", cat: "tools" },
-  "plugin-builder": { title: "插件构建器", desc: "通过对话自动生成并热挂载自定义插件", color: "#d946ef", cat: "tools" },
-  "model-manager": { title: "统一模型管理器", desc: "管理服务商、API 密钥与模型热切换", color: "#a78bfa", cat: "core" },
-  "task-plan": { title: "任务规划", desc: "维护结构化步骤清单与文件变更摘要", color: "#3b82f6", cat: "core" },
-  "policy-mode": { title: "权限与审批策略", desc: "管控读写权限档位与操作审批边界", color: "#f59e0b", cat: "core" },
-  "storage-jsonl": { title: "JSONL 会话存储", desc: "本地持久化对话记录与恢复", color: "#64748b", cat: "core" },
-  "web-ui": { title: "桌面与 Web 控制面", desc: "提供本地 HTTP/SSE 与桌面窗口界面", color: "#a78bfa", cat: "core" }
+const PLUGIN_CATEGORY_META = {
+  core: {
+    title: "核心插件",
+    desc: "微内核运行时、模型调度、权限沙箱、上下文与会话存储底座",
+    color: "#a855f7"
+  },
+  eda: {
+    title: "EDA 工具",
+    desc: "嘉立创EDA专业版桥接、.eprj3 工程引擎、器件库、五级校验与制板工作流",
+    color: "#f59e0b"
+  },
+  tools: {
+    title: "内置工具",
+    desc: "文件读写、代码检索、富文档处理、联网搜索、受控终端与子智能体能力",
+    color: "#10b981"
+  },
+  other: {
+    title: "其他分类",
+    desc: "指令与生命周期钩子、轨迹诊断、版本更新及本地自定义扩展插件",
+    color: "#64748b"
+  }
 };
+
+const PLUGIN_FRIENDLY_META = {
+  // 核心插件
+  "agent-loop": { title: "Agent 循环", desc: "控制多步工具调用、预算收尾与上下文流转", color: "#a855f7", cat: "core" },
+  "agent-instructions": { title: "动态指令注入", desc: "按阶段与规则向模型动态提供系统指令", color: "#8b5cf6", cat: "core" },
+  "model-manager": { title: "统一模型管理器", desc: "管理服务商、API 密钥、思考强度与模型热切换", color: "#a78bfa", cat: "core" },
+  "model-mock": { title: "离线模拟模型", desc: "无凭据或测试场景下的本地 Mock 回复适配器", color: "#94a3b8", cat: "core" },
+  "mode-manager": { title: "运行模式管理", desc: "管理 Build 读写模式与 Plan 只读规划模式切换", color: "#7c3aed", cat: "core" },
+  "policy-mode": { title: "权限与审批策略", desc: "管控读写权限档位、保护路径与操作审批边界", color: "#f59e0b", cat: "core" },
+  "policy-local": { title: "本地权限策略", desc: "为本地工作区提供基础安全执行边界", color: "#f59e0b", cat: "core" },
+  "policy-readonly": { title: "只读安全策略", desc: "严格拦截所有写入与命令执行的只读策略", color: "#f59e0b", cat: "core" },
+  "tools": { title: "工具执行流水线", desc: "统一负责工具注册、参数修复校验、超时与脱敏", color: "#6366f1", cat: "core" },
+  "sandbox-local": { title: "本地执行沙箱", desc: "提供受工作区与环境变量隔离的本地命令沙箱", color: "#64748b", cat: "core" },
+  "sandbox-docker": { title: "Docker 容器沙箱", desc: "在隔离的 Docker 容器内执行命令", color: "#0ea5e9", cat: "core" },
+  "sandbox-remote": { title: "远程执行沙箱", desc: "将命令执行委托给远程受控环境", color: "#0ea5e9", cat: "core" },
+  "context-basic": { title: "上下文预算裁剪", desc: "按模型窗口动态投影历史消息并提升缓存命中率", color: "#8b5cf6", cat: "core" },
+  "compaction-basic": { title: "上下文自动压缩", desc: "长对话达到阈值时自动摘要压缩早期历史", color: "#8b5cf6", cat: "core" },
+  "context-nested-rules": { title: "嵌套规则加载", desc: "按子目录自动加载就近 AGENTS/GEMINI 规则", color: "#8b5cf6", cat: "core" },
+  "storage-jsonl": { title: "JSONL 会话存储", desc: "本地持久化对话记录、崩溃恢复与增量追加", color: "#64748b", cat: "core" },
+  "session-memory": { title: "内存会话存储", desc: "轻量化非持久化内存会话后端", color: "#64748b", cat: "core" },
+  "session-manager": { title: "会话管理", desc: "支持会话列表、搜索、分叉、导出与删除", color: "#6366f1", cat: "core" },
+  "task-plan": { title: "任务规划与变更追踪", desc: "维护结构化步骤清单、文件 Diff 台账与 /undo 快照", color: "#3b82f6", cat: "core" },
+  "loop-guard": { title: "重复调用循环守卫", desc: "检测连续相同参数工具调用并注入纠偏提醒", color: "#eab308", cat: "core" },
+  "plugin-manager": { title: "插件管理器", desc: "支持插件发现、热重载、动态开关与状态持久化", color: "#a855f7", cat: "core" },
+  "web-ui": { title: "桌面与 Web 控制面", desc: "提供本地 HTTP/SSE 接口与桌面工作台界面", color: "#a78bfa", cat: "core" },
+  "cli-tui": { title: "全屏终端界面 (TUI)", desc: "提供交互式终端工作台、快捷键与弹窗渲染", color: "#6366f1", cat: "core" },
+  "cli": { title: "基础 CLI 交互", desc: "提供简洁的命令行问答交互入口", color: "#64748b", cat: "core" },
+  "dialog-selector": { title: "弹窗选择服务", desc: "为终端命令提供可搜索的交互式模态弹窗", color: "#6366f1", cat: "core" },
+  "approval-tui": { title: "终端审批交互", desc: "在终端中渲染文件修改与命令执行审批确认", color: "#f59e0b", cat: "core" },
+  "approval-deny": { title: "默认拒绝审批", desc: "无人值守场景下自动拒绝需人工确认的操作", color: "#ef4444", cat: "core" },
+  // 内置工具
+  "tool-shell": { title: "终端命令", desc: "在受控沙箱内执行本地 Shell / PowerShell 与后台任务", color: "#64748b", cat: "tools" },
+  "tool-files-read": { title: "文件与图片读取", desc: "安全读取源码、目录、哈希比对与多模态图片", color: "#10b981", cat: "tools" },
+  "tool-files-edit": { title: "文件精准编辑", desc: "对已有文件执行单点/批量差分替换与缩进容错", color: "#10b981", cat: "tools" },
+  "tool-files-write": { title: "文件创建与写入", desc: "原子写入、目录创建及安全复制/移动文件", color: "#10b981", cat: "tools" },
+  "tool-files-delete": { title: "文件安全删除", desc: "受审批保护的结构化文件与目录删除能力", color: "#ef4444", cat: "tools" },
+  "tool-code-search": { title: "代码检索 (Glob/Grep)", desc: "按修改时间检索文件并支持上下文行正则搜索", color: "#8b5cf6", cat: "tools" },
+  "tool-lsp": { title: "代码语言服务 (LSP)", desc: "提供类型诊断、跳转定义、引用查找与悬停提示", color: "#6366f1", cat: "tools" },
+  "tool-document": { title: "文档解析与生成", desc: "读取、导出与转换 PDF、Word、Excel、PPT 文档", color: "#f59e0b", cat: "tools" },
+  "tool-web": { title: "网页搜索与抓取", desc: "联网检索（Tavily/Brave/Exa/DDG）与安全抓取网页", color: "#06b6d4", cat: "tools" },
+  "tool-question": { title: "交互式提问", desc: "需求不明确时向用户发起结构化选项确认", color: "#ec4899", cat: "tools" },
+  "tool-calculator": { title: "数值计算器", desc: "执行安全的本地数学表达式求值", color: "#14b8a6", cat: "tools" },
+  "tool-native-c": { title: "原生 C 桥接工具", desc: "调用受控的本地原生扩展能力", color: "#64748b", cat: "tools" },
+  "subagent": { title: "子智能体", desc: "派发独立上下文子代理并发执行调研或审核任务", color: "#3b82f6", cat: "tools" },
+  "subagent-external": { title: "外部子智能体适配", desc: "桥接外部 CLI 智能体后端协同执行子任务", color: "#3b82f6", cat: "tools" },
+  "rag-basic": { title: "工作区语义检索 (RAG)", desc: "基于 BM25 与向量的混合代码语义检索", color: "#8b5cf6", cat: "tools" },
+  "mcp-client": { title: "MCP 协议客户端", desc: "连接外部 MCP 工具服务器、资源与提示模板", color: "#0ea5e9", cat: "tools" },
+  // 其他分类
+  "commands": { title: "斜杠命令注册中心", desc: "统一管理 /help、/models、/plugins 等交互命令", color: "#64748b", cat: "other" },
+  "hooks": { title: "生命周期钩子", desc: "支持 PreToolUse / PostToolUse / TurnEnd 外部脚本", color: "#f97316", cat: "other" },
+  "trajectory": { title: "执行轨迹记录", desc: "采集每回合步骤、耗时、策略决策与 Token 消耗", color: "#06b6d4", cat: "other" },
+  "plugin-builder": { title: "插件构建器", desc: "通过对话自动生成并热挂载自定义插件", color: "#d946ef", cat: "other" },
+  "updater": { title: "框架更新服务", desc: "检查与安装 LinCode 运行时及受管文件更新", color: "#64748b", cat: "other" }
+};
+
+function resolvePluginCategory(p) {
+  if (p.category === "core" || p.category === "eda" || p.category === "tools" || p.category === "other") {
+    return p.category;
+  }
+  if (typeof p.id === "string" && p.id.startsWith("eda-")) {
+    return "eda";
+  }
+  const meta = PLUGIN_FRIENDLY_META[p.id];
+  if (meta?.cat) {
+    return meta.cat;
+  }
+  if (p.protected) {
+    return "core";
+  }
+  if (p.source === "builtin" && (String(p.id).startsWith("tool-") || (Array.isArray(p.tools) && p.tools.length > 0))) {
+    return "tools";
+  }
+  return "other";
+}
+
+function resolvePluginDisplay(p) {
+  const meta = PLUGIN_FRIENDLY_META[p.id];
+  const cat = resolvePluginCategory(p);
+  const title = (typeof p.displayName === "string" && p.displayName.trim()) || meta?.title || p.id;
+  const fallbackDesc = p.modulePath ? `模块 · ${p.modulePath}` : `v${p.version || "1.0.0"}`;
+  const desc = (typeof p.description === "string" && p.description.trim()) || meta?.desc || fallbackDesc;
+  const color = meta?.color || PLUGIN_CATEGORY_META[cat]?.color || "#8b5cf6";
+  return { title, desc, color, cat };
+}
 
 async function openPluginsPage(tab = "all") {
   pluginsViewOpen = true;
-  pluginsActiveTab = tab;
+  pluginsActiveTab = tab === "local" ? "other" : tab;
   closeContextMenu();
   closeModelPopup();
   togglePermPopup(false);
@@ -3343,163 +3537,234 @@ function openAddPluginGuideModal() {
 }
 
 function renderPluginsPage() {
+  updatePluginsBackButton();
   const body = $("plugins-page-body");
   if (!body) return;
   body.replaceChildren();
 
   const kw = ($("plugins-search-input")?.value ?? "").trim().toLowerCase();
   const allPlugins = state.plugins ?? [];
-  const filtered = allPlugins.filter((p) => {
-    const meta = PLUGIN_FRIENDLY_META[p.id];
-    const isLocal = p.source === "discovered" || p.source === "configured" || p.source === "package";
-    const isTool = p.id.startsWith("tool-") || meta?.cat === "tools" || (Array.isArray(p.tools) && p.tools.length > 0);
-    if (pluginsActiveTab === "tools" && !isTool) return false;
-    if (pluginsActiveTab === "local" && !isLocal) return false;
-    if (!kw) return true;
-    const hay = [p.id, meta?.title || "", meta?.desc || "", ...(p.tools ?? [])].join(" ").toLowerCase();
-    return hay.includes(kw);
+  const allPanels = Array.isArray(state.panels) ? state.panels : [];
+  const edaPanels = allPanels.filter((panel) => String(panel.pluginId || "").startsWith("eda-"));
+  const otherPanels = allPanels.filter((panel) => !String(panel.pluginId || "").startsWith("eda-"));
+
+  const bucketAll = { core: [], eda: [], tools: [], other: [] };
+  for (const p of allPlugins) {
+    bucketAll[resolvePluginCategory(p)].push(p);
+  }
+
+  // 动态刷新分类 Tab 计数与 EDA Tab 可见性
+  const hasEda = bucketAll.eda.length > 0 || edaPanels.length > 0;
+  if (!hasEda && pluginsActiveTab === "eda") {
+    pluginsActiveTab = "all";
+  }
+  const tabLabels = {
+    all: `全部 (${allPlugins.length})`,
+    core: `核心插件 (${bucketAll.core.length})`,
+    eda: `EDA 工具 (${bucketAll.eda.length})`,
+    tools: `内置工具 (${bucketAll.tools.length})`,
+    other: `其他分类 (${bucketAll.other.length})`
+  };
+  document.querySelectorAll(".plugins-tab").forEach((btn) => {
+    const t = btn.getAttribute("data-plugins-tab");
+    if (t && tabLabels[t]) btn.textContent = tabLabels[t];
+    if (t === "eda") btn.classList.toggle("hidden", !hasEda);
+    btn.classList.toggle("active", t === pluginsActiveTab);
   });
 
-  if (filtered.length === 0) {
-    body.append(el("div", "settings-empty", kw ? "没有匹配的插件或工具" : "当前分类下暂无插件"));
-    return;
+  // 概览统计条
+  const summaryBar = $("plugins-summary-bar");
+  if (summaryBar) {
+    const enabledCount = allPlugins.filter((p) => p.enabled).length;
+    const toolCount = (state.toolNames ?? []).length;
+    summaryBar.replaceChildren(
+      el("span", "plugins-stat-pill", `已启用 ${enabledCount} / ${allPlugins.length} 个插件`),
+      el("span", "plugins-stat-pill", `已注册 ${toolCount} 个工具`),
+      ...(hasEda ? [el("span", "plugins-stat-pill is-eda", `EDA 扩展 ${bucketAll.eda.length} 个插件 · ${edaPanels.length} 个面板`)] : [])
+    );
   }
 
-  const localGroup = [];
-  const toolGroup = [];
-  const coreGroup = [];
-  for (const p of filtered) {
-    const meta = PLUGIN_FRIENDLY_META[p.id];
-    if (p.source === "discovered" || p.source === "configured" || p.source === "package") localGroup.push(p);
-    else if (p.id.startsWith("tool-") || meta?.cat === "tools" || (Array.isArray(p.tools) && p.tools.length > 0)) toolGroup.push(p);
-    else coreGroup.push(p);
-  }
-
-  const renderSection = (title, items) => {
-    if (items.length === 0) return;
-    const sec = el("div", "plugins-section");
-    sec.append(el("div", "plugins-sec-title", `${title} (${items.length})`));
-    const list = el("div", "plugins-card-list");
-    for (const p of items) {
-      const meta = PLUGIN_FRIENDLY_META[p.id] || {
-        title: p.id,
-        desc: p.modulePath ? `本地模块 · ${p.modulePath}` : `v${p.version || "1.0.0"}`,
-        color: "#8b5cf6"
-      };
-      const isExpanded = expandedPluginId === p.id;
-      const card = el("div", `plugin-card${isExpanded ? " expanded" : ""}`);
-
-      const row = el("div", "plugin-card-row");
-      const iconBox = el("div", "plugin-icon-box");
-      iconBox.style.setProperty("--plugin-color", meta.color);
-      iconBox.append(makeSvgPaths(["M12 2v4", "M12 18v4", "m4.93 4.93 2.83 2.83", "m16.24 16.24 2.83 2.83", "M2 12h4", "M18 12h4"], 16));
-
-      const info = el("div", "plugin-card-info");
-      const titleLine = el("div", "plugin-card-title-line");
-      titleLine.append(el("span", "plugin-card-title", meta.title));
-      if (p.protected) titleLine.append(el("span", "plugin-badge-core", "核心"));
-      if (p.loadError) titleLine.append(el("span", "plugin-badge-err", "加载异常"));
-      info.append(titleLine, el("div", "plugin-card-desc", p.loadError || meta.desc));
-
-      const right = el("div", "plugin-card-right");
-      if (!p.protected) {
-        const sw = el("button", `plugin-switch${p.enabled ? " on" : ""}`);
-        sw.type = "button";
-        sw.setAttribute("role", "switch");
-        sw.setAttribute("aria-checked", p.enabled ? "true" : "false");
-        sw.title = p.enabled ? "点击禁用" : "点击启用";
-        sw.append(el("span", "plugin-switch-thumb"));
-        sw.addEventListener("click", async (ev) => {
-          ev.stopPropagation();
-          try {
-            await post(`/api/plugins/${encodeURIComponent(p.id)}/toggle`, { enabled: !p.enabled });
-            showToast(`${meta.title} 已${!p.enabled ? "启用" : "禁用"}`);
-            await refreshPlugins();
-            await refreshState();
-            renderPluginsPage();
-          } catch (err) {
-            showToast(`切换失败: ${err?.message || err}`, "error");
-          }
-        });
-        right.append(sw);
-      }
-
-      row.append(iconBox, info, right);
-      row.addEventListener("click", () => {
-        expandedPluginId = isExpanded ? null : p.id;
-        renderPluginsPage();
-      });
-      card.append(row);
-
-      if (isExpanded) {
-        const detail = el("div", "plugin-card-detail");
-        const metaRow = el("div", "plugin-detail-meta");
-        metaRow.append(
-          el("span", "", `ID: ${p.id}`),
-          el("span", "", `版本: v${p.version || "1.0.0"}`),
-          el("span", "", `来源: ${p.source || "builtin"}`),
-          el("span", "", `状态: ${p.state || (p.enabled ? "active" : "disabled")}`)
-        );
-        detail.append(metaRow);
-
-        if (Array.isArray(p.tools) && p.tools.length > 0) {
-          const tWrap = el("div", "plugin-detail-tools");
-          tWrap.append(el("span", "plugin-detail-label", "提供工具："));
-          for (const tName of p.tools) {
-            tWrap.append(el("span", "plugin-tool-tag", tName));
-          }
-          detail.append(tWrap);
-        }
-
-        const acts = el("div", "plugin-detail-actions");
-        if (!p.protected && p.enabled) {
-          const reloadBtn = el("button", "ui-btn small", "热重载");
-          reloadBtn.type = "button";
-          reloadBtn.addEventListener("click", async () => {
-            try {
-              await post(`/api/plugins/${encodeURIComponent(p.id)}/reload`, {});
-              showToast(`已热重载 ${meta.title}`);
-              await refreshPlugins();
-              renderPluginsPage();
-            } catch (err) {
-              showToast(`热重载失败: ${err?.message || err}`, "error");
-            }
-          });
-          acts.append(reloadBtn);
-        }
-        if (acts.childElementCount > 0) detail.append(acts);
-        card.append(detail);
-      }
-
-      list.append(card);
-    }
-    sec.append(list);
-    body.append(sec);
+  const matchesSearch = (p) => {
+    if (!kw) return true;
+    const disp = resolvePluginDisplay(p);
+    const hay = [p.id, disp.title, disp.desc, ...(p.tools ?? [])].join(" ").toLowerCase();
+    return hay.includes(kw);
   };
 
-  if (Array.isArray(state.panels) && state.panels.length > 0 && pluginsActiveTab === "all" && !kw) {
-    const pSec = el("div", "plugins-section");
-    pSec.append(el("div", "plugins-sec-title", `插件扩展面板 (${state.panels.length})`));
-    const pList = el("div", "plugins-card-list");
-    for (const panel of state.panels) {
-      const card = el("div", "plugin-card");
-      const row = el("div", "plugin-card-row");
-      const info = el("div", "plugin-card-info");
-      info.append(
-        el("div", "plugin-card-title", panel.title || panel.id),
-        el("div", "plugin-card-desc", panel.description || `由插件 ${panel.pluginId || "扩展"} 提供`)
+  const renderPanelSubgrid = (panels, labelText) => {
+    if (panels.length === 0 || kw) return null;
+    const wrap = el("div", "plugins-panels-subwrap");
+    wrap.append(el("div", "plugins-subwrap-title", `${labelText} (${panels.length})`));
+    const grid = el("div", "plugins-panels-grid");
+    for (const panel of panels) {
+      const card = el("div", "plugin-panel-card");
+      card.append(
+        el("div", "plugin-panel-card-title", panel.title || panel.id),
+        el("div", "plugin-panel-card-desc", panel.description || `由插件 ${panel.pluginId || "扩展"} 提供`)
       );
-      row.append(info, el("span", "plugin-badge-core", "扩展面板"));
-      card.append(row);
-      pList.append(card);
+      grid.append(card);
     }
-    pSec.append(pList);
-    body.append(pSec);
+    wrap.append(grid);
+    return wrap;
+  };
+
+  const renderSection = (catKey, items, panelsForCat = []) => {
+    const filteredItems = items.filter(matchesSearch);
+    const panelBlock = renderPanelSubgrid(panelsForCat, catKey === "eda" ? "EDA 工作台扩展面板" : "扩展面板");
+    if (filteredItems.length === 0 && !panelBlock) return 0;
+
+    const catMeta = PLUGIN_CATEGORY_META[catKey];
+    const sec = el("div", `plugins-section cat-${catKey}`);
+    const head = el("div", "plugins-sec-head");
+    const headLeft = el("div", "plugins-sec-head-left");
+    const dot = el("span", "plugins-cat-dot");
+    dot.style.background = catMeta.color;
+    headLeft.append(
+      dot,
+      el("span", "plugins-sec-title", catMeta.title),
+      el("span", "plugins-sec-count", String(filteredItems.length))
+    );
+    head.append(headLeft, el("span", "plugins-sec-desc", catMeta.desc));
+    sec.append(head);
+
+    if (panelBlock) {
+      sec.append(panelBlock);
+    }
+
+    if (filteredItems.length > 0) {
+      const grid = el("div", "plugins-card-grid");
+      for (const p of filteredItems) {
+        const disp = resolvePluginDisplay(p);
+        const isExpanded = expandedPluginId === p.id;
+        const card = el("div", `plugin-card${isExpanded ? " expanded" : ""}`);
+
+        const row = el("div", "plugin-card-row");
+        const iconBox = el("div", "plugin-icon-box");
+        iconBox.style.setProperty("--plugin-color", disp.color);
+        iconBox.append(makeSvgPaths(["M12 2v4", "M12 18v4", "m4.93 4.93 2.83 2.83", "m16.24 16.24 2.83 2.83", "M2 12h4", "M18 12h4"], 16));
+
+        const info = el("div", "plugin-card-info");
+        const titleLine = el("div", "plugin-card-title-line");
+        titleLine.append(el("span", "plugin-card-title", disp.title));
+        if (disp.title !== p.id) {
+          titleLine.append(el("span", "plugin-id-chip", p.id));
+        }
+        if (p.protected) titleLine.append(el("span", "plugin-badge-core", "核心"));
+        if (Array.isArray(p.tools) && p.tools.length > 0) {
+          titleLine.append(el("span", "plugin-badge-count", `${p.tools.length} 工具`));
+        }
+        const errText = p.error || p.loadError;
+        if (errText) titleLine.append(el("span", "plugin-badge-err", "异常"));
+        info.append(titleLine, el("div", "plugin-card-desc", errText || disp.desc));
+
+        const right = el("div", "plugin-card-right");
+        if (!p.protected) {
+          const sw = el("button", `plugin-switch${p.enabled ? " on" : ""}`);
+          sw.type = "button";
+          sw.setAttribute("role", "switch");
+          sw.setAttribute("aria-checked", p.enabled ? "true" : "false");
+          sw.title = p.enabled ? "点击禁用" : "点击启用";
+          sw.append(el("span", "plugin-switch-thumb"));
+          sw.addEventListener("click", async (ev) => {
+            ev.stopPropagation();
+            try {
+              await post(`/api/plugins/${encodeURIComponent(p.id)}/toggle`, { enabled: !p.enabled });
+              showToast(`${disp.title} 已${!p.enabled ? "启用" : "禁用"}`);
+              await refreshPlugins();
+              await refreshState();
+              renderPluginsPage();
+            } catch (err) {
+              showToast(`切换失败: ${err?.message || err}`, "error");
+            }
+          });
+          right.append(sw);
+        }
+
+        row.append(iconBox, info, right);
+        row.addEventListener("click", () => {
+          expandedPluginId = isExpanded ? null : p.id;
+          renderPluginsPage();
+        });
+        card.append(row);
+
+        if (isExpanded) {
+          const detail = el("div", "plugin-card-detail");
+          const metaRow = el("div", "plugin-detail-meta");
+          metaRow.append(
+            el("span", "", `ID: ${p.id}`),
+            el("span", "", `版本: v${p.version || "1.0.0"}`),
+            el("span", "", `来源: ${p.source || "builtin"}`),
+            el("span", "", `状态: ${p.state || (p.enabled ? "active" : "disabled")}`)
+          );
+          if (p.modulePath) {
+            metaRow.append(el("span", "plugin-detail-path", `路径: ${p.modulePath}`));
+          }
+          detail.append(metaRow);
+
+          if (Array.isArray(p.provides) && p.provides.length > 0) {
+            const pWrap = el("div", "plugin-detail-tools");
+            pWrap.append(el("span", "plugin-detail-label", "提供服务："));
+            for (const sName of p.provides) {
+              pWrap.append(el("span", "plugin-tool-tag", sName));
+            }
+            detail.append(pWrap);
+          }
+
+          if (Array.isArray(p.tools) && p.tools.length > 0) {
+            const tWrap = el("div", "plugin-detail-tools");
+            tWrap.append(el("span", "plugin-detail-label", "提供工具："));
+            for (const tName of p.tools) {
+              tWrap.append(el("span", "plugin-tool-tag", tName));
+            }
+            detail.append(tWrap);
+          }
+
+          const acts = el("div", "plugin-detail-actions");
+          if (!p.protected && p.enabled) {
+            const reloadBtn = el("button", "ui-btn small", "热重载");
+            reloadBtn.type = "button";
+            reloadBtn.addEventListener("click", async () => {
+              try {
+                await post(`/api/plugins/${encodeURIComponent(p.id)}/reload`, {});
+                showToast(`已热重载 ${disp.title}`);
+                await refreshPlugins();
+                renderPluginsPage();
+              } catch (err) {
+                showToast(`热重载失败: ${err?.message || err}`, "error");
+              }
+            });
+            acts.append(reloadBtn);
+          }
+          if (acts.childElementCount > 0) detail.append(acts);
+          card.append(detail);
+        }
+
+        grid.append(card);
+      }
+      sec.append(grid);
+    }
+
+    body.append(sec);
+    return filteredItems.length + (panelBlock ? panelsForCat.length : 0);
+  };
+
+  let renderedCount = 0;
+  if (pluginsActiveTab === "all" || pluginsActiveTab === "core") {
+    renderedCount += renderSection("core", bucketAll.core);
+  }
+  if (hasEda && (pluginsActiveTab === "all" || pluginsActiveTab === "eda")) {
+    renderedCount += renderSection("eda", bucketAll.eda, edaPanels);
+  }
+  if (pluginsActiveTab === "all" || pluginsActiveTab === "tools") {
+    renderedCount += renderSection("tools", bucketAll.tools);
+  }
+  if (pluginsActiveTab === "all" || pluginsActiveTab === "other") {
+    renderedCount += renderSection("other", bucketAll.other, otherPanels);
   }
 
-  renderSection("本地与扩展插件", localGroup);
-  renderSection("内置工具与能力", toolGroup);
-  renderSection("核心运行时模块", coreGroup);
+  if (renderedCount === 0) {
+    body.append(el("div", "settings-empty", kw ? "没有匹配的插件或工具" : "当前分类下暂无插件"));
+  }
 }
 
 function toggleDrawer(force) {
@@ -3770,6 +4035,11 @@ function bindEvents() {
       toggleDrawer();
       return;
     }
+    if (ev.key === "Escape" && pluginsViewOpen && $("settings-modal")?.classList.contains("hidden")) {
+      ev.preventDefault();
+      closePluginsPage();
+      return;
+    }
     if (ev.key === "Escape" && state.isRunning) {
       ev.preventDefault();
       void sendCurrentInput();
@@ -3935,8 +4205,13 @@ function bindEvents() {
   $("drawer-backdrop")?.addEventListener("click", () => toggleDrawer(false));
   $("nav-plugins-btn")?.addEventListener("click", () => {
     if (window.innerWidth < 900) toggleDrawer(false);
-    void openPluginsPage();
+    if (pluginsViewOpen) {
+      closePluginsPage();
+    } else {
+      void openPluginsPage();
+    }
   });
+  $("plugins-back-btn")?.addEventListener("click", closePluginsPage);
   $("plugins-refresh-btn")?.addEventListener("click", async () => {
     await refreshPlugins();
     await refreshState();

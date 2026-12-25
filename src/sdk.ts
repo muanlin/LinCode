@@ -80,6 +80,9 @@ export {
 
 export {
   AgentRunnerKey,
+  AgentGuardRegistryKey,
+  type AgentGuard,
+  type AgentGuardRegistry,
   AgentInstructionRegistryKey,
   type AgentInstructionContributor,
   type AgentInstructionInput,

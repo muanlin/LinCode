@@ -8,6 +8,7 @@ import { createGlobTool, createGrepTool } from "../tools/code-search.ts";
 
 export interface CodeSearchPluginConfig {
   rootDir: string;
+  workspaceStateDir?: string | undefined;
 }
 
 export function createCodeSearchToolPlugin(): PluginDefinition<CodeSearchPluginConfig> {
@@ -18,19 +19,25 @@ export function createCodeSearchToolPlugin(): PluginDefinition<CodeSearchPluginC
     requires: [ToolRegistryKey],
 
     validateConfig(raw: unknown): CodeSearchPluginConfig {
-      if (typeof raw === "object" && raw !== null && "rootDir" in raw) {
-        const rootDir = (raw as { rootDir: unknown }).rootDir;
-        if (typeof rootDir === "string" && rootDir.trim() !== "") {
-          return { rootDir };
-        }
+      if (typeof raw === "object" && raw !== null) {
+        const record = raw as Record<string, unknown>;
+        const rootDir =
+          typeof record["rootDir"] === "string" && record["rootDir"].trim() !== ""
+            ? record["rootDir"]
+            : process.cwd();
+        const workspaceStateDir =
+          typeof record["workspaceStateDir"] === "string" && record["workspaceStateDir"].trim() !== ""
+            ? record["workspaceStateDir"].trim()
+            : undefined;
+        return { rootDir, workspaceStateDir };
       }
       return { rootDir: process.cwd() };
     },
 
     activate(ctx, config) {
       const registry = ctx.get(ToolRegistryKey);
-      ctx.onDispose(registry.register(createGlobTool({ rootDir: config.rootDir })));
-      ctx.onDispose(registry.register(createGrepTool({ rootDir: config.rootDir })));
+      ctx.onDispose(registry.register(createGlobTool(config)));
+      ctx.onDispose(registry.register(createGrepTool(config)));
     }
   };
 }

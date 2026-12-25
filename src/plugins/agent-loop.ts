@@ -22,6 +22,7 @@ import {
   loadWorkspaceInstructions
 } from "../context/project-memory.ts";
 import {
+  AgentGuardRegistryKey,
   AgentRunnerKey,
   AgentInstructionRegistryKey,
   CompactionServiceKey,
@@ -160,6 +161,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
     optionalRequires: [
       ModeServiceKey,
       CompactionServiceKey,
+      AgentGuardRegistryKey,
       AgentInstructionRegistryKey,
       TaskPlanServiceKey
     ],
@@ -526,6 +528,9 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             );
           };
 
+          const guards = ctx.getOptional(AgentGuardRegistryKey);
+          let pending: string | undefined;
+          let lastReminder: string | undefined;
           const runModelStep = async (req: ModelRequest, step: number): Promise<ModelResponse> => {
             stepStreamedText = "";
             if (typeof model.completeStream === "function") {
@@ -536,7 +541,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 } else if (ev.type === "text_delta") {
                   stepStreamedText += ev.delta;
                   // 收尾时先缓冲正文，避免将模型输出的伪工具调用流式显示给用户。
-                  if (!budgetWrapupDone) await ctx.emit("agent:text:delta", { delta: ev.delta, step });
+                  if (!budgetWrapupDone && !pending) await ctx.emit("agent:text:delta", { delta: ev.delta, step });
                 } else if (ev.type === "done") {
                   finalResponse = ev.response;
                 }
@@ -552,7 +557,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             }
             if (res.content.length > 0) {
               stepStreamedText = res.content;
-              if (!budgetWrapupDone) await ctx.emit("agent:text:delta", { delta: res.content, step });
+              if (!budgetWrapupDone && !pending) await ctx.emit("agent:text:delta", { delta: res.content, step });
             }
             return res;
           };
@@ -641,6 +646,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               const insertAt = transientSystems.length + baseMessages.filter((message) => message.role === "system").length;
               messages.splice(insertAt, 0, ...instructions.map((content) => ({ role: "system" as const, content })));
             }
+            pending = guards?.pending();
             const modelToolSpecs = budgetWrapupDone ? [] : getModelToolSpecs();
             await ctx.emit("agent:prompt:built", {
               step: steps,
@@ -722,7 +728,15 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               const reply = [summary, toolBudgetEndReason].filter(Boolean).join("\n\n");
               response = { ...response, content: reply, toolCalls: undefined, finishReason: "stop" };
               stepStreamedText = "";
-              await ctx.emit("agent:text:delta", { delta: reply, step: steps });
+              if (!pending) await ctx.emit("agent:text:delta", { delta: reply, step: steps });
+            }
+            // 先验收再发布终态。给模型一次按当前阻碍继续调度的机会。
+            const premature = pending && !response.toolCalls?.length ? pending : undefined;
+            if (premature) {
+              response = { ...response, content: premature, finishReason: "stop" };
+              stepStreamedText = "";
+            } else if (pending && response.content) {
+              await ctx.emit("agent:text:delta", { delta: response.content, step: steps });
             }
             await ctx.emit("agent:step:end", {
               step: steps,
@@ -740,6 +754,17 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               if (accumulatedUsage) delete accumulatedUsage.cachedPromptTokens;
             }
 
+            if (premature && !signal?.aborted && !ctx.signal.aborted) {
+              if (!toolBudgetEndReason && steps < config.maxSteps && lastReminder !== premature) {
+                lastReminder = premature;
+                steeringHint = premature;
+                continue;
+              }
+              const reason = [premature, toolBudgetEndReason].filter(Boolean).join("\n");
+              await ctx.emit("agent:text:delta", { delta: reason, step: steps });
+              append({ role: "assistant", content: reason, modelId: model.name });
+              return finishTurn({ status: "blocked", reply: reason, steps, toolCallsExecuted }, reason);
+            }
             const toolCalls = response.toolCalls ?? [];
             if (toolCalls.length === 0 && response.content.trim() === "") {
               if (response.finishReason === "length") {

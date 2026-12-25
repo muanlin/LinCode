@@ -797,4 +797,60 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("POST /api/sessions/batch-delete 批量删除已归档会话并幂等跳过不存在的 ID", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-batch-del-"));
+    let runtime: PluginRuntime | undefined;
+    try {
+      runtime = await startFromAppConfig(
+        {
+          plugins: [
+            { id: "model-mock", config: { replies: ["ok"] } },
+            { id: "mode-manager", config: { defaultMode: "build", defaultPermission: "allow-all" } },
+            { id: "policy-mode", config: { rootDir: dir } },
+            { id: "tools" },
+            { id: "storage-jsonl", config: { dir: join(dir, "sessions"), sessionId: "keep-active" } },
+            { id: "session-manager" },
+            { id: "context-basic" },
+            { id: "agent-loop", config: { rootDir: dir } },
+            { id: "web-ui", config: { port: 0, rootDir: dir } }
+          ]
+        },
+        { includeCli: false, silentLogger: true, rootDir: dir, persistPluginState: false }
+      );
+      const web = runtime.getService(WebServerServiceKey);
+      const baseUrl = web.getInfo().url.replace(/\/$/, "");
+      const headers = {
+        Authorization: `Bearer ${web.getAuthToken()}`,
+        "Content-Type": "application/json"
+      };
+      const sessionSvc = runtime.getService((await import("../../src/contracts/services.ts")).SessionServiceKey);
+      sessionSvc.append({ role: "user", content: "active msg" });
+      await fetch(`${baseUrl}/api/sessions`, { method: "POST", headers, body: JSON.stringify({ sessionId: "arch-1" }) });
+      sessionSvc.append({ role: "user", content: "arch 1 msg" });
+      await fetch(`${baseUrl}/api/sessions`, { method: "POST", headers, body: JSON.stringify({ sessionId: "arch-2" }) });
+      sessionSvc.append({ role: "user", content: "arch 2 msg" });
+      await fetch(`${baseUrl}/api/sessions/keep-active/switch`, { method: "POST", headers });
+
+      const batchRes = await fetch(`${baseUrl}/api/sessions/batch-delete`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ sessionIds: ["arch-1", "arch-2", "missing-id"] })
+      });
+      assert.equal(batchRes.status, 200);
+      const body = (await batchRes.json()) as {
+        ok: boolean;
+        deletedIds: string[];
+        notFoundIds: string[];
+        deletedCount: number;
+      };
+      assert.equal(body.ok, true);
+      assert.equal(body.deletedCount, 2);
+      assert.deepEqual(body.deletedIds.sort(), ["arch-1", "arch-2"]);
+      assert.deepEqual(body.notFoundIds, ["missing-id"]);
+    } finally {
+      if (runtime) await runtime.shutdown();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

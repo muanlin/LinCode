@@ -96,34 +96,26 @@ function compactHistoricalToolArguments(toolName: string, rawArguments: string, 
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
       const record = parsed as Record<string, unknown>;
       const kept: Record<string, unknown> = {};
-      const omittedKeys: string[] = [];
       for (const [k, v] of Object.entries(record)) {
-        if (PRESERVED_ARG_KEYS.has(k)) {
-          const serialized = JSON.stringify(v);
-          if (serialized !== undefined && serialized.length <= 160) {
-            kept[k] = v;
-            continue;
-          }
+        const serialized = JSON.stringify(v);
+        if (PRESERVED_ARG_KEYS.has(k) && serialized !== undefined && serialized.length <= 160) {
+          kept[k] = v;
+        } else if (serialized !== undefined && serialized.length <= 64) {
+          kept[k] = v;
+        } else {
+          kept[k] = "[已省略]";
         }
-        omittedKeys.push(k);
       }
-      const summary = JSON.stringify({
-        ...kept,
-        _omittedArgs: omittedKeys,
-        _originalChars: rawArguments.length
-      });
+      const summary = JSON.stringify(kept);
       if (summary.length <= Math.max(maxChars, 160)) {
         return summary;
       }
     }
   } catch {
-    // 非法 JSON 参数回退到最小合法摘要桩
+    // 非法 JSON 参数回退到最小合法空对象
   }
-  return JSON.stringify({
-    _omitted: true,
-    tool: toolName,
-    _originalChars: rawArguments.length
-  });
+  void toolName;
+  return "{}";
 }
 
 function projectHistoricalAssistant(

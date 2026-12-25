@@ -33,7 +33,7 @@ import {
 } from "../../contracts/services.ts";
 import { resolveSafeWritePath } from "../../core/shared/path-guard.ts";
 import { normalizeWorkspaceStateDir } from "../../config/workspace-config.ts";
-import { JsonlSessionStore, SESSION_FORMAT_VERSION } from "../../storage/jsonl-store.ts";
+import { JsonlSessionStore, SESSION_FORMAT_VERSION, summarizeJsonlSessionFile } from "../../storage/jsonl-store.ts";
 import { buildSessionTranscript } from "../../storage/session-transcript.ts";
 import { formatAsMarkdown } from "../../storage/session-markdown.ts";
 import {
@@ -41,6 +41,7 @@ import {
   buildPreview,
   createUniqueSessionId,
   formatAsJsonl,
+  formatPreviewText,
   makeSnippet,
   validateSessionId
 } from "./helpers.ts";
@@ -97,6 +98,11 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
 
       const sessionDir =
         config.dir ?? session.getStorageDir?.() ?? resolve(config.rootDir, config.workspaceStateDir, "sessions");
+
+      const diskSummaryCache = new Map<
+        string,
+        { mtimeMs: number; size: number; messageCount: number; preview: string; updatedAt: string }
+      >();
 
       const loadSessionMessages = async (targetId: string): Promise<ChatMessage[]> => {
         const currentId = session.getSessionId?.() ?? "default";
@@ -159,6 +165,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
             throw err;
           }
         }
+        diskSummaryCache.delete(oldId);
 
         await ctx.emit("session:active-deleted", { oldSessionId: oldId, newSessionId: result.sessionId });
         return result;
@@ -242,57 +249,99 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           const allIds = await readAllSessionIds();
           const summaries: SessionSummary[] = [];
 
-          for (const id of allIds) {
-            if (id === currentId) {
-              const history = session.getHistory();
-              const hasNonSystem = history.some((m) => m.role !== "system");
-              let updatedAt: string | undefined;
-              try {
-                const st = await stat(resolve(sessionDir, `${id}.jsonl`));
-                updatedAt = st.mtime.toISOString();
-              } catch {
-                // 内存会话或尚未发出首条消息的懒落盘会话
-              }
-              if (!hasNonSystem && updatedAt === undefined) {
-                continue;
-              }
+          if (allIds.has(currentId)) {
+            const history = session.getHistory();
+            const hasNonSystem = history.some((m) => m.role !== "system");
+            let updatedAt: string | undefined;
+            try {
+              const st = await stat(resolve(sessionDir, `${currentId}.jsonl`));
+              updatedAt = st.mtime.toISOString();
+            } catch {
+              // 内存会话或尚未发出首条消息的懒落盘会话
+            }
+            if (hasNonSystem || updatedAt !== undefined) {
               summaries.push({
-                sessionId: id,
+                sessionId: currentId,
                 messageCount: history.length,
                 updatedAt: updatedAt ?? new Date().toISOString(),
                 preview: buildPreview(history),
                 active: true
               });
-              continue;
+            }
+          }
+
+          const otherIds = [...allIds].filter((id) => id !== currentId);
+          const loadOtherSummary = async (id: string): Promise<SessionSummary | undefined> => {
+            const filePath = resolve(sessionDir, `${id}.jsonl`);
+            try {
+              const st = await stat(filePath);
+              if (st.isFile()) {
+                const cached = diskSummaryCache.get(id);
+                if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+                  return {
+                    sessionId: id,
+                    messageCount: cached.messageCount,
+                    updatedAt: cached.updatedAt,
+                    preview: cached.preview,
+                    active: false
+                  };
+                }
+                const summary = await summarizeJsonlSessionFile(filePath, id);
+                if (!summary) {
+                  return undefined;
+                }
+                const preview = formatPreviewText(summary.firstUserContent ?? summary.firstNonSystemContent);
+                const updatedAt = st.mtime.toISOString();
+                diskSummaryCache.set(id, {
+                  mtimeMs: st.mtimeMs,
+                  size: st.size,
+                  messageCount: summary.messageCount,
+                  preview,
+                  updatedAt
+                });
+                return {
+                  sessionId: id,
+                  messageCount: summary.messageCount,
+                  updatedAt,
+                  preview,
+                  active: false
+                };
+              }
+            } catch (err: unknown) {
+              if (!(err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT")) {
+                // 忽略损坏或无法读取的会话文件
+                return undefined;
+              }
             }
 
+            // 仅当磁盘无对应 .jsonl（如 session-memory 内存后端）时才回退读取内存会话
             const memMsgs = await session.getSessionMessages?.(id);
             if (memMsgs !== undefined) {
-              summaries.push({
+              return {
                 sessionId: id,
                 messageCount: memMsgs.length,
                 updatedAt: new Date().toISOString(),
                 preview: buildPreview(memMsgs),
                 active: false
-              });
-              continue;
+              };
             }
+            return undefined;
+          };
 
-            try {
-              const filePath = resolve(sessionDir, `${id}.jsonl`);
-              const [st, report] = await Promise.all([
-                stat(filePath),
-                new JsonlSessionStore(sessionDir, id).recover()
-              ]);
-              summaries.push({
-                sessionId: id,
-                messageCount: report.messages.length,
-                updatedAt: st.mtime.toISOString(),
-                preview: buildPreview(report.messages),
-                active: false
-              });
-            } catch {
-              // 忽略损坏或无法恢复的会话文件
+          const BATCH_SIZE = 8;
+          for (let i = 0; i < otherIds.length; i += BATCH_SIZE) {
+            const batch = otherIds.slice(i, i + BATCH_SIZE);
+            const results = await Promise.all(batch.map(loadOtherSummary));
+            for (const item of results) {
+              if (item) {
+                summaries.push(item);
+              }
+            }
+          }
+
+          for (const cachedId of diskSummaryCache.keys()) {
+            if (!allIds.has(cachedId)) {
+              diskSummaryCache.delete(cachedId);
             }
           }
 
@@ -464,6 +513,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           if (!deletedMemory && !deletedDisk) {
             throw new Error(`会话 '${validId}' 不存在`);
           }
+          diskSummaryCache.delete(validId);
           await ctx.emit("session:deleted", { sessionId: validId });
         },
 
@@ -474,6 +524,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
 
       const disposers: Disposer[] = [];
       ctx.onDispose(() => {
+        diskSummaryCache.clear();
         for (let i = disposers.length - 1; i >= 0; i -= 1) {
           disposers[i]!();
         }

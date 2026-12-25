@@ -22,14 +22,18 @@ export function createUniqueSessionId(existingIds: ReadonlySet<string>): string 
   return `ses_${stamp}_${Date.now().toString(36)}`;
 }
 
+export function formatPreviewText(raw: string | undefined): string {
+  if (!raw || raw.trim() === "") {
+    return "(空会话)";
+  }
+  const singleLine = raw.replace(/\r?\n/g, " ").trim();
+  return singleLine.length > 48 ? `${singleLine.slice(0, 45)}...` : singleLine;
+}
+
 export function buildPreview(messages: readonly ChatMessage[]): string {
   const firstUser = messages.find((m) => m.role === "user" && m.content.trim() !== "");
   const target = firstUser ?? messages.find((m) => m.role !== "system" && m.content.trim() !== "");
-  if (!target) {
-    return "(空会话)";
-  }
-  const singleLine = target.content.replace(/\r?\n/g, " ").trim();
-  return singleLine.length > 48 ? `${singleLine.slice(0, 45)}...` : singleLine;
+  return formatPreviewText(target?.content);
 }
 
 export function formatAsJsonl(sessionId: string, messages: readonly ChatMessage[]): string {

@@ -12,17 +12,30 @@
 export const TOOL_NAME_ALIASES: ReadonlyMap<string, string> = new Map([
   ["bash", "run_command"],
   ["Bash", "run_command"],
+  ["pwsh", "run_command"],
+  ["powershell", "run_command"],
+  ["shell", "run_command"],
+  ["read", "read_file"],
   ["Read", "read_file"],
+  ["ReadImage", "read_image"],
+  ["write", "write_file"],
   ["Write", "write_file"],
+  ["edit", "edit_file"],
   ["Edit", "edit_file"],
   ["Grep", "grep"],
   ["Glob", "glob"],
   ["rename_file", "move_file"],
   ["mkdir", "create_directory"],
   ["stat_file", "file_info"],
+  ["ls", "list_files"],
   ["LS", "list_files"],
   ["WebFetch", "web_fetch"],
-  ["WebSearch", "web_search"]
+  ["WebSearch", "web_search"],
+  ["todowrite", "update_plan"],
+  ["TodoWrite", "update_plan"],
+  ["todo_write", "update_plan"],
+  ["ask_user", "question"],
+  ["AskUserQuestion", "question"]
 ]);
 
 /** 其他 Agent 的字段名 -> LinCode 字段名（仅当目标字段存在于 schema 且参数中尚未提供时生效） */
@@ -33,7 +46,10 @@ const FIELD_ALIASES: ReadonlyMap<string, string> = new Map([
   ["old_string", "target"],
   ["oldString", "target"],
   ["new_string", "replacement"],
-  ["newString", "replacement"]
+  ["newString", "replacement"],
+  ["replace_all", "replaceAll"],
+  ["include", "glob"],
+  ["cmd", "command"]
 ]);
 
 export interface RepairedToolCall {
@@ -95,6 +111,14 @@ function repairObject(args: Record<string, unknown>, schema: unknown, depth: num
   let changed = false;
 
   for (const [key, value] of Object.entries(args)) {
+    if (
+      properties[key] === undefined &&
+      (key === "_omittedArgs" || key === "_originalChars" || key === "_omitted")
+    ) {
+      delete result[key];
+      changed = true;
+      continue;
+    }
     if (properties[key] === undefined && FIELD_ALIASES.has(key)) {
       const target = FIELD_ALIASES.get(key)!;
       if (properties[target] !== undefined && !(target in args)) {
@@ -122,6 +146,31 @@ function repairObject(args: Record<string, unknown>, schema: unknown, depth: num
       const nested = repairObject(value, childSchema, depth + 1);
       if (nested.changed) {
         result[key] = nested.value;
+        changed = true;
+      }
+      continue;
+    }
+    if (
+      type === "array" &&
+      Array.isArray(value) &&
+      depth < 3 &&
+      isSchemaObject(childSchema) &&
+      isSchemaObject(childSchema["items"]) &&
+      declaredType(childSchema["items"]) === "object"
+    ) {
+      const itemSchema = childSchema["items"];
+      let arrayChanged = false;
+      const repairedItems = value.map((elem) => {
+        if (!isSchemaObject(elem)) return elem;
+        const nested = repairObject(elem, itemSchema, depth + 1);
+        if (nested.changed) {
+          arrayChanged = true;
+          return nested.value;
+        }
+        return elem;
+      });
+      if (arrayChanged) {
+        result[key] = repairedItems;
         changed = true;
       }
     }

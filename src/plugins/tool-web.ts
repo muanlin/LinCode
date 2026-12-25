@@ -15,7 +15,7 @@ export interface WebToolsPluginConfig {
   fetchTimeoutMs?: number | undefined;
   /** web_fetch 响应体大小上限（字节），默认 1 MiB，上限 8 MiB */
   maxResponseBytes?: number | undefined;
-  /** 搜索后端：auto（默认，按已配置的密钥自动选择）| duckduckgo | tavily | brave | searxng */
+  /** 搜索后端：auto（默认，按已配置的密钥自动选择）| duckduckgo | tavily | brave | exa | searxng */
   searchProvider?: WebSearchProvider | undefined;
   /** 搜索默认返回条数，默认 5，上限 10 */
   searchMaxResults?: number | undefined;
@@ -25,7 +25,7 @@ export interface WebToolsPluginConfig {
   searxngBaseUrl?: string | undefined;
 }
 
-const VALID_PROVIDERS = new Set<WebSearchProvider>(["auto", "duckduckgo", "tavily", "brave", "searxng"]);
+const VALID_PROVIDERS = new Set<WebSearchProvider>(["auto", "duckduckgo", "tavily", "brave", "exa", "searxng"]);
 
 function readPositiveInt(raw: unknown, fallback: number, max: number): number {
   return typeof raw === "number" && Number.isInteger(raw) && raw > 0

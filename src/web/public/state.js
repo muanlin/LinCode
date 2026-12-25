@@ -110,6 +110,7 @@ export const state = {
   activeProvider: null,
   configFiles: { modelsPath: null, credentialsPath: null },
   sessions: [],
+  sessionsLoaded: false,
   taskPlan: { steps: [], updatedAt: "" },
   fileDiffs: [],
   selectedFileIndex: 0,

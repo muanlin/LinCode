@@ -8,6 +8,7 @@ import { PLUGIN_API_VERSION, type PluginDefinition } from "../../src/contracts/p
 import type { ToolDefinition } from "../../src/contracts/tool.ts";
 import type { ModelProvider, ModelRequest } from "../../src/contracts/model.ts";
 import {
+  AgentGuardRegistryKey,
   AgentRunnerKey,
   ModelProviderKey,
   PolicyServiceKey,
@@ -23,6 +24,38 @@ import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { createTaskPlanPlugin } from "../../src/plugins/task-plan.ts";
 import { calculatorTool } from "../../src/tools/calculator.ts";
+
+test("业务验收可拒绝越序工具和过早终态，反馈后允许继续，卸载后恢复原行为", async () => {
+  const call = { id: "guard", name: "commit_result", rawArguments: "{}" };
+  let committed = false;
+  const provider = new MockModelProvider([
+    { content: "", finishReason: "tool_calls", toolCalls: [call] }, "虚假完成", "仍然未通过",
+    "过早结束", { content: "", finishReason: "tool_calls", toolCalls: [{ ...call, id: "retry" }] },
+    "验收通过", "普通答复"
+  ]);
+  const runtime = await startAgentRuntime({ provider, tools: [{
+    name: call.name, description: "commit", parameters: { type: "object", properties: {} },
+    async execute() { committed = true; return "ok"; }
+  }] });
+  try {
+    let allow = false;
+    const dispose = runtime.getService(AgentGuardRegistryKey).register({
+      async beforeTool(name) { return !allow && name === call.name ? "越序" : undefined; },
+      pending() { return committed ? undefined : "等待确认"; }
+    });
+    const agent = runtime.getService(AgentRunnerKey);
+    const blocked = await agent.runTurn("先提交");
+    assert.equal(blocked.status, "blocked");
+    assert.equal(blocked.reply, "等待确认");
+    assert.equal(committed, false);
+    assert.doesNotMatch(JSON.stringify(runtime.getService(SessionServiceKey).getHistory()), /虚假完成|仍然未通过/);
+    allow = true;
+    assert.equal((await agent.runTurn("现在确认")).reply, "验收通过");
+    await dispose();
+    committed = false;
+    assert.equal((await agent.runTurn("其他任务")).reply, "普通答复");
+  } finally { await runtime.shutdown(); }
+});
 
 const silentLogger = () => ({ info: () => {}, warn: () => {}, error: () => {} });
 

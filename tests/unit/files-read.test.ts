@@ -22,7 +22,13 @@ import { createAgentLoopPlugin } from "../../src/plugins/agent-loop.ts";
 import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
 import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
-import { createListFilesTool, createReadFileTool } from "../../src/tools/files-read.ts";
+import {
+  createListFilesTool,
+  createReadFileTool,
+  createReadImageTool,
+  parseImageDimensions,
+  sniffImageMediaType
+} from "../../src/tools/files-read.ts";
 
 test("只读文件工具与路径越界防御测试", async (t) => {
   const workDir = await mkdtemp(join(tmpdir(), "lincode-p3-"));
@@ -187,5 +193,33 @@ test("只读文件工具与路径越界防御测试", async (t) => {
     await mkdir(join(workDir, ".GIT"), { recursive: true });
     await writeFile(join(workDir, ".GIT", "config"), "[core]", "utf-8");
     await assert.rejects(() => readTool.execute({ path: ".GIT/config" }), /敏感路径/);
+  });
+
+  await t.test("read_image 支持 PNG 魔数/尺寸解析、base64 多模态返回与扩展名错配拦截", async () => {
+    const png = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x10, // width = 16
+      0x00, 0x00, 0x00, 0x08  // height = 8
+    ]);
+    assert.equal(sniffImageMediaType(png), "image/png");
+    assert.deepEqual(parseImageDimensions(png, "image/png"), { width: 16, height: 8 });
+
+    await writeFile(join(workDir, "sample.png"), png);
+    await writeFile(join(workDir, "wrong.jpg"), png);
+    const imgTool = createReadImageTool({ rootDir: workDir });
+    const rich = await imgTool.executeRich!({ path: "sample.png" });
+    assert.match(rich.output, /image\/png, 16x8 px, 24 bytes/);
+    assert.equal(rich.contentParts?.[0]?.type, "image");
+    if (rich.contentParts?.[0]?.type === "image") {
+      const source = rich.contentParts[0].source;
+      assert.equal(source.type, "base64");
+      if (source.type === "base64") {
+        assert.equal(source.mediaType, "image/png");
+        assert.equal(source.data, png.toString("base64"));
+      }
+    }
+
+    await assert.rejects(() => imgTool.executeRich!({ path: "wrong.jpg" }), /实际内容为 image\/png/);
   });
 });

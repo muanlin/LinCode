@@ -7,6 +7,8 @@
 
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
+  AgentGuardRegistryKey,
+  type AgentGuard,
   HookServiceKey,
   PolicyServiceKey,
   ToolExecutorKey,
@@ -192,7 +194,7 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
     apiVersion: PLUGIN_API_VERSION,
     requires: [PolicyServiceKey],
     optionalRequires: [HookServiceKey],
-    provides: [ToolRegistryKey, ToolExecutorKey],
+    provides: [ToolRegistryKey, ToolExecutorKey, AgentGuardRegistryKey],
 
     validateConfig(raw: unknown): ToolsPluginConfig {
       let toolTimeoutMs = DEFAULT_TOOL_TIMEOUT_MS;
@@ -220,6 +222,20 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
     activate(ctx, config) {
       const policy = ctx.get(PolicyServiceKey);
       const hooks = ctx.getOptional(HookServiceKey);
+      const guards = new Set<AgentGuard>();
+      ctx.provide(AgentGuardRegistryKey, {
+        register(guard) {
+          guards.add(guard);
+          return () => { guards.delete(guard); };
+        },
+        pending() {
+          for (const guard of guards) {
+            const reason = guard.pending();
+            if (reason) return reason;
+          }
+          return undefined;
+        }
+      });
       const map = new Map<string, ToolDefinition>();
       const outputReferences = new Map<string, string>();
       const redactor = config.redactSecrets ? createSecretRedactor(process.env) : undefined;
@@ -438,7 +454,7 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
 
             if (hooks) {
               const preOutcome = await hooks.runPreToolUse(
-                { callId: call.id, toolName: call.name, args },
+                { callId: call.id, toolName: effectiveToolName, args },
                 signal
               );
               if (!preOutcome.allow) {
@@ -459,6 +475,13 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
               }
             }
 
+            for (const guard of guards) {
+              const reason = await guard.beforeTool(effectiveToolName, structuredClone(args));
+              if (reason) return {
+                callId: call.id, toolName: call.name, ok: false, executed: false, output: reason,
+                outcome: { version: 1, category: "business", status: "failed", retryAdvice: "correct-input", message: reason }
+              };
+            }
             executionStarted = true;
             const rawResult = await executeWithAbortRace(tool, args, config.toolTimeoutMs, signal);
             const richOutput = isToolRichOutput(rawResult) ? rawResult : undefined;
@@ -514,7 +537,7 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
               businessOutcome?.status === "failed" || businessOutcome?.status === "unknown";
             if (hooks) {
               const postOutcome = await hooks.runPostToolUse(
-                { callId: call.id, toolName: call.name, args, ok: !businessFailed, output },
+                { callId: call.id, toolName: effectiveToolName, args, ok: !businessFailed, output },
                 signal
               );
               if (!postOutcome.allow) {

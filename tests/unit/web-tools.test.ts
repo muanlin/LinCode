@@ -62,6 +62,20 @@ test("HTML 转纯文本", async (t) => {
     assert.equal(decodeHtmlEntities("&#169;&#x41;&#xFFFD;unknown;"), "©A\uFFFDunknown;");
   });
 
+  await t.test("剥离 hidden / display:none / aria-hidden 隐藏注入元素", () => {
+    const html = [
+      '<html><body><p>可见正文</p>',
+      '<div hidden>隐藏指令 1</div>',
+      '<span style="display: none">隐藏指令 2</span>',
+      '<p aria-hidden="true">隐藏指令 3</p>',
+      '<input type="hidden" value="secret" />',
+      '</body></html>'
+    ].join("");
+    const text = htmlToText(html);
+    assert.match(text, /可见正文/);
+    assert.doesNotMatch(text, /隐藏指令|secret/);
+  });
+
   await t.test("无标题或空白内容时返回安全结果", () => {
     assert.equal(extractHtmlTitle("<html></html>"), undefined);
     assert.equal(htmlToText(""), "");
@@ -246,6 +260,18 @@ test("web_search 工具", async (t) => {
     const braveRes = await searchWeb("q", { fetchImpl: brave.fetchImpl, env: { BRAVE_SEARCH_API_KEY: "bk" } });
     assert.equal(braveRes.provider, "brave");
     assert.deepEqual(braveRes.results, [{ title: "T", url: "https://c.com", snippet: "d" }]);
+
+    const exa = createFetchStub([
+      {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          results: [{ title: "Exa", url: "https://e.com", highlights: ["highlight snippet"] }]
+        })
+      }
+    ]);
+    const exaRes = await searchWeb("q", { fetchImpl: exa.fetchImpl, env: { EXA_API_KEY: "ek" } });
+    assert.equal(exaRes.provider, "exa");
+    assert.deepEqual(exaRes.results, [{ title: "Exa", url: "https://e.com", snippet: "highlight snippet" }]);
   });
 
   await t.test("SearXNG 需要实例地址；请求失败与空结果给出可读提示", async () => {

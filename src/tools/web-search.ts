@@ -11,7 +11,7 @@
 import type { ToolDefinition } from "../contracts/tool.ts";
 import { decodeHtmlEntities } from "./html-text.ts";
 
-export type WebSearchProvider = "auto" | "duckduckgo" | "tavily" | "brave" | "searxng";
+export type WebSearchProvider = "auto" | "duckduckgo" | "tavily" | "brave" | "exa" | "searxng";
 
 export interface WebSearchOptions {
   /** 搜索后端，默认 auto */
@@ -41,7 +41,8 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const ENDPOINTS = {
   duckduckgo: "https://html.duckduckgo.com/html/",
   tavily: "https://api.tavily.com/search",
-  brave: "https://api.search.brave.com/res/v1/web/search"
+  brave: "https://api.search.brave.com/res/v1/web/search",
+  exa: "https://api.exa.ai/search"
 } as const;
 
 type ResolvedProvider = Exclude<WebSearchProvider, "auto">;
@@ -55,6 +56,9 @@ function resolveProvider(requested: WebSearchProvider, env: Readonly<Record<stri
   }
   if (env["BRAVE_SEARCH_API_KEY"]?.trim()) {
     return "brave";
+  }
+  if (env["EXA_API_KEY"]?.trim()) {
+    return "exa";
   }
   return "duckduckgo";
 }
@@ -128,7 +132,10 @@ function readString(record: Record<string, unknown>, key: string): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-export async function searchWeb(query: string, options: WebSearchOptions = {}): Promise<{ provider: ResolvedProvider; results: WebSearchResult[] }> {
+export async function searchWeb(
+  query: string,
+  options: WebSearchOptions & { signal?: AbortSignal | undefined } = {}
+): Promise<{ provider: ResolvedProvider; results: WebSearchResult[] }> {
   const trimmed = query.trim();
   if (trimmed === "") {
     throw new Error("参数校验失败: query 必须是非空字符串");
@@ -138,7 +145,9 @@ export async function searchWeb(query: string, options: WebSearchOptions = {}): 
   const maxResults = Math.min(options.maxResults ?? DEFAULT_MAX_RESULTS, HARD_MAX_RESULTS);
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const provider = resolveProvider(options.provider ?? "auto", env);
-  const signal = AbortSignal.timeout(timeoutMs);
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
+    : AbortSignal.timeout(timeoutMs);
 
   let results: WebSearchResult[];
   try {
@@ -175,6 +184,37 @@ export async function searchWeb(query: string, options: WebSearchOptions = {}): 
         }));
         break;
       }
+      case "exa": {
+        const response = await fetchImpl(ENDPOINTS.exa, {
+          method: "POST",
+          signal,
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": env["EXA_API_KEY"] ?? ""
+          },
+          body: JSON.stringify({
+            query: trimmed,
+            numResults: maxResults,
+            contents: { highlights: true }
+          })
+        });
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        results = parseJsonResults(await response.json(), (item) => {
+          const highlights = item["highlights"];
+          const firstHighlight =
+            Array.isArray(highlights) && typeof highlights[0] === "string"
+              ? highlights[0].trim()
+              : "";
+          return {
+            title: readString(item, "title"),
+            url: readString(item, "url"),
+            snippet: firstHighlight || readString(item, "text") || readString(item, "summary")
+          };
+        });
+        break;
+      }
       case "searxng": {
         const base = options.searxngBaseUrl?.trim().replace(/\/+$/, "") ?? "";
         if (base === "") {
@@ -209,7 +249,7 @@ export async function searchWeb(query: string, options: WebSearchOptions = {}): 
     }
   } catch (err: unknown) {
     const reason = err instanceof Error ? err.message : String(err);
-    throw new Error(`搜索服务 (${provider}) 请求失败：${reason}。可在 tool-web 插件配置中切换 searchProvider，或设置 TAVILY_API_KEY / BRAVE_SEARCH_API_KEY`);
+    throw new Error(`搜索服务 (${provider}) 请求失败：${reason}。可在 tool-web 插件配置中切换 searchProvider，或设置 TAVILY_API_KEY / BRAVE_SEARCH_API_KEY / EXA_API_KEY`);
   }
 
   return { provider, results: uniqueByUrl(results, maxResults) };
@@ -234,7 +274,7 @@ export function createWebSearchTool(options: WebSearchOptions = {}): ToolDefinit
       required: ["query"],
       additionalProperties: false
     },
-    async execute(args: Record<string, unknown>): Promise<string> {
+    async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
       for (const key of Object.keys(args)) {
         if (key !== "query" && key !== "maxResults") {
           throw new Error(`参数校验失败: 存在未知字段 '${key}'`);
@@ -253,7 +293,7 @@ export function createWebSearchTool(options: WebSearchOptions = {}): ToolDefinit
         maxResults = requested;
       }
 
-      const { provider, results } = await searchWeb(query, { ...options, maxResults });
+      const { provider, results } = await searchWeb(query, { ...options, maxResults, signal });
       if (results.length === 0) {
         return `(搜索服务 ${provider} 未返回结果)`;
       }

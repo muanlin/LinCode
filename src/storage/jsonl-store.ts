@@ -28,6 +28,142 @@ export interface RecoveryReport {
   unfinishedToolCallsRecovered: number;
 }
 
+export interface JsonlSessionFileSummary {
+  readonly messageCount: number;
+  readonly firstUserContent?: string | undefined;
+  readonly firstNonSystemContent?: string | undefined;
+}
+
+/**
+ * 轻量扫描 JSONL 会话文件以提取消息数与预览摘要（供会话列表高速加载）：
+ * 不构造完整 ChatMessage[] 或保留大体积消息/parts，仅校验信封与序号连续性，
+ * 容忍尾部半行，并计入未完成 toolCalls 的合成修复数量。
+ */
+export async function summarizeJsonlSessionFile(
+  filePath: string,
+  expectedSessionId: string
+): Promise<JsonlSessionFileSummary | undefined> {
+  let rawContent: string;
+  try {
+    rawContent = await readFile(filePath, "utf-8");
+  } catch (err: unknown) {
+    if (isNodeError(err) && err.code === "ENOENT") {
+      return undefined;
+    }
+    throw err;
+  }
+
+  const lines = rawContent.split(/\r?\n/);
+  while (lines.length > 0 && lines[lines.length - 1] === "") {
+    lines.pop();
+  }
+
+  let validEventCount = 0;
+  let messageCount = 0;
+  let firstUserContent: string | undefined;
+  let firstNonSystemContent: string | undefined;
+  let pendingToolCallIds: Set<string> | undefined;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const isLastLine = i === lines.length - 1;
+
+    if (line.trim() === "") {
+      if (isLastLine) {
+        continue;
+      }
+      throw new Error(`第 ${i + 1} 行为空行，JSONL 中间损坏`);
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      if (isLastLine) {
+        break;
+      }
+      throw new Error(`第 ${i + 1} 行 JSON 损坏，拒绝继续加载`);
+    }
+
+    if (!isRecord(parsed)) {
+      throw new Error("事件格式非法: 不是对象");
+    }
+    const formatVersion = parsed["formatVersion"];
+    if (
+      typeof formatVersion !== "number" ||
+      !Number.isInteger(formatVersion) ||
+      formatVersion < 1 ||
+      formatVersion > SESSION_FORMAT_VERSION
+    ) {
+      throw new Error(`不支持或未知的事件格式版本: ${String(formatVersion)}（当前支持 v${SESSION_FORMAT_VERSION}）`);
+    }
+    if (parsed["sessionId"] !== expectedSessionId) {
+      throw new Error(`会话 ID 不匹配: 期望 '${expectedSessionId}'，实际 '${String(parsed["sessionId"])}'`);
+    }
+    const expectedSeq = validEventCount + 1;
+    if (typeof parsed["seq"] !== "number" || parsed["seq"] !== expectedSeq) {
+      throw new Error(`事件序号不连续: 期望 seq=${expectedSeq}，实际 seq=${String(parsed["seq"])}`);
+    }
+    if (typeof parsed["timestamp"] !== "string") {
+      throw new Error("事件缺少 timestamp 字符串");
+    }
+
+    const type = parsed["type"];
+    if (type === "turn_end") {
+      validEventCount += 1;
+      continue;
+    }
+    if (type !== "message" || !isRecord(parsed["message"])) {
+      throw new Error(`事件类型或负载异常: type=${String(type)}`);
+    }
+
+    const msg = parsed["message"];
+    const role = msg["role"];
+    const content = msg["content"];
+    if (typeof role !== "string" || typeof content !== "string") {
+      throw new Error("事件 message 缺少合法的 role 或 content");
+    }
+
+    validEventCount += 1;
+    messageCount += 1;
+
+    if (content.trim() !== "") {
+      if (firstUserContent === undefined && role === "user") {
+        firstUserContent = content.slice(0, 200);
+      }
+      if (firstNonSystemContent === undefined && role !== "system") {
+        firstNonSystemContent = content.slice(0, 200);
+      }
+    }
+
+    if (role === "assistant" && Array.isArray(msg["toolCalls"]) && msg["toolCalls"].length > 0) {
+      const ids = new Set<string>();
+      for (const tc of msg["toolCalls"]) {
+        if (isRecord(tc) && typeof tc["id"] === "string") {
+          ids.add(tc["id"]);
+        }
+      }
+      pendingToolCallIds = ids.size > 0 ? ids : undefined;
+    } else if (role === "tool") {
+      if (pendingToolCallIds && typeof msg["toolCallId"] === "string") {
+        pendingToolCallIds.delete(msg["toolCallId"]);
+      }
+    } else {
+      pendingToolCallIds = undefined;
+    }
+  }
+
+  messageCount += pendingToolCallIds?.size ?? 0;
+  if (messageCount === 0) {
+    return undefined;
+  }
+  return {
+    messageCount,
+    ...(firstUserContent !== undefined ? { firstUserContent } : {}),
+    ...(firstNonSystemContent !== undefined ? { firstNonSystemContent } : {})
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }

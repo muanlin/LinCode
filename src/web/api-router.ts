@@ -502,6 +502,92 @@ export function createWebApiHandler(
       return;
     }
 
+    if (method === "POST" && pathname === "/api/sessions/batch-delete") {
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+      const rawIds = body["sessionIds"];
+      if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > 500) {
+        throw new HttpError(400, "sessionIds 必须是包含 1-500 项的非空数组");
+      }
+      const uniqueIds: string[] = [];
+      const seen = new Set<string>();
+      for (const item of rawIds) {
+        if (typeof item !== "string") {
+          throw new HttpError(400, "sessionIds 中的每一项必须是字符串");
+        }
+        const valid = assertSessionId(item.trim());
+        if (!seen.has(valid)) {
+          seen.add(valid);
+          uniqueIds.push(valid);
+        }
+      }
+      try {
+        const summary = await withIdle(async () => {
+          const deletedIds: string[] = [];
+          const notFoundIds: string[] = [];
+          let activeReset = false;
+          for (const id of uniqueIds) {
+            if (deps.sessionManager) {
+              if (id === currentSessionId() && deps.sessionManager.deleteActiveSession) {
+                await deps.sessionManager.deleteActiveSession();
+                deletedIds.push(id);
+                activeReset = true;
+              } else {
+                try {
+                  await deps.sessionManager.deleteSession(id);
+                  deletedIds.push(id);
+                } catch (err: unknown) {
+                  const code =
+                    err instanceof Error && "code" in err
+                      ? String((err as NodeJS.ErrnoException).code ?? "")
+                      : "";
+                  const msg = err instanceof Error ? err.message : String(err);
+                  if (code === "ENOENT" || msg.includes("不存在")) {
+                    notFoundIds.push(id);
+                  } else {
+                    throw err;
+                  }
+                }
+              }
+            } else if (deps.sessionService.deleteSession) {
+              const ok = await deps.sessionService.deleteSession(id);
+              if (ok) {
+                deletedIds.push(id);
+              } else {
+                notFoundIds.push(id);
+              }
+            } else {
+              notFoundIds.push(id);
+            }
+          }
+          return {
+            ok: true,
+            deletedIds,
+            notFoundIds,
+            deletedCount: deletedIds.length,
+            activeReset,
+            currentSessionId: currentSessionId()
+          };
+        });
+        sendJson(res, 200, summary);
+        return;
+      } catch (err: unknown) {
+        if (err instanceof HttpError) {
+          throw err;
+        }
+        const code =
+          err instanceof Error && "code" in err
+            ? String((err as NodeJS.ErrnoException).code ?? "")
+            : "";
+        if (code === "EPERM" || code === "EACCES") {
+          throw new HttpError(
+            403,
+            "无法删除会话文件：目录权限拒绝删除（请检查工作区会话目录的文件系统权限）"
+          );
+        }
+        throw new HttpError(400, err instanceof Error ? err.message : "批量删除会话失败");
+      }
+    }
+
     if (method === "GET" && pathname === "/api/trajectory") {
       sendJson(res, 200, { turns: deps.trajectoryService?.getTurns() ?? [] });
       return;

@@ -148,13 +148,18 @@
         </footer>
       </section>
 
-      <!-- DeepSeek Harness 风格全页式「插件」管理视图（合并工具与插件） -->
+      <!-- 全页式「插件」管理视图（显式返回会话 + 分类排版） -->
       <section id="plugins-screen" class="plugins-screen hidden" aria-label="插件与工具管理">
         <div class="plugins-page-inner">
+          <div class="plugins-back-row">
+            <button id="plugins-back-btn" class="plugins-back-btn" type="button" title="返回当前会话 (Esc)">
+              ← 返回工作台
+            </button>
+          </div>
           <header class="plugins-page-head">
             <div>
               <h1 class="plugins-page-title">插件</h1>
-              <p class="plugins-page-sub">安装、启用和配置内置能力、工具与扩展插件</p>
+              <p class="plugins-page-sub">安装、启用和配置核心插件、EDA 工具、内置工具与其他扩展能力</p>
             </div>
             <div class="plugins-page-actions">
               <button id="plugins-refresh-btn" class="ui-btn small" type="button">刷新</button>
@@ -162,11 +167,15 @@
             </div>
           </header>
 
+          <div id="plugins-summary-bar" class="plugins-summary-bar"></div>
+
           <div class="plugins-toolbar">
-            <div class="plugins-tabs" role="tablist">
-              <button class="plugins-tab active" type="button" data-plugins-tab="all">已安装</button>
-              <button class="plugins-tab" type="button" data-plugins-tab="tools">工具能力</button>
-              <button class="plugins-tab" type="button" data-plugins-tab="local">本地与扩展</button>
+            <div id="plugins-tabs" class="plugins-tabs" role="tablist">
+              <button class="plugins-tab active" type="button" data-plugins-tab="all">全部</button>
+              <button class="plugins-tab" type="button" data-plugins-tab="core">核心插件</button>
+              <button class="plugins-tab hidden" type="button" data-plugins-tab="eda">EDA 工具</button>
+              <button class="plugins-tab" type="button" data-plugins-tab="tools">内置工具</button>
+              <button class="plugins-tab" type="button" data-plugins-tab="other">其他分类</button>
             </div>
             <input id="plugins-search-input" class="plugins-search-input" type="search" placeholder="搜索插件或工具名称…" autocomplete="off" />
           </div>

@@ -195,8 +195,9 @@ test("historicalToolArgChars 与 historicalReasoningChars 仅压缩历史工具�
     const oldArgs = oldAsst?.toolCalls?.[0]?.rawArguments ?? "";
     const parsedOldArgs = JSON.parse(oldArgs) as Record<string, unknown>;
     assert.equal(parsedOldArgs["projectDir"], "output/p0");
-    assert.deepEqual(parsedOldArgs["_omittedArgs"], ["designSpec"]);
-    assert.ok(typeof parsedOldArgs["_originalChars"] === "number" && parsedOldArgs["_originalChars"] > 200);
+    assert.equal(parsedOldArgs["designSpec"], "[已省略]");
+    assert.equal("_omittedArgs" in parsedOldArgs, false);
+    assert.equal("_originalChars" in parsedOldArgs, false);
     assert.match(oldAsst?.reasoningContent ?? "", /历史推理已精简/);
     assert.match(oldAsst?.reasoningContent ?? "", /结尾0$/);
 
@@ -263,4 +264,19 @@ test("historicalBatchSize 分桶冻结前缀以保持 KV Prefix Cache 稳定", a
   } finally {
     await runtime.shutdown();
   }
+});
+
+test("repairToolCall 自动剥离未声明的 _omittedArgs / _originalChars 压缩元字段", async () => {
+  const { repairToolCall } = await import("../../src/tools/arg-repair.ts");
+  const repaired = repairToolCall(
+    "eda_design_workflow",
+    { action: "verify_and_review", _omittedArgs: ["runId"], _originalChars: 330, _omitted: true },
+    (name) => name === "eda_design_workflow",
+    () => ({ type: "object", properties: { action: { type: "string" }, runId: { type: "string" } }, additionalProperties: false })
+  );
+  assert.ok(repaired);
+  assert.equal(repaired.args["action"], "verify_and_review");
+  assert.equal("_omittedArgs" in repaired.args, false);
+  assert.equal("_originalChars" in repaired.args, false);
+  assert.equal("_omitted" in repaired.args, false);
 });

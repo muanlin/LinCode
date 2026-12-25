@@ -63,7 +63,17 @@ export function extractMutatedPathsFromToolArgs(toolName: string, rawArguments: 
   const mutatingTools = new Set([
     "write_file",
     "edit_file",
+    "delete_path",
     "delete_file",
+    "create_directory",
+    "copy_file",
+    "move_file",
+    "export_document",
+    "convert_document",
+    "Write",
+    "Edit",
+    "write",
+    "edit",
     "document_write",
     "document_create",
     "write_document",
@@ -83,10 +93,23 @@ export function extractMutatedPathsFromToolArgs(toolName: string, rawArguments: 
   }
   const obj = parsed as Record<string, unknown>;
   const paths: string[] = [];
-  for (const key of ["path", "file_path", "filePath", "targetPath", "outputPath"]) {
+  for (const key of ["path", "file_path", "filePath", "sourcePath", "targetPath", "outputPath"]) {
     const val = obj[key];
     if (typeof val === "string" && val.trim() !== "") {
       paths.push(normalizeRelPath(val));
+    }
+  }
+  if (Array.isArray(obj["items"])) {
+    for (const item of obj["items"]) {
+      if (item && typeof item === "object" && !Array.isArray(item)) {
+        const rec = item as Record<string, unknown>;
+        for (const k of ["path", "targetPath"]) {
+          const val = rec[k];
+          if (typeof val === "string" && val.trim() !== "") {
+            paths.push(normalizeRelPath(val));
+          }
+        }
+      }
     }
   }
   if (Array.isArray(obj["paths"])) {

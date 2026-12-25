@@ -70,7 +70,7 @@ body:
     id: lincode_version
     attributes:
       label: LinCode 版本或 Commit (`lincode --version`)
-      placeholder: 例如 1.6.2 或 commit hash
+      placeholder: 例如 1.6.5 或 commit hash
     validations:
       required: true
 

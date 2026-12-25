@@ -303,6 +303,65 @@ interface ParsedPdfObject {
   readonly streamText?: string | undefined;
 }
 
+function isWordCharCode(code: number | undefined): boolean {
+  if (code === undefined) return false;
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
+/**
+ * 线性 O(N) 拆分 PDF 对象头与流正文，兼容 `stream\r\n`、`stream\n` 与 `stream\r`，
+ * 避免未锚定 `([\s\S]*?)\bstream...endstream` 在缺失 `endstream` 的大对象上发生 O(N²) 回溯。
+ */
+function splitObjectStream(body: string): { readonly header: string; readonly rawStream?: string } {
+  let searchPos = 0;
+  let streamIdx = -1;
+  let dataStart = -1;
+
+  while (searchPos < body.length) {
+    const idx = body.indexOf("stream", searchPos);
+    if (idx === -1) break;
+    const before = idx > 0 ? body.charCodeAt(idx - 1) : undefined;
+    const after = body.charCodeAt(idx + 6);
+    if (!isWordCharCode(before)) {
+      if (after === 10) {
+        streamIdx = idx;
+        dataStart = idx + 7;
+        break;
+      }
+      if (after === 13) {
+        streamIdx = idx;
+        dataStart = body.charCodeAt(idx + 7) === 10 ? idx + 8 : idx + 7;
+        break;
+      }
+    }
+    searchPos = idx + 6;
+  }
+
+  if (streamIdx === -1 || dataStart === -1) {
+    return { header: body };
+  }
+
+  const endstreamIdx = body.indexOf("endstream", dataStart);
+  if (endstreamIdx === -1) {
+    return { header: body.slice(0, streamIdx) };
+  }
+
+  let dataEnd = endstreamIdx;
+  if (dataEnd > dataStart && body.charCodeAt(dataEnd - 1) === 10) {
+    dataEnd -= 1;
+    if (dataEnd > dataStart && body.charCodeAt(dataEnd - 1) === 13) {
+      dataEnd -= 1;
+    }
+  } else if (dataEnd > dataStart && body.charCodeAt(dataEnd - 1) === 13) {
+    dataEnd -= 1;
+  }
+
+  return {
+    header: body.slice(0, streamIdx),
+    rawStream: body.slice(dataStart, dataEnd)
+  };
+}
+
 function tryDecompressStream(header: string, rawStreamLatin1: string): string {
   const buf = Buffer.from(rawStreamLatin1, "latin1");
   const isFlate = /\/Filter\s*(?:\[[^\]]*)?\/FlateDecode/.test(header);
@@ -348,7 +407,7 @@ function extractTextFromContentStream(
   for (const btMatch of content.matchAll(/\bBT\b([\s\S]*?)\bET\b/g)) {
     const block = btMatch[1] ?? "";
     const tokenRe =
-      /\/([A-Za-z0-9_.+-]+)\s+[-+]?\d*\.?\d+\s+Tf\b|([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+T[dD]\b|[-+]?\d*\.?\d+\s+[-+]?\d*\.?\d+\s+[-+]?\d*\.?\d+\s+[-+]?\d*\.?\d+\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+Tm\b|\bT\*\b|\(((?:\\.|[^\\()])*)\)\s*(?:Tj|'|")|<([0-9A-Fa-f\s]+)>\s*(?:Tj|'|")|\[((?:\\.|[^\]])*?)\]\s*TJ\b/g;
+      /\/([A-Za-z0-9_.+-]+)\s+[-+]?\d*\.?\d+\s+Tf\b|([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+T[dD]\b|[-+]?\d*\.?\d+\s+[-+]?\d*\.?\d+\s+[-+]?\d*\.?\d+\s+[-+]?\d*\.?\d+\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+Tm\b|\bT\*\b|\(((?:\\.|[^\\()])*)\)\s*(?:Tj|'|")|<([0-9A-Fa-f\s]+)>\s*(?:Tj|'|")|\[((?:\\.|[^\\\]])*?)\]\s*TJ\b/g;
 
     for (const m of block.matchAll(tokenRe)) {
       if (m[1] !== undefined) {
@@ -418,19 +477,26 @@ export function extractPdfTextFromBuffer(rawBuf: Buffer): string {
   const fontObjToToUnicodeObj = new Map<number, number>();
   const fontNameToFontObj = new Map<string, number>();
 
-  const objRe = /(\d+)\s+\d+\s+obj\b([\s\S]*?)endobj/g;
+  const objStartRe = /(\d+)\s+\d+\s+obj\b/g;
   let objCount = 0;
-  for (const m of latin.matchAll(objRe)) {
+  let cursor = 0;
+  for (;;) {
     if (objCount >= MAX_PDF_OBJECTS) break;
+    objStartRe.lastIndex = cursor;
+    const m = objStartRe.exec(latin);
+    if (!m) break;
+    const bodyStart = m.index + m[0].length;
+    const endIdx = latin.indexOf("endobj", bodyStart);
+    if (endIdx === -1) break;
+    cursor = endIdx + 6;
     objCount += 1;
-    const num = Number(m[1]);
-    const body = m[2] ?? "";
-    const streamMatch = /([\s\S]*?)\bstream\r?\n([\s\S]*?)\r?\n?endstream/.exec(body);
 
-    const header = streamMatch ? streamMatch[1]! : body;
+    const num = Number(m[1]);
+    const body = latin.slice(bodyStart, endIdx);
+    const { header, rawStream } = splitObjectStream(body);
     let streamText: string | undefined;
 
-    if (streamMatch) {
+    if (rawStream !== undefined) {
       // 跳过明显非文本流（图片、字体二进制、元数据 XML、ICC 色彩配置）
       const isBinaryAsset =
         /\/Subtype\s*\/Image\b/.test(header) ||
@@ -439,7 +505,7 @@ export function extractPdfTextFromBuffer(rawBuf: Buffer): string {
         /\/Subtype\s*\/XML\b/.test(header) ||
         /\/Length1\s+\d+/.test(header);
       if (!isBinaryAsset) {
-        streamText = tryDecompressStream(header, streamMatch[2]!);
+        streamText = tryDecompressStream(header, rawStream);
       }
     }
 

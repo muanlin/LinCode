@@ -34,6 +34,21 @@ describe("回合级文件快照 (/undo /redo) 与 CLI 快捷子命令", () => {
       ["a.txt", "b.txt"]
     );
     assert.deepEqual(
+      extractMutatedPathsFromToolArgs("delete_path", JSON.stringify({ paths: ["tmp/c.txt"] })),
+      ["tmp/c.txt"]
+    );
+    assert.deepEqual(
+      extractMutatedPathsFromToolArgs("export_document", JSON.stringify({ path: "out/report.docx" })),
+      ["out/report.docx"]
+    );
+    assert.deepEqual(
+      extractMutatedPathsFromToolArgs(
+        "move_file",
+        JSON.stringify({ items: [{ path: "a.txt", targetPath: "b.txt" }] })
+      ),
+      ["a.txt", "b.txt"]
+    );
+    assert.deepEqual(
       extractMutatedPathsFromToolArgs("read_file", JSON.stringify({ path: "src/a.ts" })),
       []
     );

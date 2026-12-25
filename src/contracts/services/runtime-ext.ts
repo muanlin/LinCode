@@ -112,6 +112,10 @@ export interface PluginMarketCatalogEntry {
 export interface ManagedPluginRecord {
   id: string;
   version: string;
+  displayName?: string | undefined;
+  description?: string | undefined;
+  category?: string | undefined;
+  categoryLabel?: string | undefined;
   source: PluginSourceKind;
   enabled: boolean;
   state: PluginLifecycleState | "disabled" | "load_error";

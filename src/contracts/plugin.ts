@@ -131,6 +131,10 @@ export interface PluginDefinition<TConfig = unknown> {
   readonly id: string;
   readonly version: string;
   readonly apiVersion: string;
+  readonly displayName?: string | undefined;
+  readonly description?: string | undefined;
+  readonly category?: string | undefined;
+  readonly categoryLabel?: string | undefined;
   readonly provides?: readonly ServiceKey<unknown>[] | undefined;
   readonly requires?: readonly ServiceKey<unknown>[] | undefined;
   readonly optionalRequires?: readonly ServiceKey<unknown>[] | undefined;

@@ -62,6 +62,10 @@ export const CORE_PROTECTED_PLUGIN_IDS: ReadonlySet<string> = new Set([
 export interface PluginInventorySeed {
   id: string;
   version: string;
+  displayName?: string | undefined;
+  description?: string | undefined;
+  category?: string | undefined;
+  categoryLabel?: string | undefined;
   source: PluginSourceKind;
   enabled: boolean;
   modulePath?: string | undefined;
@@ -363,10 +367,17 @@ export function createPluginManagerPlugin(
 
       const toRecord = (seed: PluginInventorySeed): ManagedPluginRecord => {
         const rt = controller.getRuntimeInfo(seed.id);
+        const meta = {
+          displayName: seed.displayName,
+          description: seed.description,
+          category: seed.category,
+          categoryLabel: seed.categoryLabel
+        };
         if (seed.loadError) {
           return {
             id: seed.id,
             version: seed.version,
+            ...meta,
             source: seed.source,
             enabled: false,
             state: "load_error",
@@ -385,6 +396,7 @@ export function createPluginManagerPlugin(
           return {
             id: seed.id,
             version: seed.version,
+            ...meta,
             source: seed.source,
             enabled: false,
             state: "disabled",
@@ -402,6 +414,7 @@ export function createPluginManagerPlugin(
           return {
             id: seed.id,
             version: rt.version,
+            ...meta,
             source: seed.source,
             enabled: true,
             state: rt.state,
@@ -419,6 +432,7 @@ export function createPluginManagerPlugin(
         return {
           id: seed.id,
           version: seed.version,
+          ...meta,
           source: seed.source,
           enabled: seed.enabled,
           state: "disposed",
@@ -475,6 +489,10 @@ export function createPluginManagerPlugin(
             seed.permissionTier = loaded.permissionTier;
           }
           seed.version = def.version;
+          seed.displayName = def.displayName;
+          seed.description = def.description;
+          seed.category = def.category;
+          seed.categoryLabel = def.categoryLabel;
           seed.provides = (def.provides ?? []).map((k) => k.id);
           seed.requires = (def.requires ?? []).map((k) => k.id);
           return def;
@@ -484,6 +502,10 @@ export function createPluginManagerPlugin(
           throw new Error(`找不到内置插件 '${seed.id}' 的工厂定义`);
         }
         seed.version = builtin.version;
+        seed.displayName = builtin.displayName;
+        seed.description = builtin.description;
+        seed.category = builtin.category;
+        seed.categoryLabel = builtin.categoryLabel;
         seed.provides = (builtin.provides ?? []).map((k) => k.id);
         seed.requires = (builtin.requires ?? []).map((k) => k.id);
         return builtin;
@@ -669,6 +691,10 @@ export function createPluginManagerPlugin(
               const seed: PluginInventorySeed = {
                 id: def.id,
                 version: def.version,
+                displayName: def.displayName,
+                description: def.description,
+                category: def.category,
+                categoryLabel: def.categoryLabel,
                 source: "discovered",
                 enabled: !isDisabled,
                 modulePath: candidate.relPath,
@@ -725,6 +751,10 @@ export function createPluginManagerPlugin(
           const seed: PluginInventorySeed = {
             id: def.id,
             version: def.version,
+            displayName: def.displayName,
+            description: def.description,
+            category: def.category,
+            categoryLabel: def.categoryLabel,
             source: existing?.source ?? "discovered",
             enabled: true,
             modulePath: relPath,
