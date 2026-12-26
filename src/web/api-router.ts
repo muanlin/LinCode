@@ -477,6 +477,21 @@ export function createWebApiHandler(
       return;
     }
 
+    if (method === "POST" && pathname === "/api/chat/steer") {
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
+      const message = body["message"];
+      if (typeof message !== "string" || message.trim() === "") {
+        throw new HttpError(400, "message 必须是非空字符串");
+      }
+      const queued =
+        deps.agentRunner.steer?.(message.trim(), { sessionId: currentSessionId() }) === true;
+      if (!queued) {
+        throw new HttpError(409, "当前没有正在执行的回合，无法插入中途纠偏");
+      }
+      sendJson(res, 200, { ok: true, queued: true });
+      return;
+    }
+
     if (method === "GET" && pathname === "/api/sessions") {
       sendJson(res, 200, {
         currentSessionId: currentSessionId(),
@@ -1038,10 +1053,16 @@ export function createWebApiHandler(
         if (typeof approved !== "boolean") {
           throw new HttpError(400, "approved 必须是布尔值");
         }
-        if (rawScope !== undefined && rawScope !== "once" && rawScope !== "session") {
-          throw new HttpError(400, "scope 仅支持 'once' 或 'session'");
+        if (
+          rawScope !== undefined &&
+          rawScope !== "once" &&
+          rawScope !== "session" &&
+          rawScope !== "project"
+        ) {
+          throw new HttpError(400, "scope 仅支持 'once'、'session' 或 'project'");
         }
-        const scope: ApprovalScope = rawScope === "session" ? "session" : "once";
+        const scope: ApprovalScope =
+          rawScope === "session" || rawScope === "project" ? rawScope : "once";
         const approvalId = rawId!;
         if (!deps.approvalBridge.resolve(approvalId, approved, scope)) {
           throw new HttpError(404, "审批不存在或已过期");

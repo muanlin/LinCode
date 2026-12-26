@@ -6,11 +6,16 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { ApprovalKind, ApprovalUiEvent } from "../contracts/services.ts";
+import type {
+  ApprovalKind,
+  ApprovalScope,
+  ApprovalUiEvent,
+  PermissionRuleProposal
+} from "../contracts/services.ts";
+
+export type { ApprovalScope };
 
 export type ApprovalResolveReason = "user" | "session_memory" | "timeout" | "aborted" | "disposed";
-
-export type ApprovalScope = "once" | "session";
 
 /** 广播给 Web 前端的挂起审批视图（approval:pending 事件载荷） */
 export interface PendingApprovalView {
@@ -22,6 +27,7 @@ export interface PendingApprovalView {
   diffLines: readonly string[];
   kind: ApprovalKind;
   requireExplicitConfirm: boolean;
+  suggestedRule?: PermissionRuleProposal | undefined;
   timeoutMs: number;
 }
 
@@ -40,7 +46,7 @@ export interface WebApprovalBridgeOptions {
 
 interface PendingEntry {
   view: PendingApprovalView;
-  settle: (approved: boolean, reason: ApprovalResolveReason) => void;
+  settle: (approved: boolean, reason: ApprovalResolveReason, scope?: ApprovalScope) => void;
 }
 
 export class WebApprovalBridge {
@@ -72,7 +78,11 @@ export class WebApprovalBridge {
       return Promise.resolve();
     }
 
-    if (!ev.request.requireExplicitConfirm && this.sessionAlwaysAllowed.has(ev.request.toolName)) {
+    if (
+      !ev.request.requireExplicitConfirm &&
+      !ev.request.suggestedRule &&
+      this.sessionAlwaysAllowed.has(ev.request.toolName)
+    ) {
       ev.respond(true);
       try {
         this.onResolved({
@@ -96,6 +106,7 @@ export class WebApprovalBridge {
       diffLines: ev.request.diffLines ?? [],
       kind: ev.request.kind ?? "standard",
       requireExplicitConfirm: ev.request.requireExplicitConfirm === true,
+      ...(ev.request.suggestedRule ? { suggestedRule: ev.request.suggestedRule } : {}),
       timeoutMs: this.timeoutMs
     };
 
@@ -111,7 +122,11 @@ export class WebApprovalBridge {
       }, this.timeoutMs);
       // 定时器保持引用：停机时由 dispose() 统一清理，不会造成句柄泄漏
 
-      const settle = (approved: boolean, reason: ApprovalResolveReason): void => {
+      const settle = (
+        approved: boolean,
+        reason: ApprovalResolveReason,
+        scope?: ApprovalScope
+      ): void => {
         if (settled) {
           return;
         }
@@ -120,7 +135,11 @@ export class WebApprovalBridge {
         ev.signal?.removeEventListener("abort", onAbort);
         this.pendingMap.delete(approvalId);
         // 必须先 respond 再 resolve：否则 approval-tui 会因未决策而默认拒绝
-        ev.respond(approved);
+        if (ev.respondDecision) {
+          ev.respondDecision({ approved, ...(scope ? { scope } : {}) });
+        } else {
+          ev.respond(approved);
+        }
         try {
           this.onResolved({ approvalId, approved, reason });
         } catch {
@@ -156,10 +175,15 @@ export class WebApprovalBridge {
     if (!entry) {
       return false;
     }
-    if (approved && scope === "session" && !entry.view.requireExplicitConfirm) {
+    if (
+      approved &&
+      scope === "session" &&
+      !entry.view.requireExplicitConfirm &&
+      !entry.view.suggestedRule
+    ) {
       this.sessionAlwaysAllowed.add(entry.view.toolName);
     }
-    entry.settle(approved, "user");
+    entry.settle(approved, "user", scope);
     return true;
   }
 

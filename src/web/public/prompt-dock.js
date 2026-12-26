@@ -29,7 +29,10 @@ function getCurrentDockOptions() {
   if (state.pendingApprovals.length > 0) {
     const item = state.pendingApprovals[0];
     const opts = [{ id: "allow", label: "允许执行", description: "仅本次放行该操作" }];
-    if (!item.requireExplicitConfirm) {
+    if (!item.requireExplicitConfirm && item.suggestedRule) {
+      opts.push({ id: "allow_session", label: "本会话记住", description: item.suggestedRule.label });
+      opts.push({ id: "allow_project", label: "项目永久记住", description: `${item.suggestedRule.label}（写入本地权限文件）` });
+    } else if (!item.requireExplicitConfirm) {
       opts.push({ id: "allow_session", label: "本次会话始终允许", description: `本会话内自动放行 ${item.toolName}` });
     }
     opts.push({ id: "deny", label: "拒绝执行", description: "拦截本次工具调用" });
@@ -49,8 +52,8 @@ function getCurrentDockOptions() {
 async function submitApprovalDecision(optId) {
   const item = state.pendingApprovals[0];
   if (!item) return;
-  const approved = optId === "allow" || optId === "allow_session";
-  const scope = optId === "allow_session" ? "session" : "once";
+  const approved = optId === "allow" || optId === "allow_session" || optId === "allow_project";
+  const scope = optId === "allow_project" ? "project" : optId === "allow_session" ? "session" : "once";
   try {
     await post(`/api/approvals/${encodeURIComponent(item.approvalId)}/decision`, { approved, scope });
   } catch (err) {

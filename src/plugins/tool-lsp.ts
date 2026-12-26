@@ -7,7 +7,7 @@
  */
 
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
-import { ToolRegistryKey } from "../contracts/services.ts";
+import { LspDiagnosticsServiceKey, ToolRegistryKey } from "../contracts/services.ts";
 import { LspWorkspaceManager, type LspServerSpec } from "../tools/lsp-client.ts";
 
 export interface ToolLspConfig {
@@ -20,6 +20,7 @@ export function createLspToolPlugin(workspaceDir?: string): PluginDefinition<Too
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
     requires: [ToolRegistryKey],
+    provides: [LspDiagnosticsServiceKey],
 
     validateConfig(raw: unknown): ToolLspConfig {
       if (typeof raw !== "object" || raw === null) {
@@ -57,6 +58,20 @@ export function createLspToolPlugin(workspaceDir?: string): PluginDefinition<Too
       const manager = new LspWorkspaceManager(workspaceDir ?? process.cwd(), config.servers);
       ctx.onDispose(() => {
         manager.dispose();
+      });
+
+      ctx.provide(LspDiagnosticsServiceKey, {
+        async checkFile(relPath, opts) {
+          try {
+            return await manager.getDiagnostics(relPath, {
+              lspOnly: opts?.lspOnly ?? true,
+              timeoutMs: opts?.timeoutMs ?? 1_500,
+              signal: opts?.signal
+            });
+          } catch {
+            return { source: "unavailable", diagnostics: [] };
+          }
+        }
       });
 
       ctx.onDispose(

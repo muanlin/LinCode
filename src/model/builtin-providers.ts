@@ -1,5 +1,5 @@
 /**
- * LinCode - 内置模型提供商目录（与 DeepSeek Harness 对齐的统一 Provider 模型）
+ * LinCode - 内置模型提供商目录（统一 Provider 模型）
  *
  * 所有厂商一律使用同一 `ModelProviderConfig` 结构，不再区分“通用”与“百炼”插件；
  * 内置目录仅作为默认值，用户 `~/.lincode/models.json` 中的字段会覆盖对应内置项。

@@ -6,16 +6,19 @@
  */
 
 import { readFile, stat } from "node:fs/promises";
-import type { FileChangeDiffRecord } from "../contracts/services.ts";
+import type { FileChangeDiffRecord, LspDiagnosticsService } from "../contracts/services.ts";
 import type { ToolDefinition } from "../contracts/tool.ts";
 import { atomicWriteTextFile } from "./atomic-write.ts";
 import { countDiffStats, formatUnifiedDiff } from "./diff.ts";
+import { formatPostEditDiagnostics, type PostEditDiagnosticsMode } from "./post-edit-diagnostics.ts";
 import { resolveSafeExistingPath } from "../core/path-guard.ts";
 
 export interface FilesEditOptions {
   rootDir: string;
   workspaceStateDir?: string | undefined;
   maxFileBytes?: number | undefined;
+  lspDiagnostics?: LspDiagnosticsService | undefined;
+  postEditDiagnostics?: PostEditDiagnosticsMode | undefined;
   onFileEdited?: ((change: Omit<FileChangeDiffRecord, "updatedAt">) => void) | undefined;
 }
 
@@ -595,12 +598,16 @@ export function createEditFileTool(options: FilesEditOptions): ToolDefinition {
         });
       }
 
+      const diagSuffix = await formatPostEditDiagnostics(rawPath, options.lspDiagnostics, {
+        mode: options.postEditDiagnostics,
+        signal
+      });
       if (edits !== undefined) {
         const batch = applied as AppliedBatchEditPreview;
         return [
           `成功编辑 ${rawPath}（共 ${batch.editCount} 处编辑，替换 ${batch.replacements} 处）`,
           ...applied.diffLines
-        ].join("\n");
+        ].join("\n") + diagSuffix;
       }
       const single = applied as AppliedEditPreview;
       const lineInfo =
@@ -610,7 +617,7 @@ export function createEditFileTool(options: FilesEditOptions): ToolDefinition {
       return [
         `成功编辑 ${rawPath}（替换 ${single.replacements} 处，首处位于 ${lineInfo}）`,
         ...single.diffLines
-      ].join("\n");
+      ].join("\n") + diagSuffix;
     }
   };
 }

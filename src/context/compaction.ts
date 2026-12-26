@@ -1,7 +1,7 @@
 /**
  * LinCode - P17 上下文压缩与 Token 预算治理核心算法
  *
- * 参考 DeepSeek Harness (dsh-compaction / dsh-compaction-tool-result-pruner) 设计：
+ * 核心设计：
  * 1. 严格保持原子交互组（assistant.toolCalls + 紧随的 tool 结果）不被拆散；
  * 2. Tier 1 确定性头尾剪裁：保留工具输出开头结构与末尾结果/报错，折叠中间冗余；
  * 3. Tier 2 结构化摘要提示词与确定性抽取兜底，确保离线或模型异常时不阻塞主循环。

@@ -1,4 +1,4 @@
-/* LinCode Desktop GUI - Codex 风格工作台（深浅双主题语义变量 + 原生无衬线/等宽双排版） */
+/* LinCode Desktop GUI 工作台（深浅双主题语义变量 + 原生无衬线/等宽双排版） */
 
 :root,
 html[data-theme="dark"] {
@@ -284,7 +284,7 @@ textarea:focus-visible,
   outline: none;
 }
 
-/* ── 主外壳布局（Codex 风格常驻左栏 + 工作区） ───────── */
+/* ── 主外壳布局（常驻左栏 + 工作区） ───────── */
 .app-shell {
   display: flex;
   height: 100vh;
@@ -1306,7 +1306,7 @@ body.reduce-motion *::after {
   border-color: var(--brand);
 }
 
-/* ── 中央对话舞台 + 右上角 Antigravity Overview 悬浮挂件 ── */
+/* ── 中央对话舞台 + 右上角 Overview 悬浮挂件 ── */
 .chat-body-stage {
   flex: 1;
   min-height: 0;
@@ -1593,7 +1593,7 @@ body:not(.collapse-right) .overview-widget {
 }
 .md-table th { background: var(--bg-surface); font-weight: 600; }
 
-/* ── Antigravity / DeepSeek Harness 风格统一回合过程组 ── */
+/* ── 统一回合过程组 ── */
 .turn-process-group {
   display: flex;
   flex-direction: column;
@@ -1721,7 +1721,7 @@ body:not(.collapse-right) .overview-widget {
   border: 1px solid var(--border);
 }
 
-/* 思考与推理段（Antigravity 风格：无方框、默认折叠、展开后细竖线分隔） */
+/* 思考与推理段（无方框、默认折叠、展开后细竖线分隔） */
 .tui-thinking-entry {
   font-size: 13.5px;
   color: var(--text-muted);
@@ -2026,7 +2026,7 @@ body:not(.collapse-right) .overview-widget {
   border-color: var(--accent);
 }
 
-/* ── 共享输入框（对齐 Antigravity 极简宽敞风格） ─────── */
+/* ── 共享输入框（极简宽敞风格） ─────── */
 .input-card {
   position: relative;
   width: 100%;
@@ -2170,7 +2170,7 @@ body:not(.collapse-right) .overview-widget {
   color: #ffffff;
 }
 
-/* 斜杠命令 / @ 文件引用 / 权限弹层（DeepSeek Harness + Codex 轻浮层菜单） */
+/* 斜杠命令 / @ 文件引用 / 权限弹层（轻浮层菜单） */
 .slash-popup,
 .perm-popup {
   position: absolute;
@@ -2322,7 +2322,7 @@ body:not(.collapse-right) .overview-widget {
   white-space: nowrap;
 }
 
-/* ── 原地审批 / 提问卡片（对齐 desktop-review.jpg & Antigravity） ── */
+/* ── 原地审批 / 提问卡片 ── */
 .prompt-dock {
   background: var(--bg-input);
   border: 1px solid var(--border-strong);
@@ -2430,7 +2430,7 @@ body:not(.collapse-right) .overview-widget {
 .dock-footer-note { font-size: 12px; color: var(--text-muted); }
 .dock-footer-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 
-/* ── Antigravity 风格模型与级联思考强度浮层 ───────────── */
+/* ── 模型与级联思考强度浮层 ───────────── */
 .model-popup {
   position: absolute;
   bottom: calc(100% + 10px);
@@ -2532,7 +2532,7 @@ body:not(.collapse-right) .overview-widget {
 }
 .model-popup-footer:hover { color: var(--brand); }
 
-/* ── Antigravity 风格双栏设置窗口 ─────────────────────── */
+/* ── 双栏设置窗口 ─────────────────────── */
 .settings-shell {
   width: 100%;
   max-width: 840px;
@@ -2717,7 +2717,7 @@ body:not(.collapse-right) .overview-widget {
   color: var(--text-secondary);
 }
 
-/* ── DeepSeek Harness 风格提供商手风琴配置卡片 ────────── */
+/* ── 提供商手风琴配置卡片 ────────── */
 .provider-accordion-list {
   display: flex;
   flex-direction: column;
@@ -3274,7 +3274,7 @@ body.collapse-right .right-sidebar {
 .dialog-hint { font-size: 12px; color: var(--text-muted); }
 .dialog-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 
-/* ── 上下文浮动菜单（Antigravity 风格项目/会话 ⋮ 菜单） ── */
+/* ── 上下文浮动菜单（项目/会话 ⋮ 菜单） ── */
 .context-menu {
   position: fixed;
   min-width: 184px;
@@ -3325,7 +3325,7 @@ body.collapse-right .right-sidebar {
   background: var(--border);
 }
 
-/* ── Toast 通知（Codex 风格顶部居中滑入提示） ──────────── */
+/* ── Toast 通知（顶部居中滑入提示） ──────────── */
 @keyframes toast-slide-in {
   from {
     opacity: 0;

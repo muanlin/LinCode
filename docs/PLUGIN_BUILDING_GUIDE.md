@@ -1,7 +1,7 @@
 # LinCode 插件开发指南（Developer Guide）
 
 本指南面向首次接触 LinCode、希望按自身业务场景编写自定义插件的开发者。  
-LinCode 主推**原生 `definePlugin()` + `lincode/sdk` 风格**（完整 TypeScript 严格类型推导、生命周期与热重载支持），同时提供 DSH / Cordis 风格的次级兼容适配。
+LinCode 主推**原生 `definePlugin()` + `lincode/sdk` 风格**（完整 TypeScript 严格类型推导、生命周期与热重载支持），同时提供函数式（apply/inject）风格的次级兼容适配。
 
 ---
 
@@ -267,5 +267,5 @@ test("word-counter 插件端到端执行与卸载清理", async () => {
 
 ## 7. 次级兼容与 Creator Mode
 
-- **DSH / Cordis 次级兼容**：[src/runtime/dsh-compat.ts](../src/runtime/dsh-compat.ts) 保留对 `export const name / inject` + `export function apply(ctx, config)` 风格的兼容（参考 [examples/07-sample-npm-plugin/](../examples/07-sample-npm-plugin/)），用于平滑迁移外部插件；新开发插件统一推荐第 1 节原生 `definePlugin()` 风格。
+- **函数式（apply/inject）次级兼容**：[src/runtime/dsh-compat.ts](../src/runtime/dsh-compat.ts) 保留对 `export const name / inject` + `export function apply(ctx, config)` 风格的兼容（参考 [examples/07-sample-npm-plugin/](../examples/07-sample-npm-plugin/)），用于平滑迁移外部插件；新开发插件统一推荐第 1 节原生 `definePlugin()` 风格。
 - **Build 模式辅助工具（Creator Mode）**：装配 `plugin-builder` 插件后，Agent 可调用 `inspect_plugin_contracts`、`scaffold_plugin`、`validate_plugin`（Plan 模式下强制仅执行纯静态检查，不运行动态 `import()`）与 `mount_plugin` 辅助生成和热挂载插件。

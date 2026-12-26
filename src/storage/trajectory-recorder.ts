@@ -6,7 +6,7 @@
  */
 
 import { normalizeToolCallSignature } from "../runtime/tool-signature.ts";
-import type { ChatMessage, ModelUsage } from "../contracts/model.ts";
+import type { ChatMessage, ModelUsage, SubagentUsage } from "../contracts/model.ts";
 import type {
   TrajectoryPolicyDecisionView,
   TrajectoryStepView,
@@ -160,7 +160,7 @@ export class TrajectoryRecorder {
 
   onTurnEnd(
     sessionId: string,
-    status: "completed" | "cancelled" | "budget_exhausted" | "blocked" | "error"
+    status: "completed" | "cancelled" | "budget_exhausted" | "partial" | "blocked" | "error"
   ): void {
     const turn = this.getCurrentTurn(sessionId);
     if (turn) {
@@ -295,4 +295,94 @@ export function trajectoryCosts(turn: TrajectoryTurnView) {
     }
   }
   return stages;
+}
+
+export interface SubagentRoleCostSummary {
+  runs: number;
+  steps: number;
+  toolCalls: number;
+  revisions: number;
+  errors: number;
+  prompt: number;
+  cached: number;
+  completion: number;
+  total: number;
+  durationMs: number;
+  timingKnown: boolean;
+  usageKnown: boolean;
+  cacheKnown: boolean;
+}
+
+/** 按角色汇总子代理开销；调用方应与主模型统计分开展示，避免重复计入。 */
+export function subagentCosts(
+  runs: readonly SubagentUsage[]
+): Map<string, SubagentRoleCostSummary> {
+  const roles = new Map<string, SubagentRoleCostSummary>();
+  for (const run of runs) {
+    const role = run.role.trim() || run.backend || "subagent";
+    const row = roles.get(role) ?? {
+      runs: 0,
+      steps: 0,
+      toolCalls: 0,
+      revisions: 0,
+      errors: 0,
+      prompt: 0,
+      cached: 0,
+      completion: 0,
+      total: 0,
+      durationMs: 0,
+      timingKnown: true,
+      usageKnown: true,
+      cacheKnown: true
+    };
+    roles.set(role, row);
+    row.runs += 1;
+    row.steps += run.steps;
+    row.toolCalls += run.toolCallsExecuted;
+    if (run.needsRevision === true) {
+      row.revisions += 1;
+    } else if (
+      run.status !== "completed" &&
+      run.status !== "running" &&
+      run.status !== "queued"
+    ) {
+      row.errors += 1;
+    }
+    if (run.usage) {
+      row.prompt += run.usage.promptTokens;
+      row.completion += run.usage.completionTokens;
+      row.total += run.usage.totalTokens;
+      row.cached += run.usage.cachedPromptTokens ?? 0;
+      row.cacheKnown &&= run.usage.cachedPromptTokens !== undefined;
+      row.usageKnown &&= run.tokensPartial !== true;
+    } else if (run.progressTokens !== undefined) {
+      row.total += run.progressTokens;
+      row.usageKnown = false;
+      row.cacheKnown = false;
+    } else {
+      row.usageKnown = false;
+      row.cacheKnown = false;
+    }
+    const startMs = Date.parse(run.startedAt);
+    const endMs = run.finishedAt ? Date.parse(run.finishedAt) : Number.NaN;
+    if (Number.isFinite(startMs) && Number.isFinite(endMs)) {
+      row.durationMs += Math.max(0, endMs - startMs);
+    } else {
+      row.timingKnown = false;
+    }
+  }
+  return roles;
+}
+
+/** 只计主工具时间区间，子任务已包含在父工具内。 */
+export function toolIntervals(history: readonly ChatMessage[]) {
+  const spans = history.flatMap(m => m.role === "tool" && m.toolExecuted !== false && m.time &&
+    m.time.end >= m.time.start ? [m.time] : []).sort((a, b) => a.start - b.start);
+  let wallMs = 0, totalMs = 0, last = 0;
+  for (const { start, end } of spans) {
+    wallMs += Math.max(0, end - Math.max(start, last));
+    totalMs += end - start;
+    last = Math.max(last, end);
+  }
+  return { wallMs, totalMs };
 }

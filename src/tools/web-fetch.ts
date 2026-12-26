@@ -1,7 +1,7 @@
 /**
  * LinCode - 网页抓取工具 (web_fetch)
  *
- * 抓取单个 HTTP/HTTPS 地址并把 HTML 转为纯文本返回给模型（参考 OpenCode 的 webfetch 设计：
+ * 抓取单个 HTTP/HTTPS 地址并把 HTML 转为纯文本返回给模型（
  * 仅接受文本类响应、超时上限 120 秒、输出超限截断）。
  *
  * 安全边界：

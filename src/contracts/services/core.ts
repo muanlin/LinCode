@@ -11,11 +11,13 @@ export interface AgentInstructionInput {
   readonly sessionId: string;
   readonly mode: RuntimeMode;
   readonly input: string;
+  readonly placement?: "static" | "ephemeral" | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
 export interface AgentInstructionContributor {
   readonly id: string;
+  readonly placement?: "static" | "ephemeral" | undefined;
   contribute(input: AgentInstructionInput): readonly string[] | Promise<readonly string[]>;
 }
 
@@ -31,17 +33,21 @@ export const AgentInstructionRegistryKey =
 export interface AgentGuard {
   beforeTool(name: string, args: Readonly<Record<string, unknown>>): Promise<string | undefined>;
   pending(): string | undefined;
+  /** 在无法继续推进时生成可复核的部分结果，保留未验收状态。 */
+  handoff?(reason: string): Promise<string | undefined>;
 }
 
 export interface AgentGuardRegistry {
   register(guard: AgentGuard): Disposer;
   pending(): string | undefined;
+  /** 在无法继续推进时生成可复核的部分结果，保留未验收状态。 */
+  handoff?(reason: string): Promise<string | undefined>;
 }
 
 export const AgentGuardRegistryKey = defineServiceKey<AgentGuardRegistry>("agent.guards");
 
 export interface AgentTurnResult {
-  status: "completed" | "budget_exhausted" | "blocked" | "cancelled";
+  status: "completed" | "budget_exhausted" | "partial" | "blocked" | "cancelled";
   reply: string;
   steps: number;
   toolCallsExecuted: number;
@@ -59,6 +65,21 @@ export interface PolicyService {
 
 export type ApprovalKind = "standard" | "delete" | "escalation";
 
+export interface PermissionRuleProposal {
+  readonly label: string;
+  readonly tool: string;
+  readonly path?: string | undefined;
+  readonly command?: string | undefined;
+  readonly url?: string | undefined;
+}
+
+export type ApprovalScope = "once" | "session" | "project";
+
+export interface ApprovalDecision {
+  readonly approved: boolean;
+  readonly scope?: ApprovalScope | undefined;
+}
+
 export interface ApprovalRequest {
   toolName: string;
   targetScope: string;
@@ -67,16 +88,19 @@ export interface ApprovalRequest {
   diffLines?: readonly string[] | undefined;
   kind?: ApprovalKind | undefined;
   requireExplicitConfirm?: boolean | undefined;
+  suggestedRule?: PermissionRuleProposal | undefined;
 }
 
 export interface ApprovalPort {
   requestApproval(request: ApprovalRequest, signal?: AbortSignal): Promise<boolean>;
+  requestApprovalDecision?(request: ApprovalRequest, signal?: AbortSignal): Promise<ApprovalDecision>;
 }
 
 export interface ApprovalUiEvent {
   request: ApprovalRequest;
   signal?: AbortSignal | undefined;
   respond(approved: boolean): void;
+  respondDecision?(decision: ApprovalDecision): void;
   /** Claim the request synchronously when answering after the listener returns. */
   claim?(): boolean;
 }
@@ -155,7 +179,7 @@ export interface SessionTurnEndEvent {
   timestamp: string;
   type: "turn_end";
   modelId: string;
-  status: "completed" | "budget_exhausted" | "blocked" | "cancelled" | "error";
+  status: "completed" | "budget_exhausted" | "partial" | "blocked" | "cancelled" | "error";
   endReason?: string | undefined;
   time: { readonly start: number; readonly end: number };
   usage?: ModelUsage | undefined;
@@ -248,6 +272,8 @@ export interface AgentTurnOptions {
 
 export interface AgentRunner {
   runTurn(userInput: string, signal?: AbortSignal, options?: AgentTurnOptions): Promise<AgentTurnResult>;
+  /** 向当前会话正在执行的回合插入中途纠偏指令；无活跃回合或内容为空时返回 false。 */
+  steer?(message: string, options?: { readonly sessionId?: string | undefined }): boolean;
 }
 
 export const ModelProviderKey = defineServiceKey<ModelProvider>("model.provider");

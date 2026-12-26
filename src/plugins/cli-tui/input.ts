@@ -78,6 +78,7 @@ export function parseSgrMouseEvent(sequence: string): SgrMouseEvent | undefined 
 export interface RawInputCallbacks {
   onChange(text: string, cursor: number, selection?: InputSelectionRange): void;
   onSubmit(text: string): void;
+  onSteer?(text: string): void;
   onInterrupt(): void;
   onCopySelection?(text: string): void;
   onCopyTranscriptSelection?(): boolean;
@@ -433,7 +434,7 @@ export class RawTuiInput {
       return;
     }
 
-    // 生成期间仅允许滚动、Esc 中断回答、Ctrl+O 折叠/展开工具输出、Ctrl+B 开关侧边栏与无感模式切换 (Tab)
+    // 生成期间允许滚动、Esc 中断、Ctrl+O/E/B、Tab 切换模式；若启用 onSteer 则支持输入并回车排队纠偏
     if (this.cb.isBusy()) {
       if (key.name === "escape") {
         this.cb.onInterrupt();
@@ -445,6 +446,45 @@ export class RawTuiInput {
         this.cb.onToggleToolGroups?.();
       } else if (key.ctrl && key.name === "b") {
         this.cb.onToggleSidebar?.();
+      } else if (
+        this.cb.onSteer &&
+        !this.cb.isPromptDockOpen?.() &&
+        !this.cb.isPermPopupOpen?.() &&
+        !this.cb.isModalOpen?.()
+      ) {
+        if (key.name === "return" || key.name === "enter") {
+          if (this.buffer.trim().length > 0) {
+            const line = this.buffer;
+            this.buffer = "";
+            this.cursor = 0;
+            this.selectionAnchor = undefined;
+            this.cb.onChange("", 0);
+            this.cb.onSteer(line);
+          }
+        } else if (key.name === "backspace") {
+          if (this.cursor > 0) {
+            this.buffer = this.buffer.slice(0, this.cursor - 1) + this.buffer.slice(this.cursor);
+            this.cursor -= 1;
+            this.cb.onChange(this.buffer, this.cursor);
+          }
+        } else if (key.name === "delete") {
+          if (this.cursor < this.buffer.length) {
+            this.buffer = this.buffer.slice(0, this.cursor) + this.buffer.slice(this.cursor + 1);
+            this.cb.onChange(this.buffer, this.cursor);
+          }
+        } else if (key.name === "left") {
+          if (this.cursor > 0) {
+            this.cursor -= 1;
+            this.cb.onChange(this.buffer, this.cursor);
+          }
+        } else if (key.name === "right") {
+          if (this.cursor < this.buffer.length) {
+            this.cursor += 1;
+            this.cb.onChange(this.buffer, this.cursor);
+          }
+        } else if (!key.ctrl && !key.meta && str && str >= " ") {
+          this.insertText(str);
+        }
       }
       return;
     }

@@ -15,6 +15,9 @@ import { readFile } from "node:fs/promises";
 import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveSafeExistingPath } from "../core/path-guard.ts";
+import type { LspDiagnosticItem, LspDiagnosticsResult } from "../contracts/services.ts";
+
+export type { LspDiagnosticItem, LspDiagnosticsResult };
 
 export interface LspServerSpec {
   readonly id: string;
@@ -24,27 +27,10 @@ export interface LspServerSpec {
   readonly languageId: string;
 }
 
-export interface LspDiagnosticItem {
-  readonly path: string;
-  readonly line: number; // 1-based
-  readonly column: number; // 1-based
-  readonly severity: "error" | "warning" | "info" | "hint";
-  readonly code?: string | undefined;
-  readonly source?: string | undefined;
-  readonly message: string;
-}
-
 export interface LspLocationItem {
   readonly path: string;
   readonly line: number; // 1-based
   readonly column: number; // 1-based
-}
-
-export interface LspDiagnosticsResult {
-  readonly source: "lsp" | "tsc-fallback" | "unavailable";
-  readonly serverId?: string | undefined;
-  readonly diagnostics: readonly LspDiagnosticItem[];
-  readonly note?: string | undefined;
 }
 
 export const BUILTIN_LSP_SERVERS: readonly LspServerSpec[] = [
@@ -465,19 +451,66 @@ export class LspWorkspaceManager {
     }
   }
 
-  async getDiagnostics(relPath?: string): Promise<LspDiagnosticsResult> {
+  async getDiagnostics(
+    relPath?: string,
+    options?: {
+      readonly lspOnly?: boolean | undefined;
+      readonly timeoutMs?: number | undefined;
+      readonly signal?: AbortSignal | undefined;
+    }
+  ): Promise<LspDiagnosticsResult> {
+    if (options?.signal?.aborted) {
+      return { source: "unavailable", diagnostics: [] };
+    }
     if (!relPath) {
+      if (options?.lspOnly === true) {
+        return { source: "unavailable", diagnostics: [] };
+      }
       return await runTscFallback(this.workspaceDir);
     }
     const absPath = await resolveSafeExistingPath(this.workspaceDir, relPath);
     const spec = this.findSpecForFile(absPath);
     if (spec) {
-      const conn = await this.getOrStartConnection(spec);
-      if (conn) {
+      const work = async (): Promise<LspDiagnosticsResult | undefined> => {
+        const conn = await this.getOrStartConnection(spec);
+        if (!conn) return undefined;
         const uri = await conn.syncDocument(absPath, spec.languageId);
-        const diagnostics = await conn.waitForDiagnostics(uri);
+        const diagnostics = await conn.waitForDiagnostics(uri, options?.timeoutMs);
         return { source: "lsp", serverId: spec.id, diagnostics };
+      };
+      if (options?.timeoutMs !== undefined && options.timeoutMs > 0) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let onAbort: (() => void) | undefined;
+        const fallback: LspDiagnosticsResult = { source: "lsp", serverId: spec.id, diagnostics: [] };
+        const raced = await Promise.race([
+          work(),
+          new Promise<LspDiagnosticsResult>((resolveTimeout) => {
+            timer = setTimeout(() => resolveTimeout(fallback), options.timeoutMs);
+            timer.unref?.();
+            if (options.signal) {
+              onAbort = () => resolveTimeout(fallback);
+              options.signal.addEventListener("abort", onAbort, { once: true });
+            }
+          })
+        ]).finally(() => {
+          if (timer !== undefined) clearTimeout(timer);
+          if (options.signal && onAbort) {
+            options.signal.removeEventListener("abort", onAbort);
+          }
+        });
+        if (raced) {
+          return raced;
+        }
+      } else {
+        const res = await work();
+        if (res) {
+          return res;
+        }
       }
+    }
+
+    if (options?.lspOnly === true) {
+      return { source: "unavailable", diagnostics: [] };
     }
 
     const ext = extname(absPath).toLowerCase();

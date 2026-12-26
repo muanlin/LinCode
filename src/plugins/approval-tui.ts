@@ -8,6 +8,7 @@
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   ApprovalPortKey,
+  type ApprovalDecision,
   type ApprovalRequest,
   type ApprovalUiEvent
 } from "../contracts/services.ts";
@@ -23,17 +24,28 @@ export function createTuiApprovalPlugin(): PluginDefinition {
     provides: [ApprovalPortKey],
 
     activate(ctx) {
-      ctx.provide(ApprovalPortKey, {
-        async requestApproval(request: ApprovalRequest, signal?: AbortSignal): Promise<boolean> {
-          const requestSignal = signal ? AbortSignal.any([ctx.signal, signal]) : ctx.signal;
-          return requestUiResponse(false, requestSignal, (respond, claim) =>
+      const requestApprovalDecision = async (
+        request: ApprovalRequest,
+        signal?: AbortSignal
+      ): Promise<ApprovalDecision> => {
+        const requestSignal = signal ? AbortSignal.any([ctx.signal, signal]) : ctx.signal;
+        return requestUiResponse<ApprovalDecision>(
+          { approved: false },
+          requestSignal,
+          (respondDecision, claim) =>
             ctx.emit<ApprovalUiEvent>("ui:approval:request", {
               request,
               signal: requestSignal,
-              respond,
+              respond: (approved) => respondDecision({ approved }),
+              respondDecision,
               claim
             })
-          );
+        );
+      };
+      ctx.provide(ApprovalPortKey, {
+        requestApprovalDecision,
+        async requestApproval(request: ApprovalRequest, signal?: AbortSignal): Promise<boolean> {
+          return (await requestApprovalDecision(request, signal)).approved;
         }
       });
     }

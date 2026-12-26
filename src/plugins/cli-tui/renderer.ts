@@ -1935,7 +1935,7 @@ export class TuiRenderer {
       .join("  ");
   }
 
-  /** opencode 风格往返律动方块：头部大方块，尾迹体积递减，空槽灰点 */
+  /** 往返律动方块：头部大方块，尾迹体积递减，空槽灰点 */
   private buildBusyPulseBar(): string {
     return computePulseLevels(this.spinnerFrame)
       .map((level) => {

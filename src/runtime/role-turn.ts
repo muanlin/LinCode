@@ -68,7 +68,8 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
     if (message.role === "tool") {
       if (!message.toolCallId || !pending.delete(message.toolCallId)) throw new Error("角色续跑历史工具结果不匹配");
       const sig = callIdToSig.get(message.toolCallId);
-      if (sig && message.toolExecuted !== false && message.toolStatus !== "error" && message.toolStatus !== "cancelled" &&
+      if (message.toolOutcome?.stateChanged) signatureOutputs.clear();
+      else if (sig && message.toolExecuted !== false && message.toolStatus !== "error" && message.toolStatus !== "cancelled" &&
           (!message.toolOutcome || message.toolOutcome.status === "succeeded")) signatureOutputs.set(sig, message.content);
     } else {
       if (pending.size) throw new Error("角色续跑历史缺少工具结果");
@@ -162,14 +163,24 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
       callsExecuted += 1;
       const start = Date.now();
       const result = await abortable(() => execute(call, signal), signal);
-      if (result.callId !== call.id || result.toolName !== call.name || !result.ok || result.outcome?.status === "failed" || result.outcome?.stopToolCalls) {
+      const outcome = result.outcome;
+      const failed = !result.ok || (outcome !== undefined && outcome.status !== "succeeded");
+      const correctable = outcome?.status === "failed" && outcome.retryAdvice === "correct-input" &&
+        outcome.category !== "policy" && outcome.stateChanged !== true;
+      // 纯查询抛错也会收到宿主的 unknown。保留失败回执供角色改查，不重放，也不缓存。
+      const queryError = !result.ok && result.executed === true && outcome?.category === "execution" &&
+        outcome.status === "unknown" && outcome.retryAdvice === "verify-first" && outcome.stateChanged !== true &&
+        tools.some(tool => tool.name === call.name && tool.metadata?.readOnly === true);
+      if (result.callId !== call.id || result.toolName !== call.name || outcome?.stopToolCalls ||
+          (failed && !correctable && !queryError)) {
         throw new Error("角色工具执行失败或被策略阻止: " + call.name);
       }
       const end = Date.now();
       toolMs += end - start;
-      signatureOutputs.set(sig.signature, result.output);
+      if (outcome?.stateChanged) signatureOutputs.clear();
+      if (!failed && result.executed !== false && !outcome?.stateChanged) signatureOutputs.set(sig.signature, result.output);
       history.push({ role: "tool", content: result.output, toolCallId: call.id, toolName: call.name,
-        toolStatus: "completed", toolExecuted: true, time: { start, end }, ...(result.contentParts ? { parts: result.contentParts } : {}) });
+        toolStatus: failed ? "error" : "completed", toolExecuted: result.executed ?? true, toolOutcome: outcome, time: { start, end }, ...(result.contentParts ? { parts: result.contentParts } : {}) });
     }
   }
   throw new Error("角色回合预算耗尽");

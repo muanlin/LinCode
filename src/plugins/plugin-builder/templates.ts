@@ -39,7 +39,8 @@ export const CONTRACT_SUMMARY = {
     { key: "UpdaterServiceKey", id: "runtime.updater", dshNames: ["updater", "runtime.updater"] },
     { key: "TrajectoryServiceKey", id: "agent.trajectory", dshNames: ["trajectory", "agent.trajectory"] },
     { key: "PluginManagerKey", id: "plugin.manager", dshNames: ["plugins", "pluginManager", "plugin.manager"] },
-    { key: "WebServerServiceKey", id: "ui.web.server", dshNames: ["web", "webServer", "ui.web.server"] }
+    { key: "WebServerServiceKey", id: "ui.web.server", dshNames: ["web", "webServer", "ui.web.server"] },
+    { key: "LspDiagnosticsServiceKey", id: "lsp.diagnostics", dshNames: ["lsp", "lsp.diagnostics"] }
   ],
   pluginStyles: {
     native: "export default function createPlugin(): PluginDefinition { id, version, apiVersion: PLUGIN_API_VERSION, requires, optionalRequires, provides, validateConfig, activate(ctx, config) }",

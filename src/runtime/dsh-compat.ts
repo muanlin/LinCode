@@ -1,7 +1,7 @@
 /**
- * LinCode - DeepSeek Harness (dsh / Cordis 风格) 插件兼容层
+ * LinCode - 函数式 (apply/inject) 插件兼容层
  *
- * 参考 deepseek-ai/deepseek-harness 的「一切皆插件」与 Cordis 生命周期设计：
+ * 提供对函数式插件定义与服务注入接口的轻量适配：
  * - 支持 `export const name / inject / provide` + `export function apply(ctx, config)` 模块格式
  * - 支持 `export default { name, inject, apply }` 对象格式与函数式插件格式
  * - 为 `ctx` 提供与 dsh 一致的服务属性快捷访问（`ctx.tools`、`ctx.session`、`ctx.commands`、`ctx.sessions` 等）与 `ctx.effect(...)`
@@ -28,6 +28,7 @@ import {
   DialogServiceKey,
   TuiLogoKey,
   HookServiceKey,
+  LspDiagnosticsServiceKey,
   ModeServiceKey,
   ModelProviderKey,
   ModelSwitcherKey,
@@ -109,6 +110,8 @@ export interface DshPluginSpec<TConfig = unknown> {
 const DSH_SERVICE_MAP = new Map<string, ServiceKey<unknown>>([
   ["agent.guards", AgentGuardRegistryKey],
   ["agent.instructions", AgentInstructionRegistryKey],
+  ["lsp", LspDiagnosticsServiceKey],
+  ["lsp.diagnostics", LspDiagnosticsServiceKey],
   ["model", ModelProviderKey],
   ["llm", ModelProviderKey],
   ["modelProvider", ModelProviderKey],

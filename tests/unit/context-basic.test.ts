@@ -9,6 +9,26 @@ import { ContextBuilderKey } from "../../src/contracts/services.ts";
 import type { ChatMessage } from "../../src/contracts/model.ts";
 
 test("P6-4 上下文裁剪与工具输出截断测试", async (t) => {
+  await t.test("仅折叠本轮可见的同文件重叠行，保留修改、其他文件及裁剪后的重读", async () => {
+    const runtime = await startFromAppConfig({ plugins: [{ id: "context-basic", config: { maxMessages: 6 } }] },
+      { includeCli: false, silentLogger: true });
+    try {
+      const builder = runtime.getService(ContextBuilderKey);
+      const read = (id: string, path: string, content: string): ChatMessage[] => [
+        { role: "assistant", content: "", toolCalls: [{ id, name: "read_file", rawArguments: JSON.stringify({ path }) }] },
+        { role: "tool", toolName: "read_file", toolCallId: id, content }
+      ];
+      const shared = "2\t" + "x".repeat(150);
+      const first = read("a", "model.ts", "1\told\n" + shared + "\n3\told");
+      const next = read("b", "model.ts", shared + "\n3\tupdated");
+      const other = read("c", "other.ts", shared);
+      const view = builder.buildMessages([...first, ...next, ...other]);
+      assert.match(view[3]!.content, /第 2-2 行.*\n3\tupdated/);
+      assert.equal(view[5]!.content, shared);
+      assert.equal(next[1]!.content, shared + "\n3\tupdated");
+      assert.equal(builder.buildMessages([...first, ...other, ...other, ...next]).at(-1)?.content, next[1]!.content);
+    } finally { await runtime.shutdown(); }
+  });
   await t.test("截断超长工具输出时不修改原始历史，且不切断工具调用/结果对", async () => {
     const runtime = await startFromAppConfig(
       {

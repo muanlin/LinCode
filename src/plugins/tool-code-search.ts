@@ -9,6 +9,7 @@ import { createGlobTool, createGrepTool } from "../tools/code-search.ts";
 export interface CodeSearchPluginConfig {
   rootDir: string;
   workspaceStateDir?: string | undefined;
+  backend?: "auto" | "rg" | "js" | undefined;
 }
 
 export function createCodeSearchToolPlugin(): PluginDefinition<CodeSearchPluginConfig> {
@@ -29,7 +30,11 @@ export function createCodeSearchToolPlugin(): PluginDefinition<CodeSearchPluginC
           typeof record["workspaceStateDir"] === "string" && record["workspaceStateDir"].trim() !== ""
             ? record["workspaceStateDir"].trim()
             : undefined;
-        return { rootDir, workspaceStateDir };
+        const rawBackend = record["backend"];
+        if (rawBackend !== undefined && rawBackend !== "auto" && rawBackend !== "rg" && rawBackend !== "js") {
+          throw new Error("配置格式非法: tool-code-search.backend 仅支持 'auto' | 'rg' | 'js'");
+        }
+        return { rootDir, workspaceStateDir, backend: rawBackend };
       }
       return { rootDir: process.cwd() };
     },

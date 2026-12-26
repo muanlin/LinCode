@@ -11,6 +11,7 @@ import { join, resolve } from "node:path";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../../src/contracts/plugin.ts";
 import type { ModelProvider, ModelRequest, ModelResponse } from "../../src/contracts/model.ts";
 import {
+  AgentGuardRegistryKey,
   AgentRunnerKey,
   CompactionServiceKey,
   ContextBuilderKey,
@@ -44,6 +45,68 @@ function makeSilentRuntime(): PluginRuntime {
   return new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
 }
 
+test("pending() 存在时，空 length 截断仍先扩容重试而非被 premature 抢占阻断", async () => {
+  const budgets: (number | undefined)[] = [];
+  let accepted = false;
+  const modelPlugin: PluginDefinition = {
+    id: "pending-length-fixture", version: "1.0.0", apiVersion: PLUGIN_API_VERSION,
+    provides: [ModelProviderKey],
+    activate(ctx) {
+      ctx.provide(ModelProviderKey, {
+        name: "pending-length-fixture", maxOutputTokens: 128_000,
+        async complete(request) {
+          budgets.push(request.maxTokens);
+          if (budgets.length === 1) {
+            return {
+              content: "",
+              reasoningContent: "long thinking",
+              finishReason: "length",
+              usage: { promptTokens: 1000, completionTokens: 32_768, totalTokens: 33_768 }
+            };
+          }
+          if (budgets.length === 2) {
+            accepted = true;
+            return {
+              content: "continuing",
+              finishReason: "stop",
+              toolCalls: [{ id: "tc-1", name: "nonexistent_ok", rawArguments: "{}" }],
+              usage: { promptTokens: 1100, completionTokens: 20, totalTokens: 1120 }
+            };
+          }
+          return {
+            content: "done",
+            finishReason: "stop",
+            usage: { promptTokens: 1200, completionTokens: 20, totalTokens: 1220 }
+          };
+        }
+      });
+    }
+  };
+  const guardPlugin: PluginDefinition = {
+    id: "pending-guard-fixture", version: "1.0.0", apiVersion: PLUGIN_API_VERSION,
+    optionalRequires: [AgentGuardRegistryKey],
+    activate(ctx) {
+      const reg = ctx.getOptional(AgentGuardRegistryKey);
+      if (reg) reg.register({ beforeTool: async () => undefined, pending: () => accepted ? undefined : "等待验收" });
+    }
+  };
+  const runtime = makeSilentRuntime();
+  try {
+    await runtime.startAll([
+      { plugin: modelPlugin }, { plugin: createMemorySessionPlugin() },
+      { plugin: createAgentLoopPlugin() }, { plugin: createBasicContextPlugin() },
+      { plugin: createModePolicyPlugin() }, { plugin: createToolsPlugin() },
+      { plugin: guardPlugin }
+    ]);
+    const result = await runtime.getService(AgentRunnerKey).runTurn("run");
+    assert.equal(result.status, "completed");
+    assert.equal(result.reply, "done");
+    assert.deepEqual(budgets, [undefined, 65_536, undefined]);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
 test("只有推理的长度截断会扩充下一步预算，耗尽重试时明确失败", async () => {
   const budgets: (number | undefined)[] = [];
   let neverReturnsText = false;
@@ -58,7 +121,7 @@ test("只有推理的长度截断会扩充下一步预算，耗尽重试时明�
           if (!neverReturnsText && budgets.length === 2) return { content: "recovered", finishReason: "stop" };
           return {
             content: "", reasoningContent: "thinking", finishReason: "length",
-            usage: { promptTokens: 10, completionTokens: request.maxTokens ?? 8192, totalTokens: 8202 }
+            usage: { promptTokens: 10, completionTokens: request.maxTokens ?? (request.messages.some(m => m.content === "third") ? 40_000 : 8192), totalTokens: 8202 }
           };
         }
       });
@@ -78,6 +141,10 @@ test("只有推理的长度截断会扩充下一步预算，耗尽重试时明�
     budgets.length = 0;
     await assert.rejects(runner.runTurn("second"), /耗尽输出 Token/);
     assert.deepEqual(budgets, [undefined, 32_768, 40_000]);
+    budgets.length = 0;
+    // 已触顶时只重试一次。
+    await assert.rejects(runner.runTurn("third"), /耗尽输出 Token/);
+    assert.deepEqual(budgets, [undefined, 40_000]);
   } finally {
     await runtime.shutdown();
   }

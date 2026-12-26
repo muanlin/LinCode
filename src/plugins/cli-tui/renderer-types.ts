@@ -150,6 +150,7 @@ export interface TurnSummary {
   status:
     | "completed"
     | "budget_exhausted"
+    | "partial"
     | "blocked"
     | "cancelled"
     // agent:turn:end 在模型请求失败时以 error 结束，需与预算耗尽区分展示
@@ -358,7 +359,7 @@ export const PULSE_TRACK_LEN = 8;
 export const PULSE_GLYPHS = ["·", "·", "▪", "■"] as const;
 
 /**
- * 计算 opencode 风格往返律动帧：头部为最大方块，身后尾迹体积依次递减，
+ * 计算往返律动帧：头部为最大方块，身后尾迹体积依次递减，
  * 视觉上呈现「体积递增的方块」来回扫动；到达端点时尾迹被裁剪，形成回弹挤压感。
  * 返回每个槽位的体积档位（见 PULSE_GLYPHS），纯函数便于测试。
  */
@@ -386,7 +387,7 @@ export interface TurnStatsSnapshot {
   startMs: number;
   endMs?: number | undefined;
   tokens: number;
-  status: "running" | "completed" | "budget_exhausted" | "cancelled" | "failed";
+  status: "running" | "completed" | "partial" | "budget_exhausted" | "cancelled" | "failed";
 }
 
 /** 耗时格式：不足 1 分钟保留 1 位小数，不足 1 小时为 `Xm YYs`，否则 `Xh YYm` */

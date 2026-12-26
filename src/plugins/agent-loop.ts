@@ -11,6 +11,7 @@ import { readdir } from "node:fs/promises";
 import { estimateHistoryTokens } from "../context/compaction.ts";
 import { normalizeWorkspaceStateDir } from "../config/workspace-config.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import type { ChatMessage } from "../contracts/model.ts";
 import {
   formatAttachmentSummary,
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -39,12 +40,14 @@ import {
   type AgentTurnResult
 } from "../contracts/services.ts";
 import type {
+  SubagentUsage,
   ModelProvider,
   ModelRequest,
   ModelResponse,
   ModelUsage
 } from "../contracts/model.ts";
 import type { ToolCall, ToolResult } from "../contracts/tool.ts";
+import { toolSubagentUsage } from "../runtime/subagent-usage.ts";
 import { addModelUsage } from "../runtime/model-usage.ts";
 import { extractPartialWriteCall, saveInterruptedWriteDraft } from "../tools/atomic-write.ts";
 
@@ -257,6 +260,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
         OUTPUT_FORMAT_SYSTEM_PROMPT;
 
       const IGNORE_SNAPSHOT_ENTRIES = new Set([".git", ".lincode", config.workspaceStateDir, "node_modules"]);
+      const activeSteeringQueues = new Map<string, string[]>();
+      ctx.onDispose(() => activeSteeringQueues.clear());
       let lastWorkspaceEntries: Set<string> | undefined;
       let checkedInitialRestore = false;
 
@@ -428,6 +433,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let toolBudgetEndReason: string | undefined;
           let stoppedByBusiness = false;
           let stepCeiling = config.maxSteps;
+          let progressEvents = 0;
           let lastProgressRevisionAtCheck = 0;
           const recentReadonlyResults = new Map<string, { output: string; step: number }>();
           const steeredReadonlyTools = new Set<string>();
@@ -532,6 +538,15 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           };
 
           const guards = ctx.getOptional(AgentGuardRegistryKey);
+          const handoff = async (reason: string): Promise<AgentTurnResult | undefined> => {
+            if (signal?.aborted || ctx.signal.aborted || !guards?.pending() || !guards.handoff) return;
+            const reply = await guards.handoff(reason).catch(() => undefined);
+            if (!reply?.trim()) return;
+            if (signal?.aborted || ctx.signal.aborted) return savePartialAndCancel();
+            append({ role: "assistant", content: reply });
+            await ctx.emit("agent:text:delta", { delta: reply, step: steps });
+            return finishTurn({ status: "partial", reply, steps, toolCallsExecuted }, reason);
+          };
           let pending: string | undefined;
           let lastReminder: string | undefined;
           const runModelStep = async (req: ModelRequest, step: number): Promise<ModelResponse> => {
@@ -565,6 +580,24 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             return res;
           };
 
+          const turnQueueKey = activeSessionId ?? "default";
+          activeSteeringQueues.set(turnQueueKey, []);
+          const drainSteeredMessages = async (): Promise<number> => {
+            const queue = activeSteeringQueues.get(turnQueueKey);
+            if (!queue || queue.length === 0) return 0;
+            const drained = queue.splice(0, queue.length);
+            for (const text of drained) {
+              append({ role: "user", content: text });
+              await ctx.emit("agent:turn:steered", {
+                ...(activeSessionId ? { sessionId: activeSessionId } : {}),
+                content: text
+              });
+            }
+            lastFailure = undefined;
+            blockedSteps = 0;
+            return drained.length;
+          };
+
           try {
           while (steps < stepCeiling) {
             if (signal?.aborted || ctx.signal.aborted) {
@@ -584,7 +617,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 : mode === "plan"
                   ? PLAN_MODE_SYSTEM_PROMPT
                   : undefined;
-            // 接近预算尾声时注入软提醒（参考主流 Agent 优雅收尾机制），引导模型完成关键验证并输出接力摘要
+            // 接近预算尾声时注入软提醒，引导模型完成关键验证并输出接力摘要
             let budgetRunwayHint: string | undefined;
             const remainingSteps = stepCeiling - steps;
             const remainingTools = config.maxToolCalls - toolCallsExecuted;
@@ -599,7 +632,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 "请优先收口当前关键文件修改与验证，停止探索性查阅；若仍有后续步骤，请清晰列出已完成项与下一步计划，方便用户直接回复「继续」无缝接力。";
             }
 
-            const transientSystems = [
+            const staticSystems = [
               modePrompt,
               toolProjection
                 ? `当前任务工具投影：${getModelToolSpecs()
@@ -612,7 +645,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 : registry.get("discover_tools")
                   ? "仅调用本轮工具列表中实际提供的工具；如缺少目标能力，可使用 discover_tools 搜索已注册工具。"
                   : undefined,
-              workspaceInstructions,
+              workspaceInstructions
+            ]
+              .filter((text): text is string => typeof text === "string" && text.length > 0)
+              .map((content) => ({ role: "system" as const, content }));
+
+            const ephemeralSystems = [
               (() => {
                 const plan = ctx.getOptional(TaskPlanServiceKey)?.getPlan();
                 return plan?.steps.length
@@ -630,25 +668,58 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               budgetWrapupHint
             ]
               .filter((text): text is string => typeof text === "string" && text.length > 0)
-              .map((content) => ({ role: "system" as const, content }));
+              .map((content) => ({ role: "system" as const, content, ephemeral: true as const }));
             emptyReplyHint = undefined;
             steeringHint = undefined;
             budgetWrapupHint = undefined;
-            const messages = [...transientSystems, ...baseMessages];
+
+            const baseSystemMsgs = baseMessages.filter((m) => m.role === "system");
+            const baseDialogMsgs = baseMessages.filter((m) => m.role !== "system");
+            let staticInstructionMsgs: ChatMessage[] = [];
+            let ephemeralInstructionMsgs: ChatMessage[] = [];
+            const prefixAndDialog: ChatMessage[] = [
+              ...staticSystems,
+              ...baseSystemMsgs,
+              ...baseDialogMsgs,
+              ...ephemeralSystems
+            ];
             if (instructionRegistry) {
               const available = model.contextWindow === undefined
                 ? 6_000
-                : model.contextWindow - (model.maxOutputTokens ?? 2048) - estimateHistoryTokens(messages);
-              const instructions = await instructionRegistry.collect({
+                : model.contextWindow - (model.maxOutputTokens ?? 2048) - estimateHistoryTokens(prefixAndDialog);
+              const totalBudget = Math.min(6_000, available);
+              const staticItems = await instructionRegistry.collect({
                 sessionId: activeSessionId ?? "default",
                 mode: mode ?? "build",
                 input: userInput,
+                placement: "static",
                 signal
-              }, Math.min(6_000, available));
+              }, totalBudget);
               if (signal?.aborted) return savePartialAndCancel();
-              const insertAt = transientSystems.length + baseMessages.filter((message) => message.role === "system").length;
-              messages.splice(insertAt, 0, ...instructions.map((content) => ({ role: "system" as const, content })));
+              const usedByStatic = staticItems.reduce((sum, text) => sum + text.length + 4, 0);
+              const ephemeralItems = await instructionRegistry.collect({
+                sessionId: activeSessionId ?? "default",
+                mode: mode ?? "build",
+                input: userInput,
+                placement: "ephemeral",
+                signal
+              }, Math.max(0, totalBudget - usedByStatic));
+              if (signal?.aborted) return savePartialAndCancel();
+              staticInstructionMsgs = staticItems.map((content) => ({ role: "system" as const, content }));
+              ephemeralInstructionMsgs = ephemeralItems.map((content) => ({
+                role: "system" as const,
+                content,
+                ephemeral: true as const
+              }));
             }
+            const messages: ChatMessage[] = [
+              ...staticSystems,
+              ...baseSystemMsgs,
+              ...staticInstructionMsgs,
+              ...baseDialogMsgs,
+              ...ephemeralSystems,
+              ...ephemeralInstructionMsgs
+            ];
             pending = guards?.pending();
             const modelToolSpecs = budgetWrapupDone ? [] : getModelToolSpecs();
             await ctx.emit("agent:prompt:built", {
@@ -665,6 +736,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 {
                   messages,
                   tools: modelToolSpecs,
+                  ...(activeSessionId ? { cacheKey: activeSessionId } : {}),
+                  enablePromptCache: true,
                   ...(maxTokens !== undefined ? { maxTokens } : {}),
                   signal
                 },
@@ -733,12 +806,27 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               stepStreamedText = "";
               if (!pending) await ctx.emit("agent:text:delta", { delta: reply, step: steps });
             }
+            // 空输出长度截断优先扩容重试，避免被 pending() 提前误判为过早结束而覆盖 finishReason
+            const isEmptyLengthTruncation =
+              !(response.toolCalls?.length) &&
+              response.content.trim() === "" &&
+              response.finishReason === "length";
+            let canRetryEmptyLength = false;
+            let expandedEmptyLengthTokens: number | undefined;
+            if (isEmptyLengthTruncation && !signal?.aborted && !ctx.signal.aborted) {
+              const used = response.usage?.completionTokens ?? maxTokens ?? 16_384;
+              const expanded = Math.min(model.maxOutputTokens ?? 65_536, Math.max(32_768, used * 2));
+              if ((emptyLengthRetries === 0 || (emptyLengthRetries === 1 && expanded > (maxTokens ?? used))) && steps < stepCeiling) {
+                canRetryEmptyLength = true;
+                expandedEmptyLengthTokens = expanded;
+              }
+            }
             // 先验收再发布终态。给模型一次按当前阻碍继续调度的机会。
-            const premature = pending && !response.toolCalls?.length ? pending : undefined;
+            const premature = !canRetryEmptyLength && pending && !response.toolCalls?.length ? pending : undefined;
             if (premature) {
               response = { ...response, content: premature, finishReason: "stop" };
               stepStreamedText = "";
-            } else if (pending && response.content) {
+            } else if (!canRetryEmptyLength && pending && response.content) {
               await ctx.emit("agent:text:delta", { delta: response.content, step: steps });
             }
             await ctx.emit("agent:step:end", {
@@ -758,24 +846,42 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               if (accumulatedUsage) delete accumulatedUsage.cachedPromptTokens;
             }
 
+            if (canRetryEmptyLength) {
+              emptyLengthRetries += 1;
+              nextMaxTokens = expandedEmptyLengthTokens;
+              emptyReplyHint =
+                "[系统提示] 上一步已耗尽输出 Token，未返回正文或工具调用。请缩短推理并直接给出接下来的操作或简明答复。";
+              continue;
+            }
+
             if (premature && !signal?.aborted && !ctx.signal.aborted) {
               if (!toolBudgetEndReason && steps < stepCeiling && lastReminder !== premature) {
                 lastReminder = premature;
                 steeringHint = premature;
                 continue;
               }
+              const report = await handoff(toolBudgetEndReason ?? "模型结束时仍有未完成事项");
+              if (report) return report;
               const reason = [premature, toolBudgetEndReason].filter(Boolean).join("\n");
               await ctx.emit("agent:text:delta", { delta: reason, step: steps });
-              append({ role: "assistant", content: reason, modelId: model.name });
+              append({
+                role: "assistant",
+                content: reason,
+                modelId: model.name,
+                ...(response.usage ? { usage: response.usage } : {}),
+                finishReason: response.finishReason,
+                time: { start: stepStartedAt, end: Date.now() }
+              });
               return finishTurn({ status: "blocked", reply: reason, steps, toolCallsExecuted }, reason);
             }
             const toolCalls = response.toolCalls ?? [];
             if (toolCalls.length === 0 && response.content.trim() === "") {
               if (response.finishReason === "length") {
-                if (emptyLengthRetries < 2 && steps < stepCeiling) {
+                const used = response.usage?.completionTokens ?? maxTokens ?? 16_384;
+                const expanded = Math.min(model.maxOutputTokens ?? 65_536, Math.max(32_768, used * 2));
+                if ((emptyLengthRetries === 0 || (emptyLengthRetries === 1 && expanded > (maxTokens ?? used))) && steps < stepCeiling) {
                   emptyLengthRetries += 1;
-                  const used = response.usage?.completionTokens ?? maxTokens ?? 16_384;
-                  nextMaxTokens = Math.min(model.maxOutputTokens ?? 65_536, Math.max(32_768, used * 2));
+                  nextMaxTokens = expanded;
                   emptyReplyHint =
                     "[系统提示] 上一步已耗尽输出 Token，未返回正文或工具调用。请缩短推理并直接给出接下来的操作或简明答复。";
                   continue;
@@ -791,6 +897,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               }
             }
             nextMaxTokens = undefined;
+            emptyLengthRetries = 0;
 
             if (signal?.aborted) {
               return savePartialAndCancel();
@@ -847,6 +954,15 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               } else if (response.finishReason === "unknown") {
                 endReason = "模型未明确返回结束原因 (unknown)";
               }
+              if (
+                !signal?.aborted &&
+                !ctx.signal.aborted &&
+                steps < stepCeiling &&
+                (await drainSteeredMessages()) > 0
+              ) {
+                accumulatedReply = "";
+                continue;
+              }
               return finishTurn(
                 {
                   status: "completed",
@@ -888,6 +1004,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               call: ToolCall
             ): Promise<{
               result: ToolResult;
+              subagentUsage?: SubagentUsage[];
               normalizedOutput: string;
               isQuestionAnswered: boolean;
               startedAt: number;
@@ -1031,10 +1148,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                   executed: false
                 };
               }
+              const subagentUsage: SubagentUsage[] = [];
               let result: ToolResult;
               let executed = false;
               try {
-                result = await executor.execute(call, signal);
+                result = await toolSubagentUsage.run(subagentUsage, () => executor.execute(call, signal));
                 executed = result.executed ?? true;
                 if (executed) {
                   actualToolExecutions += 1;
@@ -1073,6 +1191,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                   : result.output;
               const isReadOnly = definition?.metadata?.readOnly === true && definition.interactive !== true;
               const stateChanged = outcome.stateChanged ?? (repeatable && !isReadOnly);
+              // 部分完成可明确报告进展，但未知写入仍需核对，不能清除旧调用的重放保护。
+              if (outcome.category !== "policy" && stateChanged &&
+                  ((result.ok && outcome.status === "succeeded") || (outcome.stateChanged === true && outcome.status === "unknown"))) {
+                progressEvents++;
+              }
               if (
                 result.ok &&
                 outcome.category !== "policy" &&
@@ -1135,6 +1258,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               }
               return {
                 result: { ...result, outcome },
+                subagentUsage,
                 normalizedOutput,
                 isQuestionAnswered,
                 endedAt: Date.now(),
@@ -1146,6 +1270,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             const finalizeToolResult = async (
               execRes: {
                 result: ToolResult;
+                subagentUsage?: SubagentUsage[];
                 normalizedOutput: string;
                 isQuestionAnswered: boolean;
                 startedAt: number;
@@ -1156,6 +1281,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               const { result, normalizedOutput, isQuestionAnswered, executed } = execRes;
               // 参数变化（如事务名）不能掩盖同一业务错误。按消息顺序统计，安全轮询不受限。
               const outcome = result.outcome;
+              if (executed && outcome?.stateChanged === true) lastReminder = undefined;
               if (executed && outcome?.category === "business" && outcome.status !== "succeeded" && outcome.stopToolCalls) {
                 hitBudget = true;
                 stoppedByBusiness = true;
@@ -1206,6 +1332,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 toolName: result.toolName,
                 toolStatus: result.ok ? "completed" : "error",
                 toolOutcome: result.outcome,
+                ...(execRes.subagentUsage?.length ? { subagentUsage: [...execRes.subagentUsage] } : {}),
                 ...(result.outputReference
                   ? { toolOutputReference: result.outputReference }
                   : {}),
@@ -1296,6 +1423,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               append({ role: "user", content: userMsg });
               await ctx.emit("agent:question:answered", { content: userMsg });
             }
+            await drainSteeredMessages();
 
             if (signal?.aborted) {
               return savePartialAndCancel();
@@ -1313,12 +1441,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               steps >= stepCeiling - 1 &&
               stepCeiling < config.maxDynamicSteps &&
               toolCallsExecuted < config.maxToolCalls &&
-              progressRevision > lastProgressRevisionAtCheck &&
+              progressEvents > lastProgressRevisionAtCheck &&
               blockedSteps === 0 &&
               (lastFailure?.count ?? 0) < 2
             ) {
               stepCeiling = Math.min(config.maxDynamicSteps, stepCeiling + 20);
-              lastProgressRevisionAtCheck = progressRevision;
+              lastProgressRevisionAtCheck = progressEvents;
               budgetWarningInjected = false;
             }
             if (
@@ -1337,6 +1465,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               continue;
             }
             if (hitBudget) {
+              const report = await handoff(toolBudgetEndReason ?? "工具调用额度已用完");
+              if (report) return report;
               // 额度用尽后给模型一次机会输出交接摘要；此后任何工具调用都不会执行
               if (
                 !budgetWrapupDone &&
@@ -1364,6 +1494,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             }
           }
 
+          const report = await handoff("已达到单轮最大推理步数");
+          if (report) return report;
           return finishTurn(
             {
               status: "budget_exhausted",
@@ -1380,6 +1512,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               return savePartialAndCancel(getAttachedPartialToolCalls(err));
             }
             const errMsg = err instanceof Error ? err.message : String(err);
+            const report = await handoff(toolBudgetEndReason ?? "本轮执行异常，无法继续自动处理");
+            if (report) return report;
             // 收尾总结这一步即使失败，终态仍是如实的服务上限，不升级为整轮报错
             if (toolBudgetEndReason !== undefined) {
               return finishTurn(
@@ -1407,10 +1541,21 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               endReason: `模型请求异常: ${errMsg}`
             });
             throw err;
+          } finally {
+            activeSteeringQueues.delete(turnQueueKey);
           }
         }
       };
       ctx.provide(AgentRunnerKey, {
+        steer(message, options) {
+          const trimmed = message.trim();
+          if (!trimmed) return false;
+          const sid = options?.sessionId ?? session.getSessionId?.() ?? "default";
+          const queue = activeSteeringQueues.get(sid);
+          if (!queue) return false;
+          queue.push(trimmed);
+          return true;
+        },
         async runTurn(input, signal, options) {
           const turnSignal = signal ? AbortSignal.any([ctx.signal, signal]) : ctx.signal;
           ctx.signal.throwIfAborted();

@@ -152,7 +152,7 @@ describe("官方会话管理插件 (session-manager)", () => {
       const model = runtime.getService(ModelProviderKey);
       const tools = runtime.getService(ToolRegistryKey);
 
-      session.append({ role: "user", content: "查找关键词 DeepSeekHarness" });
+      session.append({ role: "user", content: "查找关键词 LinCodeKernel" });
 
       const output: string[] = [];
       const renderer = new TuiRenderer(
@@ -177,7 +177,7 @@ describe("官方会话管理插件 (session-manager)", () => {
       await handleSlashCommandAsync("/help", cmdCtx);
       await handleSlashCommandAsync("/sessions", cmdCtx);
       assert.equal(commands.list().some(({ name }) => name === "/session"), false);
-      await handleSlashCommandAsync("/sessions find DeepSeekHarness", cmdCtx);
+      await handleSlashCommandAsync("/sessions find LinCodeKernel", cmdCtx);
       const outputRoot = join(process.cwd(), ".lincode");
       await mkdir(outputRoot, { recursive: true });
       const outputDir = await mkdtemp(join(outputRoot, "test-export-"));
@@ -188,7 +188,7 @@ describe("官方会话管理插件 (session-manager)", () => {
         await handleSlashCommandAsync(`/sessions export s1 transcript "${explicitPath}"`, cmdCtx);
         const exported = await readFile(outputPath, "utf-8");
         assert.equal(exported, await readFile(explicitPath, "utf-8"));
-        assert.equal(JSON.parse(exported).messages[0].text, "查找关键词 DeepSeekHarness");
+        assert.equal(JSON.parse(exported).messages[0].text, "查找关键词 LinCodeKernel");
       } finally {
         await rm(outputDir, { recursive: true, force: true });
       }
@@ -197,7 +197,7 @@ describe("官方会话管理插件 (session-manager)", () => {
 
       const joined = output.join("");
       assert.match(joined, /\/sessions/);
-      assert.match(joined, /查找 'DeepSeekHarness' 命中 1 个会话/);
+      assert.match(joined, /查找 'LinCodeKernel' 命中 1 个会话/);
       assert.match(joined, /已新建并切换到会话 's2'/);
       assert.match(joined, /已删除会话 's1'/);
     } finally {

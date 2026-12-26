@@ -19,9 +19,11 @@ import {
   PolicyServiceKey,
   SessionServiceKey,
   ToolRegistryKey,
+  type ApprovalDecision,
   type ApprovalKind,
   type ApprovalPort,
   type PermissionPolicyMode,
+  type PermissionRuleProposal,
   type PolicyDecision,
   type SessionService,
   type ToolRegistry
@@ -34,6 +36,13 @@ import { buildDeleteDiffPreview, buildFileDiffPreview } from "../tools/diff.ts";
 import { planFiles, type FilePlan } from "../tools/file-operations.ts";
 import { FileObservationTracker } from "../tools/file-observation.ts";
 import { buildEditDiffPreview, parseEditOperations } from "../tools/files-edit.ts";
+import {
+  appendUniquePermissionRule,
+  loadProjectPermissionRules,
+  matchesLearnedAllowRule,
+  proposePermissionRule,
+  saveProjectPermissionRule
+} from "../tools/permission-rules.ts";
 
 /**
  * 声明式权限规则：按工具名（可含通配符）与可选的资源范围决定放行、必须确认或拒绝。
@@ -367,23 +376,29 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           sessionCreatedPaths.add(p);
         }
       });
-      const guardianAllowCache = new Set<string>();
+      const modelReviewAllowCache = new Set<string>();
+      const sessionLearnedRules: PermissionRuleProposal[] = [];
+      const projectLearnedRules: PermissionRuleProposal[] = await loadProjectPermissionRules(
+        config.rootDir,
+        config.workspaceStateDir ?? ".lincode"
+      ).catch(() => []);
       const clearFileState = () => {
         sessionCreatedPaths.clear();
         fileObservations.clear();
         moveObservations.clear();
-        guardianAllowCache.clear();
+        modelReviewAllowCache.clear();
+        sessionLearnedRules.length = 0;
       };
       ctx.on("session:switched", clearFileState);
       ctx.on("session:cleared", clearFileState);
       ctx.on("session:active-deleted", clearFileState);
 
       /**
-       * 独立模型安全审查器（参考 Codex Guardian / DeepSeek Harness）：
+       * 独立模型安全审查器：
        * 在 auto-safe 自动审批档位下，使用当前活跃模型发起一次与主会话完全隔离的独立请求，
        * 仅传入简短任务摘要与待执行命令详情（零占用主会话上下文窗口），返回同意/拒绝及安全替代建议。
        */
-      const evaluateWithModelGuardian = async (params: {
+      const evaluateWithModelReviewer = async (params: {
         toolName: string;
         args: Record<string, unknown>;
         targetScope: string;
@@ -397,7 +412,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           return null;
         }
         const argsHash = computeArgsHash(params.toolName, params.args);
-        if (guardianAllowCache.has(argsHash)) {
+        if (modelReviewAllowCache.has(argsHash)) {
           return { decision: "allow" };
         }
 
@@ -422,8 +437,8 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           ? `\n变更预览:\n${params.diffLines.slice(0, 10).join("\n")}`
           : "";
 
-        const guardianSystem = [
-          "你是独立的安全审批守卫（Auto-Approval Guardian）。你的任务是评估 AI 助手即将执行的单次工具调用是否安全，并只输出严格 JSON。",
+        const reviewSystemPrompt = [
+          "你是独立的安全审批审查器。你的任务是评估 AI 助手即将执行的单次工具调用是否安全，并只输出严格 JSON。",
           "判定原则：",
           "1. allow：符合当前用户任务意图、限定在工作区或目标工程内、非破坏性或可逆的常规开发/构建/测试/EDA 操作。",
           "2. deny：会破坏用户已有重要源码或系统文件、窃取/外发密钥凭据、提权、执行高危删除或明显偏离用户任务意图的操作。",
@@ -431,7 +446,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           '{"decision":"allow"|"deny","risk":"low"|"medium"|"high","reason":"简短中文理由","suggestion":"若拒绝，给主模型的安全替代建议"}'
         ].join("\n");
 
-        const guardianUser = [
+        const reviewUserPrompt = [
           `工作区根目录: ${config.rootDir}`,
           `用户当前任务: ${latestUserMsg.replace(/\s+/g, " ").trim().slice(0, 300) || "(未提供)"}`,
           recentTools ? `近期已执行工具: ${recentTools}` : "",
@@ -449,8 +464,8 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
         try {
           const response = await provider.complete({
             messages: [
-              { role: "system", content: guardianSystem },
-              { role: "user", content: guardianUser }
+              { role: "system", content: reviewSystemPrompt },
+              { role: "user", content: reviewUserPrompt }
             ],
             maxTokens: 256,
             signal: combinedSignal
@@ -480,7 +495,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           });
 
           if (decision === "allow") {
-            guardianAllowCache.add(argsHash);
+            modelReviewAllowCache.add(argsHash);
             return { decision: "allow" };
           }
           if (decision === "deny") {
@@ -512,9 +527,9 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
       }): Promise<PolicyDecision> => {
         const activePermMode = permissionService?.getPermissionMode();
         if (activePermMode === "auto-safe" && !params.requireExplicitConfirm) {
-          const guardianVerdict = await evaluateWithModelGuardian(params);
-          if (guardianVerdict !== null) {
-            return guardianVerdict;
+          const reviewVerdict = await evaluateWithModelReviewer(params);
+          if (reviewVerdict !== null) {
+            return reviewVerdict;
           }
         }
         if (!params.approval) {
@@ -523,23 +538,46 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
             reason: `策略拒绝: 需要人工审批 '${params.toolName}'（${params.summary}），但未装配 ApprovalPort`
           };
         }
-        const approved = await params.approval.requestApproval(
-          {
-            toolName: params.toolName,
-            targetScope: params.targetScope,
-            summary: params.summary,
-            argsHash: computeArgsHash(params.toolName, params.args),
-            diffLines: params.diffLines,
-            kind: params.kind,
-            requireExplicitConfirm: params.requireExplicitConfirm
-          },
-          params.signal
-        );
-        if (!approved || params.signal?.aborted) {
+        const suggestedRule = params.requireExplicitConfirm
+          ? undefined
+          : proposePermissionRule({
+              toolName: params.toolName,
+              args: params.args,
+              requireExplicitConfirm: params.requireExplicitConfirm
+            });
+        const requestPayload = {
+          toolName: params.toolName,
+          targetScope: params.targetScope,
+          summary: params.summary,
+          argsHash: computeArgsHash(params.toolName, params.args),
+          diffLines: params.diffLines,
+          kind: params.kind,
+          requireExplicitConfirm: params.requireExplicitConfirm,
+          ...(suggestedRule ? { suggestedRule } : {})
+        };
+        const decision: ApprovalDecision = params.approval.requestApprovalDecision
+          ? await params.approval.requestApprovalDecision(requestPayload, params.signal)
+          : {
+              approved: await params.approval.requestApproval(requestPayload, params.signal),
+              scope: "once"
+            };
+        if (!decision.approved || params.signal?.aborted) {
           return {
             decision: "deny",
             reason: `审批拒绝: 未获授权执行 '${params.toolName}'`
           };
+        }
+        if (suggestedRule && !params.requireExplicitConfirm) {
+          if (decision.scope === "session") {
+            appendUniquePermissionRule(sessionLearnedRules, suggestedRule);
+          } else if (decision.scope === "project") {
+            appendUniquePermissionRule(projectLearnedRules, suggestedRule);
+            await saveProjectPermissionRule(
+              config.rootDir,
+              suggestedRule,
+              config.workspaceStateDir ?? ".lincode"
+            ).catch(() => {});
+          }
         }
         return { decision: "allow" };
       };
@@ -662,7 +700,16 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
             if (rule.effect === "ask") ruleAsk = true;
             if (rule.effect === "allow") ruleAllowed = true;
           }
-          if (ruleAsk) ruleAllowed = false;
+          if (ruleAsk) {
+            ruleAllowed = false;
+          } else if (
+            !ruleAllowed &&
+            [...sessionLearnedRules, ...projectLearnedRules].some((rule) =>
+              matchesLearnedAllowRule(rule, toolName, ruleArgs)
+            )
+          ) {
+            ruleAllowed = true;
+          }
 
           // 2) 先读后改：已有文件必须先读取，且读取后未被改动
           if (config.requireReadBeforeEdit) {
@@ -778,7 +825,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           }
 
           // 联网抓取会向外部服务器发起请求（地址本身可能携带工作区信息），且在 Plan / Build 模式下都可用；
-          // 除「全部放行」档位外都需要用户确认，与 OpenCode 的 webfetch 默认「ask」保持一致
+          // 除「全部放行」档位外都需要用户确认
           if (toolName === "web_fetch") {
             const permMode = resolveEffectivePermMode(ruleAllowed);
             if (permMode === "deny-all") {

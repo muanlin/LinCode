@@ -9,14 +9,18 @@
  *    wait_for_job 等待、job_output 查看输出，避免长时间构建、测试被直接杀掉。
  */
 
+import { randomBytes } from "node:crypto";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { SandboxService } from "../contracts/services.ts";
 import type { ToolDefinition } from "../contracts/tool.ts";
-import { resolveSafeExistingPath } from "../core/path-guard.ts";
+import { resolveSafeExistingPath, resolveSafeWritePath } from "../core/path-guard.ts";
 import { createLocalSandboxService, truncateUtf8 } from "./sandbox-local.ts";
 import type { ShellJob, ShellJobRegistry } from "./shell-jobs.ts";
 
 export interface ShellExecOptions {
   rootDir: string;
+  workspaceStateDir?: string | undefined;
   defaultTimeoutMs?: number | undefined;
   maxTimeoutMs?: number | undefined;
   maxOutputBytes?: number | undefined;
@@ -36,6 +40,66 @@ const BACKGROUND_TAIL_CHARS = 2000;
 
 function tail(text: string, chars: number): string {
   return text.length > chars ? `…${text.slice(-chars)}` : text;
+}
+
+const MAX_SPILLED_OUTPUT_FILES = 30;
+
+export function formatHeadTailUtf8(text: string, maxBytes: number): { text: string; truncated: boolean } {
+  if (maxBytes <= 0) {
+    return { text: "", truncated: text.length > 0 };
+  }
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) {
+    return { text, truncated: false };
+  }
+  const headBudget = Math.max(64, Math.floor(maxBytes * 0.35));
+  const tailBudget = Math.max(64, Math.floor(maxBytes * 0.6));
+  let headEnd = Math.min(buf.length, headBudget);
+  while (headEnd > 0 && (buf[headEnd]! & 0b1100_0000) === 0b1000_0000) {
+    headEnd -= 1;
+  }
+  const headText = buf.subarray(0, headEnd).toString("utf8");
+  const tailRes = tailUtf8(text, tailBudget);
+  return {
+    text: `${headText}\n... [已省略中间输出] ...\n${tailRes.text}`,
+    truncated: true
+  };
+}
+
+async function spillCommandOutput(
+  rootDir: string,
+  workspaceStateDir: string,
+  command: string,
+  stdout: string,
+  stderr: string
+): Promise<string | undefined> {
+  try {
+    const stateDir = workspaceStateDir.trim() || ".lincode";
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const rand = randomBytes(3).toString("hex");
+    const relPath = `${stateDir}/tool-outputs/cmd-${stamp}-${rand}.log`;
+    const absPath = await resolveSafeWritePath(rootDir, relPath);
+    await mkdir(dirname(absPath), { recursive: true });
+    const body =
+      `# command: ${command}\n` +
+      `# timestamp: ${new Date().toISOString()}\n\n` +
+      `=== STDOUT ===\n${stdout}\n` +
+      (stderr ? `\n=== STDERR ===\n${stderr}\n` : "");
+    await writeFile(absPath, body, "utf-8");
+
+    const outDir = join(rootDir, stateDir, "tool-outputs");
+    const entries = await readdir(outDir);
+    if (entries.length > MAX_SPILLED_OUTPUT_FILES) {
+      const sorted = [...entries].filter((n) => n.endsWith(".log")).sort();
+      const stale = sorted.slice(0, Math.max(0, sorted.length - MAX_SPILLED_OUTPUT_FILES));
+      for (const name of stale) {
+        await rm(join(outDir, name), { force: true }).catch(() => {});
+      }
+    }
+    return relPath.replace(/\\/g, "/");
+  } catch {
+    return undefined;
+  }
 }
 
 /** 按字节上限截取文本尾部，不截断半个多字节字符 */
@@ -186,7 +250,15 @@ export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
       }
 
       const result = await sandbox.execute(request, signal);
-      return formatResult(result.exitCode, result.stdout, result.stderr, result.truncated, result.sandboxKind);
+      return await formatResult(
+        result.exitCode,
+        result.stdout,
+        result.stderr,
+        result.truncated,
+        result.sandboxKind,
+        maxOutputBytes,
+        { rootDir: options.rootDir, workspaceStateDir: options.workspaceStateDir ?? ".lincode", command: rawCommand }
+      );
     }
   };
 
@@ -226,7 +298,15 @@ export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
         throw new Error(job.error ?? "后台命令异常结束");
       }
       const output = job.readOutput();
-      return formatResult(job.exitCode ?? -1, output.stdout, output.stderr, false, sandbox.getInfo().kind, maxOutputBytes);
+      return await formatResult(
+        job.exitCode ?? -1,
+        output.stdout,
+        output.stderr,
+        false,
+        sandbox.getInfo().kind,
+        maxOutputBytes,
+        { rootDir: options.rootDir, workspaceStateDir: options.workspaceStateDir ?? ".lincode", command: job.command }
+      );
     } finally {
       if (timer) {
         clearTimeout(timer);
@@ -236,23 +316,51 @@ export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
   }
 }
 
-function formatResult(
+async function formatResult(
   exitCode: number,
   stdout: string,
   stderr: string,
   truncated: boolean,
   sandboxKind: string,
-  maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES
-): string {
-  const out = truncateUtf8(stdout, maxOutputBytes);
-  const err = truncateUtf8(stderr, maxOutputBytes);
+  maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES,
+  spill?: { rootDir: string; workspaceStateDir: string; command: string }
+): Promise<string> {
+  const stdoutBytes = Buffer.byteLength(stdout, "utf8");
+  const stderrBytes = Buffer.byteLength(stderr, "utf8");
+  const needsSpill = truncated || stdoutBytes > maxOutputBytes || stderrBytes > maxOutputBytes;
+  if (!needsSpill) {
+    return JSON.stringify(
+      {
+        exitCode,
+        stdout,
+        stderr,
+        truncated: false,
+        sandbox: sandboxKind
+      },
+      null,
+      2
+    );
+  }
+  const outputFile = spill
+    ? await spillCommandOutput(spill.rootDir, spill.workspaceStateDir, spill.command, stdout, stderr)
+    : undefined;
+  const out = formatHeadTailUtf8(stdout, maxOutputBytes);
+  const err = formatHeadTailUtf8(stderr, maxOutputBytes);
   return JSON.stringify(
     {
       exitCode,
       stdout: out.text,
       stderr: err.text,
-      truncated: truncated || out.truncated || err.truncated,
-      sandbox: sandboxKind
+      truncated: true,
+      sandbox: sandboxKind,
+      totalStdoutBytes: stdoutBytes,
+      totalStderrBytes: stderrBytes,
+      ...(outputFile
+        ? {
+            outputFile,
+            note: `输出超出上限，完整内容已保存至 ${outputFile}，可用 read_file（按行范围）或 grep 查阅。`
+          }
+        : {})
     },
     null,
     2

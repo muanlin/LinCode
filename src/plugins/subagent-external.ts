@@ -19,7 +19,7 @@ export interface ExternalSubagentPluginConfig {
   agents: ExternalAgentProfileConfig[];
 }
 
-const VALID_DRIVERS = new Set<ExternalAgentDriver>(["claude-code", "codex", "generic-cli"]);
+const VALID_DRIVERS = new Set<ExternalAgentDriver>(["json-cli", "jsonl-cli", "generic-cli"]);
 
 function parseProfile(raw: unknown, idx: number): ExternalAgentProfileConfig {
   if (typeof raw !== "object" || raw === null) {
@@ -32,7 +32,7 @@ function parseProfile(raw: unknown, idx: number): ExternalAgentProfileConfig {
   }
   const driver = r["driver"];
   if (typeof driver !== "string" || !VALID_DRIVERS.has(driver as ExternalAgentDriver)) {
-    throw new Error(`subagent-external agents[${idx}].driver 必须是 claude-code | codex | generic-cli`);
+    throw new Error(`subagent-external agents[${idx}].driver 必须是 json-cli | jsonl-cli | generic-cli`);
   }
   const command = typeof r["command"] === "string" ? r["command"].trim() : "";
   if (!command) {

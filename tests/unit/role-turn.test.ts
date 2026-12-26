@@ -182,3 +182,47 @@ test("动态查询不复用，复用命中与真正执行分开统计，同批�
     { content: "", finishReason: "tool_calls", toolCalls: [read("x"), read("x")] }
   ], [])), execute: async () => { throw new Error("unexpected execution"); } }), /标识重复/);
 });
+
+test("可修正的参数错误保留失败回执，不污染重复查询缓存；未确认写入不自动重试", async () => {
+  const ask = (id: string): ModelResponse => ({ content: "", finishReason: "tool_calls",
+    toolCalls: [{ id, name: "read", rawArguments: "{}" }] });
+  const base = options(scripted([ask("a"), ask("b"), { content: "ok", finishReason: "stop" }], []));
+  const r = await runRoleTurn({ ...base, async execute(c) {
+    return c.id === "a" ? { callId: c.id, toolName: c.name, ok: false, executed: false, output: "invalid",
+      outcome: { version: 1, status: "failed", category: "execution", retryAdvice: "correct-input" } } : base.execute(c);
+  } });
+  assert.deepEqual(r.history.filter(m => m.role === "tool").map(m => [m.toolExecuted, m.toolStatus, m.content]),
+    [[false, "error", "invalid"], [true, "completed", "result"]]);
+  for (const category of ["policy", "business"] as const) {
+    await assert.rejects(runRoleTurn({ ...options(scripted([ask("x")], [])),
+      execute: async c => ({ callId: c.id, toolName: c.name, ok: false, output: "stop",
+        outcome: { version: 1, status: category === "policy" ? "failed" : "unknown", category,
+          retryAdvice: category === "policy" ? "correct-input" : "verify-first" } })
+    }), /策略阻止/);
+  }
+});
+
+test("只读执行异常保留未知回执并继续同批工作，写入、显式停止和策略仍阻断", async () => {
+  const call = (id: string) => ({ id, name: "read", rawArguments: "{}" });
+  const batch: ModelResponse = { content: "", finishReason: "tool_calls", toolCalls: [call("a"), call("b")] };
+  const readOnly = { ...tool, metadata: { readOnly: true } };
+  const unknown = { version: 1, category: "execution", status: "unknown", retryAdvice: "verify-first" } as const;
+  const requests: ModelRequest[] = [];
+  const base = options(scripted([batch, { content: "done", finishReason: "stop" }], requests));
+  const result = await runRoleTurn({ ...base, tools: [readOnly], async execute(c) {
+    return c.id === "a" ? { callId: c.id, toolName: c.name, ok: false, executed: true, output: "查询失败", outcome: unknown }
+      : base.execute(c);
+  } });
+  const replies = requests[1]?.messages.filter(m => m.role === "tool");
+  assert.deepEqual(replies?.map(m => [m.toolStatus, m.toolExecuted, m.content]),
+    [["error", true, "查询失败"], ["completed", true, "result"]]);
+  assert.deepEqual(replies?.[0]?.toolOutcome, unknown);
+  assert.equal(result.timing?.reused, 0);
+  for (const [definition, outcome] of [[tool, unknown], [readOnly, { ...unknown, stateChanged: true }],
+    [readOnly, { ...unknown, stopToolCalls: true }], [readOnly, { ...unknown, category: "policy" }],
+    [readOnly, { ...unknown, category: "business" }]] as const) {
+    await assert.rejects(runRoleTurn({ ...options(scripted([batch], [])), tools: [definition],
+      execute: async c => ({ callId: c.id, toolName: c.name, ok: false, executed: true, output: "stop", outcome })
+    }), /策略阻止/);
+  }
+});

@@ -24,6 +24,7 @@ import { ShellJobRegistry, type ShellJob } from "../tools/shell-jobs.ts";
 
 export interface ShellToolPluginConfig {
   rootDir: string;
+  workspaceStateDir?: string | undefined;
   defaultTimeoutMs?: number | undefined;
   maxTimeoutMs?: number | undefined;
   maxOutputBytes?: number | undefined;
@@ -77,14 +78,19 @@ export function createShellToolPlugin(): PluginDefinition<ShellToolPluginConfig>
       if (logDirRaw !== undefined && logDirRaw !== false && (typeof logDirRaw !== "string" || logDirRaw.trim() === "")) {
         throw new Error("配置格式非法: tool-shell.backgroundLogDir 必须是非空字符串或 false");
       }
+      const workspaceStateDir =
+        typeof r["workspaceStateDir"] === "string" && r["workspaceStateDir"].trim() !== ""
+          ? r["workspaceStateDir"].trim()
+          : ".lincode";
       return {
         rootDir,
+        workspaceStateDir,
         defaultTimeoutMs: parsePositiveNumber(r["defaultTimeoutMs"], "defaultTimeoutMs"),
         maxTimeoutMs: parsePositiveNumber(r["maxTimeoutMs"], "maxTimeoutMs"),
         maxOutputBytes: parsePositiveNumber(r["maxOutputBytes"], "maxOutputBytes"),
         timeoutBehavior: timeoutBehaviorRaw,
         maxBackgroundJobs: typeof maxBackgroundJobsRaw === "number" ? maxBackgroundJobsRaw : 8,
-        backgroundLogDir: logDirRaw === false ? false : typeof logDirRaw === "string" ? logDirRaw : join(rootDir, ".lincode", "jobs")
+        backgroundLogDir: logDirRaw === false ? false : typeof logDirRaw === "string" ? logDirRaw : join(rootDir, workspaceStateDir, "jobs")
       };
     },
 
@@ -100,6 +106,7 @@ export function createShellToolPlugin(): PluginDefinition<ShellToolPluginConfig>
         registry.register(
           createShellExecTool({
             rootDir: config.rootDir,
+            workspaceStateDir: config.workspaceStateDir,
             defaultTimeoutMs: config.defaultTimeoutMs,
             maxTimeoutMs: config.maxTimeoutMs,
             maxOutputBytes: config.maxOutputBytes,

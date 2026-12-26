@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../../src/contracts/plugin.ts";
-import type { ToolDefinition } from "../../src/contracts/tool.ts";
+import { defineRichTool, type ToolDefinition } from "../../src/contracts/tool.ts";
 import type { ModelProvider, ModelRequest } from "../../src/contracts/model.ts";
 import {
   AgentGuardRegistryKey,
@@ -63,6 +63,7 @@ async function startAgentRuntime(options: {
   provider: ModelProvider;
   tools?: readonly ToolDefinition[];
   maxSteps?: number;
+  maxDynamicSteps?: number;
   maxToolCalls?: number;
   toolTimeoutMs?: number;
   initialTools?: string[];
@@ -120,6 +121,7 @@ async function startAgentRuntime(options: {
         initialTools: options.initialTools,
         discoveryTool: options.discoveryTool,
         maxSteps: options.maxSteps ?? 8,
+        maxDynamicSteps: options.maxDynamicSteps,
         maxToolCalls: options.maxToolCalls ?? 16
       }
     }
@@ -128,6 +130,25 @@ async function startAgentRuntime(options: {
 }
 
 test("插件化 Agent 循环与计算工具测试", async (t) => {
+  await t.test("交互工具明确报告部分进展才扩展预算，纠错回执不扩展", async () => {
+    for (const stateChanged of [true, false]) {
+      const provider = new MockModelProvider([
+        ...["work", "inspect", "check"].map(id => ({ content: "", finishReason: "tool_calls" as const,
+          toolCalls: [{ name: "flow", id, rawArguments: "{}" }] })),
+        "done"
+      ]);
+      const runtime = await startAgentRuntime({ provider, maxSteps: 3, maxDynamicSteps: 6, tools: [defineRichTool({
+        name: "flow", interactive: true, description: "workflow", parameters: { type: "object", properties: {} },
+        async execute() {
+          return { output: "pending", outcome: { version: 1, status: "unknown", stateChanged, retryAdvice: "verify-first" } };
+        }
+      })] });
+      try {
+        const result = await runtime.getService(AgentRunnerKey).runTurn("work");
+        assert.equal(result.status, stateChanged ? "completed" : "budget_exhausted");
+      } finally { await runtime.shutdown(); }
+    }
+  });
   await t.test("相同只读结果触发一次 steering 提示并继续执行", async () => {
     const readTool = (name: string): ToolDefinition => ({
       name,
@@ -791,4 +812,22 @@ test("插件化 Agent 循环与计算工具测试", async (t) => {
       await runtime.shutdown();
     }
   });
+});
+
+test("插件可用已知事实收尾，不把部分结论写成验收成功", async () => {
+  for (const maxSteps of [1, 4]) {
+    const runtime = await startAgentRuntime({ maxSteps, provider: new MockModelProvider(["虚假完成", "仍未通过"]) });
+    try {
+      runtime.getService(AgentGuardRegistryKey).register({
+        async beforeTool() { return undefined; },
+        pending() { return "等待审核"; },
+        async handoff(reason) { return "未完成，保留检查点。" + reason; }
+      });
+      const result = await runtime.getService(AgentRunnerKey).runTurn("继续");
+      assert.equal(result.status, "partial");
+      assert.match(result.reply, /保留检查点/);
+      assert.equal(runtime.getService(SessionServiceKey).getHistory().at(-1)?.content, result.reply);
+      assert.doesNotMatch(JSON.stringify(runtime.getService(SessionServiceKey).getHistory()), /虚假完成|仍未通过/);
+    } finally { await runtime.shutdown(); }
+  }
 });

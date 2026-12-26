@@ -136,7 +136,7 @@ export interface TrajectoryTurnView {
   turnIndex: number;
   userInput: string;
   startedAt: string;
-  status: "running" | "completed" | "cancelled" | "budget_exhausted" | "blocked" | "error";
+  status: "running" | "completed" | "cancelled" | "budget_exhausted" | "partial" | "blocked" | "error";
   steps: readonly TrajectoryStepView[];
   source: "live" | "history";
 }
@@ -171,7 +171,7 @@ export interface SubagentSpawnRequest {
   mode?: SubagentContextMode | undefined;
   /** mode === "fork" 时指定分叉节点索引（0-based，含该节点）；省略时取父会话末尾 */
   forkUpToIndex?: number | undefined;
-  /** 可选后端 ID：默认 "builtin"；可指定 "claude-code" / "codex" 等外部后端 */
+  /** 可选后端 ID：默认 "builtin"；可指定已注册的外部 CLI 后端 */
   backend?: string | undefined;
   /** 可选系统提示词 */
   systemPrompt?: string | undefined;
@@ -364,3 +364,34 @@ export const TrajectoryServiceKey = defineServiceKey<TrajectoryService>("agent.t
 export const SubagentServiceKey = defineServiceKey<SubagentService>("agent.subagent");
 export const RagServiceKey = defineServiceKey<RagService>("rag.service");
 export const CompactionServiceKey = defineServiceKey<CompactionService>("context.compaction");
+
+export interface LspDiagnosticItem {
+  readonly path: string;
+  readonly line: number;
+  readonly column: number;
+  readonly severity: "error" | "warning" | "info" | "hint";
+  readonly code?: string | undefined;
+  readonly source?: string | undefined;
+  readonly message: string;
+}
+
+export interface LspDiagnosticsResult {
+  readonly source: "lsp" | "tsc-fallback" | "unavailable";
+  readonly serverId?: string | undefined;
+  readonly diagnostics: readonly LspDiagnosticItem[];
+  readonly note?: string | undefined;
+}
+
+export interface LspDiagnosticsService {
+  checkFile(
+    relPath: string,
+    options?: {
+      readonly lspOnly?: boolean | undefined;
+      readonly timeoutMs?: number | undefined;
+      readonly signal?: AbortSignal | undefined;
+    }
+  ): Promise<LspDiagnosticsResult>;
+}
+
+export const LspDiagnosticsServiceKey =
+  defineServiceKey<LspDiagnosticsService>("lsp.diagnostics");

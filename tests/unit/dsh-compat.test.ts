@@ -23,7 +23,7 @@ import {
 } from "../../src/contracts/services.ts";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
 
-describe("DSH (deepseek-harness / Cordis 风格) 插件兼容层", () => {
+describe("函数式 (apply/inject) 插件兼容层", () => {
   it("支持 inject + apply(ctx) + ctx.tools + ctx.commands + ctx.effect", async () => {
     const runtime = new PluginRuntime();
     let cleanedUp = false;

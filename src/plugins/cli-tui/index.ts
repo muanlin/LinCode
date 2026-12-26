@@ -476,13 +476,20 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         if (!tuiOut.isTTY || ev.signal?.aborted || (ev.claim && !ev.claim())) {
           return;
         }
-        if (!ev.request.requireExplicitConfirm && sessionAlwaysAllowed.has(ev.request.toolName)) {
+        if (
+          !ev.request.requireExplicitConfirm &&
+          !ev.request.suggestedRule &&
+          sessionAlwaysAllowed.has(ev.request.toolName)
+        ) {
           ev.respond(true);
           return;
         }
         const pending = new Promise<void>((resolveDock) => {
           let done = false;
-          const finish = (approved: boolean): void => {
+          const finish = (
+            approved: boolean,
+            scope?: "once" | "session" | "project"
+          ): void => {
             if (done) {
               return;
             }
@@ -490,7 +497,11 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             ev.signal?.removeEventListener("abort", onAbort);
             activePromptDock = undefined;
             renderer.setPromptDockState(undefined);
-            ev.respond(approved);
+            if (ev.respondDecision) {
+              ev.respondDecision({ approved, ...(scope ? { scope } : {}) });
+            } else {
+              ev.respond(approved);
+            }
             resolveDock();
           };
           const onAbort = (): void => {
@@ -516,7 +527,18 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 : `是否允许执行 ${ev.request.toolName}？`;
 
           const options = [{ id: "allow", label: "允许执行", description: "仅本次放行该操作" }];
-          if (!ev.request.requireExplicitConfirm) {
+          if (!ev.request.requireExplicitConfirm && ev.request.suggestedRule) {
+            options.push({
+              id: "allow_session",
+              label: `本会话记住: ${ev.request.suggestedRule.label}`,
+              description: "仅当前会话生效"
+            });
+            options.push({
+              id: "allow_project",
+              label: `项目永久记住: ${ev.request.suggestedRule.label}`,
+              description: "写入 .lincode/permissions.local.json"
+            });
+          } else if (!ev.request.requireExplicitConfirm) {
             options.push({
               id: "allow_session",
               label: "本次会话始终允许",
@@ -534,7 +556,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               detailLines,
               options,
               selectedIndex,
-              footerHint: "↑↓ select  1-3 quick  enter submit  esc dismiss"
+              footerHint: `↑↓ select  1-${options.length} quick  enter submit  esc dismiss`
             });
           };
           const confirmIdx = (idx: number): void => {
@@ -543,11 +565,17 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               return;
             }
             if (opt.id === "allow_session") {
-              sessionAlwaysAllowed.add(ev.request.toolName);
-              finish(true);
+              if (!ev.request.suggestedRule) {
+                sessionAlwaysAllowed.add(ev.request.toolName);
+              }
+              finish(true, "session");
               return;
             }
-            finish(opt.id === "allow");
+            if (opt.id === "allow_project") {
+              finish(true, "project");
+              return;
+            }
+            finish(opt.id === "allow", "once");
           };
 
           activePromptDock = {
@@ -1107,8 +1135,15 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         renderer.appendUserMessage(ev.content);
       });
 
+      ctx.on<{ content: string }>("agent:turn:steered", (ev) => {
+        if (suppressTurnEndUi) {
+          return;
+        }
+        renderer.appendUserMessage(ev.content);
+      });
+
       ctx.on<{
-        status: "completed" | "budget_exhausted" | "blocked" | "cancelled" | "error";
+        status: "completed" | "budget_exhausted" | "partial" | "blocked" | "cancelled" | "error";
         steps: number;
         toolCallsExecuted: number;
         usage?: ModelUsage;
@@ -1376,6 +1411,16 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             onSubmit: (line) => {
               closePopup();
               submitLine(line);
+            },
+            onSteer: (line) => {
+              const trimmed = line.trim();
+              if (!trimmed) {
+                return;
+              }
+              const queued = runner.steer?.(trimmed, { sessionId: session.getSessionId?.() });
+              if (queued) {
+                renderer.appendUserMessage(`[已排队纠偏] ${trimmed}`);
+              }
             },
             isPopupOpen: () => autocomplete.isOpen(),
             onPopupNavigate: (delta) => {

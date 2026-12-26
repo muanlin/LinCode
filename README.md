@@ -39,7 +39,7 @@ LinCode 是一个面向本地工作区与下游应用的 **TypeScript 通用 AI 
 |  可插拔业务插件层       Models · Tools · Policy · Storage · MCP     |
 |  (仅通过 lincode/sdk 与 ServiceKey 通信，CI 强制零跨插件导入)        |
 +-------------------------------------------------------------------+
-|  微内核与运行时         PluginRuntime · PluginScope · EventBus · DAG |
+|  微内核与运行时       PluginRuntime · PluginScope · EventBus · DAG |
 +-------------------------------------------------------------------+
 ```
 

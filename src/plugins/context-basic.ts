@@ -161,6 +161,52 @@ function projectHistoricalTool(msg: ChatMessage, maxChars: number): ChatMessage 
   };
 }
 
+// 只引用本轮发送副本里仍可见、同一路径且逐行相同的内容。重新读取仍照常执行。
+function foldRepeatedReads(dialog: ChatMessage[]): void {
+  const files = new Map<string, Map<number, string>>();
+  const paths = new Map<string, string>();
+  for (const [i, message] of dialog.entries()) {
+    if (message.role === "user") files.clear();
+    if (message.role === "assistant") {
+      paths.clear();
+      for (const call of message.toolCalls ?? []) {
+        if (call.name !== "read_file") continue;
+        try {
+          const args: unknown = JSON.parse(call.rawArguments);
+          if (args && typeof args === "object" && "path" in args && typeof args.path === "string") paths.set(call.id, args.path);
+        } catch { /* 无法确认路径时保留全文 */ }
+      }
+    }
+    if (message.role !== "tool" || !message.toolCallId) continue;
+    const path = paths.get(message.toolCallId);
+    if (!path) continue;
+    const seen = files.get(path) ?? new Map<number, string>();
+    files.set(path, seen);
+    const lines = message.content.split("\n");
+    const output: string[] = [];
+    let start = 0, end = 0;
+    const flush = () => {
+      if (start) output.push("[第 " + start + "-" + end + " 行与上文同文件相同]");
+      start = 0;
+    };
+    for (const line of lines) {
+      const n = Number(/^(\d+)\t/.exec(line)?.[1]);
+      if (n && seen.get(n) === line) {
+        if (start && n !== end + 1) flush();
+        start ||= n;
+        end = n;
+      } else {
+        flush();
+        if (n) seen.set(n, line);
+        output.push(line);
+      }
+    }
+    flush();
+    const content = output.join("\n");
+    if (content.length < message.content.length) dialog[i] = { ...message, content };
+  }
+}
+
 function* groupsFromNewest(messages: readonly ChatMessage[]): Generator<readonly ChatMessage[]> {
   let end = messages.length;
   while (end > 0) {
@@ -367,6 +413,7 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
               dialog.unshift({ ...latestUser });
             }
           }
+          foldRepeatedReads(dialog);
           return [...systemMsgs, ...dialog];
         }
       });

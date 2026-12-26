@@ -118,3 +118,11 @@ export interface ToolRichOutput {
 - **Web UI 插件扩展点（[src/contracts/services/ui.ts](../src/contracts/services/ui.ts)）**：业务插件可通过 `WebServerService.registerRoute(route)` 在 `/api/plugins/<pluginId>/<subpath>` 挂载受控路由（自动继承 Bearer Token + Host/Origin 安全鉴权），或通过 `registerPanel(panel)` 声明自定义工作台预览面板，均返回 `Disposer` 随 `PluginScope` 自动卸载。
 
 角色调用可通过 RoleTurnOptions.reasoningEffort 指定 low、high 或 max。框架仅传入当次 ModelRequest，适配器按模型能力处理，省略时沿用提供方设置。
+
+### 工具结果与子角色计量
+
+工具已开始由 toolExecuted 记录。处理器可用 ToolOutcomeError 声明可修正的输入错误，业务检查通过与否由版本化 outcome 表达。角色收到 correct-input 且无状态变更的失败时可以修正请求，该结果不进入成功缓存。显式只读工具执行抛错时，角色保留 execution/unknown 诊断并可继续查询，不自动重放。策略拒绝、显式停止、已改变状态的失败和未确认写入仍中止角色回合。
+
+通过主工具执行链完成的子任务在父工具消息的 subagentUsage 中保留独立计量，按 runId 合并实时与恢复记录。计量不存任务正文、回复和推理。主工具墙钟时间按区间并集计算，不能叠加子角色时间。旧会话缺失的子任务计量不做推算。
+
+待验收插件可实现 AgentGuard.handoff，在无法继续或额度耗尽时，基于已确认事实生成交接报告。所有待验收插件均提供报告才返回 partial，未验收条件继续生效。取消仍返回 cancelled。

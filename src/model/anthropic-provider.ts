@@ -162,12 +162,17 @@ export function serializeAnthropicRequestBody(messages: readonly ChatMessage[]):
   messages: AnthropicWireMessage[];
 } {
   const systemParts: string[] = [];
+  const ephemeralParts: string[] = [];
   const wireMessages: AnthropicWireMessage[] = [];
 
   for (const msg of messages) {
     if (msg.role === "system") {
       if (msg.content.trim() !== "") {
-        systemParts.push(msg.content);
+        if (msg.ephemeral === true) {
+          ephemeralParts.push(msg.content);
+        } else {
+          systemParts.push(msg.content);
+        }
       }
       continue;
     }
@@ -223,9 +228,69 @@ export function serializeAnthropicRequestBody(messages: readonly ChatMessage[]):
     }
   }
 
+  if (ephemeralParts.length > 0) {
+    const reminderText = `<system-reminder>\n${ephemeralParts.join("\n\n")}\n</system-reminder>`;
+    appendUserBlock(wireMessages, { type: "text", text: reminderText });
+  }
+
   return systemParts.length > 0
     ? { system: systemParts.join("\n\n"), messages: wireMessages }
     : { messages: wireMessages };
+}
+
+function isSystemReminderBlock(block: AnthropicContentBlock): boolean {
+  return (
+    block["type"] === "text" &&
+    typeof block["text"] === "string" &&
+    block["text"].startsWith("<system-reminder>\n") &&
+    block["text"].endsWith("\n</system-reminder>")
+  );
+}
+
+function applyAnthropicPromptCache(
+  payload: Record<string, unknown>,
+  system: string | undefined,
+  wireMessages: AnthropicWireMessage[],
+  tools: Record<string, unknown>[] | undefined
+): void {
+  const ephemeral = { type: "ephemeral" as const };
+  if (system !== undefined) {
+    payload["system"] = [{ type: "text", text: system, cache_control: ephemeral }];
+  }
+  if (tools && tools.length > 0) {
+    payload["tools"] = tools.map((tool, index) =>
+      index === tools.length - 1 ? { ...tool, cache_control: ephemeral } : { ...tool }
+    );
+  }
+  // 断点 #3：落在最后一个不可变的 user 内容块上，跳过末尾动态 <system-reminder>
+  for (let i = wireMessages.length - 1; i >= 0; i -= 1) {
+    const msg = wireMessages[i]!;
+    if (msg.role !== "user") continue;
+    if (typeof msg.content === "string") {
+      if (msg.content.length > 0) {
+        wireMessages[i] = {
+          role: "user",
+          content: [{ type: "text", text: msg.content, cache_control: ephemeral }]
+        };
+        break;
+      }
+      continue;
+    }
+    if (msg.content.length === 0) continue;
+    let targetIdx = msg.content.length - 1;
+    while (targetIdx >= 0 && isSystemReminderBlock(msg.content[targetIdx]!)) {
+      targetIdx -= 1;
+    }
+    if (targetIdx >= 0) {
+      wireMessages[i] = {
+        role: "user",
+        content: msg.content.map((block, idx) =>
+          idx === targetIdx ? { ...block, cache_control: ephemeral } : { ...block }
+        )
+      };
+      break;
+    }
+  }
 }
 
 function serializeAnthropicTools(tools: readonly ModelToolSpec[]): Record<string, unknown>[] {
@@ -256,10 +321,19 @@ function parseAnthropicUsage(raw: unknown): ModelUsage | undefined {
   const inputTokens = raw["input_tokens"];
   const outputTokens = raw["output_tokens"];
   if (typeof inputTokens === "number" && typeof outputTokens === "number") {
+    const cacheRead =
+      typeof raw["cache_read_input_tokens"] === "number" ? raw["cache_read_input_tokens"] : undefined;
+    const cacheCreate =
+      typeof raw["cache_creation_input_tokens"] === "number"
+        ? raw["cache_creation_input_tokens"]
+        : undefined;
+    const promptTokens = inputTokens + (cacheRead ?? 0) + (cacheCreate ?? 0);
     return {
-      promptTokens: inputTokens,
+      promptTokens,
       completionTokens: outputTokens,
-      totalTokens: inputTokens + outputTokens
+      totalTokens: promptTokens + outputTokens,
+      ...(cacheRead !== undefined ? { cachedPromptTokens: cacheRead } : {}),
+      ...(cacheCreate !== undefined ? { cacheCreationTokens: cacheCreate } : {})
     };
   }
   return undefined;
@@ -333,17 +407,25 @@ export class AnthropicMessagesProvider implements ModelProvider {
     this.callCount += 1;
 
     const { system, messages } = serializeAnthropicRequestBody(request.messages);
+    const tools =
+      request.tools && request.tools.length > 0
+        ? serializeAnthropicTools(request.tools)
+        : undefined;
     const payload: Record<string, unknown> = {
       model: this.model,
       max_tokens: request.maxTokens ?? this.defaultMaxTokens,
       messages,
       stream
     };
-    if (system !== undefined) {
-      payload["system"] = system;
-    }
-    if (request.tools && request.tools.length > 0) {
-      payload["tools"] = serializeAnthropicTools(request.tools);
+    if (request.enablePromptCache !== false) {
+      applyAnthropicPromptCache(payload, system, messages, tools);
+    } else {
+      if (system !== undefined) {
+        payload["system"] = system;
+      }
+      if (tools !== undefined) {
+        payload["tools"] = tools;
+      }
     }
 
     return sendJsonPost({
@@ -425,6 +507,8 @@ export class AnthropicMessagesProvider implements ModelProvider {
     let finishReason: ModelResponse["finishReason"] = "unknown";
     let inputTokens: number | undefined;
     let outputTokens: number | undefined;
+    let cacheReadTokens: number | undefined;
+    let cacheCreationTokens: number | undefined;
     let currentEventType = "";
     const toolCallMap = new Map<number, { id: string; name: string; rawArguments: string }>();
 
@@ -482,6 +566,12 @@ export class AnthropicMessagesProvider implements ModelProvider {
           if (typeof msg["usage"]["output_tokens"] === "number") {
             outputTokens = msg["usage"]["output_tokens"];
           }
+          if (typeof msg["usage"]["cache_read_input_tokens"] === "number") {
+            cacheReadTokens = msg["usage"]["cache_read_input_tokens"];
+          }
+          if (typeof msg["usage"]["cache_creation_input_tokens"] === "number") {
+            cacheCreationTokens = msg["usage"]["cache_creation_input_tokens"];
+          }
         }
         continue;
       }
@@ -527,8 +617,16 @@ export class AnthropicMessagesProvider implements ModelProvider {
         if (isRecord(delta) && delta["stop_reason"] !== undefined) {
           finishReason = mapStopReason(delta["stop_reason"]);
         }
-        if (isRecord(chunk["usage"]) && typeof chunk["usage"]["output_tokens"] === "number") {
-          outputTokens = chunk["usage"]["output_tokens"];
+        if (isRecord(chunk["usage"])) {
+          if (typeof chunk["usage"]["output_tokens"] === "number") {
+            outputTokens = chunk["usage"]["output_tokens"];
+          }
+          if (typeof chunk["usage"]["cache_read_input_tokens"] === "number") {
+            cacheReadTokens = chunk["usage"]["cache_read_input_tokens"];
+          }
+          if (typeof chunk["usage"]["cache_creation_input_tokens"] === "number") {
+            cacheCreationTokens = chunk["usage"]["cache_creation_input_tokens"];
+          }
         }
         continue;
       }
@@ -571,10 +669,13 @@ export class AnthropicMessagesProvider implements ModelProvider {
       finalResponse.toolCalls = toolCalls;
     }
     if (inputTokens !== undefined && outputTokens !== undefined) {
+      const promptTokens = inputTokens + (cacheReadTokens ?? 0) + (cacheCreationTokens ?? 0);
       finalResponse.usage = {
-        promptTokens: inputTokens,
+        promptTokens,
         completionTokens: outputTokens,
-        totalTokens: inputTokens + outputTokens
+        totalTokens: promptTokens + outputTokens,
+        ...(cacheReadTokens !== undefined ? { cachedPromptTokens: cacheReadTokens } : {}),
+        ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {})
       };
     }
 

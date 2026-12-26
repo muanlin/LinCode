@@ -208,7 +208,7 @@ function validateEvent(rawInput: unknown, expectedSessionId: string, expectedSeq
   if (type === "turn_end") {
     if (
       typeof raw["modelId"] !== "string" ||
-      !["completed", "budget_exhausted", "blocked", "cancelled", "error"].includes(String(raw["status"])) ||
+      !["completed", "budget_exhausted", "partial", "blocked", "cancelled", "error"].includes(String(raw["status"])) ||
       (raw["endReason"] !== undefined && typeof raw["endReason"] !== "string") ||
       !isRecord(raw["time"]) || typeof raw["time"]["start"] !== "number" || typeof raw["time"]["end"] !== "number"
     ) {
@@ -260,6 +260,22 @@ function validateEvent(rawInput: unknown, expectedSessionId: string, expectedSeq
     typeof msg["toolOutputReference"] !== "string"
   ) {
     throw new Error("事件 message.toolOutputReference 必须是字符串");
+  }
+  if (msg["subagentUsage"] !== undefined) {
+    const count = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+    if (msg["role"] !== "tool" || !Array.isArray(msg["subagentUsage"]) ||
+        !msg["subagentUsage"].every((r: unknown) => {
+          if (!isRecord(r)) return false;
+          const u = r["usage"];
+          return ["runId", "role", "backend", "startedAt"].every(k => typeof r[k] === "string") &&
+            ["parentRunId", "finishedAt"].every(k => r[k] === undefined || typeof r[k] === "string") &&
+            ["needsRevision", "tokensPartial"].every(k => r[k] === undefined || typeof r[k] === "boolean") &&
+            ["completed", "failed", "cancelled", "budget_exhausted"].includes(String(r["status"])) &&
+            count(r["steps"]) && count(r["toolCallsExecuted"]) &&
+            (r["progressTokens"] === undefined || count(r["progressTokens"])) &&
+            (u === undefined || (isRecord(u) && count(u["promptTokens"]) && count(u["completionTokens"]) &&
+              count(u["totalTokens"]) && (u["cachedPromptTokens"] === undefined || count(u["cachedPromptTokens"]))));
+        })) throw new Error("事件 message.subagentUsage 格式非法");
   }
   if (msg["toolExecuted"] !== undefined && typeof msg["toolExecuted"] !== "boolean") {
     throw new Error("事件 message.toolExecuted 格式非法");

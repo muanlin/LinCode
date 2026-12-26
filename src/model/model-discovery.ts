@@ -1,5 +1,5 @@
 /**
- * LinCode - 模型可用性探测引擎（对齐 DeepSeek Harness discovery.ts）
+ * LinCode - 模型可用性探测引擎
  *
  * 支持 OpenAI 兼容 / Anthropic Messages / Google Generative AI 三种协议的
  * `/models` 列表探测，内置 4 MiB 响应体上限、15 秒超时、AbortSignal 取消、

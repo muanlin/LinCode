@@ -31,6 +31,7 @@ export interface OpenAICompatibleOptions {
   contextWindow?: number | undefined;
   maxOutputTokens?: number | undefined;
   maxCalls?: number | undefined;
+  supportsPromptCacheKey?: boolean | undefined;
   extraHeaders?: Record<string, string> | undefined;
   requestEfforts?: readonly ThinkingLevel[];
   extraBody?: Record<string, unknown> | undefined;
@@ -141,7 +142,14 @@ export function serializeOpenAIMessages(
   messages: readonly ChatMessage[]
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
+  const ephemeralParts: string[] = [];
   for (const msg of messages) {
+    if (msg.role === "system" && msg.ephemeral === true) {
+      if (msg.content.trim() !== "") {
+        ephemeralParts.push(msg.content);
+      }
+      continue;
+    }
     if (msg.role === "tool") {
       out.push({
         role: "tool",
@@ -193,6 +201,22 @@ export function serializeOpenAIMessages(
       content: msg.content
     });
   }
+  if (ephemeralParts.length > 0) {
+    const reminder = `<system-reminder>\n${ephemeralParts.join("\n\n")}\n</system-reminder>`;
+    const last = out[out.length - 1];
+    if (last && (last["role"] === "user" || last["role"] === "tool")) {
+      const content = last["content"];
+      if (typeof content === "string") {
+        last["content"] = content.length > 0 ? `${content}\n\n${reminder}` : reminder;
+      } else if (Array.isArray(content)) {
+        last["content"] = [...(content as unknown[]), { type: "text", text: reminder }];
+      } else {
+        out.push({ role: "user", content: reminder });
+      }
+    } else {
+      out.push({ role: "user", content: reminder });
+    }
+  }
   return out;
 }
 
@@ -229,6 +253,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
   private readonly timeoutMs: number;
   private readonly defaultMaxTokens: number;
   private readonly maxCalls: number;
+  private readonly supportsPromptCacheKey: boolean;
   private readonly extraHeaders: Record<string, string> | undefined;
   private readonly requestEfforts: readonly ThinkingLevel[];
   private readonly extraBody: Record<string, unknown> | undefined;
@@ -258,6 +283,9 @@ export class OpenAICompatibleProvider implements ModelProvider {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.defaultMaxTokens = options.defaultMaxTokens ?? specs.defaultMaxTokens;
     this.maxCalls = options.maxCalls ?? DEFAULT_MAX_CALLS;
+    this.supportsPromptCacheKey =
+      options.supportsPromptCacheKey === true ||
+      /^https:\/\/api\.openai\.com(\/|$)/i.test(this.baseUrl);
     this.extraHeaders = options.extraHeaders;
     this.requestEfforts = options.requestEfforts ?? [];
     this.extraBody = options.extraBody;
@@ -301,6 +329,14 @@ export class OpenAICompatibleProvider implements ModelProvider {
       payload["stream_options"] = { include_usage: true };
     }
 
+    if (
+      this.supportsPromptCacheKey &&
+      request.enablePromptCache !== false &&
+      request.cacheKey &&
+      payload["prompt_cache_key"] === undefined
+    ) {
+      payload["prompt_cache_key"] = request.cacheKey;
+    }
     if (request.tools && request.tools.length > 0) {
       payload["tools"] = request.tools.map((t) => ({
         type: "function",

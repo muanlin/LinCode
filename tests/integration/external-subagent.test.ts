@@ -55,8 +55,8 @@ describe("P15-2 外部编码 Agent 子代理接入 (subagent-external)", () => {
             rootDir: process.cwd(),
             agents: [
               {
-                id: "mock-codex",
-                driver: "codex",
+                id: "mock-jsonl-agent",
+                driver: "jsonl-cli",
                 command: process.execPath,
                 args: [MOCK_CLI, "--mode", "json", "--task", "{{task}}"]
               }
@@ -69,7 +69,7 @@ describe("P15-2 外部编码 Agent 子代理接入 (subagent-external)", () => {
       const res = await executor.execute({
         id: "ext-1",
         name: "spawn_subagent",
-        rawArguments: JSON.stringify({ backend: "mock-codex", task: "analyze $(whoami)" })
+        rawArguments: JSON.stringify({ backend: "mock-jsonl-agent", task: "analyze $(whoami)" })
       });
       assert.equal(res.ok, true, res.output);
       const parsed = JSON.parse(res.output) as {
@@ -78,7 +78,7 @@ describe("P15-2 外部编码 Agent 子代理接入 (subagent-external)", () => {
         backend: string;
       };
       assert.equal(parsed.status, "completed");
-      assert.equal(parsed.backend, "mock-codex");
+      assert.equal(parsed.backend, "mock-jsonl-agent");
       assert.equal(parsed.reply, "json-done:analyze $(whoami)");
     } finally {
       await runtime.shutdown();
@@ -222,7 +222,7 @@ describe("P15-2 外部编码 Agent 子代理接入 (subagent-external)", () => {
             agents: [
               {
                 id: "mock-claude",
-                driver: "claude-code",
+                driver: "json-cli",
                 command: process.execPath,
                 args: [MOCK_CLI, "--mode", "ok", "--task", "{{task}}"]
               }

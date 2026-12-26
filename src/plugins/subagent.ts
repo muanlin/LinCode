@@ -5,6 +5,7 @@
  * 并行限流、父子级联取消与可插拔后端（内置 + P15-2 外部 CLI 后端）。
  */
 
+import { recordSubagentUsage } from "../runtime/subagent-usage.ts";
 import { randomUUID } from "node:crypto";
 import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
@@ -472,6 +473,7 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
           });
           return { ...record };
         } finally {
+          recordSubagentUsage(record);
           release?.();
           activeControllers.delete(runId);
         }

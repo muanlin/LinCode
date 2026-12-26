@@ -113,7 +113,13 @@ describe("AnthropicMessagesProvider 协议适配器与插件", () => {
     assert.equal(capturedUrl, "https://gateway.example.com/v1/messages");
     assert.equal(capturedHeaders["x-api-key"], "sk-ant-secret-123");
     assert.equal(capturedHeaders["anthropic-version"], "2023-06-01");
-    assert.equal(capturedBody["system"], "你是助手");
+    assert.deepEqual(capturedBody["system"], [
+      { type: "text", text: "你是助手", cache_control: { type: "ephemeral" } }
+    ]);
+    assert.deepEqual(
+      (capturedBody["tools"] as Array<Record<string, unknown>>)[0]?.["cache_control"],
+      { type: "ephemeral" }
+    );
     assert.equal(res.content, "我来查一下。");
     assert.equal(res.finishReason, "tool_calls");
     assert.equal(res.toolCalls?.length, 1);
@@ -196,6 +202,121 @@ describe("AnthropicMessagesProvider 协议适配器与插件", () => {
       () => provider.complete({ messages: [{ role: "user", content: "hi again" }] }),
       /最大调用次数限制/
     );
+  });
+
+  it("默认启用 Anthropic 3 断点 cache_control，支持 ephemeral <system-reminder> 与缓存用量解析", async () => {
+    let capturedBody: Record<string, unknown> = {};
+    const provider = new AnthropicMessagesProvider({
+      apiKey: "sk-ant-cache-test",
+      model: "claude-sonnet-4-20250514",
+      fetchImpl: async (_input, init) => {
+        capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            id: "msg_cache",
+            type: "message",
+            role: "assistant",
+            stop_reason: "end_turn",
+            content: [{ type: "text", text: "ok" }],
+            usage: {
+              input_tokens: 10,
+              cache_read_input_tokens: 100,
+              cache_creation_input_tokens: 20,
+              output_tokens: 5
+            }
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+    });
+
+    const res = await provider.complete({
+      messages: [
+        { role: "system", content: "静态系统指令" },
+        { role: "user", content: "你好" },
+        { role: "system", content: "动态进度提示", ephemeral: true }
+      ]
+    });
+
+    assert.deepEqual(capturedBody["system"], [
+      { type: "text", text: "静态系统指令", cache_control: { type: "ephemeral" } }
+    ]);
+    const wireMsgs = capturedBody["messages"] as Array<{
+      role: string;
+      content: Array<{ type: string; text?: string; cache_control?: unknown }>;
+    }>;
+    assert.equal(wireMsgs.length, 1);
+    assert.equal(wireMsgs[0]?.content[0]?.text, "你好");
+    assert.deepEqual(wireMsgs[0]?.content[0]?.cache_control, { type: "ephemeral" });
+    assert.match(wireMsgs[0]?.content[1]?.text ?? "", /<system-reminder>\n动态进度提示\n<\/system-reminder>/);
+    assert.equal(wireMsgs[0]?.content[1]?.cache_control, undefined);
+    assert.deepEqual(res.usage, {
+      promptTokens: 130,
+      completionTokens: 5,
+      totalTokens: 135,
+      cachedPromptTokens: 100,
+      cacheCreationTokens: 20
+    });
+
+    // 关闭 Prompt Cache 时退回纯字符串 system
+    let disabledBody: Record<string, unknown> = {};
+    const disabledProvider = new AnthropicMessagesProvider({
+      apiKey: "sk-ant-cache-test",
+      model: "claude-sonnet-4-20250514",
+      fetchImpl: async (_input, init) => {
+        disabledBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            id: "msg_nocache",
+            type: "message",
+            role: "assistant",
+            stop_reason: "end_turn",
+            content: [{ type: "text", text: "ok" }],
+            usage: { input_tokens: 10, output_tokens: 2 }
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+    });
+    await disabledProvider.complete({
+      enablePromptCache: false,
+      messages: [{ role: "system", content: "纯字符串" }, { role: "user", content: "hi" }]
+    });
+    assert.equal(disabledBody["system"], "纯字符串");
+  });
+
+  it("completeStream() 解析 cache_read_input_tokens 与 cache_creation_input_tokens", async () => {
+    const sseChunks = [
+      'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":80,"cache_creation_input_tokens":15,"output_tokens":0}}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":6}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+    ];
+    const provider = new AnthropicMessagesProvider({
+      apiKey: "sk-ant-test",
+      model: "claude-sonnet-4-20250514",
+      fetchImpl: async () =>
+        new Response(makeSseStream(sseChunks), {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" }
+        })
+    });
+    let finalEvent: ModelStreamEvent | undefined;
+    for await (const ev of provider.completeStream({
+      messages: [{ role: "user", content: "hi" }]
+    })) {
+      if (ev.type === "done") finalEvent = ev;
+    }
+    assert.equal(finalEvent?.type, "done");
+    if (finalEvent?.type === "done") {
+      assert.deepEqual(finalEvent.response.usage, {
+        promptTokens: 100,
+        completionTokens: 6,
+        totalTokens: 106,
+        cachedPromptTokens: 80,
+        cacheCreationTokens: 15
+      });
+    }
   });
 
   it("统一协议工厂可装配 Anthropic Messages 提供商", () => {

@@ -265,7 +265,7 @@ export async function buildAtFileContextHint(
 
 /**
  * 从用户输入中的 `@path` 引用自动提取工作区内的图片（PNG/JPEG/WebP/GIF）与 PDF 为待物化多模态附件，
- * 使 TUI / CLI / Headless / Web UI 均支持 `@diagram.png`、`@spec.pdf` 等 Codex 风格引用。
+ * 使 TUI / CLI / Headless / Web UI 均支持 `@diagram.png`、`@spec.pdf` 等 路径附件引用。
  */
 export async function extractAtFileAttachments(
   rootDir: string,

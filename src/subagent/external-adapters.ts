@@ -1,7 +1,7 @@
 /**
  * LinCode - P15-2 外部编码 Agent 子代理适配器
  *
- * 将外部 CLI 编码 Agent（Claude Code / Codex / Generic CLI）封装为 SubagentBackend：
+ * 将外部 CLI 子代理进程封装为 SubagentBackend：
  * - 强制 shell: false 参数数组传递，杜绝命令注入；
  * - 复用 sanitizeSandboxEnv 清洗宿主机密钥；
  * - 复用 resolveSafeExistingPath 校验工作目录边界；
@@ -14,7 +14,7 @@ import type { SubagentBackend, SubagentSpawnRequest } from "../contracts/service
 import { resolveSafeExistingPath } from "../core/path-guard.ts";
 import { sanitizeSandboxEnv, truncateUtf8 } from "../tools/sandbox-local.ts";
 
-export type ExternalAgentDriver = "claude-code" | "codex" | "generic-cli";
+export type ExternalAgentDriver = "json-cli" | "jsonl-cli" | "generic-cli";
 
 export interface ExternalAgentProfileConfig {
   id: string;
@@ -96,10 +96,10 @@ function buildDriverArgs(
     return mapped;
   }
 
-  if (profile.driver === "claude-code") {
+  if (profile.driver === "json-cli") {
     return ["-p", effectiveTask, "--output-format", "json"];
   }
-  if (profile.driver === "codex") {
+  if (profile.driver === "jsonl-cli") {
     return ["exec", effectiveTask];
   }
   return [effectiveTask];
@@ -125,7 +125,7 @@ function parseDriverOutput(
     }
   };
 
-  if (driver === "claude-code" || driver === "generic-cli") {
+  if (driver === "json-cli" || driver === "generic-cli") {
     const obj = tryParseJson(trimmed);
     if (obj) {
       const reply =
@@ -159,7 +159,7 @@ function parseDriverOutput(
     }
   }
 
-  if (driver === "codex") {
+  if (driver === "jsonl-cli") {
     const lines = trimmed.split(/\r?\n/).filter((l) => l.trim() !== "");
     const lastLine = lines[lines.length - 1];
     if (lastLine) {

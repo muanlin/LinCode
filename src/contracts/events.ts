@@ -26,6 +26,7 @@ export interface LinCodeEventMap {
 
   // Agent 循环与上下文事件
   "agent:turn:start": { sessionId?: string | undefined; userInput: string };
+  "agent:turn:steered": { sessionId?: string | undefined; content: string };
   "agent:turn:end": {
     sessionId?: string | undefined;
     status: string;

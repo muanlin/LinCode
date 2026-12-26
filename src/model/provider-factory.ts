@@ -101,6 +101,9 @@ export function createProtocolProvider(
     contextWindow: model.contextWindow,
     maxOutputTokens: model.maxOutputTokens,
     maxCalls: provider.maxCalls,
+    ...(provider.supportsPromptCacheKey !== undefined
+      ? { supportsPromptCacheKey: provider.supportsPromptCacheKey }
+      : {}),
     extraHeaders,
     ...(extraBody ? { extraBody } : {}),
     requestEfforts: provider.thinkingStyle === "deepseek-effort" && (thinkingLevel ?? model.thinking) !== "disabled"

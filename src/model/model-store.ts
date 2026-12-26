@@ -242,6 +242,15 @@ export function normalizeModelProviderConfig(raw: unknown, idHint?: string): Mod
     throw new Error("temperature 必须是数字");
   }
 
+  const supportsPromptCacheKey = raw["supportsPromptCacheKey"];
+  if (
+    supportsPromptCacheKey !== undefined &&
+    supportsPromptCacheKey !== null &&
+    typeof supportsPromptCacheKey !== "boolean"
+  ) {
+    throw new Error("supportsPromptCacheKey 必须是布尔值");
+  }
+
   return {
     id,
     displayName,
@@ -251,6 +260,7 @@ export function normalizeModelProviderConfig(raw: unknown, idHint?: string): Mod
     ...(fallbackApiKeyEnvs !== undefined ? { fallbackApiKeyEnvs } : {}),
     ...(thinkingStyle !== undefined ? { thinkingStyle } : {}),
     ...(raw["builtin"] === true ? { builtin: true } : {}),
+    ...(typeof supportsPromptCacheKey === "boolean" ? { supportsPromptCacheKey } : {}),
     ...(optionalPositiveInt(raw["timeoutMs"], "timeoutMs", 1) !== undefined
       ? { timeoutMs: optionalPositiveInt(raw["timeoutMs"], "timeoutMs", 1) }
       : {}),

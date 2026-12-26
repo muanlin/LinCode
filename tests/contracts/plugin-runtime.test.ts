@@ -290,7 +290,7 @@ const ServiceAKey = defineServiceKey<{ value: string }>("p14.serviceA");
 const ServiceBKey = defineServiceKey<{ label: string }>("p14.serviceB");
 const ServiceCKey = defineServiceKey<{ summary(): string }>("p14.serviceC");
 
-test("P14-1 Cordis 时空可组合内核契约测试", async (t) => {
+test("P14-1 时空可组合内核契约测试", async (t) => {
   await t.test("11. 动态 mount / unmount 与 PluginScope.fork / ctx.effect 精确回收", async () => {
     const runtime = new PluginRuntime(silentLogger);
     const events: string[] = [];

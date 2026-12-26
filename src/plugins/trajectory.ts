@@ -11,6 +11,7 @@ import {
   CommandRegistryKey,
   DialogServiceKey,
   SessionServiceKey,
+  SubagentServiceKey,
   TrajectoryServiceKey,
   type DialogOption,
   type DialogService,
@@ -21,6 +22,9 @@ import {
 } from "../contracts/services.ts";
 import {
   TrajectoryRecorder,
+  buildTrajectoryFromHistory,
+  toolIntervals,
+  subagentCosts,
   trajectoryCosts,
   truncateTrajectoryLine
 } from "../storage/trajectory-recorder.ts";
@@ -192,13 +196,14 @@ export function createTrajectoryPlugin(): PluginDefinition {
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
     requires: [SessionServiceKey],
-    optionalRequires: [CommandRegistryKey, DialogServiceKey],
+    optionalRequires: [CommandRegistryKey, DialogServiceKey, SubagentServiceKey],
     provides: [TrajectoryServiceKey],
 
     activate(ctx) {
       const session = ctx.get(SessionServiceKey);
       const commands = ctx.getOptional(CommandRegistryKey);
       const dialog = ctx.getOptional(DialogServiceKey);
+      const subagents = ctx.getOptional(SubagentServiceKey);
       const recorder = new TrajectoryRecorder();
 
       const activeSid = (): string => session.getSessionId?.() ?? "default";
@@ -235,7 +240,7 @@ export function createTrajectoryPlugin(): PluginDefinition {
       ctx.on<{ callId: string; ok: boolean; durationMs?: number; executed?: boolean; outputPreview: string; outcome?: TrajectoryStepView["tools"][number]["outcome"] }>("agent:tool:end", (ev) => {
         recorder.onToolEnd(activeSid(), ev);
       });
-      ctx.on<{ status: "completed" | "cancelled" | "budget_exhausted" | "error" }>(
+      ctx.on<{ status: "completed" | "cancelled" | "budget_exhausted" | "partial" | "blocked" | "error" }>(
         "agent:turn:end",
         (ev) => {
           recorder.onTurnEnd(activeSid(), ev.status);
@@ -289,7 +294,10 @@ export function createTrajectoryPlugin(): PluginDefinition {
             usage: "/cost",
             execute: ({ io }) => {
               const sid = activeSid();
-              const turns = service.getTurns(sid);
+              const history = session.getHistory();
+              const recorded = service.getTurns(sid);
+              const restored = buildTrajectoryFromHistory(history);
+              const turns = restored.length > recorded.length ? restored : recorded;
               let promptTokens = 0;
               let completionTokens = 0;
               let totalTokens = 0;
@@ -329,10 +337,60 @@ export function createTrajectoryPlugin(): PluginDefinition {
                 `累计合计: turns=${turns.length}, steps=${totalSteps}, tools=${totalTools}, promptTokens=${promptTokens}, completionTokens=${completionTokens}, totalTokens=${totalTokens}`
               );
 
+              const rawSid = session.getSessionId?.();
+              const live = (subagents?.listRuns() ?? []).filter((run) => {
+                if (rawSid) return run.ownerSessionId === rawSid;
+                return !run.ownerSessionId || run.ownerSessionId === sid;
+              });
+              const spans = toolIntervals(history);
+              if (spans.totalMs) lines.push(`主工具已记录耗时：墙钟 ${spans.wallMs} ms，累计 ${spans.totalMs} ms`);
+              const saved = history.flatMap(m => m.role === "tool" ? m.subagentUsage ?? [] : []);
+              const sessionRuns = [...new Map([...saved, ...live].map(r => [r.runId, r])).values()];
+              let subTotal = 0;
+              if (sessionRuns.length > 0) {
+                const roleCosts = subagentCosts(sessionRuns);
+                let subRuns = 0;
+                let subSteps = 0;
+                let subTools = 0;
+                let subPrompt = 0;
+                let subCompletion = 0;
+                let subUsageKnown = true;
+                let subDurationMs = 0;
+                let subTimingKnown = true;
+                lines.push("");
+                lines.push("子角色开销（单列，不计入主模型合计；耗时含在对应主工具调用内）:");
+                for (const [role, m] of roleCosts) {
+                  subRuns += m.runs;
+                  subSteps += m.steps;
+                  subTools += m.toolCalls;
+                  subPrompt += m.prompt;
+                  subCompletion += m.completion;
+                  subTotal += m.total;
+                  subUsageKnown &&= m.usageKnown;
+                  subDurationMs += m.durationMs;
+                  subTimingKnown &&= m.timingKnown;
+                  const cache = m.cacheKnown && m.prompt > 0 ? (100 * m.cached / m.prompt).toFixed(1) + "%" : "?";
+                  const tokenPart = m.usageKnown
+                    ? `输入/输出 ${m.prompt}/${m.completion}`
+                    : m.prompt > 0 || m.completion > 0
+                      ? `输入/输出 ${m.prompt}/${m.completion}（部分）`
+                      : m.total > 0
+                        ? `已知总计 ${m.total}（部分）`
+                        : "输入/输出 0/0（部分）";
+                  lines.push(
+                    `  ${role} · ${m.runs} 次 · ${m.steps} 步 · ${m.toolCalls} 工具 · 待修改 ${m.revisions} · 异常 ${m.errors}` +
+                    ` · ${tokenPart} · 缓存 ${cache} · 累计 ${m.durationMs} ms${m.timingKnown ? "" : "（部分）"}`
+                  );
+                }
+                lines.push(
+                  `子角色合计: runs=${subRuns}, steps=${subSteps}, tools=${subTools}, promptTokens=${subPrompt}, completionTokens=${subCompletion}, totalTokens=${subTotal}${subUsageKnown ? "" : "（部分）"}, durationMs=${subDurationMs} ms${subTimingKnown ? "" : "（部分）"}`
+                );
+              }
+
               if (dialog) {
                 dialog.openModal({
                   title: "会话 Token 与开销统计 (/cost)",
-                  subtitle: `会话 ${sid} · 累计 ${totalTokens} tokens`,
+                  subtitle: `会话 ${sid} · 累计 ${totalTokens} tokens${sessionRuns.length > 0 ? ` · 子角色 ${subTotal} tokens` : ""}`,
                   size: "medium",
                   lines
                 });

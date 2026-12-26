@@ -203,3 +203,88 @@ it("步骤用量只计一次，工具并行时间独立，回放识别同参、�
   assert.deepEqual([m.repeated, m.skipped, m.errors], [1, 1, 1]);
   assert.equal(costs.get("reply")?.cacheKnown, false);
 });
+
+it("subagentCosts 按角色汇总用量、缓存、待修改/异常与耗时缺失", async () => {
+  const { subagentCosts } = await import("../../src/storage/trajectory-recorder.ts");
+  const base = {
+    backend: "builtin",
+    mode: "isolated" as const,
+    depth: 1,
+    sessionId: "sub-1",
+    task: "check",
+    startedAt: "2026-12-26T10:00:00.000Z"
+  };
+  const costs = subagentCosts([
+    {
+      ...base,
+      runId: "r1",
+      role: "layout-designer",
+      status: "completed",
+      finishedAt: "2026-12-26T10:00:05.000Z",
+      steps: 3,
+      toolCallsExecuted: 4,
+      usage: { promptTokens: 100, completionTokens: 20, totalTokens: 120, cachedPromptTokens: 60 }
+    },
+    {
+      ...base,
+      runId: "r2",
+      role: "layout-designer",
+      status: "failed",
+      needsRevision: true,
+      finishedAt: "2026-12-26T10:00:02.500Z",
+      steps: 2,
+      toolCallsExecuted: 1,
+      progressTokens: 55
+    },
+    {
+      ...base,
+      runId: "r3",
+      role: "layout-reviewer",
+      status: "cancelled",
+      steps: 1,
+      toolCallsExecuted: 0
+    }
+  ]);
+  const designer = costs.get("layout-designer")!;
+  assert.deepEqual(
+    [designer.runs, designer.steps, designer.toolCalls, designer.revisions, designer.errors],
+    [2, 5, 5, 1, 0]
+  );
+  assert.deepEqual(
+    [designer.prompt, designer.completion, designer.total, designer.cached],
+    [100, 20, 175, 60]
+  );
+  assert.deepEqual([designer.usageKnown, designer.cacheKnown, designer.durationMs, designer.timingKnown], [false, false, 7500, true]);
+
+  const reviewer = costs.get("layout-reviewer")!;
+  assert.deepEqual([reviewer.runs, reviewer.revisions, reviewer.errors, reviewer.timingKnown, reviewer.usageKnown], [1, 0, 1, false, false]);
+});
+
+it("并行工具的子角色摘要随 JSONL 重开，保留归属、墙钟并集且剔除正文", async () => {
+  const { toolSubagentUsage, recordSubagentUsage } = await import("../../src/runtime/subagent-usage.ts");
+  const { toolIntervals, subagentCosts } = await import("../../src/storage/trajectory-recorder.ts");
+  const { JsonlSessionStore } = await import("../../src/storage/jsonl-store.ts");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = await mkdtemp(join(tmpdir(), "lincode-usage-"));
+  try {
+    const store = new JsonlSessionStore(dir, "test");
+    const receipts = await Promise.all(["a", "b"].map(id => toolSubagentUsage.run([], async () => {
+      await Promise.resolve();
+      const run = { role: "review", runId: id, backend: "local", status: "completed" as const,
+        startedAt: new Date(0).toISOString(), finishedAt: new Date(50).toISOString(), steps: 1,
+        toolCallsExecuted: 0, task: "PRIVATE", reply: "PRIVATE", usage: { promptTokens: 3, completionTokens: 2, totalTokens: 5 } };
+      recordSubagentUsage(run);
+      return toolSubagentUsage.getStore()!;
+    })));
+    for (const [i, subagentUsage] of receipts.entries()) await store.appendMessage({ role: "tool", content: "",
+      toolCallId: String(i), subagentUsage, time: { start: 10 * i, end: 50 + 10 * i } });
+    const history = (await new JsonlSessionStore(dir, "test").readEvents())!.map(e => e.message);
+    assert.doesNotMatch(JSON.stringify(history), /PRIVATE/);
+    const runs = history.flatMap(m => m.subagentUsage ?? []);
+    assert.deepEqual(runs.map(r => r.runId), ["a", "b"]);
+    assert.equal(subagentCosts(runs).get("review")?.total, 10);
+    assert.deepEqual(toolIntervals(history), { totalMs: 100, wallMs: 60 });
+  } finally { await rm(dir, { force: true, recursive: true }); }
+});

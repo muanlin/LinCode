@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
-import { AgentRunnerKey, CommandRegistryKey, DialogServiceKey } from "../../src/contracts/services.ts";
+import { AgentRunnerKey, CommandRegistryKey, DialogServiceKey, SessionServiceKey, SubagentServiceKey } from "../../src/contracts/services.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "../../src/diagnostics/doctor.ts";
 
 test("P24 /doctor 诊断与 /cost Token 统计", async (t) => {
@@ -97,6 +97,77 @@ test("P24 /doctor 诊断与 /cost Token 统计", async (t) => {
       assert.equal(okDoc, true);
       assert.ok(docLines.some((l) => l.includes("LinCode Doctor")));
       assert.ok(docLines.some((l) => l.includes("Node.js 运行环境")));
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  await t.test("2b. /cost 将当前会话子角色开销单列展示，不重复计入主模型合计且隔离其他会话", async () => {
+    const runtime = await startFromAppConfig(
+      {
+        plugins: [
+          { id: "model-mock", config: { replies: ["Main Reply"] } },
+          { id: "session-memory" },
+          { id: "context-basic" },
+          { id: "commands" },
+          { id: "policy-readonly" },
+          { id: "tools" },
+          { id: "subagent" },
+          { id: "trajectory" },
+          { id: "agent-loop" }
+        ]
+      },
+      { includeCli: false, silentLogger: true }
+    );
+    try {
+      const session = runtime.getService(SessionServiceKey);
+      const subagents = runtime.getService(SubagentServiceKey);
+      const commands = runtime.getService(CommandRegistryKey);
+      const runner = runtime.getService(AgentRunnerKey);
+      const dispose = subagents.registerBackend({
+        info: { id: "cost-probe", displayName: "Cost Probe", kind: "builtin", readOnly: true, description: "test" },
+        async execute() {
+          return {
+            status: "completed",
+            reply: "ok",
+            steps: 2,
+            toolCallsExecuted: 3,
+            usage: { promptTokens: 200, completionTokens: 50, totalTokens: 250, cachedPromptTokens: 100 }
+          };
+        }
+      });
+      try {
+        await runner.runTurn("主回合");
+        const sid = session.getSessionId?.() ?? "default";
+        await subagents.spawn({ backend: "cost-probe", role: "layout-designer", task: "probe" });
+        const costLines: string[] = [];
+        await commands.execute("/cost", process.cwd(), {
+          info: (m) => costLines.push(m),
+          warn: (m) => costLines.push(m),
+          error: (m) => costLines.push(m),
+          raw: (m) => costLines.push(m)
+        });
+        const summaryLine = costLines.find((l) => l.startsWith("累计合计:"));
+        assert.ok(summaryLine, `缺少主模型累计合计行: ${costLines.join("\n")}`);
+        assert.match(summaryLine, /turns=1, steps=1, tools=0,/);
+        assert.ok(!summaryLine.includes("promptTokens=200") && !summaryLine.includes("totalTokens=250"), `子角色 token 不应计入主模型合计: ${summaryLine}`);
+        assert.ok(costLines.some((l) => l.includes("子角色开销（单列")));
+        assert.ok(costLines.some((l) => l.includes("layout-designer") && l.includes("输入/输出 200/50") && l.includes("缓存 50.0%")));
+        assert.ok(costLines.some((l) => l.includes("子角色合计: runs=1, steps=2, tools=3, promptTokens=200, completionTokens=50, totalTokens=250")));
+
+        session.switchSession?.("other-session");
+        const otherLines: string[] = [];
+        await commands.execute("/cost", process.cwd(), {
+          info: (m) => otherLines.push(m),
+          warn: (m) => otherLines.push(m),
+          error: (m) => otherLines.push(m),
+          raw: (m) => otherLines.push(m)
+        });
+        assert.ok(!otherLines.some((l) => l.includes("子角色开销")));
+        assert.ok(sid.length >= 0);
+      } finally {
+        dispose();
+      }
     } finally {
       await runtime.shutdown();
     }

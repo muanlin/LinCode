@@ -1,7 +1,7 @@
 /**
  * LinCode - P17 上下文自动压缩与预算治理插件 (compaction-basic)
  *
- * 参考 DeepSeek Harness (dsh-compaction / dsh-command-compact) 设计：
+ * 核心设计：
  * 1. 仅提供 CompactionServiceKey，由 context-basic 与 agent-loop 可选消费，支持动态热插拔；
  * 2. 绝不改写 SessionService 原始历史（内存与 .jsonl），仅维护按 sessionId 隔离的压缩水位线与摘要；
  * 3. 支持 <storageDir>/<sessionId>.compact.json 旁路持久化，兼容 v1 .jsonl 格式；

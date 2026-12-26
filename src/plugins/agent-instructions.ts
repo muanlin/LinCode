@@ -34,6 +34,9 @@ export function createAgentInstructionRegistryPlugin(): PluginDefinition {
             for (const contributor of [...contributors.values()]) {
               if (signal.aborted || remaining <= 0) break;
               if (contributors.get(contributor.id) !== contributor) continue;
+              if (input.placement !== undefined && (contributor.placement ?? "ephemeral") !== input.placement) {
+                continue;
+              }
               try {
                 const result = await Promise.race([contributor.contribute({ ...input, signal }), cancelled]);
                 if (!Array.isArray(result) || signal.aborted || contributors.get(contributor.id) !== contributor) continue;

@@ -2,11 +2,7 @@
 
 本文件汇总 LinCode 架构设计、运行时基线与外部协议接入所依赖的官方规范和参考资料。
 
-## 1. 架构与生态参考
-
-- **DeepSeek Harness**：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)（参考提交：`22ddee3792402c3e70ec5f86a63c3e3e895a2f60`，[架构文档](https://github.com/deepseek-ai/deepseek-harness/blob/22ddee3792402c3e70ec5f86a63c3e3e895a2f60/docs/architecture.md)）。LinCode 的插件微内核（`PluginScope` 逆序回收、`ctx.effect`、`ctx.inject`、`ctx.plugin` 与事务性热重载 `reload`）以及 `src/runtime/dsh-compat.ts` 次级兼容层参考了其插件化时空可组合模型。
-
-## 2. 运行时与协议官方文档
+## 1. 运行时与协议官方文档
 
 | 领域 | 官方文档 | 说明 |
 | :--- | :--- | :--- |
@@ -15,7 +11,7 @@
 | MCP 协议 | [Model Context Protocol](https://modelcontextprotocol.io/docs/getting-started/intro) | stdio 与 Streamable HTTP/SSE 传输、工具/资源/提示词规范 |
 | 模型工具调用 | [DeepSeek Tool Calls](https://api-docs.deepseek.com/guides/tool_calls/) | OpenAI 兼容函数调用与消息回填协议 |
 
-## 3. 设计取舍对照
+## 2. 设计取舍对照
 
 | 关注点 | LinCode 当前架构实现 | 说明 |
 | :--- | :--- | :--- |

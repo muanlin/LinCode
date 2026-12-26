@@ -229,6 +229,13 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
           guards.add(guard);
           return () => { guards.delete(guard); };
         },
+        async handoff(reason) {
+          const active = [...guards].filter(guard => guard.pending());
+          if (!active.length || active.some(guard => !guard.handoff)) return;
+          const reports = await Promise.all(active.map(guard => guard.handoff!(reason)));
+          if (reports.every(report => report?.trim())) return reports.join("\n\n");
+          return undefined;
+        },
         pending() {
           for (const guard of guards) {
             const reason = guard.pending();
@@ -634,7 +641,7 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
               output: `错误: ${msg}`,
               executed: executionStarted,
               outcome: err instanceof ToolOutcomeError
-                ? err.outcome
+                ? { ...err.outcome, ...(err.outcome.message ? { message: redactor ? redactor(err.outcome.message) : err.outcome.message } : {}) }
                 : {
                     version: 1,
                     category: "execution",

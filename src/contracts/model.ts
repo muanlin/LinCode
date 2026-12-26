@@ -39,7 +39,11 @@ export type ContentPart =
     };
 
 export interface ChatMessage {
+  /** 随父工具回执保存的子任务计量，不含任务正文、回复或推理。 */
+  subagentUsage?: readonly SubagentUsage[] | undefined;
   role: ChatRole;
+  /** 瞬态动态系统提示（不持久化）；协议适配器将其追加到尾部而非静态系统前缀，以保护 KV Prompt Cache。 */
+  ephemeral?: boolean | undefined;
   /** 可读文本内容（始终保留用于纯文本降级、TUI 渲染、会话检索与摘要） */
   content: string;
   /** 可选模型推理文本，单独展示并保存在会话历史中；支持该字段的模型可续接工具调用。 */
@@ -62,6 +66,10 @@ export interface ChatMessage {
   time?: { readonly start: number; readonly end: number } | undefined;
 }
 
+export type SubagentUsage = Pick<import("./services/agent-ext.ts").SubagentRunRecord,
+  "runId" | "parentRunId" | "role" | "backend" | "status" | "startedAt" | "finishedAt" |
+  "steps" | "toolCallsExecuted" | "usage" | "tokensPartial" | "progressTokens" | "needsRevision">;
+
 export interface ModelToolSpec {
   name: string;
   description: string;
@@ -74,9 +82,15 @@ export interface ModelUsage {
   totalTokens: number;
   /** 已缓存的输入 Token 数，未报告时保持未知。 */
   cachedPromptTokens?: number | undefined;
+  /** 本次请求新写入缓存的输入 Token 数（如 Anthropic cache_creation_input_tokens）。 */
+  cacheCreationTokens?: number | undefined;
 }
 
 export interface ModelRequest {
+  /** 会话级缓存键（如 sessionId），供支持 prompt_cache_key 的协议透传。 */
+  cacheKey?: string | undefined;
+  /** 是否启用协议级 Prompt Cache（默认 true）。 */
+  enablePromptCache?: boolean | undefined;
   /** 当前工具列表是完整授权范围，适配器不得隐式追加供应商工具。 */
   restrictTools?: boolean | undefined;
   messages: readonly ChatMessage[];
@@ -194,6 +208,7 @@ export interface ModelProviderConfig {
   temperature?: number | undefined;
   defaultMaxTokens?: number | undefined;
   maxCalls?: number | undefined;
+  supportsPromptCacheKey?: boolean | undefined;
   extraHeaders?: Readonly<Record<string, string>> | undefined;
   /** 该提供商下已启用的模型列表 */
   models: ProviderModelConfig[];

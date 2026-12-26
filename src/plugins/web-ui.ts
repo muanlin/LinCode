@@ -82,6 +82,7 @@ const FORWARDED_EVENTS: readonly string[] = [
   "agent:tool:end",
   "agent:artifact:created",
   "agent:question:answered",
+  "agent:turn:steered",
   "agent:turn:end",
   "context:compacted",
   "task:plan:updated",

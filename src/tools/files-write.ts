@@ -6,7 +6,7 @@
 
 import { dirname, join } from "node:path";
 import { constants, copyFile, link, mkdir, readFile, rmdir, unlink } from "node:fs/promises";
-import type { FileChangeDiffRecord } from "../contracts/services.ts";
+import type { FileChangeDiffRecord, LspDiagnosticsService } from "../contracts/services.ts";
 import type { ToolDefinition } from "../contracts/tool.ts";
 import {
   atomicWriteTextFile,
@@ -15,12 +15,15 @@ import {
 } from "./atomic-write.ts";
 import { countDiffStats, formatUnifiedDiff } from "./diff.ts";
 import { inspectPath, planFiles } from "./file-operations.ts";
+import { formatPostEditDiagnostics, type PostEditDiagnosticsMode } from "./post-edit-diagnostics.ts";
 import { resolveSafeWritePath } from "../core/path-guard.ts";
 
 export interface FilesWriteOptions {
   rootDir: string;
   workspaceStateDir?: string | undefined;
   maxWriteBytes?: number | undefined;
+  lspDiagnostics?: LspDiagnosticsService | undefined;
+  postEditDiagnostics?: PostEditDiagnosticsMode | undefined;
   onFileWritten?: ((change: Omit<FileChangeDiffRecord, "updatedAt">) => void) | undefined;
 }
 
@@ -115,9 +118,13 @@ export function createWriteFileTool(options: FilesWriteOptions): ToolDefinition 
         });
       }
 
-      return writeRes.backupRelPath
+      const diagSuffix = await formatPostEditDiagnostics(rawPath, options.lspDiagnostics, {
+        mode: options.postEditDiagnostics,
+        signal
+      });
+      return (writeRes.backupRelPath
         ? `成功写入 ${rawPath} (${byteLen} 字节，覆写前已备份至 ${writeRes.backupRelPath})`
-        : `成功写入 ${rawPath} (${byteLen} 字节)`;
+        : `成功写入 ${rawPath} (${byteLen} 字节)`) + diagSuffix;
     }
   };
 }

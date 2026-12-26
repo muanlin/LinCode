@@ -7,8 +7,9 @@
  * - 自动忽略二进制文件与超大文件，支持 AbortSignal 取消
  */
 
+import { spawn } from "node:child_process";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { ToolDefinition } from "../contracts/tool.ts";
 import { isInsideRoot, isSensitivePath, resolveSafeExistingPath } from "../core/path-guard.ts";
 import { matchGlob } from "../core/glob-match.ts";
@@ -16,9 +17,37 @@ import { matchGlob } from "../core/glob-match.ts";
 export interface CodeSearchOptions {
   rootDir: string;
   workspaceStateDir?: string | undefined;
+  backend?: "auto" | "rg" | "js" | undefined;
   maxGlobResults?: number | undefined;
   maxGrepResults?: number | undefined;
   maxFileBytes?: number | undefined;
+}
+
+const MAX_RG_STDOUT_BYTES = 4 * 1024 * 1024;
+let cachedRgAvailable: Promise<boolean> | undefined;
+
+export function detectRipgrepAvailable(): Promise<boolean> {
+  if (!cachedRgAvailable) {
+    cachedRgAvailable = new Promise<boolean>((resolveProbe) => {
+      let settled = false;
+      const done = (ok: boolean): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolveProbe(ok);
+      };
+      const timer = setTimeout(() => done(false), 2_000);
+      timer.unref?.();
+      try {
+        const proc = spawn("rg", ["--version"], { stdio: "ignore", windowsHide: true });
+        proc.once("error", () => done(false));
+        proc.once("close", (code) => done(code === 0));
+      } catch {
+        done(false);
+      }
+    });
+  }
+  return cachedRgAvailable;
 }
 
 const DEFAULT_MAX_GLOB_RESULTS = 100;
@@ -296,15 +325,210 @@ export function createGlobTool(options: CodeSearchOptions): ToolDefinition {
   };
 }
 
+type GrepOutputMode = "content" | "files_with_matches" | "count";
+
+function parseRgOutputLine(
+  rawLine: string,
+  realRoot: string,
+  outputMode: GrepOutputMode
+): { ok: true; line: string } | { ok: false } {
+  if (rawLine === "--") {
+    return { ok: true, line: "--" };
+  }
+  let filePart = "";
+  let rest = "";
+  if (outputMode === "files_with_matches") {
+    filePart = rawLine;
+  } else if (outputMode === "count") {
+    const colonIdx = rawLine.lastIndexOf(":");
+    if (colonIdx <= 0) return { ok: false };
+    filePart = rawLine.slice(0, colonIdx);
+    rest = rawLine.slice(colonIdx);
+  } else {
+    const m = /^(.+?)([:-]\d+[:-])([\s\S]*)$/.exec(rawLine);
+    if (!m) return { ok: false };
+    filePart = m[1]!;
+    const sepAndLine = m[2]!;
+    const body = m[3]!;
+    const trimmed = body.length > 200 ? `${body.slice(0, 197)}...` : body;
+    rest = `${sepAndLine} ${trimmed}`;
+  }
+  const abs = isAbsolute(filePart) ? resolve(filePart) : resolve(realRoot, filePart);
+  if (!isInsideRoot(realRoot, abs) || isSensitivePath(realRoot, abs)) {
+    return { ok: false };
+  }
+  const relPosix = relative(realRoot, abs).replace(/\\/g, "/");
+  return { ok: true, line: `${relPosix}${rest}` };
+}
+
+function applyOffsetAndLimit(
+  lines: readonly string[],
+  offset: number,
+  limit: number,
+  label: string
+): string {
+  const sliced = lines.slice(offset, offset + limit);
+  if (sliced.length === 0) {
+    return `(未找到匹配项)`;
+  }
+  const hasMore = lines.length > offset + limit;
+  if (hasMore) {
+    return [
+      ...sliced,
+      `... (已截断，仅展示第 ${offset + 1}-${offset + sliced.length} 项，共 ${lines.length} ${label})`
+    ].join("\n");
+  }
+  return sliced.join("\n");
+}
+
+async function runRipgrepSearch(params: {
+  realRoot: string;
+  targetPath: string;
+  pattern: string;
+  globFilter?: string | undefined;
+  caseSensitive: boolean;
+  literal: boolean;
+  contextLines: number;
+  outputMode: GrepOutputMode;
+  maxFileBytes: number;
+  ignoredDirs: ReadonlySet<string>;
+  ignoreRules: readonly GitignoreRule[];
+  offset: number;
+  limit: number;
+  signal?: AbortSignal | undefined;
+}): Promise<string | undefined> {
+  const rgArgs: string[] = [
+    "--no-follow",
+    "--no-require-git",
+    "--color=never",
+    "--no-heading",
+    "--with-filename",
+    "--max-filesize",
+    String(params.maxFileBytes)
+  ];
+  if (params.outputMode === "files_with_matches") {
+    rgArgs.push("--files-with-matches");
+  } else if (params.outputMode === "count") {
+    rgArgs.push("--count");
+  } else {
+    rgArgs.push("--line-number");
+    if (params.contextLines > 0) {
+      rgArgs.push("-C", String(params.contextLines));
+    }
+  }
+  for (const dir of params.ignoredDirs) {
+    rgArgs.push("--glob", `!${dir}`, "--glob", `!${dir}/**`);
+  }
+  rgArgs.push(
+    "--glob",
+    "!.env",
+    "--glob",
+    "!.env.*",
+    "--glob",
+    "!**/*.pem",
+    "--glob",
+    "!**/*.key"
+  );
+  if (params.globFilter) {
+    rgArgs.push("--glob", params.globFilter.trim());
+  }
+  if (!params.caseSensitive) {
+    rgArgs.push("-i");
+  }
+  if (params.literal) {
+    rgArgs.push("-F");
+  }
+  rgArgs.push("--", params.pattern, params.targetPath);
+
+  return await new Promise<string | undefined>((resolveRun) => {
+    let settled = false;
+    let totalBytes = 0;
+    const chunks: Buffer[] = [];
+    const finish = (value: string | undefined): void => {
+      if (settled) return;
+      settled = true;
+      params.signal?.removeEventListener("abort", onAbort);
+      resolveRun(value);
+    };
+    let proc: ReturnType<typeof spawn>;
+    try {
+      proc = spawn("rg", rgArgs, {
+        cwd: params.realRoot,
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true
+      });
+    } catch {
+      finish(undefined);
+      return;
+    }
+    const onAbort = (): void => {
+      proc.kill();
+      finish("(检索已取消)");
+    };
+    params.signal?.addEventListener("abort", onAbort, { once: true });
+    proc.stdout?.on("data", (chunk: Buffer) => {
+      if (totalBytes >= MAX_RG_STDOUT_BYTES) return;
+      totalBytes += chunk.length;
+      chunks.push(chunk);
+    });
+    proc.once("error", () => finish(undefined));
+    proc.once("close", (code) => {
+      if (params.signal?.aborted) {
+        finish("(检索已取消)");
+        return;
+      }
+      if (code === 1) {
+        finish(`(未找到匹配 '${params.pattern}' 的内容)`);
+        return;
+      }
+      if (code !== 0) {
+        finish(undefined);
+        return;
+      }
+      const raw = Buffer.concat(chunks).toString("utf-8");
+      const safeLines: string[] = [];
+      for (const line of raw.split(/\r?\n/)) {
+        if (!line) continue;
+        const parsed = parseRgOutputLine(line, params.realRoot, params.outputMode);
+        if (!parsed.ok) continue;
+        if (parsed.line !== "--") {
+          const fileRel =
+            params.outputMode === "files_with_matches"
+              ? parsed.line
+              : params.outputMode === "count"
+                ? parsed.line.slice(0, parsed.line.lastIndexOf(":"))
+                : /^(.+?)[:-]\d+[:-]/.exec(parsed.line)?.[1] ?? "";
+          if (fileRel && isIgnoredByGitignore(params.ignoreRules, fileRel, false)) {
+            continue;
+          }
+        }
+        safeLines.push(parsed.line);
+      }
+      if (safeLines.length === 0) {
+        finish(`(未找到匹配 '${params.pattern}' 的内容)`);
+        return;
+      }
+      const label =
+        params.outputMode === "files_with_matches"
+          ? "个文件"
+          : params.outputMode === "count"
+            ? "个文件"
+            : "条";
+      finish(applyOffsetAndLimit(safeLines, params.offset, params.limit, label));
+    });
+  });
+}
+
 export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
   const defaultMax = options.maxGrepResults ?? DEFAULT_MAX_GREP_RESULTS;
   const maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   const ignoredDirs = buildIgnoredDirs(options.workspaceStateDir);
+  const backend = options.backend ?? "auto";
 
   return {
     name: "grep",
     description:
-      "在工作目录文件内容中搜索正则或关键词（只读），返回 `文件:行号: 内容` 匹配行（可选 contextLines 返回上下文行）。",
+      "在工作目录文件内容中搜索正则或关键词（只读），优先调用 ripgrep，支持 outputMode (content/files_with_matches/count)、headLimit、offset 与 contextLines。",
     metadata: { readOnly: true, category: "tool", shortDescription: "按正则搜索文件内容" },
     parameters: {
       type: "object",
@@ -317,6 +541,19 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
         contextLines: {
           type: "number",
           description: "可选，每处匹配前后附带的上下文行数（0-5，默认 0）"
+        },
+        outputMode: {
+          type: "string",
+          enum: ["content", "files_with_matches", "count"],
+          description: "可选，输出模式：content（默认，返回匹配行）、files_with_matches（仅文件路径）、count（每文件匹配次数）"
+        },
+        headLimit: {
+          type: "number",
+          description: "可选，返回条目上限（1-500，覆盖 maxResults）"
+        },
+        offset: {
+          type: "number",
+          description: "可选，跳过前 N 条结果（默认 0）"
         },
         maxResults: {
           type: "number",
@@ -336,6 +573,9 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
           key !== "caseSensitive" &&
           key !== "literal" &&
           key !== "contextLines" &&
+          key !== "outputMode" &&
+          key !== "headLimit" &&
+          key !== "offset" &&
           key !== "maxResults"
         ) {
           throw new Error(`参数校验失败: 存在未知字段 '${key}'`);
@@ -348,6 +588,9 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
       const caseSensitive = args["caseSensitive"] ?? true;
       const literal = args["literal"] ?? false;
       const contextLines = args["contextLines"] ?? 0;
+      const outputMode = (args["outputMode"] ?? "content") as GrepOutputMode;
+      const headLimit = args["headLimit"];
+      const offset = args["offset"] ?? 0;
       const maxReq = args["maxResults"] ?? defaultMax;
 
       if (typeof pattern !== "string" || pattern.length === 0) {
@@ -374,6 +617,22 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
         throw new Error("参数校验失败: contextLines 必须是 0 到 5 之间的整数");
       }
       if (
+        outputMode !== "content" &&
+        outputMode !== "files_with_matches" &&
+        outputMode !== "count"
+      ) {
+        throw new Error("参数校验失败: outputMode 仅支持 'content' | 'files_with_matches' | 'count'");
+      }
+      if (
+        headLimit !== undefined &&
+        (typeof headLimit !== "number" || !Number.isInteger(headLimit) || headLimit < 1 || headLimit > 500)
+      ) {
+        throw new Error("参数校验失败: headLimit 必须是 1 到 500 之间的整数");
+      }
+      if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) {
+        throw new Error("参数校验失败: offset 必须是非负整数");
+      }
+      if (
         typeof maxReq !== "number" ||
         !Number.isInteger(maxReq) ||
         maxReq < 1 ||
@@ -381,6 +640,7 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
       ) {
         throw new Error("参数校验失败: maxResults 必须是 1 到 200 之间的整数");
       }
+      const effectiveLimit = typeof headLimit === "number" ? headLimit : maxReq;
       throwIfAborted(signal);
 
       let matcher: RegExp;
@@ -397,12 +657,35 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
       const info = await stat(targetPath);
 
       const ignoreRules = await loadGitignoreRules(realRoot);
+      const useRg =
+        backend === "rg" || (backend === "auto" && (await detectRipgrepAvailable()));
+      if (useRg) {
+        const rgResult = await runRipgrepSearch({
+          realRoot,
+          targetPath,
+          pattern,
+          globFilter: typeof globFilter === "string" ? globFilter : undefined,
+          caseSensitive,
+          literal,
+          contextLines,
+          outputMode,
+          maxFileBytes,
+          ignoredDirs,
+          ignoreRules,
+          offset,
+          limit: effectiveLimit,
+          signal
+        });
+        if (rgResult !== undefined) {
+          return rgResult;
+        }
+      }
+
       const files = info.isFile()
         ? [{ absPath: targetPath, relPosix: relative(realRoot, targetPath).replace(/\\/g, "/"), mtimeMs: info.mtimeMs }]
         : await collectWorkspaceFiles(realRoot, targetPath, { signal, ignoreRules, ignoredDirs });
 
       const matches: string[] = [];
-      let totalMatches = 0;
 
       for (const f of files) {
         throwIfAborted(signal);
@@ -439,11 +722,18 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
         if (matchedIndices.length === 0) {
           continue;
         }
-        totalMatches += matchedIndices.length;
+
+        if (outputMode === "files_with_matches") {
+          matches.push(f.relPosix);
+          continue;
+        }
+        if (outputMode === "count") {
+          matches.push(`${f.relPosix}:${matchedIndices.length}`);
+          continue;
+        }
 
         if (contextLines === 0) {
           for (const idx of matchedIndices) {
-            if (matches.length >= maxReq) break;
             const line = lines[idx]!;
             const trimmed = line.length > 200 ? `${line.slice(0, 197)}...` : line;
             matches.push(`${f.relPosix}:${idx + 1}: ${trimmed}`);
@@ -454,10 +744,7 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
         // 合并重叠的上下文窗口，匹配行用 `:` 分隔、上下文行用 `-` 分隔
         const matchedSet = new Set(matchedIndices);
         const windows: Array<{ start: number; end: number }> = [];
-        let emittedForBudget = 0;
         for (const idx of matchedIndices) {
-          if (matches.filter((l) => l !== "--").length + emittedForBudget >= maxReq) break;
-          emittedForBudget += 1;
           const start = Math.max(0, idx - contextLines);
           const end = Math.min(lines.length - 1, idx + contextLines);
           const last = windows[windows.length - 1];
@@ -484,10 +771,9 @@ export function createGrepTool(options: CodeSearchOptions): ToolDefinition {
         return `(未找到匹配 '${pattern}' 的内容)`;
       }
 
-      if (totalMatches > maxReq) {
-        matches.push(`... (已截断，仅展示前 ${maxReq} 条，共匹配 ${totalMatches} 条)`);
-      }
-      return matches.join("\n");
+      const label =
+        outputMode === "files_with_matches" || outputMode === "count" ? "个文件" : "条";
+      return applyOffsetAndLimit(matches, offset, effectiveLimit, label);
     }
   };
 }

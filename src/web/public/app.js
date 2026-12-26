@@ -824,7 +824,7 @@ function renderSlashPopup() {
     return;
   }
 
-  // DeepSeek Harness 风格分组命令候选（图标 + 中文名 + 弱化英文命令 + 右侧说明）
+  // 分组命令候选（图标 + 中文名 + 弱化英文命令 + 右侧说明）
   let lastGroup = "";
   state.slashItems.forEach((item, idx) => {
     const meta = SLASH_CMD_META[item.name] || { group: "其他", label: item.name.replace(/^\//, ""), icon: ["M4 17 10 11 4 5", "M12 19h8"] };
@@ -1580,7 +1580,7 @@ async function setPermissionMode(mode) {
 
 const SSE_EVENTS = [
   "agent:turn:start", "agent:step:start", "agent:reasoning:delta", "agent:text:delta", "agent:step:end",
-  "agent:tool:start", "agent:tool:end", "agent:artifact:created", "agent:question:answered", "agent:turn:end",
+  "agent:tool:start", "agent:tool:end", "agent:artifact:created", "agent:question:answered", "agent:turn:steered", "agent:turn:end",
   "web:turn:error", "context:compacted",
   "approval:pending", "approval:resolved",
   "question:pending", "question:resolved",
@@ -1766,6 +1766,7 @@ function handleSseEvent(name, data) {
       const endStatusLabel =
         data.status === "completed" ? "已完成"
           : data.status === "cancelled" ? "已取消"
+            : data.status === "partial" ? "部分完成"
             : data.status === "blocked" ? "已阻断"
             : data.status === "error" ? "执行异常"
               : (data.status || "已完成");
@@ -1783,6 +1784,13 @@ function handleSseEvent(name, data) {
       setStatusMsg("回合执行异常");
       if (data.error) {
         state.entries.push({ kind: "note", level: "error", text: `✗ 执行错误: ${data.error}` });
+        renderTranscript();
+      }
+      break;
+
+    case "agent:turn:steered":
+      if (data.content) {
+        state.entries.push({ kind: "user", text: data.content });
         renderTranscript();
       }
       break;
@@ -2330,7 +2338,7 @@ function renderModelPopup() {
     return;
   }
 
-  // Antigravity 风格：输入框仅展示已配置/就绪模型，右侧级联思考强度子菜单
+  // 输入框仅展示已配置/就绪模型，右侧级联思考强度子菜单
   const configuredModels = (state.models ?? []).filter((m) => m.configured || m.active);
   const main = el("div", "model-popup-main");
   const submenu = el("div", "model-submenu hidden");
@@ -2379,7 +2387,7 @@ function renderModelPopup() {
     );
   } else {
     const list = el("div", "model-popup-list");
-    // 按提供商分组展示，与 DeepSeek harness 候选界面保持一致
+    // 按提供商分组展示
     const groups = new Map();
     for (const entry of configuredModels) {
       const groupKey = entry.providerLabel || entry.provider || "其他提供商";
@@ -2519,7 +2527,7 @@ function renderSettingsPanel(tab) {
     subEl.textContent = "配置工作台主题、默认运行模式与权限策略。";
     const pref = localStorage.getItem(THEME_STORAGE_KEY) || "system";
 
-    // 1. 主题外观卡片（参考 Antigravity 双栏卡片）
+    // 1. 主题外观卡片（双栏卡片）
     const themeSec = el("div", "settings-section");
     themeSec.append(el("div", "settings-sec-title", "主题外观"));
     const cards = el("div", "settings-choice-grid");
@@ -2730,7 +2738,7 @@ function renderSettingsPanel(tab) {
         });
         card.append(headRow);
 
-        // 展开内联配置区（参考 DeepSeek Harness：直接填 API Key + 获取可用模型 + 模型列表）
+        // 展开内联配置区（直接填 API Key + 获取可用模型 + 模型列表）
         if (isExpanded) {
           const detail = el("div", "provider-card-body");
 
@@ -3242,7 +3250,7 @@ function renderOverviewTelemetry() {
   }
   if (statusPill) {
     const lastStatus = state.entries.findLast(entry => entry.kind === "turn_summary")?.summary?.status;
-    const labels = { completed: "已完成", blocked: "已阻断", cancelled: "已取消", error: "执行异常", budget_exhausted: "预算耗尽" };
+    const labels = { completed: "已完成", partial: "部分完成", blocked: "已阻断", cancelled: "已取消", error: "执行异常", budget_exhausted: "预算耗尽" };
     statusPill.textContent = state.isRunning ? "执行中" : (labels[lastStatus] ?? (totalMs > 0 ? "已结束" : "空闲"));
     statusPill.classList.toggle("running", Boolean(state.isRunning));
   }
