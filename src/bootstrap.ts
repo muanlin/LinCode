@@ -26,17 +26,17 @@ import {
 } from "./config/workspace-config.ts";
 import { applyBuiltinWorkspace, constrainBuiltinWorkspace, resolveSessionDir, resolveWorkspaceStateDir } from "./config/host-workspace.ts";
 import { resolveWorkspaceTrust, type WorkspaceTrustMode } from "./config/workspace-trust.ts";
-import { resolveSafeExistingPath, resolveSafeWritePath } from "./core/shared/path-guard.ts";
+import { resolveSafeExistingPath, resolveSafeWritePath } from "./core/path-guard.ts";
 import {
   applyCliConfigOverrides,
   formatCliHelpText,
   parseBootstrapCliArgs
 } from "./config/cli-args.ts";
-import { resolveHeadlessPrompt, runHeadlessPrintTurn } from "./cli/headless.ts";
-import { runAcpStdioServer } from "./cli/acp-server.ts";
-import { parseSessionExportArgs, runSessionExport, SESSION_EXPORT_USAGE } from "./cli/session-export.ts";
-import { resolveLinCodePackageRoot } from "./core/shared/package-root.ts";
-import { isSeaRuntime } from "./core/shared/sea-assets.ts";
+import { resolveHeadlessPrompt, runHeadlessPrintTurn } from "./ui/headless.ts";
+import { runAcpStdioServer } from "./ui/acp-server.ts";
+import { parseSessionExportArgs, runSessionExport, SESSION_EXPORT_USAGE } from "./ui/session-export.ts";
+import { resolveLinCodePackageRoot } from "./core/package-root.ts";
+import { isSeaRuntime } from "./core/sea-assets.ts";
 import { createPathAttachments } from "./context/attachments.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "./diagnostics/doctor.ts";
 import { assertSupportedNodeVersion } from "./diagnostics/node-version.ts";

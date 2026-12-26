@@ -29,7 +29,7 @@ import {
   ToolRegistryKey,
   type ModelSwitcherService
 } from "../../src/contracts/services.ts";
-import { runAcpStdioServer } from "../../src/cli/acp-server.ts";
+import { runAcpStdioServer } from "../../src/ui/acp-server.ts";
 import { parseBootstrapCliArgs } from "../../src/config/cli-args.ts";
 
 describe("Phase 3: LSP / 轻量辅助模型路由 / ACP 协议", () => {

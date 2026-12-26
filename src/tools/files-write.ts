@@ -15,7 +15,7 @@ import {
 } from "./atomic-write.ts";
 import { countDiffStats, formatUnifiedDiff } from "./diff.ts";
 import { inspectPath, planFiles } from "./file-operations.ts";
-import { resolveSafeWritePath } from "../core/shared/path-guard.ts";
+import { resolveSafeWritePath } from "../core/path-guard.ts";
 
 export interface FilesWriteOptions {
   rootDir: string;

@@ -15,15 +15,15 @@
 
 | 开发板块 | 适用任务范围 | 参考文档 | 核心源码入口 |
 | :--- | :--- | :--- | :--- |
-| **微内核与运行时** | 生命周期、依赖图、热重载、`sdk`、`catalog`、`bootstrap` | [01-runtime.md](docs/modules/01-runtime.md) | `src/core/shared/*`, `src/runtime/*`, `src/contracts/*`, `src/sdk.ts`, `src/catalog.ts`, `src/bootstrap.ts` |
-| **配置解析与装配** | JSON / YAML 解析、配置校验、`configs/` | [02-config.md](docs/modules/02-config.md) | `src/config/*`, `src/core/shared/yaml-parser.ts`, `configs/*` |
-| **插件管理与热挂载** | 插件发现、npm 加载、`/plugins`、Creator Mode、`/update` 更新插件 | [03-plugin-management.md](docs/modules/03-plugin-management.md) | `src/runtime/{plugin-discovery,package-loader,plugin-validator}.ts`, `src/updater/*`, `src/plugins/{plugin-manager,plugin-builder,updater}.ts` |
+| **微内核与运行时** | 生命周期、依赖图、热重载、`sdk`、`catalog`、`bootstrap` | [01-runtime.md](docs/modules/01-runtime.md) | `src/core/*`, `src/runtime/*`, `src/contracts/*`, `src/sdk.ts`, `src/catalog.ts`, `src/bootstrap.ts` |
+| **配置解析与装配** | JSON / YAML 解析、配置校验、`configs/` | [02-config.md](docs/modules/02-config.md) | `src/config/*`, `src/core/yaml-parser.ts`, `configs/*` |
+| **插件管理与热挂载** | 插件发现、npm 加载、`/plugins`、Creator Mode、`/update` 更新插件 | [03-plugin-management.md](docs/modules/03-plugin-management.md) | `src/runtime/{plugin-discovery,package-loader,plugin-validator}.ts`, `src/updater/*`, `src/plugins/{plugin-manager,plugin-builder/*,updater}.ts` |
 | **模型接入与切换** | 统一模型管理器、模型探测、SSE 流式、`/models` 热切换 | [04-models.md](docs/modules/04-models.md) | `src/model/*`, `src/contracts/model.ts`, `src/plugins/model-manager/` |
 | **循环、上下文与轨迹** | Agent 循环、历史裁剪、`update_plan`、`/trajectory` | [05-agent-loop-and-context.md](docs/modules/05-agent-loop-and-context.md) | `src/context/*`, `src/storage/trajectory-recorder.ts`, `src/plugins/{agent-loop,context-basic,compaction-basic,task-plan,trajectory}.ts` |
 | **工具、沙箱与 MCP** | 工具执行流水线、文件/Shell/搜索工具、沙箱、MCP | [06-tools-and-sandbox.md](docs/modules/06-tools-and-sandbox.md) | `src/tools/*`, `src/contracts/tool.ts`, `src/plugins/{tools,tool-*,sandbox-*,mcp-client}.ts` |
 | **权限策略与审批** | `Plan`/`Build` 模式、4 档权限、交互审批端口 | [07-policy-and-approval.md](docs/modules/07-policy-and-approval.md) | `src/plugins/{mode-manager,policy-*,approval-*}.ts`, `src/tools/approval-hash.ts` |
 | **会话管理与存储** | 内存/JSONL 存储、多会话管理、会话分叉 | [08-session-and-storage.md](docs/modules/08-session-and-storage.md) | `src/storage/{jsonl-store,fork-helper}.ts`, `src/plugins/{session-memory,storage-jsonl,session-manager*}.ts` |
-| **TUI、CLI 与命令** | 全屏 TUI、基础 CLI、命令管理器、弹窗服务 | [09-tui-cli-and-commands.md](docs/modules/09-tui-cli-and-commands.md) | `src/ui/*`, `src/cli/*`, `src/plugins/{cli,cli-tui/*,commands,dialog-selector}.ts` |
+| **TUI、CLI 与命令** | 全屏 TUI、基础 CLI、命令管理器、弹窗服务 | [09-tui-cli-and-commands.md](docs/modules/09-tui-cli-and-commands.md) | `src/ui/*`, `src/plugins/{cli,cli-tui/*,commands,dialog-selector}.ts` |
 | **子代理与外部适配** | 子代理编排、预算隔离、外部 CLI 适配器 | [10-subagents.md](docs/modules/10-subagents.md) | `src/subagent/*`, `src/plugins/{subagent,subagent-external}.ts` |
 | **Web UI 与控制面** | 浏览器工作台、HTTP REST / SSE、令牌与来源防护、Web 审批桥接 | [11-web-ui.md](docs/modules/11-web-ui.md) | `src/web/*`, `src/web/public/*`, `src/plugins/web-ui.ts` |
 

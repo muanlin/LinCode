@@ -106,6 +106,8 @@ export interface TrajectoryPolicyDecisionView {
 }
 
 export interface TrajectoryToolEntryView {
+  durationMs?: number | undefined;
+  executed?: boolean | undefined;
   callId: string;
   name: string;
   rawArguments: string;
@@ -116,6 +118,7 @@ export interface TrajectoryToolEntryView {
 }
 
 export interface TrajectoryStepView {
+  modelMs?: number | undefined;
   step: number;
   promptInfo?:
     | {

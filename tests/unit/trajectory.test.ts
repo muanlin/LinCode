@@ -184,3 +184,22 @@ describe("独立执行轨迹插件与采集器 (Trajectory)", () => {
     }
   });
 });
+
+it("步骤用量只计一次，工具并行时间独立，回放识别同参、取消与未执行", async () => {
+  const { buildTrajectoryFromHistory, trajectoryCosts } = await import("../../src/storage/trajectory-recorder.ts");
+  const turns = buildTrajectoryFromHistory([
+    { role: "user", content: "x" },
+    { role: "assistant", content: "", time: { start: 20, end: 50 },
+      usage: { promptTokens: 40, completionTokens: 2, totalTokens: 42, cachedPromptTokens: 0 },
+      toolCalls: [{ id: "one", name: "query", rawArguments: '{"a":1,"b":2}' },
+        { id: "two", name: "query", rawArguments: '{"b":2,"a":1}' }] },
+    { role: "tool", content: "ok", toolCallId: "one", time: { start: 50, end: 70 } },
+    { role: "tool", content: "", toolStatus: "cancelled", toolCallId: "two", toolExecuted: false, time: { start: 50, end: 55 } },
+    { role: "assistant", content: "ok" }
+  ]);
+  const costs = trajectoryCosts(turns[0]!);
+  const m = costs.get("query")!;
+  assert.deepEqual([m.prompt, m.cacheKnown, m.cached, m.modelMs, m.toolMs], [40, true, 0, 30, 25]);
+  assert.deepEqual([m.repeated, m.skipped, m.errors], [1, 1, 1]);
+  assert.equal(costs.get("reply")?.cacheKnown, false);
+});

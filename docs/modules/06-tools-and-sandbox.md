@@ -12,15 +12,15 @@
 - **契约与基础工具库**：
   - [tool.ts](../../src/contracts/tool.ts)（`ToolDefinition`、`ToolCall`、`ToolResult`、`ToolContext`）
   - [schema-validator.ts](../../src/tools/schema-validator.ts)（执行前轻量 JSON Schema 校验）
-  - [path-guard.ts](../../src/core/shared/path-guard.ts)（工作区边界与路径穿越防护）
+  - [path-guard.ts](../../src/core/path-guard.ts)（工作区边界与路径穿越防护）
   - [command-guard.ts](../../src/tools/command-guard.ts)（命令审计与 `cmd`/`powershell`/`bash`/`env` 等包装器递归解析）
   - [approval-hash.ts](../../src/tools/approval-hash.ts)、[diff.ts](../../src/tools/diff.ts)、[atomic-write.ts](../../src/tools/atomic-write.ts)（原子写盘、覆写前 `.lincode/file-backups/` 滚动备份、残缺/截断内容守卫与 `.lincode/interrupted-writes/` 草稿抢救）
   - [sandbox-local.ts](../../src/tools/sandbox-local.ts)（L1 环境变量白名单、进程树回收）
 - **工具实现与插件**：
   - [calculator.ts](../../src/tools/calculator.ts)、[code-search.ts](../../src/tools/code-search.ts)、[shell-exec.ts](../../src/tools/shell-exec.ts)、[shell-jobs.ts](../../src/tools/shell-jobs.ts)
-  - [glob-match.ts](../../src/core/shared/glob-match.ts)（`{a,b}` 花括号、`**`、字符类通配符，供权限规则与代码搜索共用）
+  - [glob-match.ts](../../src/core/glob-match.ts)（`{a,b}` 花括号、`**`、字符类通配符，供权限规则与代码搜索共用）
   - [files-read.ts](../../src/tools/files-read.ts)、[files-edit.ts](../../src/tools/files-edit.ts)、[files-write.ts](../../src/tools/files-write.ts)、[files-delete.ts](../../src/tools/files-delete.ts)
-  - [document.ts](../../src/tools/document.ts)、[document-pdf.ts](../../src/tools/document-pdf.ts)、[document-office-com.ts](../../src/tools/document-office-com.ts)（配合 `src/core/shared/{zip-archive,ooxml}.ts` 实现 `.docx`/`.xlsx`/`.pptx`/`.pdf` 分层文档引擎）
+  - [document.ts](../../src/tools/document.ts)、[document-pdf.ts](../../src/tools/document-pdf.ts)、[document-office-com.ts](../../src/tools/document-office-com.ts)（配合 `src/core/{zip-archive,ooxml}.ts` 实现 `.docx`/`.xlsx`/`.pptx`/`.pdf` 分层文档引擎）
   - [native-bridge.ts](../../src/tools/native-bridge.ts)、[mcp-transport.ts](../../src/tools/mcp-transport.ts)（Stdio + Streamable HTTP/SSE 传输与指数退避重连）、`src/rag/{bm25-index,vector-embedder,hybrid-index,eval}.ts`
   - 插件入口：[tools.ts](../../src/plugins/tools.ts)、[hooks.ts](../../src/plugins/hooks.ts)、`src/plugins/tool-*.ts`（含 [tool-question.ts](../../src/plugins/tool-question.ts)、[tool-document.ts](../../src/plugins/tool-document.ts)、[tool-native-c.ts](../../src/plugins/tool-native-c.ts)）、[rag-basic.ts](../../src/plugins/rag-basic.ts)、`src/plugins/sandbox-*.ts`、[mcp-client.ts](../../src/plugins/mcp-client.ts)
 - **测试文件**：
@@ -57,7 +57,7 @@
 
 ### 代码搜索、批量编辑与后台任务
 
-- `glob` / `grep`：复用 `src/core/shared/glob-match.ts`（支持 `{a,b}`、`**`、`?`、字符类），自动跳过 `.git`、`node_modules`、`dist`、`.lincode`、`.venv`、`__pycache__`、`target`、`build`、`coverage`、`.next`、`out`，解析工作区根 `.gitignore`（支持目录规则与 `!` 否定），并透传 `AbortSignal` 支持取消；敏感路径与越界防线保持不变。
+- `glob` / `grep`：复用 `src/core/glob-match.ts`（支持 `{a,b}`、`**`、`?`、字符类），自动跳过 `.git`、`node_modules`、`dist`、`.lincode`、`.venv`、`__pycache__`、`target`、`build`、`coverage`、`.next`、`out`，解析工作区根 `.gitignore`（支持目录规则与 `!` 否定），并透传 `AbortSignal` 支持取消；敏感路径与越界防线保持不变。
 - `edit_file`：保留 `target` / `replacement` / `replaceAll` 单点模式，新增互斥的 `edits: Array<{target, replacement, replaceAll?}>` 批量模式。全部编辑按顺序在内存中预演，任一处（含未知字段、空数组、重复匹配）失败则整批中止不写盘，全部成功后单次原子写盘并生成合并 Unified Diff；匹配失败时返回最相近行号片段提示。审批预览同步支持 `edits`。
 - `list_jobs`（只读）：列出当前全部后台任务的 `jobId`、`command`、`status`、`startedAt`、`exitCode`、`logPath`。
 - `kill_job`（写类，Build 模式 / `auto-safe` 下可免审批终止本会话自建任务）：按 `jobId` 终止运行中的后台任务并返回最新状态；对已结束任务调用是幂等的。

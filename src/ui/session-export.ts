@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
-import { resolveSafeWritePath } from "../core/shared/path-guard.ts";
+import { resolveSafeWritePath } from "../core/path-guard.ts";
 import { findLatestSessionId, JsonlSessionStore } from "../storage/jsonl-store.ts";
 import { buildSessionTranscript } from "../storage/session-transcript.ts";
 import { formatAsMarkdown } from "../storage/session-markdown.ts";

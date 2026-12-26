@@ -9,7 +9,7 @@
 
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import { relative, resolve } from "node:path";
-import { isInsideRoot, resolveSafeWritePath } from "../core/shared/path-guard.ts";
+import { isInsideRoot, resolveSafeWritePath } from "../core/path-guard.ts";
 import {
   ApprovalPortKey,
   ModeServiceKey,
@@ -27,7 +27,7 @@ import {
   type ToolRegistry
 } from "../contracts/services.ts";
 import type { ModelProvider } from "../contracts/model.ts";
-import { matchGlob } from "../core/shared/glob-match.ts";
+import { matchGlob } from "../core/glob-match.ts";
 import { computeArgsHash } from "../tools/approval-hash.ts";
 import { inspectShellCommand, evaluateDeleteTargets, type DeleteEvaluationResult } from "../tools/command-guard.ts";
 import { buildDeleteDiffPreview, buildFileDiffPreview } from "../tools/diff.ts";

@@ -1,6 +1,7 @@
 import type { ChatMessage, ModelProvider, ModelUsage } from "../contracts/model.ts";
 import type { ToolCall, ToolDefinition, ToolResult } from "../contracts/tool.ts";
 import { addModelUsage } from "./model-usage.ts";
+import { tryStrictToolCallSignature } from "./tool-signature.ts";
 
 export interface RoleTurnOptions {
   readonly model: ModelProvider;
@@ -15,30 +16,15 @@ export interface RoleTurnOptions {
   readonly maxSteps: number;
   readonly maxToolCalls: number;
   readonly history?: readonly ChatMessage[] | undefined;
+  /** 对动态查询可由调用方关闭历史复用，保留原有角色上下文。 */
+  readonly reuseToolResult?: (call: ToolCall, output: string) => boolean;
 }
 
 export interface RoleTurnResult {
+  readonly timing?: { durationMs: number; toolMs: number; reused: number };
   readonly reply: string;
   readonly history: ChatMessage[];
   readonly usage?: ModelUsage | undefined;
-}
-
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
-  if (typeof value === "object" && value !== null) {
-    const record = value as Record<string, unknown>;
-    return "{" + Object.keys(record).sort().map((key) => JSON.stringify(key) + ":" + canonicalJson(record[key])).join(",") + "}";
-  }
-  return JSON.stringify(value) ?? "null";
-}
-
-function callSignature(call: ToolCall): string {
-  let args: unknown;
-  try { args = JSON.parse(call.rawArguments); } catch { throw new Error("工具参数必须是合法 JSON 对象: " + call.name); }
-  if (typeof args !== "object" || args === null || Array.isArray(args)) {
-    throw new Error("工具参数必须是 JSON 对象: " + call.name);
-  }
-  return call.name + "::" + canonicalJson(args);
 }
 
 async function abortable<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
@@ -68,8 +54,12 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
     if (!tool.name.trim() || tool.name !== tool.name.trim() || names.has(tool.name)) throw new Error("工具名称为空或重复");
     names.add(tool.name);
   }
+  const started = Date.now();
+  let toolMs = 0;
   const history: ChatMessage[] = [];
-  const ids = new Set<string>(), signatures = new Set<string>();
+  const ids = new Set<string>();
+  const signatureOutputs = new Map<string, string>();
+  const callIdToSig = new Map<string, string>();
   let pending = new Set<string>();
   for (const message of options.history ?? []) {
     if (message.role === "system" || !["user", "assistant", "tool"].includes(message.role)) {
@@ -77,6 +67,9 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
     }
     if (message.role === "tool") {
       if (!message.toolCallId || !pending.delete(message.toolCallId)) throw new Error("角色续跑历史工具结果不匹配");
+      const sig = callIdToSig.get(message.toolCallId);
+      if (sig && message.toolExecuted !== false && message.toolStatus !== "error" && message.toolStatus !== "cancelled" &&
+          (!message.toolOutcome || message.toolOutcome.status === "succeeded")) signatureOutputs.set(sig, message.content);
     } else {
       if (pending.size) throw new Error("角色续跑历史缺少工具结果");
       if (message.toolCalls?.length) {
@@ -84,9 +77,11 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
         pending = new Set();
         for (const call of message.toolCalls) {
           if (!call.id.trim() || !names.has(call.name) || ids.has(call.id)) throw new Error("角色续跑历史工具调用无效");
-          const signature = callSignature(call);
-          if (signatures.has(signature)) throw new Error("角色续跑历史包含重复工具调用");
-          ids.add(call.id); signatures.add(signature); pending.add(call.id);
+          const sig = tryStrictToolCallSignature(call);
+          if (sig.ok) {
+            callIdToSig.set(call.id, sig.signature);
+          }
+          ids.add(call.id); pending.add(call.id);
         }
       }
     }
@@ -97,6 +92,8 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
   const prefix: ChatMessage[] = [{ role: "system", content: commonPrefix }, { role: "system", content: rolePrompt }];
   const specs = tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
   let callsExecuted = 0;
+  let duplicateHits = 0;
+  const MAX_DUPLICATE_REUSES = 6;
   let usage: ModelUsage | undefined;
   let unknownCached = false;
   for (let step = 0; step < maxSteps; step += 1) {
@@ -117,27 +114,62 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
       if (response.finishReason === "tool_calls" || !response.content.trim()) throw new Error("角色回合返回空白结果");
       history.push({ role: "assistant", content: response.content,
         ...(response.reasoningContent ? { reasoningContent: response.reasoningContent } : {}) });
-      return { reply: response.content, history, ...(usage ? { usage } : {}) };
+      return { reply: response.content, history, timing: { durationMs: Date.now() - started, toolMs, reused: duplicateHits }, ...(usage ? { usage } : {}) };
     }
     if (callsExecuted + calls.length > maxToolCalls || step + 1 >= maxSteps) throw new Error("角色回合预算耗尽");
-    // 整批预检，避免前面的工具已执行后才发现后续调用越权或重复。
+    // 整批预检白名单与调用标识，避免前面的工具已执行后才发现后续调用越权。
+    const batchIds = new Set<string>();
     for (const call of calls) {
-      if (!call.id.trim() || !names.has(call.name) || ids.has(call.id)) throw new Error("工具不在白名单或调用标识重复: " + call.name);
-      const signature = callSignature(call);
-      if (signatures.has(signature)) throw new Error("拒绝重复工具调用: " + call.name);
-      ids.add(call.id); signatures.add(signature);
+      if (batchIds.has(call.id) || !call.id.trim() || !names.has(call.name) || ids.has(call.id)) {
+        throw new Error("工具不在白名单或调用标识重复: " + call.name);
+      }
+      batchIds.add(call.id);
     }
+    for (const call of calls) ids.add(call.id);
     history.push({ role: "assistant", content: response.content, toolCalls: calls,
       ...(response.reasoningContent ? { reasoningContent: response.reasoningContent } : {}) });
     for (const call of calls) {
       signal.throwIfAborted();
+      const sig = tryStrictToolCallSignature(call);
+      if (!sig.ok) {
+        history.push({ role: "tool",
+          content: JSON.stringify({ ok: false, error: sig.error + "，请修正参数 JSON 格式后继续。" }),
+          toolCallId: call.id, toolName: call.name, toolExecuted: false, toolStatus: "error" });
+        continue;
+      }
+      const cached = signatureOutputs.get(sig.signature);
+      if (cached !== undefined && (options.reuseToolResult?.(call, cached) ?? true)) {
+        duplicateHits += 1;
+        const content = duplicateHits <= MAX_DUPLICATE_REUSES
+          ? (() => {
+            const preview = cached !== undefined
+              ? (cached.length > 4000 ? cached.slice(0, 4000) + "\n...[已截断，完整结果见上文历史]" : cached)
+              : undefined;
+            return JSON.stringify({
+              ok: true,
+              reusedFromHistory: true,
+              note: "本角色历史中已使用完全相同参数调用过 " + call.name + "，已直接复用既有结果（未重复执行）。请基于该结果继续完成当前任务，不要再次以相同参数调用。",
+              ...(preview !== undefined ? { result: preview } : {})
+            });
+          })()
+          : JSON.stringify({
+            ok: false,
+            error: "已多次重复相同参数调用 " + call.name + "，停止复用。请立即依据已有结果输出最终 JSON 或报告阻碍。"
+          });
+        history.push({ role: "tool", content, toolCallId: call.id, toolName: call.name, toolExecuted: false, toolStatus: "completed" });
+        continue;
+      }
       callsExecuted += 1;
+      const start = Date.now();
       const result = await abortable(() => execute(call, signal), signal);
       if (result.callId !== call.id || result.toolName !== call.name || !result.ok || result.outcome?.status === "failed" || result.outcome?.stopToolCalls) {
         throw new Error("角色工具执行失败或被策略阻止: " + call.name);
       }
+      const end = Date.now();
+      toolMs += end - start;
+      signatureOutputs.set(sig.signature, result.output);
       history.push({ role: "tool", content: result.output, toolCallId: call.id, toolName: call.name,
-        toolStatus: "completed", ...(result.contentParts ? { parts: result.contentParts } : {}) });
+        toolStatus: "completed", toolExecuted: true, time: { start, end }, ...(result.contentParts ? { parts: result.contentParts } : {}) });
     }
   }
   throw new Error("角色回合预算耗尽");

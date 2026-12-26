@@ -13,7 +13,7 @@
   - [app-config.ts](../../src/config/app-config.ts)（`loadAppConfigFile`、`parseAppConfigText`、`validateAppConfig`、`AppConfig`、`AutoDiscoverConfig`、`PluginEntryConfig`）
   - [cli-args.ts](../../src/config/cli-args.ts)（`parseBootstrapCliArgs`、`formatCliHelpText`、`applyCliConfigOverrides`、`applyWebModeOverride`，含 `-c`/`--continue`、`--session`/`--resume`）
   - [workspace-config.ts](../../src/config/workspace-config.ts)（`findWorkspaceConfigFile`、`loadWorkspaceConfigFile`、`mergeWorkspaceAppConfig`）
-  - [yaml-parser.ts](../../src/core/shared/yaml-parser.ts)（零依赖 YAML 解析器）
+  - [yaml-parser.ts](../../src/core/yaml-parser.ts)（零依赖 YAML 解析器）
   - [bootstrap.ts](../../src/bootstrap.ts)（配置读取、`resolveBootstrapAppConfig`、`--print`/`--web`/`--doctor`/`--session` 装配分支）
 - **预设配置**：
   - [configs/](../../configs)（如默认入口 `default-tui.json` / `default-web.yaml` / `full-tui.json`，以及 `mock-tui.json`、`mock-tui.yaml`、`mock-web.yaml`、`mock-readonly.json`、`plugin-registry.json`、`p15-multi-agent.yaml`）

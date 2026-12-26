@@ -14,9 +14,9 @@ import type { ContentPart, ImageMediaType } from "../contracts/model.ts";
 import {
   detectOfficeDocumentKind,
   extractOfficeDocumentMarkdown
-} from "../core/shared/ooxml.ts";
-import { extractPdfTextFromBuffer } from "../core/shared/pdf-text.ts";
-import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
+} from "../core/ooxml.ts";
+import { extractPdfTextFromBuffer } from "../core/pdf-text.ts";
+import { resolveSafeExistingPath } from "../core/path-guard.ts";
 
 export const MAX_ATTACHMENTS_PER_MESSAGE = 8;
 export const MAX_BINARY_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MiB

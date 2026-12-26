@@ -8,20 +8,20 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createZipBuffer, readZipBuffer } from "../../src/core/shared/zip-archive.ts";
+import { createZipBuffer, readZipBuffer } from "../../src/core/zip-archive.ts";
 import {
   extractDocxMarkdown,
   extractXlsxMarkdown,
   generateDocxBuffer,
   generateXlsxBuffer
-} from "../../src/core/shared/ooxml.ts";
+} from "../../src/core/ooxml.ts";
 import {
   detectHeadlessBrowser,
   extractPdfTextBestEffort,
   renderHtmlToPdf,
   renderMarkdownToPrintHtml
 } from "../../src/tools/document-pdf.ts";
-import { extractPdfTextFromBuffer } from "../../src/core/shared/pdf-text.ts";
+import { extractPdfTextFromBuffer } from "../../src/core/pdf-text.ts";
 import { createPathAttachments, materializeAttachments } from "../../src/context/attachments.ts";
 import { parseBootstrapCliArgs } from "../../src/config/cli-args.ts";
 import { buildAtFileContextHint, extractAtFileAttachments } from "../../src/context/project-memory.ts";

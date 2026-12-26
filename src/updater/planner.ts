@@ -13,7 +13,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { classifySemverUpgrade, type SemverUpgradeKind } from "../core/shared/semver.ts";
+import { classifySemverUpgrade, type SemverUpgradeKind } from "../core/semver.ts";
 import {
   computeSha256,
   expandModuleFiles,

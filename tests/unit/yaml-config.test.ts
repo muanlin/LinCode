@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { parseYaml } from "../../src/core/shared/yaml-parser.ts";
+import { parseYaml } from "../../src/core/yaml-parser.ts";
 import {
   loadAppConfigFile,
   parseAppConfigText,

@@ -6,7 +6,7 @@
  */
 
 import { readdir } from "node:fs/promises";
-import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
+import { resolveSafeExistingPath } from "../core/path-guard.ts";
 
 const MAX_SCAN_ENTRIES = 500;
 const MAX_DISTANCE = 2;

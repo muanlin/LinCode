@@ -8,7 +8,7 @@
 
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { resolveSafeExistingPath, resolveSafeWritePath } from "../core/shared/path-guard.ts";
+import { resolveSafeExistingPath, resolveSafeWritePath } from "../core/path-guard.ts";
 import {
   PLUGIN_PERMISSION_TIER_RANK,
   type PermissionPolicyMode,

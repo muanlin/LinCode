@@ -11,7 +11,7 @@ LinCode 的核心架构信条是 **「牢固的基础框架（Core/Harness）+ �
 ```mermaid
 flowchart TD
   subgraph Core["Core / Harness 基础内核层（零业务依赖）"]
-    Shared["src/core/shared/*<br/>(path-guard / yaml-parser / package-root / npm-name)"]
+    Shared["src/core/*<br/>(path-guard / yaml-parser / package-root / npm-name)"]
     Contracts["src/contracts/*<br/>(plugin / model / tool / errors / events / services/*)"]
     Runtime["src/runtime/*<br/>(PluginRuntime / PluginScope / EventBus / DependencyGraph)"]
     SDK["src/sdk.ts<br/>(唯一面向插件的公共出口 lincode/sdk)"]
@@ -19,7 +19,7 @@ flowchart TD
 
   subgraph App["组合根与应用装配层"]
     Bootstrap["src/bootstrap.ts + src/catalog.ts<br/>(配置合并 / CLI 解析 / 内置插件目录)"]
-    Config["src/config/* + src/cli/headless.ts + src/diagnostics/*"]
+    Config["src/config/* + src/ui/* + src/diagnostics/*"]
   end
 
   subgraph Domain["可复用领域能力库"]
@@ -189,13 +189,13 @@ sequenceDiagram
 | 板块 | 文档 | 核心范围 |
 | :--- | :--- | :--- |
 | 01 微内核与运行时 | [01-runtime.md](modules/01-runtime.md) | `src/runtime/*`, `src/contracts/plugin.ts`, `src/sdk.ts`, `src/bootstrap.ts`, `src/catalog.ts` |
-| 02 配置解析与装配 | [02-config.md](modules/02-config.md) | `src/config/*`, `src/core/shared/yaml-parser.ts`, `configs/*` |
-| 03 插件管理与热挂载 | [03-plugin-management.md](modules/03-plugin-management.md) | `src/runtime/{plugin-discovery,package-loader,plugin-validator}.ts`, `src/plugins/{plugin-manager,plugin-builder}.ts` |
+| 02 配置解析与装配 | [02-config.md](modules/02-config.md) | `src/config/*`, `src/core/yaml-parser.ts`, `configs/*` |
+| 03 插件管理与热挂载 | [03-plugin-management.md](modules/03-plugin-management.md) | `src/runtime/{plugin-discovery,package-loader,plugin-validator}.ts`, `src/plugins/{plugin-manager,plugin-builder/*}.ts` |
 | 04 模型接入与切换 | [04-models.md](modules/04-models.md) | `src/model/*`, `src/contracts/model.ts`, `src/plugins/model-manager/*` |
 | 05 循环、上下文与轨迹 | [05-agent-loop-and-context.md](modules/05-agent-loop-and-context.md) | `src/context/*`, `src/storage/trajectory-recorder.ts`, `src/plugins/{agent-loop,context-basic,compaction-basic,task-plan,trajectory}.ts` |
 | 06 工具、沙箱与 MCP | [06-tools-and-sandbox.md](modules/06-tools-and-sandbox.md) | `src/tools/*`, `src/contracts/tool.ts`, `src/plugins/{tools,tool-*,sandbox-*,mcp-client}.ts` |
 | 07 权限策略与审批 | [07-policy-and-approval.md](modules/07-policy-and-approval.md) | `src/plugins/{mode-manager,policy-*,approval-*}.ts` |
 | 08 会话管理与存储 | [08-session-and-storage.md](modules/08-session-and-storage.md) | `src/storage/*`, `src/plugins/{session-memory,storage-jsonl,session-manager/*}.ts` |
-| 09 TUI、CLI 与命令 | [09-tui-cli-and-commands.md](modules/09-tui-cli-and-commands.md) | `src/ui/*`, `src/cli/headless.ts`, `src/plugins/{cli,cli-tui/*,commands,dialog-selector}.ts` |
+| 09 TUI、CLI 与命令 | [09-tui-cli-and-commands.md](modules/09-tui-cli-and-commands.md) | `src/ui/*`, `src/plugins/{cli,cli-tui/*,commands,dialog-selector}.ts` |
 | 10 子代理与外部适配 | [10-subagents.md](modules/10-subagents.md) | `src/subagent/*`, `src/plugins/{subagent,subagent-external}.ts` |
 | 11 Web UI 与控制面 | [11-web-ui.md](modules/11-web-ui.md) | `src/web/*`, `src/plugins/web-ui.ts` |

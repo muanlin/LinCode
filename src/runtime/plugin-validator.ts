@@ -14,8 +14,8 @@ import { basename, extname, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { PLUGIN_API_VERSION, isApiVersionCompatible } from "../contracts/plugin.ts";
 import type { ManagedPluginRecord } from "../contracts/services.ts";
-import { resolveLinCodePackageRoot } from "../core/shared/package-root.ts";
-import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
+import { resolveLinCodePackageRoot } from "../core/package-root.ts";
+import { resolveSafeExistingPath } from "../core/path-guard.ts";
 import { loadExternalPluginModule } from "./plugin-discovery.ts";
 
 const execFileAsync = promisify(execFile);

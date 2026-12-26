@@ -11,7 +11,7 @@
 
 - **UI 与 CLI 基础设施**：
   - [dialog-controller.ts](../../src/ui/dialog-controller.ts)（`DialogSelectorController` 状态机）
-  - [headless.ts](../../src/cli/headless.ts)（无头单轮 CLI 执行 `--print` / `-p`、`-i`/`--image`、`-f`/`--file`、`--json` 与 `--session`）
+  - [headless.ts](../../src/ui/headless.ts)（无头单轮 CLI 执行 `--print` / `-p`、`-i`/`--image`、`-f`/`--file`、`--json` 与 `--session`）
 - **插件实现**：
   - [commands.ts](../../src/plugins/commands.ts)（`CommandRegistryKey` / `CommandManagerKey` 实现、`search`、`executeWithResult`（含 `prompt` 动作）、`.lincode/commands/*.md` 加载、`/commands reload` 与 `/init [--write] [--force]` 引导）
   - [dialog-selector.ts](../../src/plugins/dialog-selector.ts)（`DialogServiceKey` 实现）

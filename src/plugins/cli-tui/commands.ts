@@ -14,7 +14,7 @@ import {
   isImageMediaType,
   MAX_ATTACHMENTS_PER_MESSAGE
 } from "../../context/attachments.ts";
-import { resolveSafeExistingPath, resolveSafeWritePath } from "../../core/shared/path-guard.ts";
+import { resolveSafeExistingPath, resolveSafeWritePath } from "../../core/path-guard.ts";
 import type {
   CommandRegistry,
   DialogService,

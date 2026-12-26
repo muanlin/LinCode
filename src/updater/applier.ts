@@ -13,7 +13,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
-import { normalizeSemver } from "../core/shared/semver.ts";
+import { normalizeSemver } from "../core/semver.ts";
 import { fetchRemoteFiles } from "./github-client.ts";
 import { writeFileAtomic } from "./atomic-file.ts";
 import {

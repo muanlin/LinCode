@@ -15,7 +15,7 @@
   - [plugin-validator.ts](../../src/runtime/plugin-validator.ts)（路径守卫、隔离边界静态检查、`tsc --noEmit` 单文件类型校验、服务冲突检查）
 - **业务插件**：
   - [plugin-manager.ts](../../src/plugins/plugin-manager.ts)（`PluginManagerKey` 实现、`/plugins` 命令与弹窗、核心插件保护、外部插件挂载）
-  - [plugin-builder.ts](../../src/plugins/plugin-builder.ts)（`scaffold_plugin`、`validate_plugin`、`mount_plugin` 工具）与 [plugin-builder-templates.ts](../../src/plugins/plugin-builder-templates.ts)（模板与契约摘要渲染）
+  - [plugin-builder/index.ts](../../src/plugins/plugin-builder/index.ts)（`scaffold_plugin`、`validate_plugin`、`mount_plugin` 工具）与 [plugin-builder/templates.ts](../../src/plugins/plugin-builder/templates.ts)（模板与契约摘要渲染）
 - **测试文件**：
   - [plugin-discovery.test.ts](../../tests/unit/plugin-discovery.test.ts)
   - [npm-plugin-loader.test.ts](../../tests/unit/npm-plugin-loader.test.ts)

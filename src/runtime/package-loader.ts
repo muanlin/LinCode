@@ -18,8 +18,8 @@ import {
   type PluginPackageManifestMeta,
   type PluginPermissionTier
 } from "../contracts/services.ts";
-import { assertValidNpmPackageName } from "../core/shared/npm-name.ts";
-import { isInsideRoot } from "../core/shared/path-guard.ts";
+import { assertValidNpmPackageName } from "../core/npm-name.ts";
+import { isInsideRoot } from "../core/path-guard.ts";
 import { loadExternalPluginModule } from "./plugin-discovery.ts";
 
 export { isApiVersionCompatible };

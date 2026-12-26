@@ -17,7 +17,7 @@ import { dirname, relative, resolve } from "node:path";
 import * as servicesMod from "../../src/contracts/services.ts";
 import * as sdkMod from "../../src/sdk.ts";
 import { resolveDshServiceKey } from "../../src/runtime/dsh-compat.ts";
-import { CONTRACT_SUMMARY } from "../../src/plugins/plugin-builder-templates.ts";
+import { CONTRACT_SUMMARY } from "../../src/plugins/plugin-builder/templates.ts";
 
 const SRC_DIR = resolve(process.cwd(), "src");
 
@@ -102,10 +102,6 @@ test("架构边界与契约同步守卫", async (t) => {
   });
 
   await t.test("4. src/plugins/<A> 严禁跨插件直接导入 src/plugins/<B>", () => {
-    // 唯一历史豁免：plugin-builder.ts 导入同归属模板文件 plugin-builder-templates.ts
-    const allowedInternalHelperPairs = new Set([
-      "plugins/plugin-builder.ts -> plugins/plugin-builder-templates.ts"
-    ]);
     const violations: string[] = [];
     for (const file of srcFiles) {
       const rel = relative(SRC_DIR, file).replace(/\\/g, "/");
@@ -116,10 +112,7 @@ test("架构边界与契约同步守卫", async (t) => {
         if (!target.startsWith("plugins/")) continue;
         const toPlugin = target.split("/")[1]!.replace(/\.ts$/, "");
         if (fromPlugin !== toPlugin) {
-          const edge = `${rel} -> ${target}`;
-          if (!allowedInternalHelperPairs.has(edge)) {
-            violations.push(edge);
-          }
+          violations.push(`${rel} -> ${target}`);
         }
       }
     }

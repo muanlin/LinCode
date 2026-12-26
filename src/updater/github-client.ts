@@ -9,7 +9,7 @@
  * 3. 支持依赖注入 `fetchImpl`，保证单元测试完全离线可复现。
  */
 
-import { compareSemver, normalizeSemver } from "../core/shared/semver.ts";
+import { compareSemver, normalizeSemver } from "../core/semver.ts";
 import {
   assertSafeRelativePath,
   computeSha256,

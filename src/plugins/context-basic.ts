@@ -102,8 +102,6 @@ function compactHistoricalToolArguments(toolName: string, rawArguments: string, 
           kept[k] = v;
         } else if (serialized !== undefined && serialized.length <= 64) {
           kept[k] = v;
-        } else {
-          kept[k] = "[已省略]";
         }
       }
       const summary = JSON.stringify(kept);

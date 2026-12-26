@@ -113,7 +113,7 @@ function repairObject(args: Record<string, unknown>, schema: unknown, depth: num
   for (const [key, value] of Object.entries(args)) {
     if (
       properties[key] === undefined &&
-      (key === "_omittedArgs" || key === "_originalChars" || key === "_omitted")
+      (key === "_omittedArgs" || key === "_originalChars" || key === "_omitted" || key === "_omittedKeys")
     ) {
       delete result[key];
       changed = true;

@@ -14,7 +14,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import type { ImageMediaType } from "../contracts/model.ts";
 import { defineRichTool, type ToolDefinition, type ToolRichOutput } from "../contracts/tool.ts";
-import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
+import { resolveSafeExistingPath } from "../core/path-guard.ts";
 import { describeMissingPath } from "./path-suggest.ts";
 
 export interface FilesReadOptions {

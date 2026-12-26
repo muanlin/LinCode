@@ -25,7 +25,7 @@ import { createCommandsPlugin } from "../../src/plugins/commands.ts";
 import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
-import { createPluginBuilderPlugin } from "../../src/plugins/plugin-builder.ts";
+import { createPluginBuilderPlugin } from "../../src/plugins/plugin-builder/index.ts";
 import { createShellToolPlugin } from "../../src/plugins/tool-shell.ts";
 import { createTuiApprovalPlugin, type ApprovalUiEvent } from "../../src/plugins/approval-tui.ts";
 import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";

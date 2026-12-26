@@ -63,7 +63,7 @@ npm run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plu
 - **严格 TypeScript（零 `any`）**：遵守 `tsconfig.json` 的 `strict`、`noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`、`verbatimModuleSyntax`。边界输入（JSON/YAML、工具参数、HTTP 请求体、外部配置）一律以 `unknown` 接收并做运行时校验，禁止用类型断言掩盖缺字段。
 - **插件隔离边界**：插件业务协作仅通过 [src/contracts/services.ts](src/contracts/services.ts) 的 `ServiceKey` 与 [src/sdk.ts](src/sdk.ts) 完成，**严禁插件之间互相导入内部实现**；`src/contracts/**` 与 `src/core/**` 不得依赖业务实现。
 - **时空可组合生命周期**：所有工具、命令、路由、面板、事件监听、定时器与子进程在取得时立即通过 `ctx.onDispose`、`ctx.effect`、`ctx.inject` 或 `ctx.plugin` 纳入 `PluginScope`，确保卸载、休眠与事务性热重载（`reload`）时精确回收。
-- **安全边界**：文件与路径操作必须经过 [src/core/shared/path-guard.ts](src/core/shared/path-guard.ts)；命令执行受 `PolicyServiceKey` 与沙箱管控；严禁向日志、报错或健康检查端点输出明文 API Key 或认证令牌。
+- **安全边界**：文件与路径操作必须经过 [src/core/path-guard.ts](src/core/path-guard.ts)；命令执行受 `PolicyServiceKey` 与沙箱管控；严禁向日志、报错或健康检查端点输出明文 API Key 或认证令牌。
 - **零运行依赖优先**：优先使用 Node.js >= 24 内置 API，避免引入重型第三方运行时依赖。
 
 ---
@@ -83,7 +83,7 @@ npm run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plu
 2. **实事求是与验证分工**：报告中提及的文件路径、符号名、行为结论与测试结果必须来自实际读取或执行输出；未执行的检查不得写成通过。仅真实 API 密钥联调、人工交互演示或平台验收交由用户确认。
 3. **提交边界**：未经用户明确授权，绝不执行 `git add`、`git commit`、`git push` 等提交或推送操作。
 4. **版本化提交信息格式**（仅当用户明确要求生成提交信息时）：
-   - 第 1 行为语义化版本号（如 `1.6.5`），第 2 行留空，第 3 行起按 `1.`、`2.` 编号简述改动；
+   - 第 1 行为语义化版本号（如 `1.6.6`），第 2 行留空，第 3 行起按 `1.`、`2.` 编号简述改动；
    - 每条说明对应文件、修改内容、实现机制与改动原因；不单列常规编译/测试通过流水账，不引用外部参考项目名称。
 
 ---

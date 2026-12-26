@@ -13,7 +13,7 @@ import {
   compareSemver,
   normalizeSemver,
   type SemverUpgradeKind
-} from "../core/shared/semver.ts";
+} from "../core/semver.ts";
 
 export type UpdatePolicyMode = "auto" | "notify" | "off";
 

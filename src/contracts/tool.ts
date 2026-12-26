@@ -56,6 +56,7 @@ export type ToolRetryAdvice =
   | "do-not-replay";
 
 export interface ToolOutcome {
+  readonly stateChanged?: boolean | undefined;
   /** 业务流程已无法安全继续，本轮仅允许生成交接摘要。 */
   readonly stopToolCalls?: boolean | undefined;
   readonly version: 1;
@@ -76,6 +77,8 @@ export class ToolOutcomeError extends Error {
 }
 
 export interface ToolBusinessOutcome {
+  /** 工具明确报告状态变更。只读诊断返回 true 时，旧调用的结果不再有效。 */
+  readonly stateChanged?: boolean | undefined;
   readonly stopToolCalls?: boolean | undefined;
   readonly version: 1;
   readonly status: ToolOutcomeStatus;

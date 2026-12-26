@@ -31,7 +31,7 @@ import {
   type SessionSwitchResult,
   type SlashCommandIo
 } from "../../contracts/services.ts";
-import { resolveSafeWritePath } from "../../core/shared/path-guard.ts";
+import { resolveSafeWritePath } from "../../core/path-guard.ts";
 import { normalizeWorkspaceStateDir } from "../../config/workspace-config.ts";
 import { JsonlSessionStore, SESSION_FORMAT_VERSION, summarizeJsonlSessionFile } from "../../storage/jsonl-store.ts";
 import { buildSessionTranscript } from "../../storage/session-transcript.ts";

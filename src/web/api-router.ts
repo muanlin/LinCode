@@ -8,7 +8,7 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { loadClientPrefs, saveClientPrefsPatch } from "../config/client-prefs.ts";
-import { getSeaAssetBuffer } from "../core/shared/sea-assets.ts";
+import { getSeaAssetBuffer } from "../core/sea-assets.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, join } from "node:path";
 import { isSessionExportFormat } from "../contracts/services.ts";
@@ -40,7 +40,7 @@ import type {
 } from "../contracts/services.ts";
 import type { ChatMessage as ModelChatMessage, ContentPart, ThinkingLevel } from "../contracts/model.ts";
 import { inferMimeTypeFromFilename, validateContentParts } from "../context/attachments.ts";
-import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
+import { resolveSafeExistingPath } from "../core/path-guard.ts";
 import { listSafeWorkspaceFiles } from "../context/project-memory.ts";
 import { resolveModelsConfigPath } from "../model/model-store.ts";
 import { resolveCredentialsPath } from "../model/user-credentials.ts";

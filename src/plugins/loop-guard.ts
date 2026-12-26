@@ -10,6 +10,7 @@
 
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import { AgentInstructionRegistryKey } from "../contracts/services.ts";
+import { stableJsonStringify } from "../runtime/tool-signature.ts";
 
 export interface LoopGuardConfig {
   /** 触发提醒的连续重复次数 */
@@ -38,18 +39,7 @@ function parseStringList(raw: unknown, field: string, fallback: string[]): strin
 }
 
 /** 键顺序无关的稳定序列化，使 {a:1,b:2} 与 {b:2,a:1} 视为同一调用 */
-export function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(",")}]`;
-  }
-  if (typeof value === "object" && value !== null) {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, item]) => item !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
+export { stableJsonStringify as stableStringify };
 
 /** 创建循环守卫插件 (`loop-guard`) */
 export function createLoopGuardPlugin(): PluginDefinition<LoopGuardConfig> {
@@ -119,7 +109,7 @@ export function createLoopGuardPlugin(): PluginDefinition<LoopGuardConfig> {
             reset();
             return;
           }
-          const signature = `${ev.toolName}\n${stableStringify(ev.args)}`;
+          const signature = `${ev.toolName}\n${stableJsonStringify(ev.args)}`;
           if (signature === currentSignature) {
             repeatCount += 1;
           } else {
@@ -130,7 +120,7 @@ export function createLoopGuardPlugin(): PluginDefinition<LoopGuardConfig> {
             return;
           }
           const detailed = repeatCount > config.thresholds[0]!;
-          const preview = stableStringify(ev.args).slice(0, config.argumentsPreviewChars);
+          const preview = stableJsonStringify(ev.args).slice(0, config.argumentsPreviewChars);
           pendingReminder = detailed
             ? [
                 `[循环提醒] 你已连续 ${repeatCount} 次以完全相同的参数调用工具 "${ev.toolName}"：${preview}`,

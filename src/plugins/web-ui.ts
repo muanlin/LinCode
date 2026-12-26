@@ -11,7 +11,7 @@
 import { createServer, type Server } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isSeaRuntime } from "../core/shared/sea-assets.ts";
+import { isSeaRuntime } from "../core/sea-assets.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   AgentRunnerKey,

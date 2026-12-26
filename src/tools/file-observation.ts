@@ -8,7 +8,7 @@
 
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
-import { resolveSafeExistingPath, resolveSafeWritePath } from "../core/shared/path-guard.ts";
+import { resolveSafeExistingPath, resolveSafeWritePath } from "../core/path-guard.ts";
 
 /** 超过该体积的文件只按大小与修改时间比对，不计算内容摘要 */
 const HASH_LIMIT_BYTES = 8 * 1024 * 1024;

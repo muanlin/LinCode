@@ -5,6 +5,7 @@
  * 工具调用与审批决策轨迹。
  */
 
+import { normalizeToolCallSignature } from "../runtime/tool-signature.ts";
 import type { ChatMessage, ModelUsage } from "../contracts/model.ts";
 import type {
   TrajectoryPolicyDecisionView,
@@ -90,13 +91,14 @@ export class TrajectoryRecorder {
 
   onStepEnd(
     sessionId: string,
-    payload: { step: number; replyPreview: string; usage?: ModelUsage | undefined }
+    payload: { step: number; modelMs?: number; replyPreview: string; usage?: ModelUsage | undefined }
   ): void {
     const step = this.getCurrentStep(sessionId);
     if (!step) {
       return;
     }
     step.replyPreview = payload.replyPreview;
+    if (payload.modelMs !== undefined) step.modelMs = payload.modelMs;
     if (payload.usage) {
       step.usage = { ...payload.usage };
     }
@@ -138,7 +140,7 @@ export class TrajectoryRecorder {
 
   onToolEnd(
     sessionId: string,
-    payload: { callId: string; ok: boolean; outputPreview: string; outcome?: TrajectoryToolEntry["outcome"] }
+    payload: { callId: string; ok: boolean; durationMs?: number; executed?: boolean; outputPreview: string; outcome?: TrajectoryToolEntry["outcome"] }
   ): void {
     const step = this.getCurrentStep(sessionId);
     if (!step) {
@@ -147,6 +149,8 @@ export class TrajectoryRecorder {
     const target = [...step.tools].reverse().find((t) => t.callId === payload.callId);
     if (target) {
       target.ok = payload.ok;
+      if (payload.durationMs !== undefined) target.durationMs = payload.durationMs;
+      if (payload.executed !== undefined) target.executed = payload.executed;
       target.outputPreview = payload.outputPreview;
       if (payload.outcome) {
         target.outcome = { ...payload.outcome };
@@ -225,6 +229,7 @@ export function buildTrajectoryFromHistory(messages: readonly ChatMessage[]): Tr
           systemPrompts.length > 0
             ? { messageCount: messages.length, systemPrompts, toolNames: [] }
             : undefined,
+        ...(msg.time ? { modelMs: Math.max(0, msg.time.end - msg.time.start) } : {}),
         replyPreview: msg.content.slice(0, 160),
         ...(msg.usage ? { usage: msg.usage } : {}),
         tools: (msg.toolCalls ?? []).map((tc) => ({
@@ -239,7 +244,9 @@ export function buildTrajectoryFromHistory(messages: readonly ChatMessage[]): Tr
       const lastStep = currentTurn.steps[currentTurn.steps.length - 1];
       const target = lastStep?.tools.find((t) => t.callId === msg.toolCallId);
       if (target) {
-        target.ok = msg.toolOutcome
+        if (msg.time) target.durationMs = Math.max(0, msg.time.end - msg.time.start);
+        if (msg.toolExecuted !== undefined) target.executed = msg.toolExecuted;
+        target.ok = msg.toolStatus ? msg.toolStatus === "completed" : msg.toolOutcome
           ? msg.toolOutcome.status === "succeeded"
           : !msg.content.startsWith("错误:") && !msg.content.startsWith("策略拒绝");
         target.outputPreview = msg.content.slice(0, 120);
@@ -251,4 +258,41 @@ export function buildTrajectoryFromHistory(messages: readonly ChatMessage[]): Tr
   }
 
   return turns;
+}
+
+/** 每个模型步骤只归入一个工具组。并行工具时间相加表示工作量，不能当作墙钟耗时。 */
+export function trajectoryCosts(turn: TrajectoryTurnView) {
+  const seen = new Set<string>();
+  const stages = new Map<string, {
+    steps: number; calls: number; repeated: number; skipped: number; errors: number;
+    modelMs: number; toolMs: number; prompt: number; cached: number; completion: number;
+    timingKnown: boolean; usageKnown: boolean; cacheKnown: boolean;
+  }>();
+  for (const step of turn.steps) {
+    const stage = [...new Set(step.tools.map(t => t.name))].sort().join("+") || "reply";
+    const row = stages.get(stage) ?? {
+      steps: 0, calls: 0, repeated: 0, skipped: 0, errors: 0, modelMs: 0, toolMs: 0,
+      prompt: 0, cached: 0, completion: 0, timingKnown: true, usageKnown: true, cacheKnown: true
+    };
+    stages.set(stage, row);
+    row.steps++;
+    row.modelMs += step.modelMs ?? 0;
+    row.timingKnown &&= step.modelMs !== undefined;
+    row.usageKnown &&= step.usage !== undefined;
+    row.prompt += step.usage?.promptTokens ?? 0;
+    row.completion += step.usage?.completionTokens ?? 0;
+    row.cacheKnown &&= step.usage?.cachedPromptTokens !== undefined;
+    row.cached += step.usage?.cachedPromptTokens ?? 0;
+    for (const tool of step.tools) {
+      row.calls++;
+      const key = normalizeToolCallSignature(tool);
+      if (seen.has(key)) row.repeated++;
+      seen.add(key);
+      if (tool.ok === false) row.errors++;
+      if (tool.executed === false) row.skipped++;
+      row.toolMs += tool.durationMs ?? 0;
+      row.timingKnown &&= tool.durationMs !== undefined;
+    }
+  }
+  return stages;
 }

@@ -12,7 +12,7 @@ import type {
   SandboxKind,
   SandboxService
 } from "../contracts/services.ts";
-import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
+import { resolveSafeExistingPath } from "../core/path-guard.ts";
 
 const DEFAULT_SAFE_ENV_KEYS = new Set<string>([
   "PATH",

@@ -1,7 +1,7 @@
 /** 文件操作共用一份预检清单：策略审查所有子项，执行只使用已批准的路径。 */
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isInsideRoot, isSensitivePath } from "../core/shared/path-guard.ts";
+import { isInsideRoot, isSensitivePath } from "../core/path-guard.ts";
 
 export type FileOperation = "create_directory" | "copy_file" | "move_file";
 export interface FilePair { path: string; targetPath: string }

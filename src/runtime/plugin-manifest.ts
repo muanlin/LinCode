@@ -12,9 +12,9 @@ import {
   type PluginMarketCatalogEntry,
   type PluginPermissionTier
 } from "../contracts/services.ts";
-import { assertValidNpmPackageName } from "../core/shared/npm-name.ts";
-import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
-import { parseYaml } from "../core/shared/yaml-parser.ts";
+import { assertValidNpmPackageName } from "../core/npm-name.ts";
+import { resolveSafeExistingPath } from "../core/path-guard.ts";
+import { parseYaml } from "../core/yaml-parser.ts";
 import { isApiVersionCompatible } from "./package-loader.ts";
 
 export async function loadPluginMarketCatalog(

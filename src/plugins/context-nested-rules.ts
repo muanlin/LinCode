@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import { AgentInstructionRegistryKey } from "../contracts/services.ts";
-import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
+import { resolveSafeExistingPath } from "../core/path-guard.ts";
 
 export interface NestedRulesConfig {
   rootDir: string;

@@ -39,7 +39,7 @@ import type {
   UnmountResult
 } from "../runtime/plugin-runtime.ts";
 import { loadPluginMarketCatalog } from "../runtime/plugin-manifest.ts";
-import { isInsideRoot } from "../core/shared/path-guard.ts";
+import { isInsideRoot } from "../core/path-guard.ts";
 
 export const CORE_PROTECTED_PLUGIN_IDS: ReadonlySet<string> = new Set([
   "plugin-manager",

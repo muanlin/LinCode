@@ -21,6 +21,7 @@ import {
 } from "../contracts/services.ts";
 import {
   TrajectoryRecorder,
+  trajectoryCosts,
   truncateTrajectoryLine
 } from "../storage/trajectory-recorder.ts";
 
@@ -216,7 +217,7 @@ export function createTrajectoryPlugin(): PluginDefinition {
       }>("agent:prompt:built", (ev) => {
         recorder.onPromptBuilt(activeSid(), ev);
       });
-      ctx.on<{ step: number; replyPreview: string; usage?: ModelUsage }>("agent:step:end", (ev) => {
+      ctx.on<{ step: number; modelMs?: number; replyPreview: string; usage?: ModelUsage }>("agent:step:end", (ev) => {
         recorder.onStepEnd(activeSid(), ev);
       });
       ctx.on<{ callId: string; name: string; rawArguments: string }>("agent:tool:start", (ev) => {
@@ -231,7 +232,7 @@ export function createTrajectoryPlugin(): PluginDefinition {
       }>("policy:decision", (ev) => {
         recorder.onPolicyDecision(activeSid(), ev);
       });
-      ctx.on<{ callId: string; ok: boolean; outputPreview: string; outcome?: TrajectoryStepView["tools"][number]["outcome"] }>("agent:tool:end", (ev) => {
+      ctx.on<{ callId: string; ok: boolean; durationMs?: number; executed?: boolean; outputPreview: string; outcome?: TrajectoryStepView["tools"][number]["outcome"] }>("agent:tool:end", (ev) => {
         recorder.onToolEnd(activeSid(), ev);
       });
       ctx.on<{ status: "completed" | "cancelled" | "budget_exhausted" | "error" }>(
@@ -316,6 +317,12 @@ export function createTrajectoryPlugin(): PluginDefinition {
                 lines.push(
                   `  Turn #${t.turnIndex} [${t.status}] · steps=${t.steps.length} · tools=${turnTools} · tokens=${turnTotal} (prompt=${turnPrompt}, completion=${turnCompletion})`
                 );
+                for (const [group, m] of trajectoryCosts(t)) {
+                  const cache = m.cacheKnown && m.prompt > 0 ? (100 * m.cached / m.prompt).toFixed(1) + "%" : "?";
+                  lines.push(`    ${group} · ${m.calls} 调用 · 同参 ${m.repeated} · 未执行 ${m.skipped} · 错误 ${m.errors}` +
+                    ` · 输入/输出 ${m.prompt}/${m.completion}${m.usageKnown ? "" : "（部分）"} · 缓存 ${cache}` +
+                    ` · 模型/工具累计 ${m.modelMs}/${m.toolMs} ms${m.timingKnown ? "" : "（部分）"}`);
+                }
               }
               lines.push("");
               lines.push(

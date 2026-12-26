@@ -20,7 +20,7 @@ import {
   isImageMediaType,
   MAX_BINARY_ATTACHMENT_BYTES
 } from "../../context/attachments.ts";
-import { resolveSafeWritePath } from "../../core/shared/path-guard.ts";
+import { resolveSafeWritePath } from "../../core/path-guard.ts";
 
 export interface StagedAttachmentView {
   readonly id: string;

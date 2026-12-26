@@ -63,6 +63,7 @@ function readBusinessOutcome(value: unknown): ToolBusinessOutcome | undefined {
     raw === null ||
     (raw as { version?: unknown }).version !== 1 ||
     !["succeeded", "failed", "unknown"].includes(String((raw as { status?: unknown }).status)) ||
+    ("stateChanged" in raw && typeof raw.stateChanged !== "boolean") ||
     ("stopToolCalls" in raw && typeof raw.stopToolCalls !== "boolean") ||
     !["safe", "correct-input", "approval-required", "verify-first", "do-not-replay"].includes(
       String((raw as { retryAdvice?: unknown }).retryAdvice)

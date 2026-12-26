@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
 import { applyCliConfigOverrides } from "../../src/config/cli-args.ts";
-import { resolveHeadlessPrompt, runHeadlessPrintTurn } from "../../src/cli/headless.ts";
+import { resolveHeadlessPrompt, runHeadlessPrintTurn } from "../../src/ui/headless.ts";
 import type { AppConfig } from "../../src/config/app-config.ts";
 
 test("P26 无头单轮执行与管道输入测试", async (t) => {

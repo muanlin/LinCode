@@ -1,1 +1,1 @@
-export { isInsideRoot, isSensitivePath, resolveSafeExistingPath, resolveSafeWritePath } from "./core/shared/path-guard.ts";
+export { isInsideRoot, isSensitivePath, resolveSafeExistingPath, resolveSafeWritePath } from "./core/path-guard.ts";

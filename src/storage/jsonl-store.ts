@@ -14,7 +14,7 @@ import { appendFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/p
 import { dirname, join, resolve } from "node:path";
 import type { ChatMessage } from "../contracts/model.ts";
 import type { SessionEvent, SessionTimelineEvent, SessionTurnEndEvent } from "../contracts/services/core.ts";
-import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
+import { resolveSafeExistingPath } from "../core/path-guard.ts";
 import { builtinSessionEventMigrator } from "./session-migrations.ts";
 
 export type { SessionEvent } from "../contracts/services/core.ts";
@@ -261,6 +261,9 @@ function validateEvent(rawInput: unknown, expectedSessionId: string, expectedSeq
   ) {
     throw new Error("事件 message.toolOutputReference 必须是字符串");
   }
+  if (msg["toolExecuted"] !== undefined && typeof msg["toolExecuted"] !== "boolean") {
+    throw new Error("事件 message.toolExecuted 格式非法");
+  }
   if (
     msg["toolStatus"] !== undefined &&
     msg["toolStatus"] !== "completed" &&
@@ -274,6 +277,7 @@ function validateEvent(rawInput: unknown, expectedSessionId: string, expectedSeq
     if (
       !isRecord(outcome) ||
       outcome["version"] !== 1 ||
+      (outcome["stateChanged"] !== undefined && typeof outcome["stateChanged"] !== "boolean") ||
       !["transport", "policy", "execution", "business"].includes(String(outcome["category"])) ||
       !["succeeded", "failed", "unknown"].includes(String(outcome["status"])) ||
       !["safe", "correct-input", "approval-required", "verify-first", "do-not-replay"].includes(

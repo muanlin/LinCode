@@ -16,7 +16,7 @@ LinCode/
 ├── installer/             # Inno Setup 6 Windows 安装包脚本
 ├── scripts/               # 构建、SEA 打包、桌面端打包、评测与校验脚本
 ├── src/
-│   ├── core/shared/       # 零业务依赖的内核工具（路径守卫、YAML 解析等）
+│   ├── core/              # 零业务依赖的内核工具（路径守卫、YAML 解析等）
 │   ├── contracts/         # 公共类型与 ServiceKey 契约层
 │   ├── runtime/           # PluginRuntime / PluginScope / EventBus / 依赖图
 │   ├── plugins/           # 49 个内置可插拔业务插件（严禁跨插件互导）

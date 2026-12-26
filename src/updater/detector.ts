@@ -11,7 +11,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic-file.ts";
-import { normalizeSemver } from "../core/shared/semver.ts";
+import { normalizeSemver } from "../core/semver.ts";
 import {
   computeSha256,
   DEFAULT_GITHUB_REPO,

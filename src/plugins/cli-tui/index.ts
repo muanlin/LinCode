@@ -17,7 +17,7 @@ import {
   formatAttachmentSummary,
   MAX_ATTACHMENTS_PER_MESSAGE
 } from "../../context/attachments.ts";
-import { resolveSafeWritePath } from "../../core/shared/path-guard.ts";
+import { resolveSafeWritePath } from "../../core/path-guard.ts";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../../contracts/plugin.ts";
 import {
   AgentRunnerKey,

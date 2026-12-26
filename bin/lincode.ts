@@ -2,7 +2,7 @@
 import { existsSync, unlinkSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isSeaRuntime } from "../src/core/shared/sea-assets.ts";
+import { isSeaRuntime } from "../src/core/sea-assets.ts";
 import { runBootstrap } from "../src/host.ts";
 
 function resolveDefaultConfigPath(): string {

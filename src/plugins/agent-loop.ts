@@ -5,6 +5,7 @@
  * 绝不导入具体模型、工具或存储实现。
  */
 
+import { normalizeToolCallSignature } from "../runtime/tool-signature.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readdir } from "node:fs/promises";
 import { estimateHistoryTokens } from "../context/compaction.ts";
@@ -51,6 +52,7 @@ export interface AgentLoopPluginConfig {
   initialTools?: readonly string[] | undefined;
   discoveryTool?: string | undefined;
   maxSteps: number;
+  maxDynamicSteps: number;
   maxToolCalls: number;
   /** 剩余推理步数不低于该值前注入一次预算收尾提醒 */
   budgetRunwaySteps: number;
@@ -67,6 +69,20 @@ const DEFAULT_MAX_TOOL_CALLS = 200;
 const DEFAULT_BUDGET_RUNWAY_STEPS = 3;
 const DEFAULT_BUDGET_RUNWAY_TOOLS = 15;
 const MAX_PARALLEL_READONLY_TOOLS = 6;
+const TRANSIENT_INFRA_ERR_RE =
+  /render-process-gone|etimedout|timed out|timeout|epipe|econnreset|econnrefused|\boom\b/i;
+
+function containsOmittedPlaceholder(value: unknown, depth = 0): boolean {
+  if (depth > 6 || value === null || value === undefined) return false;
+  if (typeof value === "string") return value.trim() === "[已省略]";
+  if (Array.isArray(value)) return value.some((item) => containsOmittedPlaceholder(item, depth + 1));
+  if (typeof value === "object") {
+    return Object.values(value as Record<string, unknown>).some((v) =>
+      containsOmittedPlaceholder(v, depth + 1)
+    );
+  }
+  return false;
+}
 
 function isTransientModelError(msg: string): boolean {
   return /超时|timeout|ETIMEDOUT|ECONNRESET|EPIPE|fetch failed|HTTP 429|HTTP 502|HTTP 503|HTTP 504|rate limit/i.test(
@@ -77,30 +93,6 @@ function isTransientModelError(msg: string): boolean {
 function isContextOverflowError(msg: string): boolean {
   return /context[_\s-]*length|maximum context|too many tokens|token limit|prompt is too long|上下文.*超|超出.*上下文/i.test(
     msg
-  );
-}
-
-function normalizeToolCallSignature(call: ToolCall): string {
-  const raw = call.rawArguments.trim();
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return `${call.name}::${JSON.stringify(sortJsonKeys(parsed))}`;
-  } catch {
-    return `${call.name}::invalid::${raw}`;
-  }
-}
-
-function sortJsonKeys(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(sortJsonKeys);
-  }
-  if (typeof value !== "object" || value === null) {
-    return value;
-  }
-  return Object.fromEntries(
-    Object.keys(value)
-      .sort()
-      .map((key) => [key, sortJsonKeys((value as Record<string, unknown>)[key])])
   );
 }
 
@@ -171,6 +163,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       const r = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
       const maxSteps =
         typeof r["maxSteps"] === "number" && r["maxSteps"] > 0 ? r["maxSteps"] : DEFAULT_MAX_STEPS;
+      const maxDynamicSteps =
+        typeof r["maxDynamicSteps"] === "number" && Number.isFinite(r["maxDynamicSteps"]) && r["maxDynamicSteps"] >= maxSteps
+          ? r["maxDynamicSteps"]
+          : maxSteps >= 20
+            ? Math.min(maxSteps * 2, 240)
+            : maxSteps;
       const maxToolCalls =
         typeof r["maxToolCalls"] === "number" && r["maxToolCalls"] > 0
           ? r["maxToolCalls"]
@@ -178,7 +176,9 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       const budgetRunwaySteps =
         typeof r["budgetRunwaySteps"] === "number" && r["budgetRunwaySteps"] > 0
           ? r["budgetRunwaySteps"]
-          : DEFAULT_BUDGET_RUNWAY_STEPS;
+          : maxSteps >= 20
+            ? Math.max(6, Math.min(12, Math.floor(maxSteps * 0.1)))
+            : DEFAULT_BUDGET_RUNWAY_STEPS;
       const budgetRunwayTools =
         typeof r["budgetRunwayTools"] === "number" && r["budgetRunwayTools"] > 0
           ? r["budgetRunwayTools"]
@@ -206,6 +206,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
         initialTools,
         discoveryTool,
         maxSteps,
+        maxDynamicSteps,
         maxToolCalls,
         budgetRunwaySteps,
         budgetRunwayTools,
@@ -426,6 +427,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let budgetWrapupDone = false;
           let toolBudgetEndReason: string | undefined;
           let stoppedByBusiness = false;
+          let stepCeiling = config.maxSteps;
+          let lastProgressRevisionAtCheck = 0;
           const recentReadonlyResults = new Map<string, { output: string; step: number }>();
           const steeredReadonlyTools = new Set<string>();
 
@@ -563,7 +566,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           };
 
           try {
-          while (steps < config.maxSteps) {
+          while (steps < stepCeiling) {
             if (signal?.aborted || ctx.signal.aborted) {
               return savePartialAndCancel();
             }
@@ -583,11 +586,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                   : undefined;
             // 接近预算尾声时注入软提醒（参考主流 Agent 优雅收尾机制），引导模型完成关键验证并输出接力摘要
             let budgetRunwayHint: string | undefined;
-            const remainingSteps = config.maxSteps - steps;
+            const remainingSteps = stepCeiling - steps;
             const remainingTools = config.maxToolCalls - toolCallsExecuted;
             if (
               !budgetWarningInjected &&
-              ((config.maxSteps >= 6 && remainingSteps <= config.budgetRunwaySteps) ||
+              ((stepCeiling >= 6 && remainingSteps <= config.budgetRunwaySteps) ||
                 (config.maxToolCalls >= 10 && remainingTools <= config.budgetRunwayTools))
             ) {
               budgetWarningInjected = true;
@@ -740,6 +743,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             }
             await ctx.emit("agent:step:end", {
               step: steps,
+              modelMs: Math.max(0, Date.now() - stepStartedAt),
               replyPreview: response.content.slice(0, 160),
               toolCallCount: response.toolCalls?.length ?? 0,
               usage: response.usage
@@ -755,7 +759,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             }
 
             if (premature && !signal?.aborted && !ctx.signal.aborted) {
-              if (!toolBudgetEndReason && steps < config.maxSteps && lastReminder !== premature) {
+              if (!toolBudgetEndReason && steps < stepCeiling && lastReminder !== premature) {
                 lastReminder = premature;
                 steeringHint = premature;
                 continue;
@@ -768,7 +772,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             const toolCalls = response.toolCalls ?? [];
             if (toolCalls.length === 0 && response.content.trim() === "") {
               if (response.finishReason === "length") {
-                if (emptyLengthRetries < 2 && steps < config.maxSteps) {
+                if (emptyLengthRetries < 2 && steps < stepCeiling) {
                   emptyLengthRetries += 1;
                   const used = response.usage?.completionTokens ?? maxTokens ?? 16_384;
                   nextMaxTokens = Math.min(model.maxOutputTokens ?? 65_536, Math.max(32_768, used * 2));
@@ -779,7 +783,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 if (accumulatedReply.trim() === "") {
                   throw new Error("模型耗尽输出 Token，未返回可见文本或工具调用");
                 }
-              } else if (toolCallsExecuted > 0 && emptyReplyRetries < 1 && steps < config.maxSteps) {
+              } else if (toolCallsExecuted > 0 && emptyReplyRetries < 1 && steps < stepCeiling) {
                 emptyReplyRetries += 1;
                 emptyReplyHint =
                   "[系统提示] 工具已执行完毕，但上一轮未返回可见文本。请直接根据已有工具结果向用户总结作答，不要输出空内容。";
@@ -821,7 +825,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 response.finishReason === "length" &&
                 response.content.trim() !== "" &&
                 lengthContinueRetries < 3 &&
-                steps < config.maxSteps
+                steps < stepCeiling
               ) {
                 lengthContinueRetries += 1;
                 accumulatedReply += response.content;
@@ -887,6 +891,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               normalizedOutput: string;
               isQuestionAnswered: boolean;
               startedAt: number;
+              endedAt?: number;
               executed: boolean;
             }> => {
               const startedAt = Date.now();
@@ -930,10 +935,33 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 };
               }
               let argumentParseError: unknown;
+              let parsedArgs: unknown;
               try {
-                JSON.parse(call.rawArguments);
+                parsedArgs = JSON.parse(call.rawArguments);
               } catch (err: unknown) {
                 argumentParseError = err;
+              }
+              if (argumentParseError === undefined && containsOmittedPlaceholder(parsedArgs)) {
+                const output = `错误: 工具 '${call.name}' 参数包含历史压缩占位符 '[已省略]'，请重新填入真实完整参数后再调用。`;
+                return {
+                  result: {
+                    callId: call.id,
+                    toolName: call.name,
+                    ok: false,
+                    output,
+                    outcome: {
+                      version: 1,
+                      category: "execution",
+                      status: "failed",
+                      retryAdvice: "correct-input",
+                      message: output
+                    }
+                  },
+                  normalizedOutput: output,
+                  isQuestionAnswered: false,
+                  startedAt,
+                  executed: false
+                };
               }
               const signature = normalizeToolCallSignature(call);
               const callAttempts = (toolCallAttempts.get(signature) ?? 0) + 1;
@@ -1037,9 +1065,6 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 status: result.ok ? "succeeded" as const : "unknown" as const,
                 retryAdvice: result.ok ? "do-not-replay" as const : "verify-first" as const
               };
-              if (repeatable && outcome.category !== "policy" && outcome.status === "succeeded") {
-                progressRevision += 1;
-              }
               const normalizedOutput =
                 result.output.trim() === ""
                   ? result.ok
@@ -1047,21 +1072,35 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                     : "错误: 工具执行失败且未返回具体信息"
                   : result.output;
               const isReadOnly = definition?.metadata?.readOnly === true && definition.interactive !== true;
+              const stateChanged = outcome.stateChanged ?? (repeatable && !isReadOnly);
+              if (
+                result.ok &&
+                outcome.category !== "policy" &&
+                outcome.status === "succeeded" &&
+                stateChanged
+              ) {
+                progressRevision += 1;
+                toolCallAttempts.clear();
+                recentToolResults.clear();
+                recentReadonlyResults.clear();
+                steeredReadonlyTools.clear();
+              }
               if (isReadOnly && result.ok && outcome.retryAdvice !== "safe") {
-                const prior = recentReadonlyResults.get(call.name);
+                const prior = recentReadonlyResults.get(signature);
                 if (prior && prior.step < steps && prior.output === normalizedOutput && !steeredReadonlyTools.has(call.name)) {
                   steeringHint = `[系统提示] 只读工具 ${call.name} 再次返回了相同结果。请先使用现有信息推进，或调整查询以核对可能变化的状态。`;
                   steeredReadonlyTools.add(call.name);
                 }
-                recentReadonlyResults.set(call.name, { output: normalizedOutput, step: steps });
+                recentReadonlyResults.set(signature, { output: normalizedOutput, step: steps });
               } else if (isReadOnly) {
-                recentReadonlyResults.delete(call.name);
+                recentReadonlyResults.delete(signature);
                 steeredReadonlyTools.delete(call.name);
               }
               if (
                 repeatable &&
                 outcome.category !== "policy" &&
-                outcome.retryAdvice !== "safe"
+                outcome.retryAdvice !== "safe" &&
+                !(!result.ok && TRANSIENT_INFRA_ERR_RE.test(normalizedOutput))
               ) {
                 recentToolResults.set(signature, {
                   output: normalizedOutput,
@@ -1098,6 +1137,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 result: { ...result, outcome },
                 normalizedOutput,
                 isQuestionAnswered,
+                endedAt: Date.now(),
                 startedAt,
                 executed
               };
@@ -1109,6 +1149,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 normalizedOutput: string;
                 isQuestionAnswered: boolean;
                 startedAt: number;
+                endedAt?: number;
                 executed: boolean;
               }
             ): Promise<void> => {
@@ -1135,7 +1176,9 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               if (isQuestionAnswered) {
                 pendingUserMessages.push(normalizedOutput);
               }
+              const endedAt = execRes.endedAt ?? Date.now();
               await ctx.emit("agent:tool:end", {
+                durationMs: Math.max(0, endedAt - execRes.startedAt),
                 callId: result.callId,
                 name: result.toolName,
                 ok: result.ok,
@@ -1166,7 +1209,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 ...(result.outputReference
                   ? { toolOutputReference: result.outputReference }
                   : {}),
-                time: { start: execRes.startedAt, end: Date.now() }
+                time: { start: execRes.startedAt, end: endedAt },
+                toolExecuted: executed
               });
             };
 
@@ -1264,11 +1308,39 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 ? "连续 4 步只有被拦截的重复调用"
                 : "相同业务错误连续出现 4 次，停止重复调用";
             }
+            if (
+              !hitBudget &&
+              steps >= stepCeiling - 1 &&
+              stepCeiling < config.maxDynamicSteps &&
+              toolCallsExecuted < config.maxToolCalls &&
+              progressRevision > lastProgressRevisionAtCheck &&
+              blockedSteps === 0 &&
+              (lastFailure?.count ?? 0) < 2
+            ) {
+              stepCeiling = Math.min(config.maxDynamicSteps, stepCeiling + 20);
+              lastProgressRevisionAtCheck = progressRevision;
+              budgetWarningInjected = false;
+            }
+            if (
+              !hitBudget &&
+              !budgetWrapupDone &&
+              stepCeiling >= 3 &&
+              steps === stepCeiling - 1 &&
+              !signal?.aborted &&
+              !ctx.signal.aborted
+            ) {
+              budgetWrapupDone = true;
+              toolBudgetEndReason = `已达到单轮最大推理步数上限 (${stepCeiling} 步)`;
+              budgetWrapupHint =
+                `[步数上限收尾] ${toolBudgetEndReason}，之后的工具调用都不会执行。` +
+                "请不要再调用工具，直接用一段简短文字回复用户：已完成的内容、工程目录与关键文件路径、尚未完成的事项、建议的下一步。";
+              continue;
+            }
             if (hitBudget) {
               // 额度用尽后给模型一次机会输出交接摘要；此后任何工具调用都不会执行
               if (
                 !budgetWrapupDone &&
-                steps < config.maxSteps &&
+                steps < stepCeiling &&
                 !signal?.aborted &&
                 !ctx.signal.aborted
               ) {
@@ -1295,11 +1367,13 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           return finishTurn(
             {
               status: "budget_exhausted",
-              reply: `已达到单轮最大推理步数上限 (${config.maxSteps} 步)，停止继续执行。`,
+              reply:
+                (accumulatedReply).trim() ||
+                `已达到单轮最大推理步数上限 (${stepCeiling} 步)，停止继续执行。`,
               steps,
               toolCallsExecuted
             },
-            `已达到单轮最大推理步数上限 (${config.maxSteps} 步)`
+            `已达到单轮最大推理步数上限 (${stepCeiling} 步)`
           );
           } catch (err: unknown) {
             if (signal?.aborted || ctx.signal.aborted) {

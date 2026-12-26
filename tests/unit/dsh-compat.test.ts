@@ -13,7 +13,7 @@ import {
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { createReadOnlyPolicyPlugin } from "../../src/plugins/policy-readonly.ts";
 import { createCommandsPlugin } from "../../src/plugins/commands.ts";
-import { CONTRACT_SUMMARY } from "../../src/plugins/plugin-builder-templates.ts";
+import { CONTRACT_SUMMARY } from "../../src/plugins/plugin-builder/templates.ts";
 import {
   CommandRegistryKey,
   CompactionServiceKey,

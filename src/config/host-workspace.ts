@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { resolveSafeWritePath } from "../core/shared/path-guard.ts";
+import { resolveSafeWritePath } from "../core/path-guard.ts";
 import type { PluginEntryConfig } from "./app-config.ts";
 import { resolveDesktopSessionsDir } from "./client-prefs.ts";
 import { normalizeWorkspaceStateDir } from "./workspace-config.ts";

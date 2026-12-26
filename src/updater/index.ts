@@ -20,9 +20,9 @@ import {
   normalizeSemver,
   satisfiesMinVersion,
   type SemverUpgradeKind
-} from "../core/shared/semver.ts";
-import { resolveLinCodePackageRoot } from "../core/shared/package-root.ts";
-import { getSeaAssetText, isSeaRuntime } from "../core/shared/sea-assets.ts";
+} from "../core/semver.ts";
+import { resolveLinCodePackageRoot } from "../core/package-root.ts";
+import { getSeaAssetText, isSeaRuntime } from "../core/sea-assets.ts";
 import { applySeaBinaryUpdate } from "./sea-update.ts";
 import {
   applyGitUpdate,

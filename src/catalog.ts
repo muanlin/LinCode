@@ -29,7 +29,7 @@ import { createLocalSandboxPlugin } from "./plugins/sandbox-local.ts";
 import { createDockerSandboxPlugin } from "./plugins/sandbox-docker.ts";
 import { createRemoteSandboxPlugin } from "./plugins/sandbox-remote.ts";
 import { createNativeCToolPlugin } from "./plugins/tool-native-c.ts";
-import { createPluginBuilderPlugin } from "./plugins/plugin-builder.ts";
+import { createPluginBuilderPlugin } from "./plugins/plugin-builder/index.ts";
 import {
   createPluginManagerPlugin,
   type PluginManagerController

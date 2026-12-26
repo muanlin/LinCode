@@ -18,7 +18,7 @@ import {
   isNewerVersion,
   parseSemver,
   satisfiesMinVersion
-} from "../../src/core/shared/semver.ts";
+} from "../../src/core/semver.ts";
 import {
   buildFrameworkManifest,
   computeSha256,

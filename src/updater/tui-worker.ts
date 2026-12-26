@@ -1,7 +1,7 @@
 /** 执行可能调用同步子进程的更新，让终端主线程继续渲染。 */
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
-import { isSeaRuntime } from "../core/shared/sea-assets.ts";
+import { isSeaRuntime } from "../core/sea-assets.ts";
 import { runUpdate, type RunUpdateOptions, type RunUpdateResult } from "./index.ts";
 
 type WorkerOptions = Omit<RunUpdateOptions, "fetchImpl" | "gitRunner" | "packageManagerRunner" | "onProgress">;

@@ -104,3 +104,81 @@ test("角色强度仅作用于当前调用", async () => {
   await runRoleTurn(options(model));
   assert.deepEqual(requests.map(x => x.reasoningEffort), ["low", undefined]);
 });
+
+test("重复工具调用跨回合复用历史结果不抛错，且支持继续续跑", async () => {
+  let executions = 0;
+  const base = options(scripted([
+    { content: "", finishReason: "tool_calls", toolCalls: [{ id: "1", name: "read", rawArguments: '{"a":1}' }] },
+    { content: "", finishReason: "tool_calls", toolCalls: [{ id: "2", name: "read", rawArguments: '{"a":1}' }] },
+    { content: "first-done", finishReason: "stop" }
+  ], []));
+  const first = await runRoleTurn({ ...base, async execute(c) {
+    executions++;
+    return { callId: c.id, toolName: c.name, ok: true, output: "cached-value" };
+  } });
+  assert.equal(first.reply, "first-done");
+  assert.equal(executions, 1);
+  const reusedMsg = first.history.find((m) => m.role === "tool" && m.toolCallId === "2");
+  assert.ok(reusedMsg);
+  const reused = JSON.parse(reusedMsg.content) as { ok: boolean; reusedFromHistory?: boolean; result?: string };
+  assert.equal(reused.ok, true);
+  assert.equal(reused.reusedFromHistory, true);
+  assert.equal(reused.result, "cached-value");
+
+  const second = await runRoleTurn({
+    ...options(scripted([
+      { content: "", finishReason: "tool_calls", toolCalls: [{ id: "3", name: "read", rawArguments: '{"a":1}' }] },
+      { content: "second-done", finishReason: "stop" }
+    ], [])),
+    history: first.history,
+    async execute(c) {
+      executions++;
+      return { callId: c.id, toolName: c.name, ok: true, output: "should-not-run" };
+    }
+  });
+  assert.equal(second.reply, "second-done");
+  assert.equal(executions, 1);
+  const third = await runRoleTurn({
+    ...options(scripted([{ content: "third-done", finishReason: "stop" }], [])),
+    history: second.history
+  });
+  assert.equal(third.reply, "third-done");
+});
+
+test("非法 JSON 参数返回软错误提示不中断角色回合", async () => {
+  let executions = 0;
+  const result = await runRoleTurn({
+    ...options(scripted([
+      { content: "", finishReason: "tool_calls", toolCalls: [{ id: "bad", name: "read", rawArguments: "{bad" }] },
+      { content: "recovered", finishReason: "stop" }
+    ], [])),
+    async execute(c) {
+      executions++;
+      return { callId: c.id, toolName: c.name, ok: true, output: "ok" };
+    }
+  });
+  assert.equal(result.reply, "recovered");
+  assert.equal(executions, 0);
+  const errMsg = result.history.find((m) => m.role === "tool" && m.toolCallId === "bad");
+  assert.ok(errMsg);
+  assert.equal(JSON.parse(errMsg.content).ok, false);
+});
+
+test("动态查询不复用，复用命中与真正执行分开统计，同批调用 ID 必须唯一", async () => {
+  const read = (id: string) => ({ id, name: "read", rawArguments: "{}" });
+  let count = 0;
+  const result = await runRoleTurn({
+    ...options(scripted([
+      { content: "", finishReason: "tool_calls", toolCalls: [read("a"), read("b"), read("c")] },
+      { content: "done", finishReason: "stop" }
+    ], [])),
+    reuseToolResult: (_call, output) => output === "2",
+    execute: async c => ({ callId: c.id, toolName: c.name, ok: true, output: String(++count) })
+  });
+  assert.equal(count, 2);
+  assert.equal(result.timing?.reused, 1);
+  assert.ok(result.history.some(m => m.toolCallId === "c" && m.toolExecuted === false));
+  await assert.rejects(runRoleTurn({ ...options(scripted([
+    { content: "", finishReason: "tool_calls", toolCalls: [read("x"), read("x")] }
+  ], [])), execute: async () => { throw new Error("unexpected execution"); } }), /标识重复/);
+});

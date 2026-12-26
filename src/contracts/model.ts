@@ -54,6 +54,7 @@ export interface ChatMessage {
   finishReason?: ModelResponse["finishReason"] | undefined;
   /** 工具结果的工具名和执行状态。 */
   toolName?: string | undefined;
+  toolExecuted?: boolean | undefined;
   toolStatus?: "completed" | "error" | "cancelled" | undefined;
   toolOutcome?: ToolOutcome | undefined;
   toolOutputReference?: string | undefined;

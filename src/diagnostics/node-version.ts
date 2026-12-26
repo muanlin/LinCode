@@ -10,8 +10,8 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { resolveLinCodePackageRoot } from "../core/shared/package-root.ts";
-import { getSeaAssetText } from "../core/shared/sea-assets.ts";
+import { resolveLinCodePackageRoot } from "../core/package-root.ts";
+import { getSeaAssetText } from "../core/sea-assets.ts";
 
 /** 下游项目 package.json 未声明 engines.node 时使用的内置下限 */
 export const FALLBACK_MIN_NODE_MAJOR = 24;

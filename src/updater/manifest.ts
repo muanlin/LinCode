@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { PLUGIN_API_VERSION } from "../contracts/plugin.ts";
-import { parseSemver } from "../core/shared/semver.ts";
+import { parseSemver } from "../core/semver.ts";
 
 export const MANIFEST_FILENAME = "lincode-manifest.json";
 export const MANIFEST_SCHEMA_VERSION = 1;
@@ -134,7 +134,7 @@ export function classifyFileToModule(relPath: string): string | undefined {
   if (norm.startsWith("src/context/")) return "context";
   if (norm.startsWith("src/storage/")) return "storage";
   if (norm.startsWith("src/tools/")) return "tools";
-  if (norm.startsWith("src/ui/") || norm.startsWith("src/cli/")) return "ui";
+  if (norm.startsWith("src/ui/")) return "ui";
   if (norm.startsWith("src/subagent/")) return "subagent";
   if (norm.startsWith("src/rag/")) return "rag";
   if (norm.startsWith("src/web/")) return "web";
@@ -151,10 +151,6 @@ export function classifyFileToModule(relPath: string): string | undefined {
       return `plugin:${first}`;
     }
     const baseName = first.replace(/\.ts$/, "");
-    // 合并同归属模板辅助文件到 plugin-builder 模块
-    if (baseName === "plugin-builder-templates") {
-      return "plugin:plugin-builder";
-    }
     return `plugin:${baseName}`;
   }
   return undefined;

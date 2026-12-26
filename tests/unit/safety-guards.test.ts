@@ -19,7 +19,7 @@ import {
   type ApprovalRequest
 } from "../../src/contracts/services.ts";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
-import { matchGlob } from "../../src/core/shared/glob-match.ts";
+import { matchGlob } from "../../src/core/glob-match.ts";
 import { htmlToMarkdown } from "../../src/tools/html-text.ts";
 import { createSecretRedactor } from "../../src/tools/secret-redact.ts";
 import { parseToolArgumentText, repairToolCall } from "../../src/tools/arg-repair.ts";

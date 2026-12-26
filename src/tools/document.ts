@@ -22,7 +22,7 @@ import {
   generateXlsxBuffer,
   parseMarkdownTablesToSheets,
   type XlsxSheetInput
-} from "../core/shared/ooxml.ts";
+} from "../core/ooxml.ts";
 import {
   convertFileToPdfViaLibreOffice,
   detectHeadlessBrowser,
@@ -36,7 +36,7 @@ import {
   convertWithExcelCom,
   convertWithWordCom
 } from "./document-office-com.ts";
-import { resolveSafeExistingPath, resolveSafeWritePath } from "../core/shared/path-guard.ts";
+import { resolveSafeExistingPath, resolveSafeWritePath } from "../core/path-guard.ts";
 
 export interface DocumentToolsOptions {
   rootDir: string;

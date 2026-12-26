@@ -3,14 +3,14 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { getSeaAssetText, isSeaRuntime } from "../core/shared/sea-assets.ts";
+import { getSeaAssetText, isSeaRuntime } from "../core/sea-assets.ts";
 import { extname } from "node:path";
 import {
   PLUGIN_PERMISSION_TIER_RANK,
   type PluginPermissionTier
 } from "../contracts/services.ts";
-import { assertValidNpmPackageName } from "../core/shared/npm-name.ts";
-import { parseYaml } from "../core/shared/yaml-parser.ts";
+import { assertValidNpmPackageName } from "../core/npm-name.ts";
+import { parseYaml } from "../core/yaml-parser.ts";
 
 export { assertValidNpmPackageName };
 

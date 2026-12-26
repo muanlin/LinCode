@@ -9,8 +9,8 @@
 import { access, mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { assertValidNpmPackageName } from "../config/app-config.ts";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { assertValidNpmPackageName } from "../../config/app-config.ts";
+import { PLUGIN_API_VERSION, type PluginDefinition } from "../../contracts/plugin.ts";
 import {
   ModeServiceKey,
   PLUGIN_PERMISSION_TIER_RANK,
@@ -18,11 +18,11 @@ import {
   TaskPlanServiceKey,
   ToolRegistryKey,
   type PluginPermissionTier
-} from "../contracts/services.ts";
-import { resolveLinCodeSdkPath } from "../core/shared/package-root.ts";
-import { validatePluginFile } from "../runtime/plugin-validator.ts";
-import { buildFileDiffPreview } from "../tools/diff.ts";
-import { resolveSafeWritePath } from "../core/shared/path-guard.ts";
+} from "../../contracts/services.ts";
+import { resolveLinCodeSdkPath } from "../../core/package-root.ts";
+import { validatePluginFile } from "../../runtime/plugin-validator.ts";
+import { buildFileDiffPreview } from "../../tools/diff.ts";
+import { resolveSafeWritePath } from "../../core/path-guard.ts";
 import {
   CONTRACT_SUMMARY,
   renderDshTemplate,
@@ -30,7 +30,7 @@ import {
   renderNpmEntryMjs,
   renderNpmPackageJson,
   toPosixImport
-} from "./plugin-builder-templates.ts";
+} from "./templates.ts";
 
 const LINCODE_SDK_ABS = resolveLinCodeSdkPath(import.meta.url);
 

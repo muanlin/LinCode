@@ -11,7 +11,7 @@
 import { spawn } from "node:child_process";
 import type { ModelUsage } from "../contracts/model.ts";
 import type { SubagentBackend, SubagentSpawnRequest } from "../contracts/services.ts";
-import { resolveSafeExistingPath } from "../core/shared/path-guard.ts";
+import { resolveSafeExistingPath } from "../core/path-guard.ts";
 import { sanitizeSandboxEnv, truncateUtf8 } from "../tools/sandbox-local.ts";
 
 export type ExternalAgentDriver = "claude-code" | "codex" | "generic-cli";

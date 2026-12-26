@@ -9,7 +9,7 @@
 
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
-import { isInsideRoot, isSensitivePath, resolveSafeExistingPath } from "../core/shared/path-guard.ts";
+import { isInsideRoot, isSensitivePath, resolveSafeExistingPath } from "../core/path-guard.ts";
 
 const PROTECTED_ROOT_SEGMENTS = new Set([
   ".git",

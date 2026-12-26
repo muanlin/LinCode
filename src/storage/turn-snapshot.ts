@@ -11,7 +11,7 @@
 import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ChatMessage } from "../contracts/model.ts";
-import { resolveSafeWritePath } from "../core/shared/path-guard.ts";
+import { resolveSafeWritePath } from "../core/path-guard.ts";
 
 export interface FileSnapshotState {
   readonly path: string;

@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { cp, mkdir, open, readdir, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, relative, resolve } from "node:path";
-import { resolveSafeWritePath } from "../core/shared/path-guard.ts";
+import { resolveSafeWritePath } from "../core/path-guard.ts";
 
 export const FILE_BACKUPS_REL_DIR = ".lincode/file-backups";
 export const INTERRUPTED_WRITES_REL_DIR = ".lincode/interrupted-writes";

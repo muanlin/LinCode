@@ -5,8 +5,8 @@
  */
 
 import { relative } from "node:path";
-import { PLUGIN_API_VERSION } from "../contracts/plugin.ts";
-import type { PluginPermissionTier } from "../contracts/services.ts";
+import { PLUGIN_API_VERSION } from "../../contracts/plugin.ts";
+import type { PluginPermissionTier } from "../../contracts/services.ts";
 
 export const CONTRACT_SUMMARY = {
   apiVersion: PLUGIN_API_VERSION,

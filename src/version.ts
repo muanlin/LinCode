@@ -6,8 +6,8 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { resolveLinCodePackageRoot } from "./core/shared/package-root.ts";
-import { getSeaAssetText } from "./core/shared/sea-assets.ts";
+import { resolveLinCodePackageRoot } from "./core/package-root.ts";
+import { getSeaAssetText } from "./core/sea-assets.ts";
 
 function readPackageVersion(): string {
   try {

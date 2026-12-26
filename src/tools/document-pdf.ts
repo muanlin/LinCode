@@ -14,7 +14,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { extractPdfTextFromBuffer } from "../core/shared/pdf-text.ts";
+import { extractPdfTextFromBuffer } from "../core/pdf-text.ts";
 
 export interface PdfRenderOptions {
   title?: string | undefined;

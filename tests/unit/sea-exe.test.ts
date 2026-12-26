@@ -12,8 +12,8 @@ import {
   getSeaAssetText,
   isSeaRuntime,
   listSeaAssetKeys
-} from "../../src/core/shared/sea-assets.ts";
-import { resolveLinCodePackageRoot } from "../../src/core/shared/package-root.ts";
+} from "../../src/core/sea-assets.ts";
+import { resolveLinCodePackageRoot } from "../../src/core/package-root.ts";
 import {
   applySeaBinaryUpdate,
   resolveSeaAssetName
