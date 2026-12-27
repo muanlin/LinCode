@@ -302,3 +302,27 @@ test("repairToolCall 自动剥离未声明的 _omittedArgs / _originalChars 压�
   assert.equal("_omitted" in repaired.args, false);
   assert.equal("_omittedKeys" in repaired.args, false);
 });
+
+test("历史同参成功回执只折叠逐字相同的副本，最近失败保留恢复语义", async () => {
+  const runtime = await startFromAppConfig({ plugins: [{ id: "context-basic", config: {
+    historicalToolChars: 600, recentToolGroups: 1, maxToolOutputChars: 700,
+    maxMessages: 30, maxTotalChars: 10000
+  } }] }, { includeCli: false, silentLogger: true });
+  try {
+    const history: ChatMessage[] = [{ role: "user", content: "test" }];
+    for (const id of ["a", "b", "c"]) history.push(
+      { role: "assistant", content: "", toolCalls: [{ id, name: "lookup", rawArguments: "{}" }] },
+      { role: "tool", content: "x".repeat(520) + (id === "b" ? "2" : "1"), toolCallId: id, toolStatus: "completed",
+        toolOutcome: { version: 1, category: "execution", status: "succeeded", stateChanged: false, retryAdvice: "do-not-replay" } });
+    const builder = runtime.getService(ContextBuilderKey);
+    const results = builder.buildMessages(history).filter(m => m.role === "tool");
+    assert.match(results[0]!.content, /逐字相同/);
+    assert.equal(results[1]!.content, history[4]!.content);
+    assert.equal(results[2]!.content, history[6]!.content);
+    history[6] = { ...history[6]!, content: "a".repeat(900), toolStatus: "error",
+      toolOutcome: { version: 1, category: "business", status: "unknown", retryAdvice: "verify-first", stateChanged: true } };
+    const failed = builder.buildMessages(history).filter(m => m.role === "tool");
+    assert.equal(failed[0]!.content, history[2]!.content);
+    assert.match(failed[2]!.content, /business unknown verify-first stateChanged=true/);
+  } finally { await runtime.shutdown(); }
+});

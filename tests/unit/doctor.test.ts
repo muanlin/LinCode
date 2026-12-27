@@ -154,6 +154,7 @@ test("P24 /doctor 诊断与 /cost Token 统计", async (t) => {
         assert.ok(costLines.some((l) => l.includes("子角色开销（单列")));
         assert.ok(costLines.some((l) => l.includes("layout-designer") && l.includes("输入/输出 200/50") && l.includes("缓存 50.0%")));
         assert.ok(costLines.some((l) => l.includes("子角色合计: runs=1, steps=2, tools=3, promptTokens=200, completionTokens=50, totalTokens=250")));
+        assert.ok(costLines.some(l => l.includes("主模型与子角色合计 totalTokens=")));
 
         session.switchSession?.("other-session");
         const otherLines: string[] = [];

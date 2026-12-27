@@ -301,6 +301,7 @@ export function createTrajectoryPlugin(): PluginDefinition {
               let promptTokens = 0;
               let completionTokens = 0;
               let totalTokens = 0;
+              let usageComplete = true;
               let totalSteps = 0;
               let totalTools = 0;
 
@@ -314,7 +315,7 @@ export function createTrajectoryPlugin(): PluginDefinition {
                   if (s.usage) {
                     turnPrompt += s.usage.promptTokens;
                     turnCompletion += s.usage.completionTokens;
-                  }
+                  } else usageComplete = false;
                 }
                 const turnTotal = turnPrompt + turnCompletion;
                 promptTokens += turnPrompt;
@@ -367,6 +368,7 @@ export function createTrajectoryPlugin(): PluginDefinition {
                   subCompletion += m.completion;
                   subTotal += m.total;
                   subUsageKnown &&= m.usageKnown;
+                  usageComplete &&= m.usageKnown;
                   subDurationMs += m.durationMs;
                   subTimingKnown &&= m.timingKnown;
                   const cache = m.cacheKnown && m.prompt > 0 ? (100 * m.cached / m.prompt).toFixed(1) + "%" : "?";
@@ -387,10 +389,12 @@ export function createTrajectoryPlugin(): PluginDefinition {
                 );
               }
 
+              const combined = String(totalTokens + subTotal) + (usageComplete ? "" : "（部分）");
+              if (sessionRuns.length) lines.push("主模型与子角色合计 totalTokens=" + combined);
               if (dialog) {
                 dialog.openModal({
                   title: "会话 Token 与开销统计 (/cost)",
-                  subtitle: `会话 ${sid} · 累计 ${totalTokens} tokens${sessionRuns.length > 0 ? ` · 子角色 ${subTotal} tokens` : ""}`,
+                  subtitle: `会话 ${sid} · 累计 ${combined} tokens${sessionRuns.length > 0 ? ` · 其中子角色 ${subTotal} tokens` : ""}`,
                   size: "medium",
                   lines
                 });

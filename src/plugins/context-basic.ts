@@ -50,6 +50,15 @@ function estimateMessageChars(msg: ChatMessage): number {
   return chars;
 }
 
+// 提示来源于执行器回执。保留失败类别与写入状态，避免长输出截断后误重放。
+function recoveryNote(msg: ChatMessage): string {
+  const outcome = msg.toolOutcome;
+  if (msg.toolStatus !== "error" && msg.toolStatus !== "cancelled" && (!outcome || outcome.status === "succeeded")) return "";
+  const changed = outcome?.stateChanged === undefined ? "unknown" : String(outcome.stateChanged);
+  return "[工具状态 " + [msg.toolStatus, outcome?.category, outcome?.status, outcome?.retryAdvice, "stateChanged=" + changed]
+    .filter(Boolean).join(" ") + "] " + (outcome?.message?.slice(0, 360) ?? "") + "\n";
+}
+
 function projectMessage(
   msg: ChatMessage,
   maxToolOutputChars: number,
@@ -59,12 +68,12 @@ function projectMessage(
     if (pruneFn) {
       return {
         ...msg,
-        content: pruneFn(msg.content, maxToolOutputChars)
+        content: recoveryNote(msg) + pruneFn(msg.content, maxToolOutputChars)
       };
     }
     return {
       ...msg,
-      content: `${msg.content.slice(0, maxToolOutputChars)}\n... [历史工具输出已截断，原文共 ${msg.content.length} 字符]`
+      content: recoveryNote(msg) + `${msg.content.slice(0, maxToolOutputChars)}\n... [历史工具输出已截断，原文共 ${msg.content.length} 字符]`
     };
   }
   return { ...msg };
@@ -152,9 +161,7 @@ function projectHistoricalTool(msg: ChatMessage, maxChars: number): ChatMessage 
   if (msg.role !== "tool" || msg.content.length <= maxChars) return { ...msg };
   const head = Math.ceil(maxChars / 2);
   const tail = Math.floor(maxChars / 2);
-  const failure = msg.toolStatus === "error" || msg.toolStatus === "cancelled" ||
-    (msg.toolOutcome && msg.toolOutcome.status !== "succeeded")
-    ? `\n[工具状态 ${msg.toolStatus ?? ""} ${msg.toolOutcome?.status ?? ""} ${msg.toolOutcome?.retryAdvice ?? ""}] ${msg.toolOutcome?.message?.slice(0, 240) ?? ""}` : "";
+  const failure = recoveryNote(msg);
   return {
     ...msg,
     content: `${failure}\n${msg.content.slice(0, head)}\n... [历史工具输出已省略，原文共 ${msg.content.length} 字符] ...\n${tail ? msg.content.slice(-tail) : ""}`
@@ -371,6 +378,8 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
             config.historicalToolChars !== undefined ||
             config.historicalToolArgChars !== undefined ||
             config.historicalReasoningChars !== undefined;
+          // 只折叠同一用户回合内已保留完整新回执的旧副本，比较原文，绝不按截断后的前缀判等。
+          const visibleResults = new Map<string, Set<string>>();
           let seenToolGroupsFromNewest = 0;
           for (const rawGroup of allGroupsFromNewest) {
             if (kept.length > 0 && used + rawGroup.length > budget) {
@@ -382,7 +391,25 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
               : -1;
             const historical = isToolGroup && toolGroupIndexFromOldest < historicalCutoff;
             if (isToolGroup) seenToolGroupsFromNewest += 1;
+            if (rawGroup.some(m => m.role === "user")) visibleResults.clear();
+            const calls = rawGroup[0]?.toolCalls;
             const group = rawGroup.map((message) => {
+              if (message.role === "tool" && message.toolStatus === "completed" && !message.parts?.length &&
+                  message.toolOutcome?.status === "succeeded" && message.toolOutcome.stateChanged === false &&
+                  message.content.length >= 512 && message.content.length <= config.maxToolOutputChars) {
+                const call = calls?.find(c => c.id === message.toolCallId);
+                if (call) {
+                  const key = JSON.stringify([call.name, call.rawArguments]);
+                  const seen = visibleResults.get(key) ?? new Set<string>();
+                  if (historical && enableHistorical && seen.has(message.content)) {
+                    return { ...message, content: "[与后续同参数 " + call.name + " 完整回执逐字相同，省略此历史副本]" };
+                  }
+                  if (!historical || config.historicalToolChars === undefined || message.content.length <= config.historicalToolChars) {
+                    seen.add(message.content);
+                    visibleResults.set(key, seen);
+                  }
+                }
+              }
               if (enableHistorical && isToolGroup && historical) {
                 if (message.role === "tool" && config.historicalToolChars !== undefined) {
                   return projectHistoricalTool(message, Math.min(config.historicalToolChars, config.maxToolOutputChars));

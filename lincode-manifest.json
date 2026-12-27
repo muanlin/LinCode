@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.6.7",
-  "generatedAt": "2026-12-26T16:56:09.388Z",
+  "version": "1.6.8",
+  "generatedAt": "2026-12-27T08:20:19.063Z",
   "minNodeVersion": "24.0.0",
   "pluginApiVersion": "1.0",
   "repo": "muanlin/LinCode",
@@ -1182,8 +1182,8 @@
     },
     "src/plugins/context-basic.ts": {
       "module": "plugin:context-basic",
-      "sha256": "c92958e0dc9362857dc22e7d5602521c491149a31e76e6f3e944014781d7a8ee",
-      "size": 17435
+      "sha256": "23d295f758613c4bdc34770149a66f15504231876878617cdc4feb5718599433",
+      "size": 19308
     },
     "src/plugins/context-nested-rules.ts": {
       "module": "plugin:context-nested-rules",
@@ -1387,8 +1387,8 @@
     },
     "src/plugins/trajectory.ts": {
       "module": "plugin:trajectory",
-      "sha256": "040913afb1214b7a982b1327a1b1e64712db05ea0c8121514a0e58127fa53b96",
-      "size": 16153
+      "sha256": "57ce46a42c314863f2a795d7b95a941dba934f3dd6f836ef0aae08564d0427d2",
+      "size": 16482
     },
     "src/plugins/updater.ts": {
       "module": "plugin:updater",
@@ -1802,8 +1802,8 @@
     },
     "src/web/public/favicon.svg": {
       "module": "web",
-      "sha256": "3d25d8eaf751f44f9380cd04266005fe3c4bbf39c6cdccf1adddfd2d7867dbb3",
-      "size": 1598
+      "sha256": "f7b3d7add698a1967b41a5641042b437cff4453d19c49e2859c38b46ff598abf",
+      "size": 1014
     },
     "src/web/public/formatters.js": {
       "module": "web",
@@ -1817,8 +1817,8 @@
     },
     "src/web/public/markdown.js": {
       "module": "web",
-      "sha256": "446662bc16e132ad73989bb8a24b967c8e553cc1137e75e85dcbf037007d54b9",
-      "size": 13326
+      "sha256": "3e301d9f6bf331b9c36817f1f327c49575c39e4bdc57b9fdb09c2263f08cd30c",
+      "size": 12143
     },
     "src/web/public/modal-engine.js": {
       "module": "web",
@@ -1842,8 +1842,8 @@
     },
     "src/web/public/styles.css": {
       "module": "web",
-      "sha256": "18e7452af17247689a4ad7767503dff07df7ca6f0bb0afcf78fe585ff033165a",
-      "size": 80008
+      "sha256": "a0053b847d529d7284d6f7d47d91085893fe55ea51d201bbf4de451499f57eb7",
+      "size": 79146
     },
     "src/web/public/transcript.js": {
       "module": "web",

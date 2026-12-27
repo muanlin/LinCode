@@ -69,92 +69,46 @@ export function createLinCodeLogoSvg(className, brandName = "LinCode") {
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", brandName || "LinCode");
 
-  // 多层次艺术线性渐变（Build 模式为紫韵渐变，Plan 模式由 CSS 变量无缝切换为蓝韵渐变）
+  // 45° 对角品牌线性渐变（Build 模式为紫韵渐变，Plan 模式由 CSS 变量无缝切换为蓝韵渐变）
   const defs = document.createElementNS(ns, "defs");
-  const makeGrad = (id, x1, y1, x2, y2, c1Cls, c2Cls) => {
-    const g = document.createElementNS(ns, "linearGradient");
-    g.setAttribute("id", id);
-    g.setAttribute("x1", x1);
-    g.setAttribute("y1", y1);
-    g.setAttribute("x2", x2);
-    g.setAttribute("y2", y2);
-    const s1 = document.createElementNS(ns, "stop");
-    s1.setAttribute("offset", "0%");
-    s1.setAttribute("class", c1Cls);
-    const s2 = document.createElementNS(ns, "stop");
-    s2.setAttribute("offset", "100%");
-    s2.setAttribute("class", c2Cls);
-    g.append(s1, s2);
-    defs.append(g);
-  };
-  makeGrad(`${uid}-top`, "0%", "0%", "100%", "100%", "logo-stop-top-1", "logo-stop-top-2");
-  makeGrad(`${uid}-corner`, "0%", "0%", "100%", "100%", "logo-stop-corner-1", "logo-stop-corner-2");
-  makeGrad(`${uid}-core`, "0%", "0%", "100%", "100%", "logo-stop-core-1", "logo-stop-core-2");
-  makeGrad(`${uid}-foot`, "0%", "0%", "100%", "100%", "logo-stop-foot-1", "logo-stop-foot-2");
+  const grad = document.createElementNS(ns, "linearGradient");
+  const gradId = `${uid}-brand`;
+  grad.setAttribute("id", gradId);
+  grad.setAttribute("gradientUnits", "userSpaceOnUse");
+  grad.setAttribute("x1", "0");
+  grad.setAttribute("y1", "0");
+  grad.setAttribute("x2", "64");
+  grad.setAttribute("y2", "64");
+  const s1 = document.createElementNS(ns, "stop");
+  s1.setAttribute("offset", "0%");
+  s1.setAttribute("class", "logo-stop-1");
+  const s2 = document.createElementNS(ns, "stop");
+  s2.setAttribute("offset", "100%");
+  s2.setAttribute("class", "logo-stop-2");
+  grad.append(s1, s2);
+  defs.append(grad);
   svg.append(defs);
 
-  const addPath = (d, gradId) => {
+  const group = document.createElementNS(ns, "g");
+  group.setAttribute("fill", `url(#${gradId})`);
+
+  const addPath = (d) => {
     const p = document.createElementNS(ns, "path");
     p.setAttribute("d", d);
-    p.setAttribute("fill", `url(#${gradId})`);
-    svg.append(p);
+    group.append(p);
   };
 
-  // 模块化 L 几何标志（4 模块分层渐变，保留清晰负空间与微内核方块）
-  addPath(
-    "M13 10.5C13 9.12 14.12 8 15.5 8H27.5C28.88 8 30 9.12 30 10.5V36.5C30 37.88 28.88 39 27.5 39H23.5C22.12 39 21 37.88 21 36.5V36C21 34.9 20.1 34 19 34H15.5C14.12 34 13 32.88 13 31.5V10.5Z",
-    `${uid}-top`
-  );
-  addPath(
-    "M13 37.5C13 36.67 13.67 36 14.5 36H18.5C19.33 36 20 36.67 20 37.5V47C20 48.1 20.9 49 22 49H31.5C32.33 49 33 49.67 33 50.5V54.5C33 55.33 32.33 56 31.5 56H15.5C14.12 56 13 54.88 13 53.5V37.5Z",
-    `${uid}-corner`
-  );
-  const core = document.createElementNS(ns, "rect");
-  core.setAttribute("x", "21.8");
-  core.setAttribute("y", "40.8");
-  core.setAttribute("width", "7");
-  core.setAttribute("height", "7");
-  core.setAttribute("rx", "1.8");
-  core.setAttribute("fill", `url(#${uid}-core)`);
-  svg.append(core);
-
-  addPath(
-    "M30.5 43.5C30.5 42.12 31.62 41 33 41H49.5C50.88 41 52 42.12 52 43.5V53.5C52 54.88 50.88 56 49.5 56H36.5C35.67 56 35 55.33 35 54.5V50C35 48.9 34.1 48 33 48H32C31.17 48 30.5 47.33 30.5 46.5V43.5Z",
-    `${uid}-foot`
-  );
-
   if (isEda) {
-    // LinEDA 硬件过孔与走线微标识（复用品牌渐变色系，保持与 LinCode 视觉家族一致）
-    const trace = document.createElementNS(ns, "path");
-    trace.setAttribute("d", "M34 22H44L49 27V33");
-    trace.setAttribute("stroke", `url(#${uid}-corner)`);
-    trace.setAttribute("stroke-width", "3.2");
-    trace.setAttribute("stroke-linecap", "round");
-    trace.setAttribute("stroke-linejoin", "round");
-    svg.append(trace);
-
-    const padOuter = document.createElementNS(ns, "circle");
-    padOuter.setAttribute("cx", "49");
-    padOuter.setAttribute("cy", "15");
-    padOuter.setAttribute("r", "5.5");
-    padOuter.setAttribute("fill", `url(#${uid}-core)`);
-    svg.append(padOuter);
-
-    const padHole = document.createElementNS(ns, "circle");
-    padHole.setAttribute("cx", "49");
-    padHole.setAttribute("cy", "15");
-    padHole.setAttribute("r", "2.3");
-    padHole.setAttribute("fill", "var(--bg-base, #18181b)");
-    svg.append(padHole);
-
-    const via2 = document.createElementNS(ns, "circle");
-    via2.setAttribute("cx", "49");
-    via2.setAttribute("cy", "34.5");
-    via2.setAttribute("r", "3.2");
-    via2.setAttribute("fill", `url(#${uid}-foot)`);
-    svg.append(via2);
+    group.setAttribute("transform", "translate(-0.1474 -1.2004) scale(1.0211)");
+    addPath("M9.9863 19.5808 Q9.9863 18.6808 10.6227 18.0444 L19.8993 8.7678 Q21.667 7 21.667 9.5 L21.667 41.4066 Q21.667 42.3066 21.0306 42.943 L11.754 52.2195 Q9.9863 53.9873 9.9863 51.4873 Z");
+    addPath("M28.2209 30.8887 Q28.2209 29.9387 28.8906 29.2649 L36.0608 22.0501 Q36.7304 21.3763 37.6804 21.3763 L44.7128 21.3763 Q45.6628 21.3763 45.6628 22.3263 L45.6628 29.0944 Q45.6628 30.0444 44.9931 30.7182 L37.5587 38.1973 Q36.889 38.871 35.939 38.871 L29.1709 38.871 Q28.2209 38.871 28.2209 37.921 Z");
+    addPath("M16.5032 57 Q14.0032 57 15.7669 55.2282 L24.9433 46.0099 Q25.5782 45.3721 26.4782 45.3721 L51.5137 45.3721 Q54.0137 45.3721 52.2664 47.1601 L43.2791 56.3563 Q42.6501 57 41.7501 57 Z");
+  } else {
+    addPath("M18.6716 8.1408 Q19.2951 7 20.5951 7 L35.1885 7 Q35.6885 7 35.4448 7.4366 L23.1099 29.5368 Q22.5738 30.4973 23.1156 31.4546 L30.5242 44.543 Q30.7705 44.9781 30.2705 44.9781 L17.8628 44.9781 Q16.5628 44.9781 15.8187 43.9122 L7.2836 31.6862 Q6.4536 30.4973 7.1489 29.2249 Z");
+    addPath("M45.3284 55.8592 Q44.7049 57 43.4049 57 L28.8115 57 Q28.3115 57 28.5552 56.5634 L40.8901 34.4632 Q41.4262 33.5027 40.8844 32.5454 L33.4758 19.457 Q33.2295 19.0219 33.7295 19.0219 L46.1372 19.0219 Q47.4372 19.0219 48.1813 20.0878 L56.7164 32.3138 Q57.5464 33.5027 56.8511 34.7751 Z");
   }
 
+  svg.append(group);
   return svg;
 }
 
