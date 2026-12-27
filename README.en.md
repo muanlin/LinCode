@@ -32,16 +32,11 @@ Use LinCode directly as a local coding and workspace agent, or embed it as the f
 
 ## Architecture at a Glance
 
-```text
-+-------------------------------------------------------------------+
-|  Surfaces              TUI · Web UI · Windows Desktop · Headless   |
-+-------------------------------------------------------------------+
-|  Pluggable Plugins     Models · Tools · Policy · Storage · MCP     |
-|  (Communicate only via lincode/sdk & ServiceKey; CI-enforced)      |
-+-------------------------------------------------------------------+
-|  Microkernel / Core    PluginRuntime · PluginScope · EventBus · DAG|
-+-------------------------------------------------------------------+
-```
+| Layer | Key Components | Responsibilities & Boundaries |
+| --- | --- | --- |
+| Surfaces | `TUI` · `Web UI` · `Windows Desktop` · `Headless` | Shares one runtime across terminal, browser workbench, native desktop host, and headless script modes |
+| Pluggable Plugins | `Models` · `Tools` · `Policy` · `Storage` · `MCP` | Communicate exclusively via `lincode/sdk` and typed `ServiceKey` contracts; CI enforces zero cross-plugin imports |
+| Microkernel / Core | `PluginRuntime` · `PluginScope` · `EventBus` · `DAG` | Handles dependency DAG assembly, scoped resource disposal, event dispatch, fault isolation, and transactional hot reload |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the four-layer dependency boundaries, `ServiceKey` DAG, and tool governance pipeline.
 

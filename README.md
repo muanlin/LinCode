@@ -32,16 +32,11 @@ LinCode 是一个面向本地工作区与下游应用的 **TypeScript 通用 AI 
 
 ## 架构一览
 
-```text
-+-------------------------------------------------------------------+
-|  交互表面 (Surfaces)   TUI · Web UI · Windows Desktop · Headless   |
-+-------------------------------------------------------------------+
-|  可插拔业务插件层       Models · Tools · Policy · Storage · MCP     |
-|  (仅通过 lincode/sdk 与 ServiceKey 通信，CI 强制零跨插件导入)        |
-+-------------------------------------------------------------------+
-|  微内核与运行时       PluginRuntime · PluginScope · EventBus · DAG |
-+-------------------------------------------------------------------+
-```
+| 层级 | 核心组件 | 职责与边界 |
+| --- | --- | --- |
+| 交互表面（Surfaces） | `TUI` · `Web UI` · `Windows Desktop` · `Headless` | 复用同一套运行时，按配置切换终端、浏览器工作台、原生桌面端与无头脚本模式 |
+| 可插拔业务插件层 | `Models` · `Tools` · `Policy` · `Storage` · `MCP` | 仅通过 `lincode/sdk` 与类型化 `ServiceKey` 通信，CI 强制零跨插件导入 |
+| 微内核与运行时 | `PluginRuntime` · `PluginScope` · `EventBus` · `DAG` | 负责依赖拓扑装配、作用域资源回收、事件派发、故障隔离与事务性热重载 |
 
 详细分层、依赖图与安全治理流水线见 [架构总览](docs/ARCHITECTURE.md)。
 

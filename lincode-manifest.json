@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.6.8",
-  "generatedAt": "2026-12-27T08:20:19.063Z",
+  "version": "1.6.9",
+  "generatedAt": "2026-12-27T14:54:06.999Z",
   "minNodeVersion": "24.0.0",
   "pluginApiVersion": "1.0",
   "repo": "muanlin/LinCode",
@@ -1467,8 +1467,8 @@
     },
     "src/runtime/role-turn.ts": {
       "module": "kernel",
-      "sha256": "df1daf9aa93c09421280a1e212f7d96e164b6f253aa38df4cf26986a94cfec1d",
-      "size": 10501
+      "sha256": "5b09f94d2d9dc8a24eb2cbb68c25ceda5e2a41c3140a93245d22cfecc7d130da",
+      "size": 10241
     },
     "src/runtime/scope.ts": {
       "module": "kernel",

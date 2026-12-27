@@ -58,7 +58,7 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
   let toolMs = 0;
   const history: ChatMessage[] = [];
   const ids = new Set<string>();
-  const signatureOutputs = new Map<string, string>();
+  const signatureOutputs = new Map<string, { id: string; output: string }>();
   const callIdToSig = new Map<string, string>();
   let pending = new Set<string>();
   for (const message of options.history ?? []) {
@@ -68,9 +68,10 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
     if (message.role === "tool") {
       if (!message.toolCallId || !pending.delete(message.toolCallId)) throw new Error("角色续跑历史工具结果不匹配");
       const sig = callIdToSig.get(message.toolCallId);
-      if (message.toolOutcome?.stateChanged) signatureOutputs.clear();
-      else if (sig && message.toolExecuted !== false && message.toolStatus !== "error" && message.toolStatus !== "cancelled" &&
-          (!message.toolOutcome || message.toolOutcome.status === "succeeded")) signatureOutputs.set(sig, message.content);
+      if (message.toolOutcome?.stateChanged || message.toolOutcome?.status === "unknown") signatureOutputs.clear();
+      else if (sig && message.toolStatus === "error") signatureOutputs.delete(sig);
+      else if (sig && message.toolExecuted !== false && message.toolStatus !== "cancelled" &&
+          (!message.toolOutcome || message.toolOutcome.status === "succeeded")) signatureOutputs.set(sig, { id: message.toolCallId, output: message.content });
     } else {
       if (pending.size) throw new Error("角色续跑历史缺少工具结果");
       if (message.toolCalls?.length) {
@@ -94,7 +95,6 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
   const specs = tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
   let callsExecuted = 0;
   let duplicateHits = 0;
-  const MAX_DUPLICATE_REUSES = 6;
   let usage: ModelUsage | undefined;
   let unknownCached = false;
   for (let step = 0; step < maxSteps; step += 1) {
@@ -139,24 +139,14 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
         continue;
       }
       const cached = signatureOutputs.get(sig.signature);
-      if (cached !== undefined && (options.reuseToolResult?.(call, cached) ?? true)) {
+      if (cached && (options.reuseToolResult?.(call, cached.output) ?? true)) {
         duplicateHits += 1;
-        const content = duplicateHits <= MAX_DUPLICATE_REUSES
-          ? (() => {
-            const preview = cached !== undefined
-              ? (cached.length > 4000 ? cached.slice(0, 4000) + "\n...[已截断，完整结果见上文历史]" : cached)
-              : undefined;
-            return JSON.stringify({
-              ok: true,
-              reusedFromHistory: true,
-              note: "本角色历史中已使用完全相同参数调用过 " + call.name + "，已直接复用既有结果（未重复执行）。请基于该结果继续完成当前任务，不要再次以相同参数调用。",
-              ...(preview !== undefined ? { result: preview } : {})
-            });
-          })()
-          : JSON.stringify({
-            ok: false,
-            error: "已多次重复相同参数调用 " + call.name + "，停止复用。请立即依据已有结果输出最终 JSON 或报告阻碍。"
-          });
+        // 原结果仍在本轮历史内。长回执只指向原调用，不把同一份正文重复送进后续每一轮。
+        const content = JSON.stringify({
+          ok: true, reusedFromHistory: true, sourceCallId: cached.id,
+          ...(cached.output.length <= 1000 ? { result: cached.output } :
+            { note: "相同参数已执行，完整结果见 sourceCallId 对应的工具回执。无需重发。", preview: cached.output.slice(0, 240) })
+        });
         history.push({ role: "tool", content, toolCallId: call.id, toolName: call.name, toolExecuted: false, toolStatus: "completed" });
         continue;
       }
@@ -178,7 +168,8 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
       const end = Date.now();
       toolMs += end - start;
       if (outcome?.stateChanged) signatureOutputs.clear();
-      if (!failed && result.executed !== false && !outcome?.stateChanged) signatureOutputs.set(sig.signature, result.output);
+      else if (failed) signatureOutputs.delete(sig.signature);
+      if (!failed && result.executed !== false && !outcome?.stateChanged) signatureOutputs.set(sig.signature, { id: call.id, output: result.output });
       history.push({ role: "tool", content: result.output, toolCallId: call.id, toolName: call.name,
         toolStatus: failed ? "error" : "completed", toolExecuted: result.executed ?? true, toolOutcome: outcome, time: { start, end }, ...(result.contentParts ? { parts: result.contentParts } : {}) });
     }

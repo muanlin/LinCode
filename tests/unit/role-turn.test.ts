@@ -226,3 +226,23 @@ test("只读执行异常保留未知回执并继续同批工作，写入、显�
     }), /策略阻止/);
   }
 });
+
+test("不同查询的复用互不消耗次数，长回执指向原调用", async () => {
+  const calls = (prefix: string) => Array.from({ length: 8 }, (_, i) =>
+    ({ id: prefix + i, name: "read", rawArguments: JSON.stringify({ i }) }));
+  const result = await runRoleTurn({
+    ...options(scripted([
+      { content: "", finishReason: "tool_calls", toolCalls: calls("a") },
+      { content: "", finishReason: "tool_calls", toolCalls: calls("b") },
+      { content: "done", finishReason: "stop" }
+    ], [])), maxToolCalls: 20,
+    execute: async c => ({ callId: c.id, toolName: c.name, ok: true, output: "a".repeat(9000) })
+  });
+  assert.equal(result.timing?.reused, 8);
+  for (const [i, call] of calls("b").entries()) {
+    const msg = result.history.find(m => m.toolCallId === call.id);
+    assert.ok(msg && msg.content.length < 600 && msg.toolExecuted === false);
+    assert.equal(JSON.parse(msg.content).sourceCallId, "a" + i);
+    assert.equal(JSON.parse(msg.content).ok, true);
+  }
+});
