@@ -66,6 +66,8 @@ export interface PluginInventorySeed {
   description?: string | undefined;
   category?: string | undefined;
   categoryLabel?: string | undefined;
+  icon?: readonly string[] | undefined;
+  color?: string | undefined;
   source: PluginSourceKind;
   enabled: boolean;
   modulePath?: string | undefined;
@@ -130,6 +132,8 @@ function formatStateBadge(record: ManagedPluginRecord): string {
 function buildPluginDetailLines(record: ManagedPluginRecord): string[] {
   const lines = [
     `ID       : ${record.id}`,
+    ...(record.displayName ? [`显示名称 : ${record.displayName}`] : []),
+    ...(record.categoryLabel || record.category ? [`分类     : ${record.categoryLabel ?? record.category}`] : []),
     `版本     : ${record.version}`,
     `来源     : ${record.source}${record.protected ? " (核心受保护)" : ""}`,
     `开关     : ${record.enabled ? "已启用" : "已禁用"}`,
@@ -182,6 +186,10 @@ export function buildPluginsModalSpec(
       items.push({ id: `__header_${group.title}`, label: group.title, isHeader: true });
       for (const rec of group.list) {
         const descParts: string[] = [];
+        const catText = rec.categoryLabel ?? rec.category;
+        if (catText) {
+          descParts.push(`[${catText}]`);
+        }
         if (rec.modulePath) {
           descParts.push(rec.modulePath);
         } else if (rec.provides.length > 0) {
@@ -195,7 +203,7 @@ export function buildPluginsModalSpec(
         }
         items.push({
           id: rec.id,
-          label: rec.id,
+          label: rec.displayName ? `${rec.displayName} (${rec.id})` : rec.id,
           description: descParts.join(" · ") || `v${rec.version}`,
           badge: formatStateBadge(rec)
         });
@@ -252,11 +260,11 @@ export function buildPluginsModalSpec(
       if (actionKey === "s") {
         try {
           const scan = await manager.rescanLocalPlugins();
-          const msg =
-            scan.errors.length > 0
-              ? `扫描完成: 发现 ${scan.discoveredIds.length} 个，失败 ${scan.errors.length} 个`
-              : `扫描完成: 发现 ${scan.discoveredIds.length} 个本地插件`;
-          refreshModal(msg);
+          const removedCount = scan.removedIds?.length ?? 0;
+          const parts = [`发现 ${scan.discoveredIds.length} 个`];
+          if (removedCount > 0) parts.push(`移除 ${removedCount} 个`);
+          if (scan.errors.length > 0) parts.push(`失败 ${scan.errors.length} 个`);
+          refreshModal(`扫描完成: ${parts.join("，")}`);
         } catch (err: unknown) {
           dialog?.updateModal({
             statusMessage: `✗ 扫描失败: ${err instanceof Error ? err.message : String(err)}`
@@ -371,7 +379,9 @@ export function createPluginManagerPlugin(
           displayName: seed.displayName,
           description: seed.description,
           category: seed.category,
-          categoryLabel: seed.categoryLabel
+          categoryLabel: seed.categoryLabel,
+          icon: seed.icon,
+          color: seed.color
         };
         if (seed.loadError) {
           return {
@@ -493,6 +503,8 @@ export function createPluginManagerPlugin(
           seed.description = def.description;
           seed.category = def.category;
           seed.categoryLabel = def.categoryLabel;
+          seed.icon = def.icon;
+          seed.color = def.color;
           seed.provides = (def.provides ?? []).map((k) => k.id);
           seed.requires = (def.requires ?? []).map((k) => k.id);
           return def;
@@ -506,6 +518,8 @@ export function createPluginManagerPlugin(
         seed.description = builtin.description;
         seed.category = builtin.category;
         seed.categoryLabel = builtin.categoryLabel;
+        seed.icon = builtin.icon;
+        seed.color = builtin.color;
         seed.provides = (builtin.provides ?? []).map((k) => k.id);
         seed.requires = (builtin.requires ?? []).map((k) => k.id);
         return builtin;
@@ -520,12 +534,12 @@ export function createPluginManagerPlugin(
             records.push(toRecord(seed));
           }
           for (const rt of controller.listRuntimePlugins()) {
-            if (!seen.has(rt.id)) {
+            if (!seen.has(rt.id) && rt.state !== "disposed") {
               records.push({
                 id: rt.id,
                 version: rt.version,
                 source: "discovered",
-                enabled: rt.state !== "disposed",
+                enabled: true,
                 state: rt.state,
                 provides: rt.provides,
                 requires: rt.requires,
@@ -544,14 +558,14 @@ export function createPluginManagerPlugin(
             return toRecord(seed);
           }
           const rt = controller.getRuntimeInfo(id);
-          if (!rt) {
+          if (!rt || rt.state === "disposed") {
             return undefined;
           }
           return {
             id: rt.id,
             version: rt.version,
             source: "discovered",
-            enabled: rt.state !== "disposed",
+            enabled: true,
             state: rt.state,
             provides: rt.provides,
             requires: rt.requires,
@@ -650,7 +664,7 @@ export function createPluginManagerPlugin(
 
         async rescanLocalPlugins(): Promise<PluginScanResult> {
           if (!controller.autoDiscoverEnabled) {
-            return { scannedDirs: [], discoveredIds: [], errors: [] };
+            return { scannedDirs: [], discoveredIds: [], removedIds: [], errors: [] };
           }
 
           const { scannedDirs, candidates } = await scanLocalPluginFiles({
@@ -658,7 +672,9 @@ export function createPluginManagerPlugin(
             dirs: controller.autoDiscoverDirs
           });
 
+          const candidatePaths = new Set(candidates.map((c) => c.relPath));
           const discoveredIds: string[] = [];
+          const removedIds: string[] = [];
           const errors: Array<{ path: string; error: string }> = [];
           let changed = false;
 
@@ -695,6 +711,8 @@ export function createPluginManagerPlugin(
                 description: def.description,
                 category: def.category,
                 categoryLabel: def.categoryLabel,
+                icon: def.icon,
+                color: def.color,
                 source: "discovered",
                 enabled: !isDisabled,
                 modulePath: candidate.relPath,
@@ -725,11 +743,29 @@ export function createPluginManagerPlugin(
             }
           }
 
-          if (changed) {
-            await ctx.emit("plugins:changed", { action: "rescan", discoveredIds });
+          // 清理已从磁盘移除的本地自动发现插件
+          for (const [id, seed] of Array.from(inventory.entries())) {
+            if (seed.source !== "discovered" || !seed.modulePath || candidatePaths.has(seed.modulePath)) {
+              continue;
+            }
+            const rt = controller.getRuntimeInfo(id);
+            if (rt && rt.state !== "disposed") {
+              try {
+                await controller.unmountPlugin(id);
+              } catch {
+                // 卸载失败时仍移除失效清单记录
+              }
+            }
+            inventory.delete(id);
+            removedIds.push(id);
+            changed = true;
           }
 
-          return { scannedDirs, discoveredIds, errors };
+          if (changed) {
+            await ctx.emit("plugins:changed", { action: "rescan", discoveredIds, removedIds });
+          }
+
+          return { scannedDirs, discoveredIds, removedIds, errors };
         },
 
         async mountExternalPlugin(req): Promise<ManagedPluginRecord> {
@@ -755,6 +791,8 @@ export function createPluginManagerPlugin(
             description: def.description,
             category: def.category,
             categoryLabel: def.categoryLabel,
+            icon: def.icon,
+            color: def.color,
             source: existing?.source ?? "discovered",
             enabled: true,
             modulePath: relPath,
@@ -847,8 +885,9 @@ export function createPluginManagerPlugin(
 
               if (sub === "scan" || sub === "rescan") {
                 const scan = await service.rescanLocalPlugins();
+                const removedCount = scan.removedIds?.length ?? 0;
                 io.info(
-                  `扫描目录 [${scan.scannedDirs.join(", ") || "(无)"}]：发现 ${scan.discoveredIds.length} 个本地插件${scan.errors.length > 0 ? `，${scan.errors.length} 个加载失败` : ""}。`
+                  `扫描目录 [${scan.scannedDirs.join(", ") || "(无)"}]：发现 ${scan.discoveredIds.length} 个本地插件${removedCount > 0 ? `，移除 ${removedCount} 个已删除插件` : ""}${scan.errors.length > 0 ? `，${scan.errors.length} 个加载失败` : ""}。`
                 );
                 for (const err of scan.errors) {
                   io.warn(`  ${err.path}: ${err.error}`);

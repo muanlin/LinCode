@@ -21,6 +21,12 @@
 | `id` | `string` | 是 | 全局唯一插件标识（例如 `"acme-metrics"`） |
 | `version` | `string` | 是 | 插件语义化版本号（例如 `"1.0.0"`） |
 | `apiVersion` | `string` | 是 | 目标宿主协议版本（当前为 `PLUGIN_API_VERSION = "1.0"`，校验采用主版本一致且次版本 `<=` 宿主） |
+| `displayName` | `string` | 否 | 插件展示名称（供 Web UI 与 TUI `/plugins` 使用） |
+| `description` | `string` | 否 | 插件简介说明 |
+| `category` | `string` | 否 | 插件分类 ID（如 `"tools"` / `"core"` / `"other"` 或任意自定义分类 ID） |
+| `categoryLabel` | `string` | 否 | 自定义分类的显示名称（前端自动据此动态生成页签与分组） |
+| `icon` | `readonly string[]` | 否 | 可选 SVG `path` 数据数组（`24x24` 线框图标），用于插件卡片自定义图标 |
+| `color` | `string` | 否 | 可选十六进制主题色（`#RGB` / `#RRGGBB` / `#RRGGBBAA`） |
 | `provides` | `readonly ServiceKey<unknown>[]` | 否 | 声明本插件提供的单值服务键；未声明而调用 `ctx.provide()` 或 `activate()` 结束未提供均会报错回滚 |
 | `requires` | `readonly ServiceKey<unknown>[]` | 否 | 强依赖服务键；`startAll` 中缺失直接拒启，`mount` 中缺失则进入 `dormant` 休眠态并在就绪后自动激活 |
 | `optionalRequires` | `readonly ServiceKey<unknown>[]` | 否 | 可选依赖服务键；通过 `ctx.getOptional(key)` 安全读取 |
@@ -96,6 +102,7 @@ export interface ToolMetadata {
   readonly readOnly?: boolean;
   readonly category?: "core" | "tool" | "mcp" | "plugin";
   readonly hidden?: boolean;
+  readonly group?: { readonly id: string; readonly label: string };
   readonly shortDescription?: string;
 }
 
@@ -115,7 +122,7 @@ export interface ToolRichOutput {
 ## 6. 多模态消息与 Web UI 扩展契约
 
 - **多模态与文件附件（[src/contracts/model.ts](../src/contracts/model.ts)）**：`ChatMessage` 保留 `content: string` 向下兼容，新增可选 `parts?: readonly ContentPart[]`（支持 `text`、`image` base64/URL 以及 `file` text/base64/path）；`AgentRunner.runTurn(userInput, signal?, { attachments })` 自动经 `path-guard` 安全物化工作区路径附件并在 OpenAI 兼容与 Anthropic Provider 中原生序列化。
-- **Web UI 插件扩展点（[src/contracts/services/ui.ts](../src/contracts/services/ui.ts)）**：业务插件可通过 `WebServerService.registerRoute(route)` 在 `/api/plugins/<pluginId>/<subpath>` 挂载受控路由（自动继承 Bearer Token + Host/Origin 安全鉴权），或通过 `registerPanel(panel)` 声明自定义工作台预览面板，均返回 `Disposer` 随 `PluginScope` 自动卸载。
+- **Web UI 插件扩展点（[src/contracts/services/ui.ts](../src/contracts/services/ui.ts)）**：业务插件可通过 `WebServerService.registerRoute(route)` 在 `/api/plugins/<pluginId>/<subpath>` 挂载受控路由（自动继承 Bearer Token + Host/Origin 安全鉴权），或通过 `registerPanel(panel)` 声明自定义工作台预览面板，均返回 `Disposer` 随 `PluginScope` 自动卸载。下游项目可通过 `web-ui.config.pluginCatalog`（`categories`、`toolCatalogTitle`、`toolCatalogStages`）声明式定制插件分类名称/配色/顺序及通用工具目录的阶段映射；`POST /api/plugins/rescan` 可在运行中热扫描自动发现目录并自动卸载已从磁盘移除的插件。
 
 角色调用可通过 RoleTurnOptions.reasoningEffort 指定 low、high 或 max。框架仅传入当次 ModelRequest，适配器按模型能力处理，省略时沿用提供方设置。
 

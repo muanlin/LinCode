@@ -115,6 +115,10 @@ function repairObject(args: Record<string, unknown>, schema: unknown, depth: num
       properties[key] === undefined &&
       (key === "_omittedArgs" || key === "_originalChars" || key === "_omitted" || key === "_omittedKeys")
     ) {
+      if ((key === "_omittedArgs" || key === "_omittedKeys") && Array.isArray(value)) {
+        const missing = value.filter(k => typeof k === "string" && !Object.hasOwn(args, k));
+        if (missing.length) throw new Error("历史参数已省略 " + missing.join(", ") + "，请按工具定义重传完整参数，禁止复制压缩标记");
+      }
       delete result[key];
       changed = true;
       continue;
@@ -140,10 +144,9 @@ function repairObject(args: Record<string, unknown>, schema: unknown, depth: num
     if (coerced !== value) {
       result[key] = coerced;
       changed = true;
-      continue;
     }
-    if (type === "object" && isSchemaObject(value) && depth < 3) {
-      const nested = repairObject(value, childSchema, depth + 1);
+    if (type === "object" && isSchemaObject(coerced) && depth < 3) {
+      const nested = repairObject(coerced, childSchema, depth + 1);
       if (nested.changed) {
         result[key] = nested.value;
         changed = true;
@@ -152,7 +155,7 @@ function repairObject(args: Record<string, unknown>, schema: unknown, depth: num
     }
     if (
       type === "array" &&
-      Array.isArray(value) &&
+      Array.isArray(coerced) &&
       depth < 3 &&
       isSchemaObject(childSchema) &&
       isSchemaObject(childSchema["items"]) &&
@@ -160,7 +163,7 @@ function repairObject(args: Record<string, unknown>, schema: unknown, depth: num
     ) {
       const itemSchema = childSchema["items"];
       let arrayChanged = false;
-      const repairedItems = value.map((elem) => {
+      const repairedItems = coerced.map((elem) => {
         if (!isSchemaObject(elem)) return elem;
         const nested = repairObject(elem, itemSchema, depth + 1);
         if (nested.changed) {
@@ -199,7 +202,7 @@ export function parseToolArgumentText(raw: string): unknown {
 }
 
 /**
- * 解析工具名别名并修复参数；不抛错，无法可靠修复时原样返回。
+ * 解析工具名别名并修复参数；无法可靠修复时原样返回，明确缺失的压缩参数禁止重放。
  */
 export function repairToolCall(
   toolName: string,

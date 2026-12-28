@@ -285,6 +285,12 @@ describe("P14-2 本地插件自动发现与开关管理", () => {
       assert.ok(scan.discoveredIds.includes("new-later"));
       assert.ok(rt2.getService(ToolRegistryKey).get("later_fn"));
 
+      await rm(join(pluginsDir, "new-later.ts"), { force: true });
+      const scanAfterRemove = await mgr2.rescanLocalPlugins();
+      assert.ok(scanAfterRemove.removedIds?.includes("new-later"));
+      assert.equal(mgr2.getPlugin("new-later"), undefined);
+      assert.equal(rt2.getService(ToolRegistryKey).get("later_fn"), undefined);
+
       await rt2.shutdown();
     } finally {
       await rm(dir, { recursive: true, force: true });

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.7.1",
-  "generatedAt": "2026-12-28T10:31:18.441Z",
+  "version": "1.7.2",
+  "generatedAt": "2026-12-28T12:13:10.910Z",
   "minNodeVersion": "24.0.0",
   "pluginApiVersion": "1.0",
   "repo": "muanlin/LinCode",
@@ -837,8 +837,8 @@
     },
     "src/bootstrap.ts": {
       "module": "app",
-      "sha256": "4495e38cb53cd1ae71c3c26ab11fc246141f05650f42a6f00ecae558598cc96e",
-      "size": 31858
+      "sha256": "241668858632dd450fd10262500b283a37d77242cfcef5fe3c7dd2b369185a87",
+      "size": 32254
     },
     "src/catalog.ts": {
       "module": "app",
@@ -917,8 +917,8 @@
     },
     "src/contracts/plugin.ts": {
       "module": "kernel",
-      "sha256": "74d31e5302e8afbcea8622eb53e99063b019febfeb72187937c963e201d181be",
-      "size": 6650
+      "sha256": "7d3b8566ab012db2321d061e9774c2133ebc81e2882db50fa8992fcbbd2b6d05",
+      "size": 6738
     },
     "src/contracts/services.ts": {
       "module": "kernel",
@@ -932,23 +932,23 @@
     },
     "src/contracts/services/core.ts": {
       "module": "kernel",
-      "sha256": "17203d9f5629d42291625ba17a521fb4dc93324e93d509110688ca54fe259077",
-      "size": 10506
+      "sha256": "6e8b527782cd6eebb8f158f64c5700a051ac0405c641d1e954bf91dfff5e1b05",
+      "size": 10615
     },
     "src/contracts/services/runtime-ext.ts": {
       "module": "kernel",
-      "sha256": "cc970f85de242bee6a9575ff9a125a173b0de70bacc1acf9e22f98e8c12c5100",
-      "size": 8550
+      "sha256": "a351d33d483166bf05c912470621238273d55bec55425f7c9f99572504d445f0",
+      "size": 8666
     },
     "src/contracts/services/ui.ts": {
       "module": "kernel",
-      "sha256": "44d2dc6655d3dc56cb6055507bfa7120d1ae01ad9f2c0fcbca15808a990609e2",
-      "size": 8579
+      "sha256": "ccd524f5a61087cca73dcd00b690453ca5f6448b13e7ed1692531df4a62d79a0",
+      "size": 9529
     },
     "src/contracts/tool.ts": {
       "module": "kernel",
-      "sha256": "5f1cf7146779cf841e275ec43632a0ecfc3965733b7dc036edbeb29319852989",
-      "size": 5196
+      "sha256": "a565a885b27c248335faba8ec551b6e2297db23471a2147cc44def4923a4d13f",
+      "size": 5376
     },
     "src/core/glob-match.ts": {
       "module": "kernel",
@@ -1182,8 +1182,8 @@
     },
     "src/plugins/context-basic.ts": {
       "module": "plugin:context-basic",
-      "sha256": "23d295f758613c4bdc34770149a66f15504231876878617cdc4feb5718599433",
-      "size": 19308
+      "sha256": "5cf4e5c2a3b9f6c961ed3924103faa887fe38281d347c0a8cdf9193bdba71b14",
+      "size": 20408
     },
     "src/plugins/context-nested-rules.ts": {
       "module": "plugin:context-nested-rules",
@@ -1242,8 +1242,8 @@
     },
     "src/plugins/plugin-manager.ts": {
       "module": "plugin:plugin-manager",
-      "sha256": "5666b9b5e476031fbca0b754c761ce6eb4a16e542f6337196729a68ab6fbb3c8",
-      "size": 33411
+      "sha256": "8fc6e00ebae8e8a6c446dccd30542a2561f1b487bce34f77cf606a940f9f85cb",
+      "size": 35246
     },
     "src/plugins/policy-local.ts": {
       "module": "plugin:policy-local",
@@ -1317,8 +1317,8 @@
     },
     "src/plugins/task-plan.ts": {
       "module": "plugin:task-plan",
-      "sha256": "ace7d943e57674f02db7a525d7412b5d36b1a992ee10328a701d44887a0c504b",
-      "size": 23884
+      "sha256": "c8d82839606b2e05d6cc285720c7311d4256bf6fdd88ff16da4d791e4e235db3",
+      "size": 23942
     },
     "src/plugins/tool-calculator.ts": {
       "module": "plugin:tool-calculator",
@@ -1382,8 +1382,8 @@
     },
     "src/plugins/tools.ts": {
       "module": "plugin:tools",
-      "sha256": "4ed8bcc372998d995b102a5d4db4f6f16d98205b9bd81c281538e11767b6d069",
-      "size": 26376
+      "sha256": "9ddde96e7a98ea41f85838996c12c9841df5ea1fe297faba92e72ca5c1ee4cac",
+      "size": 26690
     },
     "src/plugins/trajectory.ts": {
       "module": "plugin:trajectory",
@@ -1397,8 +1397,8 @@
     },
     "src/plugins/web-ui.ts": {
       "module": "plugin:web-ui",
-      "sha256": "74a91cccb2f715f5c00d483138ff82fd51395cd15bf1e1b53a3349afd95d2e9a",
-      "size": 19856
+      "sha256": "c68d8e43f66021b5a29a077672fd755bef8d1b32894383c4c28fa882556c7bdc",
+      "size": 22835
     },
     "src/rag/bm25-index.ts": {
       "module": "rag",
@@ -1427,8 +1427,8 @@
     },
     "src/runtime/dsh-compat.ts": {
       "module": "kernel",
-      "sha256": "a627da2d41cae3bf2f8d024787af140ca5a6d4b5e79a36ce6f7891ebfcfeb6cc",
-      "size": 15791
+      "sha256": "1432b59b0075ce4035b3f3ca6623473d1f347b59c701b059da9337d9f8f46efd",
+      "size": 16508
     },
     "src/runtime/event-bus.ts": {
       "module": "kernel",
@@ -1492,8 +1492,8 @@
     },
     "src/sdk.ts": {
       "module": "kernel",
-      "sha256": "5739f153d71ff4573b9d1f18c5c8d724e95968b9894b8061db1cef82e01ef057",
-      "size": 5627
+      "sha256": "d1cf56500224997f45661f517f979b8d1a68b910c0db3cbe37d432b2679126fe",
+      "size": 5714
     },
     "src/storage/fork-helper.ts": {
       "module": "storage",
@@ -1557,8 +1557,8 @@
     },
     "src/tools/arg-repair.ts": {
       "module": "tools",
-      "sha256": "7eda73721c35b40e83e914b4854050974d1c4522578d30c1cf8483d9f31288a2",
-      "size": 7264
+      "sha256": "1fa8e57ecf2398aae9c1e7754f50bfff8ec84fba737df476feb33f32f0b4f9cf",
+      "size": 7638
     },
     "src/tools/atomic-write.ts": {
       "module": "tools",
@@ -1672,8 +1672,8 @@
     },
     "src/tools/schema-validator.ts": {
       "module": "tools",
-      "sha256": "b72f941eef3dbe12bd8c9825b3ef2980362c5eb244b785a5f2ee8532b38acd57",
-      "size": 3901
+      "sha256": "844ffef1d80d16975b2492f636dcb1158fdf981f1ffdc3a6a18831f6d9ca4259",
+      "size": 5749
     },
     "src/tools/secret-redact.ts": {
       "module": "tools",
@@ -1787,8 +1787,8 @@
     },
     "src/web/api-router.ts": {
       "module": "web",
-      "sha256": "04fb86e68f812e9d908d14917fa62aa98ee50fececa7ccc8ed536bbfe6f500a7",
-      "size": 53674
+      "sha256": "16bc738ccfb71affb1b98adf6ce5305015059214d7c7a323bea1faaee0df34bd",
+      "size": 54804
     },
     "src/web/approval-bridge.ts": {
       "module": "web",
@@ -1797,8 +1797,8 @@
     },
     "src/web/public/app.js": {
       "module": "web",
-      "sha256": "1dc31eab9cd9fc21983aa9f3d8cf6828bd21aedaf1e06da78b479332ab9ae250",
-      "size": 191105
+      "sha256": "64a232979da972920f5f616788dba0e49022fbb171c95c8e39be4f26137a1f4a",
+      "size": 195796
     },
     "src/web/public/favicon.svg": {
       "module": "web",
@@ -1807,13 +1807,13 @@
     },
     "src/web/public/formatters.js": {
       "module": "web",
-      "sha256": "d5104772cf3514c1f1a82eb1e4871f285975220a407e98b1c3100120252dc160",
-      "size": 13090
+      "sha256": "f0d32d9613da89edc87c76d9f1ed52704ac518b64c14aa95322e28d97bcc25ee",
+      "size": 18758
     },
     "src/web/public/index.html": {
       "module": "web",
-      "sha256": "94fe288af6fdff4ee2d6baf056fb2a1f998f8a2b0e482a2b72e01bfc8034d95a",
-      "size": 32747
+      "sha256": "066b8b052a42664046005f047f783337febc697e68e308fecbc8a92cbff2ff69",
+      "size": 32004
     },
     "src/web/public/markdown.js": {
       "module": "web",
@@ -1827,8 +1827,8 @@
     },
     "src/web/public/modals.js": {
       "module": "web",
-      "sha256": "cdd31b352f1383b65ff5674a93552a7b1d36e722e7223566e0eeb3262bdb0ffc",
-      "size": 51084
+      "sha256": "f71e0e1d46a05336ddf50ffcb32dc0295bef5541d0dd0e1b74ffd3a898ec88e5",
+      "size": 50331
     },
     "src/web/public/prompt-dock.js": {
       "module": "web",
@@ -1837,13 +1837,13 @@
     },
     "src/web/public/state.js": {
       "module": "web",
-      "sha256": "47008a37355031611e16b7623321a0b0df2922e0efbd616fa587ee120ddf340b",
-      "size": 4159
+      "sha256": "abc808a1affa568cd24163da9aad566b7e437c2f890a9dc7cffcfc3b7d93673d",
+      "size": 4201
     },
     "src/web/public/styles.css": {
       "module": "web",
-      "sha256": "1b5688a7b08f556a00763e3bebea1a67d299df7fc33bfbbb9f9ae2c99511210f",
-      "size": 85523
+      "sha256": "b03c5707316c6f84367c37f4401831a0b60af9aff6654df628bd7942c8fae94e",
+      "size": 85396
     },
     "src/web/public/transcript.js": {
       "module": "web",

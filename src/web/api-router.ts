@@ -35,6 +35,7 @@ import type {
   ToolRegistry,
   TrajectoryService,
   WebPanelSpec,
+  WebPluginCatalogConfig,
   WebPluginRoute,
   WebSettingsSectionSpec
 } from "../contracts/services.ts";
@@ -94,6 +95,7 @@ export interface WebApiDeps {
     readonly stateDir?: string | undefined;
     readonly welcomeChips?: readonly { readonly label: string; readonly prompt: string }[] | undefined;
   } | undefined;
+  pluginCatalog?: WebPluginCatalogConfig | undefined;
   hostCheck: { host: string; port: number; allowRemote: boolean };
   /** 异步 Turn 失败时的脱敏日志出口（不含令牌） */
   onTurnError?: ((message: string, sessionId?: string) => void) | undefined;
@@ -1073,7 +1075,32 @@ export function createWebApiHandler(
 
     if (method === "GET" && pathname === "/api/plugins") {
       const plugins: readonly ManagedPluginRecord[] = deps.pluginManager?.listPlugins() ?? [];
-      sendJson(res, 200, { plugins });
+      const toolGroups = deps.toolRegistry?.list().flatMap(({ name, metadata, description }) =>
+        metadata?.group && !metadata.hidden ? [{
+          name, group: metadata.group, summary: metadata.shortDescription, description
+        }] : []) ?? [];
+      sendJson(res, 200, {
+        plugins,
+        toolGroups,
+        ...(deps.pluginCatalog ? { pluginCatalog: deps.pluginCatalog } : {})
+      });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/plugins/rescan") {
+      const manager = requireService(deps.pluginManager, "插件管理");
+      const scan = await manager.rescanLocalPlugins();
+      const toolGroups = deps.toolRegistry?.list().flatMap(({ name, metadata, description }) =>
+        metadata?.group && !metadata.hidden ? [{
+          name, group: metadata.group, summary: metadata.shortDescription, description
+        }] : []) ?? [];
+      sendJson(res, 200, {
+        ok: true,
+        ...scan,
+        plugins: manager.listPlugins(),
+        toolGroups,
+        ...(deps.pluginCatalog ? { pluginCatalog: deps.pluginCatalog } : {})
+      });
       return;
     }
 

@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
-import { ContextBuilderKey } from "../../src/contracts/services.ts";
+import { ContextBuilderKey, ToolRegistryKey } from "../../src/contracts/services.ts";
 import type { ChatMessage } from "../../src/contracts/model.ts";
 
 test("P6-4 上下文裁剪与工具输出截断测试", async (t) => {
@@ -212,7 +212,8 @@ test("historicalToolArgChars 与 historicalReasoningChars 仅压缩历史工具�
     // 历史第 0 组：参数被压缩为合法 JSON 且保留 projectDir，推理被精简且非空
     const oldAsst = view[2];
     assert.equal(oldAsst?.role, "assistant");
-    const oldArgs = oldAsst?.toolCalls?.[0]?.rawArguments ?? "";
+    assert.match(oldAsst.content, /仅保留部分参数/);
+  const oldArgs = oldAsst?.toolCalls?.[0]?.rawArguments ?? "";
     const parsedOldArgs = JSON.parse(oldArgs) as Record<string, unknown>;
     assert.equal(parsedOldArgs["projectDir"], "output/p0");
     assert.equal("designSpec" in parsedOldArgs, false);
@@ -289,9 +290,10 @@ test("historicalBatchSize 分桶冻结前缀以保持 KV Prefix Cache 稳定", a
 
 test("repairToolCall 自动剥离未声明的 _omittedArgs / _originalChars 压缩元字段", async () => {
   const { repairToolCall } = await import("../../src/tools/arg-repair.ts");
+  assert.throws(() => repairToolCall("demo", { _omittedArgs: ["runId"] }, () => true, () => ({})), /已省略 runId/);
   const repaired = repairToolCall(
     "eda_design_workflow",
-    { action: "verify_and_review", _omittedArgs: ["runId"], _originalChars: 330, _omitted: true, _omittedKeys: ["code"] },
+    { action: "verify_and_review", runId: "current", _omittedArgs: ["runId"], _originalChars: 330, _omitted: true, _omittedKeys: [] },
     (name) => name === "eda_design_workflow",
     () => ({ type: "object", properties: { action: { type: "string" }, runId: { type: "string" } }, additionalProperties: false })
   );
@@ -301,6 +303,25 @@ test("repairToolCall 自动剥离未声明的 _omittedArgs / _originalChars 压�
   assert.equal("_originalChars" in repaired.args, false);
   assert.equal("_omitted" in repaired.args, false);
   assert.equal("_omittedKeys" in repaired.args, false);
+});
+
+test("历史参数压缩保留短调用中的完整必填数组", async () => {
+  const runtime = await startFromAppConfig({ plugins: [
+    { id: "mode-manager" }, { id: "policy-mode" }, { id: "tools" },
+    { id: "context-basic", config: { historicalToolArgChars: 100, recentToolGroups: 1 } }
+  ] }, { includeCli: false, silentLogger: true });
+  try {
+    runtime.getService(ToolRegistryKey).register({ name: "demo", description: "demo",
+      parameters: { type: "object", required: ["items"], properties: { items: { type: "array" } } },
+      async execute() { return ""; } });
+    const rawArguments = JSON.stringify({ items: ["x".repeat(200)], goal: "a" });
+    const messages = ["first", "second"].flatMap((id): ChatMessage[] => [
+      { role: "assistant", content: "", toolCalls: [{ id, name: "demo", rawArguments }] },
+      { role: "tool", toolCallId: id, content: "ok" }
+    ]);
+    const view = runtime.getService(ContextBuilderKey).buildMessages(messages);
+    assert.equal(view[0]?.toolCalls?.[0]?.rawArguments, rawArguments);
+  } finally { await runtime.shutdown(); }
 });
 
 test("历史同参成功回执只折叠逐字相同的副本，最近失败保留恢复语义", async () => {

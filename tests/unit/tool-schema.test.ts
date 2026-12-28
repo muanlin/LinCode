@@ -90,6 +90,7 @@ test("工具参数在策略评估前完成轻量结构校验", async () => {
       ["类型错误", { mode: "fast", count: "abc" }, /'参数\.count' 必须是 number/],
       ["枚举错误", { mode: "turbo" }, /不在允许范围内/],
       ["未知字段", { mode: "fast", extra: true }, /未知字段 'extra'/],
+      ["缺失路径", { mode: "fast", items: [{}] }, /缺少必填字段 'label'.*参数\.items\[0\]/],
       ["嵌套缺失", { mode: "fast", items: [{ label: 1 }] }, /'参数\.items\[0\]\.label' 必须是 string/]
     ];
 

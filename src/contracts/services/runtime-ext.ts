@@ -116,6 +116,8 @@ export interface ManagedPluginRecord {
   description?: string | undefined;
   category?: string | undefined;
   categoryLabel?: string | undefined;
+  icon?: readonly string[] | undefined;
+  color?: string | undefined;
   source: PluginSourceKind;
   enabled: boolean;
   state: PluginLifecycleState | "disabled" | "load_error";
@@ -133,6 +135,7 @@ export interface ManagedPluginRecord {
 export interface PluginScanResult {
   scannedDirs: readonly string[];
   discoveredIds: readonly string[];
+  removedIds?: readonly string[] | undefined;
   errors: readonly { path: string; error: string }[];
 }
 

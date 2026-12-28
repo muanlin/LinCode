@@ -31,8 +31,11 @@ import {
   TrajectoryServiceKey,
   WebServerServiceKey,
   type ApprovalUiEvent,
+  type PluginCategorySpec,
   type QuestionUiEvent,
+  type ToolCatalogStageSpec,
   type WebPanelSpec,
+  type WebPluginCatalogConfig,
   type WebPluginRoute,
   type WebServerService,
   type WebSettingsSectionSpec
@@ -67,6 +70,7 @@ export interface WebUiPluginConfig {
   heartbeatIntervalMs: number;
   cwd?: string | undefined;
   brand?: WebUiBrandConfig | undefined;
+  pluginCatalog?: WebPluginCatalogConfig | undefined;
 }
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -218,6 +222,59 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         };
       }
 
+      const rawCatalog = typeof r["pluginCatalog"] === "object" && r["pluginCatalog"] !== null && !Array.isArray(r["pluginCatalog"])
+        ? (r["pluginCatalog"] as Record<string, unknown>)
+        : undefined;
+      let pluginCatalog: WebPluginCatalogConfig | undefined;
+      if (rawCatalog) {
+        const categories: PluginCategorySpec[] | undefined = Array.isArray(rawCatalog["categories"])
+          ? rawCatalog["categories"]
+              .filter((c): c is Record<string, unknown> => typeof c === "object" && c !== null && !Array.isArray(c))
+              .flatMap((c): PluginCategorySpec[] => {
+                const id = optStr(c["id"]);
+                const label = optStr(c["label"]);
+                if (!id || !label) return [];
+                const title = optStr(c["title"]);
+                const color = optStr(c["color"]);
+                const order = typeof c["order"] === "number" && Number.isFinite(c["order"]) ? c["order"] : undefined;
+                return [{
+                  id,
+                  label,
+                  ...(title ? { title } : {}),
+                  ...(color ? { color } : {}),
+                  ...(order !== undefined ? { order } : {})
+                }];
+              })
+          : undefined;
+        const toolCatalogTitle = optStr(rawCatalog["toolCatalogTitle"]);
+        const toolCatalogStages: ToolCatalogStageSpec[] | undefined = Array.isArray(rawCatalog["toolCatalogStages"])
+          ? rawCatalog["toolCatalogStages"]
+              .filter((s): s is Record<string, unknown> => typeof s === "object" && s !== null && !Array.isArray(s))
+              .flatMap((s): ToolCatalogStageSpec[] => {
+                const id = optStr(s["id"]);
+                const title = optStr(s["title"]);
+                const groups = Array.isArray(s["groups"])
+                  ? s["groups"].filter((g): g is string => typeof g === "string" && g.trim() !== "").map((g) => g.trim())
+                  : [];
+                if (!id || !title || groups.length === 0) return [];
+                const color = optStr(s["color"]);
+                return [{
+                  id,
+                  title,
+                  ...(color ? { color } : {}),
+                  groups
+                }];
+              })
+          : undefined;
+        if ((categories && categories.length > 0) || toolCatalogTitle || (toolCatalogStages && toolCatalogStages.length > 0)) {
+          pluginCatalog = {
+            ...(categories && categories.length > 0 ? { categories } : {}),
+            ...(toolCatalogTitle ? { toolCatalogTitle } : {}),
+            ...(toolCatalogStages && toolCatalogStages.length > 0 ? { toolCatalogStages } : {})
+          };
+        }
+      }
+
       return {
         host,
         port,
@@ -227,7 +284,8 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         maxBodyBytes: readPositiveInt(r["maxBodyBytes"], 262_144, 1024, 64 * 1024 * 1024, "maxBodyBytes"),
         heartbeatIntervalMs: readPositiveInt(r["heartbeatIntervalMs"], 15_000, 1000, 300_000, "heartbeatIntervalMs"),
         ...(rawCwd ? { cwd: resolve(rawCwd) } : {}),
-        ...(brand ? { brand } : {})
+        ...(brand ? { brand } : {}),
+        ...(pluginCatalog ? { pluginCatalog } : {})
       };
     },
 
@@ -301,6 +359,7 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         publicDir,
         cwd: config.cwd ?? process.cwd(),
         ...(config.brand ? { brand: config.brand } : {}),
+        ...(config.pluginCatalog ? { pluginCatalog: config.pluginCatalog } : {}),
         hostCheck,
         onTurnError: (message, sessionId) => {
           ctx.logger.error(`对话回合执行失败: ${message}`);

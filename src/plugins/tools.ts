@@ -179,7 +179,7 @@ function parseArgs(raw: string): Record<string, unknown> {
       trimmed.length > 0 && (!trimmed.endsWith("}") || /Unexpected end of JSON|Unterminated string/i.test(String(err)));
     if (looksTruncated) {
       throw new Error(
-        `工具参数不是合法的 JSON（疑似输出截断，已接收 ${raw.length} 字符）。请缩小单次参数体积、拆分写入或改用 edit_file 增量修改。`
+        `工具参数不是合法的 JSON（疑似输出截断，已接收 ${raw.length} 字符）。未执行。请按定义缩小单批输入并重新传入完整 JSON，不要重放残缺参数。`
       );
     }
     throw new Error("工具参数不是合法的 JSON");
@@ -285,6 +285,7 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
       };
 
       const registry: ToolRegistry = {
+        maxOutputChars: config.maxOutputChars,
         register(tool: ToolDefinition): Disposer {
           if (map.has(tool.name)) {
             throw new Error(`工具 '${tool.name}' 已注册，禁止重复注册`);
@@ -341,7 +342,7 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
             const matches = (exact.length ? exact : tools)
               .map((tool) => {
                 const name = tool.name.toLowerCase();
-                const text = `${name}\n${tool.description}\n${tool.metadata?.category ?? ""}`.toLowerCase();
+                const text = `${name}\n${tool.description}\n${tool.metadata?.category ?? ""}\n${tool.metadata?.group?.id ?? ""} ${tool.metadata?.group?.label ?? ""} ${tool.metadata?.shortDescription ?? ""}`.toLowerCase();
                 const score = name === query ? terms.length + 2 : text.includes(query) ? terms.length + 1
                   : terms.filter((term) => text.includes(term)).length;
                 return { tool, score };
@@ -589,7 +590,8 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
                 artifacts
               });
             }
-            if (repairNotes.length > 0) {
+            // JSON 回执由发现器和业务工作流直接解析。追加文字会破坏协议。
+            if (repairNotes.length > 0 && !/^[\s]*[\[{]/.test(output)) {
               output = truncateToolOutput(
                 `${output}\n\n[调用纠正]\n${repairNotes.join("\n")}`,
                 config.maxOutputChars

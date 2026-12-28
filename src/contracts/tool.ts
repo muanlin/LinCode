@@ -8,6 +8,7 @@ export interface JsonSchemaObject {
   type: "object";
   properties: Record<string, unknown>;
   required?: string[];
+  anyOf?: { required: string[] }[];
   additionalProperties?: boolean;
 }
 
@@ -106,6 +107,8 @@ export interface ToolMetadata {
   readonly category?: "core" | "tool" | "mcp" | "plugin" | undefined;
   /** 是否在交互界面默认工具列表中隐藏 */
   readonly hidden?: boolean | undefined;
+  /** 业务工具分组，供目录与检索使用，不影响权限。 */
+  readonly group?: { readonly id: string; readonly label: string };
   /** 用于 UI 紧凑面板显示的简短中文/英文摘要 */
   readonly shortDescription?: string | undefined;
 }

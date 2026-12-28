@@ -98,6 +98,12 @@ export interface DshPluginSpec<TConfig = unknown> {
   readonly name?: string | undefined;
   readonly id?: string | undefined;
   readonly version?: string | undefined;
+  readonly displayName?: string | undefined;
+  readonly description?: string | undefined;
+  readonly category?: string | undefined;
+  readonly categoryLabel?: string | undefined;
+  readonly icon?: readonly string[] | undefined;
+  readonly color?: string | undefined;
   readonly inject?: DshInjectSpec | undefined;
   readonly provide?: readonly (string | ServiceKey<unknown>)[] | undefined;
   readonly validateConfig?: ((raw: unknown) => TConfig) | undefined;
@@ -302,6 +308,12 @@ export function adaptDshPlugin<TConfig = unknown>(
     id,
     version: spec.version ?? "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    ...(spec.displayName !== undefined ? { displayName: spec.displayName } : {}),
+    ...(spec.description !== undefined ? { description: spec.description } : {}),
+    ...(spec.category !== undefined ? { category: spec.category } : {}),
+    ...(spec.categoryLabel !== undefined ? { categoryLabel: spec.categoryLabel } : {}),
+    ...(spec.icon !== undefined ? { icon: spec.icon } : {}),
+    ...(spec.color !== undefined ? { color: spec.color } : {}),
     requires: required.length > 0 ? required : undefined,
     optionalRequires: optional.length > 0 ? optional : undefined,
     provides: provides.length > 0 ? provides : undefined,

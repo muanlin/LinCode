@@ -663,10 +663,12 @@ export async function openPluginsModal(pushHistory = false) {
     if (matched.length === 0) continue;
     items.push({ id: `__hdr_${g.key}`, label: `${g.label} (${matched.length})`, isHeader: true });
     for (const p of matched) {
+      const catText = p.categoryLabel || p.category;
+      const titleText = p.displayName ? `${p.displayName} (${p.id})` : p.id;
       items.push({
         id: p.id,
-        label: p.id,
-        description: `v${p.version}${p.permissionTier ? ` · ${p.permissionTier}` : ""}${p.error ? ` · ${p.error}` : ""}`,
+        label: titleText,
+        description: `${catText ? `[${catText}] · ` : ""}v${p.version}${p.permissionTier ? ` · ${p.permissionTier}` : ""}${p.error ? ` · ${p.error}` : ""}`,
         badge: `${p.state}${p.protected ? " · 核心" : ""}`,
         badgeWarn: p.state !== "active",
         plugin: p
@@ -699,6 +701,17 @@ export async function openPluginsModal(pushHistory = false) {
           if (!item?.plugin) return;
           await post(`/api/plugins/${encodeURIComponent(item.id)}/reload`);
           showToast(`已热重载 ${item.id}`);
+          await openPluginsModal(false);
+        }
+      },
+      {
+        label: "扫描目录",
+        onClick: async () => {
+          const res = await post("/api/plugins/rescan", {});
+          const parts = [`发现 ${(res.discoveredIds ?? []).length} 个`];
+          if ((res.removedIds ?? []).length > 0) parts.push(`移除 ${res.removedIds.length} 个`);
+          if ((res.errors ?? []).length > 0) parts.push(`失败 ${res.errors.length} 个`);
+          showToast(`扫描完成: ${parts.join("，")}`);
           await openPluginsModal(false);
         }
       }
@@ -937,7 +950,7 @@ export function openDoctorModal(pushHistory = false) {
 function resolveUpdaterApiBase() {
   const sections = Array.isArray(state.settingsSections) ? state.settingsSections : [];
   const match = sections.find(
-    (s) => s && (s.id === "lineda-updater" || (typeof s.statusApiPath === "string" && /\/api\/plugins\/[^/]+-updater\/status$/.test(s.statusApiPath)))
+    (s) => s && typeof s.statusApiPath === "string" && /\/api\/plugins\/[^/]+-updater\/status$/.test(s.statusApiPath)
   );
   if (!match || typeof match.statusApiPath !== "string") return null;
   const base = match.statusApiPath.replace(/\/status$/, "");
@@ -1025,6 +1038,9 @@ export function handleUpdaterSseEvent(eventName, payload) {
     }
     if (payload.status !== "running" && !payload.restarting) {
       stopUpdaterPolling();
+      if (payload.status === "idle") {
+        void refreshUpdaterStatusQuiet();
+      }
     }
     return;
   }
@@ -1048,18 +1064,29 @@ export function handleUpdaterSseEvent(eventName, payload) {
   }
 }
 
-let activeUpdateTab = "notes";
-
 function computeUpdateProgressPercent(job) {
   if (!job || typeof job !== "object") return 0;
+  if (job.status === "idle") return 0;
+  if (job.status === "done" || job.restarting) return 100;
+  const steps = Array.isArray(job.steps) ? job.steps : [];
+  const activeStep = steps.find((s) => s.status === "in_progress");
+  if (activeStep?.id === "check") return 10;
+  if (activeStep?.id === "download") {
+    if (typeof job.percent === "number" && Number.isFinite(job.percent)) {
+      return Math.min(70, 15 + Math.round(Math.max(0, Math.min(100, job.percent)) * 0.55));
+    }
+    return 20;
+  }
+  if (activeStep?.id === "verify") return 78;
+  if (activeStep?.id === "install") return 90;
+  if (activeStep?.id === "restart") return 96;
   if (typeof job.percent === "number" && Number.isFinite(job.percent) && job.status === "running") {
     return Math.max(0, Math.min(100, Math.round(job.percent)));
   }
-  const steps = Array.isArray(job.steps) ? job.steps : [];
-  if (steps.length === 0) return job.status === "done" ? 100 : 0;
+  if (steps.length === 0) return 0;
   const doneCount = steps.filter((s) => s.status === "done").length;
-  const activeCount = steps.some((s) => s.status === "in_progress") ? 0.5 : 0;
-  return Math.min(100, Math.round(((doneCount + activeCount) / steps.length) * 100));
+  const activeHalf = activeStep ? 0.5 : 0;
+  return Math.min(100, Math.round(((doneCount + activeHalf) / steps.length) * 100));
 }
 
 function renderUpdateModalBody(body) {
@@ -1075,14 +1102,16 @@ function renderUpdateModalBody(body) {
   const fw = data.framework && typeof data.framework === "object" ? data.framework : null;
   const prod = data.product && typeof data.product === "object" ? data.product : null;
   const avail = data.available && typeof data.available === "object" ? data.available : null;
-  const isRunning = job?.status === "running" || job?.restarting === true;
-  if (isRunning) activeUpdateTab = "log";
+  const hasJobActivity = Boolean(
+    job && (job.status === "running" || job.status === "done" || job.status === "error" || job.restarting)
+  );
+  const hasUpdate = Boolean(avail?.hasUpdate);
 
-  // 1. 版本概览卡片（固定结构）
+  // 1. 版本概览卡片（精简为本体与框架两行）
   const card = el("div", "update-version-card");
   if (prod) {
     const row = el("div", "update-version-row");
-    row.append(el("span", "update-version-label", `${state.brand?.productName || "LinEDA"} 本体`));
+    row.append(el("span", "update-version-label", `${state.brand?.productName || "LinCode"} 本体`));
     const right = el("div", "update-version-row");
     const verText = prod.hasUpdate && prod.latestVersion
       ? `v${prod.currentVersion} → v${prod.latestVersion}`
@@ -1104,107 +1133,64 @@ function renderUpdateModalBody(body) {
     row.append(right);
     card.append(row);
   }
-  const summaryRow = el("div", "update-version-row");
-  summaryRow.append(el("span", "update-version-label", "状态"));
-  const pillCls = job?.status === "running"
-    ? "running"
-    : job?.status === "error"
-      ? "error"
-      : avail?.hasUpdate
-        ? "available"
-        : "ok";
-  const pillText = job?.restarting
-    ? "重启中"
-    : job?.status === "running"
-      ? "更新中"
-      : job?.status === "error"
-        ? "失败"
-        : avail?.hasUpdate
-          ? "可更新"
-          : "就绪";
-  summaryRow.append(el("span", `update-pill ${pillCls}`, pillText));
-  card.append(summaryRow);
   wrap.append(card);
 
-  // 2. 常驻进度条区（始终占位，避免弹窗高度跳动）
-  const pct = job ? computeUpdateProgressPercent(job) : 0;
-  const stripCls = `update-progress-strip${job?.restarting ? " is-restarting" : ""}${job?.status === "error" ? " is-error" : ""}`;
-  const strip = el("div", stripCls);
-  const stripHead = el("div", "update-progress-head");
-  const stripLabel = job?.restarting
-    ? (job.restartMessage || "更新已完成，正在重启并等待自动重连…")
-    : job?.status === "error"
-      ? (job.error || job.phase || "更新失败")
-      : job?.status === "running"
-        ? (job.phase || "正在更新…")
-        : job?.status === "done"
-          ? (job.phase || "更新已完成")
-          : avail?.hasUpdate
-            ? (avail.summary || "发现可用更新")
-            : "当前已是最新版本，准备就绪";
-  stripHead.append(el("span", "truncate", stripLabel), el("span", "update-version-value", `${job?.restarting ? 100 : pct}%`));
-  const track = el("div", "update-progress-track");
-  const fill = el("div", "update-progress-fill");
-  fill.style.width = `${job?.restarting ? 100 : pct}%`;
-  track.append(fill);
-  strip.append(stripHead, track);
-  wrap.append(strip);
+  if (!hasUpdate && !hasJobActivity) {
+    const hintText = job?.phase && job.phase !== "就绪" ? job.phase : "当前已是最新版本，无需更新。";
+    wrap.append(el("div", "update-idle-hint", hintText));
+    body.append(wrap);
+    return;
+  }
 
-  // 3. 固定高度滚动内容区（版本说明 / 更新日志 双页签切换，高度锁定 210px）
-  const detailPanel = el("div", "update-detail-panel");
-  const head = el("div", "update-notes-head");
-  const tabs = el("div", "update-tab-bar");
-  const notesBtn = el("button", `update-tab-btn${activeUpdateTab === "notes" ? " active" : ""}`, "版本说明");
-  notesBtn.type = "button";
-  notesBtn.addEventListener("click", () => { activeUpdateTab = "notes"; renderModal(); });
-  const logBtn = el("button", `update-tab-btn${activeUpdateTab === "log" ? " active" : ""}`, "更新日志");
-  logBtn.type = "button";
-  logBtn.addEventListener("click", () => { activeUpdateTab = "log"; renderModal(); });
-  tabs.append(notesBtn, logBtn);
-  head.append(tabs);
+  // 2. 更新进度条（仅在更新中 / 重启中 / 完成 / 失败时显示）
+  if (hasJobActivity) {
+    const pct = job ? computeUpdateProgressPercent(job) : 0;
+    const stripCls = `update-progress-strip${job?.restarting ? " is-restarting" : ""}${job?.status === "error" ? " is-error" : ""}`;
+    const strip = el("div", stripCls);
+    const stripHead = el("div", "update-progress-head");
+    const stripLabel = job?.restarting
+      ? (job.restartMessage || "更新已完成，正在重启并等待自动重连…")
+      : job?.status === "error"
+        ? (job.error || job.phase || "更新失败")
+        : job?.status === "running"
+          ? (job.phase || "正在更新…")
+          : (job?.phase || "更新已完成");
+    stripHead.append(el("span", "truncate", stripLabel), el("span", "update-version-value", `${job?.restarting ? 100 : pct}%`));
+    const track = el("div", "update-progress-track");
+    const fill = el("div", "update-progress-fill");
+    fill.style.width = `${job?.restarting ? 100 : pct}%`;
+    track.append(fill);
+    strip.append(stripHead, track);
+    wrap.append(strip);
+  }
 
+  // 3. 新版本更新内容（只展示 Release 说明，滚动显示）
   const notesText = job?.releaseNotes || (prod?.hasUpdate ? prod.releaseNotes : "") || (fw?.hasUpdate ? fw.releaseNotes : "") || "";
   const releaseUrl = job?.releaseUrl || (prod?.hasUpdate ? prod.releaseUrl : "") || (fw?.hasUpdate ? fw.releaseUrl : "") || "";
-  if (releaseUrl && /^https:\/\/github\.com\//.test(releaseUrl)) {
-    const link = document.createElement("a");
-    link.className = "update-notes-link";
-    link.href = releaseUrl;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.textContent = "GitHub 发布页 ↗";
-    head.append(link);
-  }
-  detailPanel.append(head);
-
-  const scrollBox = el("div", "update-scroll-box");
-  if (activeUpdateTab === "log") {
-    const steps = Array.isArray(job?.steps) ? job.steps : [];
-    if (steps.length === 0) {
-      scrollBox.append(el("div", "update-scroll-empty", "点击下方更新按钮后，这里将实时滚动显示更新进度明细。"));
-    } else {
-      const list = el("div", "update-steps-list");
-      for (const st of steps) {
-        const icon = st.status === "done" ? "✓" : st.status === "failed" ? "✗" : st.status === "in_progress" ? "▸" : "○";
-        const row = el("div", `update-step-row ${st.status}`);
-        row.append(el("span", "update-step-icon", icon));
-        const textWrap = el("div", "");
-        textWrap.append(el("div", "", st.title));
-        if (st.detail) textWrap.append(el("div", "update-step-detail", st.detail));
-        row.append(textWrap);
-        list.append(row);
-      }
-      scrollBox.append(list);
-      if (isRunning) {
-        setTimeout(() => { scrollBox.scrollTop = scrollBox.scrollHeight; }, 0);
-      }
+  if (hasUpdate || notesText) {
+    const detailPanel = el("div", "update-detail-panel");
+    const head = el("div", "update-notes-head");
+    head.append(el("span", "", "更新内容"));
+    if (releaseUrl && /^https:\/\/github\.com\//.test(releaseUrl)) {
+      const link = document.createElement("a");
+      link.className = "update-notes-link";
+      link.href = releaseUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "GitHub 发布页 ↗";
+      head.append(link);
     }
-  } else if (notesText) {
-    renderSafeMarkdown(scrollBox, notesText);
-  } else {
-    scrollBox.append(el("div", "update-scroll-empty", "暂无新版本发布说明（可点击「重新检查」拉取最新 GitHub Release 说明）。"));
+    detailPanel.append(head);
+
+    const scrollBox = el("div", "update-scroll-box");
+    if (notesText) {
+      renderSafeMarkdown(scrollBox, notesText);
+    } else {
+      scrollBox.append(el("div", "update-scroll-empty", "暂无新版本发布说明。"));
+    }
+    detailPanel.append(scrollBox);
+    wrap.append(detailPanel);
   }
-  detailPanel.append(scrollBox);
-  wrap.append(detailPanel);
 
   body.append(wrap);
 }
@@ -1237,10 +1223,10 @@ function syncUpdateModalActions() {
     }
   ];
 
-  if (fw?.canInstall !== false) {
+  if (fw?.hasUpdate && fw?.canInstall !== false) {
     actions.push({
-      label: fw?.hasUpdate ? `更新框架至 v${fw.latestVersion}` : "更新 LinCode 框架",
-      primary: Boolean(fw?.hasUpdate && !prod?.hasUpdate),
+      label: `更新框架至 v${fw.latestVersion}`,
+      primary: Boolean(!prod?.hasUpdate),
       disabled: running,
       onClick: async () => {
         try {
@@ -1256,10 +1242,10 @@ function syncUpdateModalActions() {
     });
   }
 
-  if (prod?.canInstall) {
+  if (prod?.hasUpdate && prod?.canInstall) {
     actions.push({
-      label: prod?.hasUpdate ? `全量更新至 v${prod.latestVersion}` : "全量更新 LinEDA",
-      primary: Boolean(prod?.hasUpdate),
+      label: `全量更新至 v${prod.latestVersion}`,
+      primary: true,
       disabled: running,
       onClick: async () => {
         try {

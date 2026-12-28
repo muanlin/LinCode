@@ -2,6 +2,152 @@
  * LinCode Web UI 纯函数格式化与辅助计算模块（零 DOM 依赖，可直接在 Node 测试）
  */
 
+export const DEFAULT_PLUGIN_CATEGORIES = [
+  { id: "tools", label: "Agent 工具", title: "Agent 通用工具", color: "#10b981", order: 20 },
+  { id: "core", label: "核心插件", title: "核心插件", color: "#8b5cf6", order: 30 },
+  { id: "other", label: "系统扩展", title: "系统与扩展", color: "#38bdf8", order: 40 }
+];
+
+const ACCENT_PALETTE = [
+  "#f59e0b", "#10b981", "#38bdf8", "#8b5cf6",
+  "#ec4899", "#fb923c", "#14b8a6", "#6366f1"
+];
+
+export function sanitizeAccentColor(color) {
+  if (typeof color !== "string") return null;
+  const trimmed = color.trim();
+  return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed) ? trimmed : null;
+}
+
+export function pickAccentColor(seed) {
+  const s = String(seed ?? "");
+  let hash = 0;
+  for (let i = 0; i < s.length; i++) {
+    hash = ((hash << 5) - hash + s.charCodeAt(i)) | 0;
+  }
+  return ACCENT_PALETTE[Math.abs(hash) % ACCENT_PALETTE.length];
+}
+
+export function resolvePluginCategoryId(plugin, builtinCatMap = {}) {
+  if (typeof plugin?.category === "string" && plugin.category.trim() !== "") {
+    return plugin.category.trim();
+  }
+  const mapped = builtinCatMap[plugin?.id];
+  if (mapped) return mapped;
+  if (plugin?.protected) return "core";
+  if (Array.isArray(plugin?.tools) && plugin.tools.length > 0) return "tools";
+  return "other";
+}
+
+export function buildPluginCategories(plugins, catalogConfig = null, builtinCatMap = {}) {
+  const map = new Map();
+  let seq = 0;
+  const ensure = (spec, fallbackOrder) => {
+    const id = typeof spec.id === "string" ? spec.id.trim() : "";
+    if (!id) return null;
+    if (!map.has(id)) {
+      const label = (typeof spec.label === "string" && spec.label.trim()) || id;
+      const title = (typeof spec.title === "string" && spec.title.trim()) || label;
+      const color = sanitizeAccentColor(spec.color) || pickAccentColor(id);
+      const order = typeof spec.order === "number" && Number.isFinite(spec.order) ? spec.order : fallbackOrder;
+      map.set(id, { id, label, title, color, order, seq: seq++, plugins: [] });
+    } else {
+      const existing = map.get(id);
+      if (typeof spec.label === "string" && spec.label.trim()) existing.label = spec.label.trim();
+      if (typeof spec.title === "string" && spec.title.trim()) existing.title = spec.title.trim();
+      else if (typeof spec.label === "string" && spec.label.trim()) existing.title = spec.label.trim();
+      const validColor = sanitizeAccentColor(spec.color);
+      if (validColor) existing.color = validColor;
+      if (typeof spec.order === "number" && Number.isFinite(spec.order)) existing.order = spec.order;
+    }
+    return map.get(id);
+  };
+
+  for (const def of DEFAULT_PLUGIN_CATEGORIES) ensure(def, def.order);
+  if (Array.isArray(catalogConfig?.categories)) {
+    for (const custom of catalogConfig.categories) {
+      if (custom && typeof custom === "object") ensure(custom, 10);
+    }
+  }
+
+  for (const p of plugins ?? []) {
+    const catId = resolvePluginCategoryId(p, builtinCatMap);
+    const catLabel = typeof p?.categoryLabel === "string" && p.categoryLabel.trim() ? p.categoryLabel.trim() : undefined;
+    let bucket = map.get(catId);
+    if (!bucket) {
+      bucket = ensure({ id: catId, label: catLabel || catId, title: catLabel || catId, order: 10 }, 10);
+    } else if (catLabel && bucket.label === catId) {
+      bucket.label = catLabel;
+      if (bucket.title === catId) bucket.title = catLabel;
+    }
+    bucket.plugins.push(p);
+  }
+
+  return Array.from(map.values())
+    .filter((b) => b.plugins.length > 0)
+    .sort((a, b) => (a.order - b.order) || (a.seq - b.seq));
+}
+
+export function groupPluginTools(tools, keyword = "") {
+  const groups = new Map();
+  const trimmed = String(keyword ?? "").trim().toLowerCase();
+  const terms = trimmed ? trimmed.split(/\s+/) : [];
+  for (const tool of tools ?? []) {
+    if (!tool?.group?.id) continue;
+    const { id, label } = tool.group;
+    const hay = [id, label, tool.name, tool.summary, tool.description].join(" ").toLowerCase();
+    if (terms.length > 0 && !terms.every((term) => hay.includes(term))) continue;
+    if (!groups.has(id)) groups.set(id, { label: label || id, tools: [] });
+    groups.get(id).tools.push(tool);
+  }
+  return groups;
+}
+
+export function buildToolCatalogSections(tools, keyword = "", stages = null) {
+  const groups = groupPluginTools(tools, keyword);
+  const sections = [];
+  if (Array.isArray(stages) && stages.length > 0) {
+    const assigned = new Set();
+    for (const stage of stages) {
+      if (!stage || typeof stage.id !== "string" || !Array.isArray(stage.groups)) continue;
+      const stageTools = [];
+      for (const gid of stage.groups) {
+        const g = groups.get(gid);
+        if (!g) continue;
+        assigned.add(gid);
+        for (const t of g.tools) stageTools.push({ ...t, groupLabel: g.label });
+      }
+      if (stageTools.length > 0) {
+        sections.push({
+          id: stage.id,
+          title: stage.title || stage.id,
+          color: sanitizeAccentColor(stage.color) || pickAccentColor(stage.id),
+          tools: stageTools
+        });
+      }
+    }
+    const leftovers = [];
+    for (const [gid, g] of groups) {
+      if (assigned.has(gid)) continue;
+      for (const t of g.tools) leftovers.push({ ...t, groupLabel: g.label });
+    }
+    if (leftovers.length > 0) {
+      sections.push({ id: "other", title: "其他工具", color: "#64748b", tools: leftovers });
+    }
+    return sections;
+  }
+
+  for (const [gid, g] of groups) {
+    sections.push({
+      id: gid,
+      title: g.label,
+      color: pickAccentColor(gid),
+      tools: g.tools.map((t) => ({ ...t, groupLabel: g.label }))
+    });
+  }
+  return sections;
+}
+
 // 各 run 上报的是本轮快照。结束时用结算值替换进度值，不能把两者相加。
 export function formatAgentUsage(run) {
   const u = run.usage;

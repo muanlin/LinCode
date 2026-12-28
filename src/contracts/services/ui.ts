@@ -204,8 +204,32 @@ export interface WebPanelSpec {
   title: string;
   description?: string | undefined;
   artifactKinds?: readonly ToolArtifactKind[] | undefined;
-  /** 可选数据拉取接口路径（相对于宿主根路径，如 `/api/plugins/my-eda/summary`） */
+  /** 可选数据拉取接口路径（相对于宿主根路径，如 `/api/plugins/my-plugin/summary`） */
   apiPath?: string | undefined;
+}
+
+/** 插件管理页分类元数据（可由下游应用通过 web-ui 配置自定义增删、排序、改名与配色） */
+export interface PluginCategorySpec {
+  readonly id: string;
+  readonly label: string;
+  readonly title?: string | undefined;
+  readonly color?: string | undefined;
+  readonly order?: number | undefined;
+}
+
+/** 工具目录页签的阶段分组映射（可由下游应用按业务工作流自定义） */
+export interface ToolCatalogStageSpec {
+  readonly id: string;
+  readonly title: string;
+  readonly color?: string | undefined;
+  readonly groups: readonly string[];
+}
+
+/** 插件页与工具目录配置（挂载于 web-ui.config.pluginCatalog，供下游项目完全定制） */
+export interface WebPluginCatalogConfig {
+  readonly categories?: readonly PluginCategorySpec[] | undefined;
+  readonly toolCatalogTitle?: string | undefined;
+  readonly toolCatalogStages?: readonly ToolCatalogStageSpec[] | undefined;
 }
 
 /** 业务插件向 Web 设置弹窗声明的单个表单字段 */

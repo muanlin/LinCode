@@ -131,6 +131,8 @@ export interface QuestionUiEvent {
 }
 
 export interface ToolRegistry {
+  /** 单次工具文本回执预算，可用于在截断前分页。 */
+  readonly maxOutputChars?: number;
   register(tool: ToolDefinition): Disposer;
   list(): ToolDefinition[];
   listSpecs(): ModelToolSpec[];

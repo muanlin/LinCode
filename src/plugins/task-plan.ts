@@ -385,14 +385,14 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
           tools.register({
             name: "update_plan",
             description:
-              "更新当前任务拆解步骤、执行进度与预览摘要（Plan 与 Build 模式均可用，用于同步展示到侧边栏）。",
+              "每次更新都必传完整 steps=[{title,status}]，goal 可选。status 使用 pending、in_progress、done、skipped 或 failed。同步侧边栏任务计划。",
             parameters: {
               type: "object",
               properties: {
                 goal: { type: "string", description: "可选，当前总目标摘要" },
                 steps: {
                   type: "array",
-                  description: "有序任务步骤列表（1-20 项）",
+                  minItems: 1, maxItems: 20, description: "有序任务步骤列表（1-20 项）",
                   items: {
                     type: "object",
                     properties: {

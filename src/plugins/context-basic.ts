@@ -13,7 +13,9 @@ import {
   CompactionServiceKey,
   ContextBuilderKey,
   ModelProviderKey,
-  SessionServiceKey
+  SessionServiceKey,
+  ToolRegistryKey,
+  type ToolRegistry
 } from "../contracts/services.ts";
 import type { ChatMessage, ModelProvider } from "../contracts/model.ts";
 import { computeDynamicContextBudget, resolveModelContextSpecs } from "../model/model-specs.ts";
@@ -128,18 +130,34 @@ function compactHistoricalToolArguments(toolName: string, rawArguments: string, 
 function projectHistoricalAssistant(
   msg: ChatMessage,
   historicalToolArgChars?: number,
-  historicalReasoningChars?: number
+  historicalReasoningChars?: number,
+  registry?: ToolRegistry
 ): ChatMessage {
   let next: ChatMessage = { ...msg };
   if (historicalToolArgChars !== undefined && msg.toolCalls?.length) {
     let changed = false;
     const compactedCalls = msg.toolCalls.map((tc) => {
       const compacted = compactHistoricalToolArguments(tc.name, tc.rawArguments, historicalToolArgChars);
-      if (compacted !== tc.rawArguments) changed = true;
+      if (compacted !== tc.rawArguments) {
+        const schema = registry?.get(tc.name)?.parameters;
+        const kept: unknown = JSON.parse(compacted);
+        if (schema && kept && typeof kept === "object") {
+          const missing = schema.required?.some(key => !Object.hasOwn(kept, key)) ||
+            (schema.anyOf?.length && !schema.anyOf.some(group => group.required.every(key => Object.hasOwn(kept, key))));
+          // 避免把只有 goal 的计划、只有目录的脚本等残缺历史当作示例。
+          if (missing) {
+            try {
+              const full: unknown = JSON.parse(tc.rawArguments);
+              if (full && typeof full === "object" && tc.rawArguments.length <= 4 * historicalToolArgChars) return tc;
+            } catch { /* 原始参数本身无效时仍按摘要显示 */ }
+          }
+        }
+        changed = true;
+      }
       return compacted !== tc.rawArguments ? { ...tc, rawArguments: compacted } : tc;
     });
     if (changed) {
-      next = { ...next, toolCalls: compactedCalls };
+      next = { ...next, toolCalls: compactedCalls, content: next.content + "\n[历史调用仅保留部分参数，重新调用须按当前工具定义填写完整字段。]" };
     }
   }
   if (
@@ -239,7 +257,7 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
     id: "context-basic",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
-    optionalRequires: [CompactionServiceKey, SessionServiceKey, ModelProviderKey],
+    optionalRequires: [CompactionServiceKey, SessionServiceKey, ModelProviderKey, ToolRegistryKey],
     provides: [ContextBuilderKey],
 
     validateConfig(raw: unknown): BasicContextConfig {
@@ -418,7 +436,8 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
                   return projectHistoricalAssistant(
                     message,
                     config.historicalToolArgChars,
-                    config.historicalReasoningChars
+                    config.historicalReasoningChars,
+                    ctx.getOptional(ToolRegistryKey)
                   );
                 }
               }

@@ -8,6 +8,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import ts from "typescript";
 import {
+  buildPluginCategories,
+  buildToolCatalogSections,
+  groupPluginTools,
+  sanitizeAccentColor,
   filterModalItems,
   formatAgentUsage,
   overviewTotals,
@@ -23,6 +27,63 @@ import {
   sortSessionsByTime
   // @ts-expect-error 纯浏览器 ESM JS 模块，无 .d.ts 声明文件
 } from "../../src/web/public/formatters.js";
+
+test("插件页按实际注册的分组、名称和完整描述筛选工具", () => {
+  const sample = { name: "demo_move", group: { id: "layout", label: "布局" }, summary: "移动器件", description: "移动到目标坐标" };
+  const tools = [sample, { ...sample, name: "demo_scan", description: "查看" }];
+  assert.equal(groupPluginTools(tools, "").get("layout").tools.length, 2);
+  assert.deepEqual(groupPluginTools(tools, "布局 目标坐标").get("layout").tools, [sample]);
+  assert.equal(groupPluginTools(tools, "LAYOUT demo_scan").size, 1);
+  assert.equal(groupPluginTools([], "").size, 0);
+});
+
+test("插件分类动态聚合、下游自定义覆盖与安全配色过滤", () => {
+  const builtinMap = { "tool-shell": "tools", "agent-loop": "core" };
+  const basePlugins = [
+    { id: "tool-shell", tools: ["shell"] },
+    { id: "agent-loop", protected: true }
+  ];
+  const baseCats = buildPluginCategories(basePlugins, null, builtinMap);
+  assert.deepEqual(baseCats.map((c: { id: string }) => c.id), ["tools", "core"]);
+
+  const withCustom = [
+    ...basePlugins,
+    { id: "cad-bridge", category: "cad", categoryLabel: "CAD 扩展" }
+  ];
+  const customCats = buildPluginCategories(withCustom, null, builtinMap);
+  assert.deepEqual(customCats.map((c: { id: string }) => c.id), ["cad", "tools", "core"]);
+  assert.equal(customCats[0].label, "CAD 扩展");
+
+  const overridden = buildPluginCategories(withCustom, {
+    categories: [
+      { id: "cad", label: "三维建模", title: "CAD 三维建模", color: "#ff8800", order: 50 },
+      { id: "core", color: "javascript:alert(1)", order: 1 }
+    ]
+  }, builtinMap);
+  assert.deepEqual(overridden.map((c: { id: string }) => c.id), ["core", "tools", "cad"]);
+  assert.equal(overridden[0].color, "#8b5cf6");
+  assert.equal(overridden[2].title, "CAD 三维建模");
+  assert.equal(overridden[2].color, "#ff8800");
+  assert.equal(sanitizeAccentColor("red"), null);
+  assert.equal(sanitizeAccentColor("#abc"), "#abc");
+});
+
+test("通用工具目录：无前缀限制默认按 group 分组，并支持阶段映射", () => {
+  const tools = [
+    { name: "cad_box", group: { id: "solid", label: "实体建模" }, summary: "创建立方体", description: "生成参数化实体" },
+    { name: "sim_run", group: { id: "analysis", label: "仿真分析" }, summary: "运行仿真", description: "执行求解" }
+  ];
+  const defaultSections = buildToolCatalogSections(tools, "");
+  assert.deepEqual(defaultSections.map((s: { id: string }) => s.id), ["solid", "analysis"]);
+  assert.equal(defaultSections[0].title, "实体建模");
+
+  const staged = buildToolCatalogSections(tools, "", [
+    { id: "modeling", title: "建模阶段", color: "#0ea5e9", groups: ["solid"] }
+  ]);
+  assert.deepEqual(staged.map((s: { id: string }) => s.id), ["modeling", "other"]);
+  assert.equal(staged[0].tools[0].name, "cad_box");
+  assert.equal(staged[1].tools[0].name, "sim_run");
+});
 
 test("用量区分零命中与未知缓存", () => {
   const usage = { promptTokens: 100, completionTokens: 5 };

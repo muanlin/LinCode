@@ -123,6 +123,8 @@ export const state = {
   subagents: [],
   subagentBudget: null,
   plugins: [],
+  pluginTools: [],
+  pluginCatalog: null,
   panels: [],
   serverCommands: [],
   entries: [],
