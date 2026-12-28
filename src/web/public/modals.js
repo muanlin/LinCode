@@ -9,7 +9,7 @@ import {
   formatThinkingLabel,
   sortSessionsByTime
 } from "./formatters.js";
-import { showToast } from "./markdown.js";
+import { el, renderSafeMarkdown, showToast } from "./markdown.js";
 import { closeModal, getFilteredModalItems, openModal, renderModal } from "./modal-engine.js";
 import { api, post, state } from "./state.js";
 
@@ -20,7 +20,8 @@ const hooks = {
   onReloadCurrentMessages: async () => {},
   onSwitchSession: async () => {},
   onCreateSession: async () => {},
-  onRenderSidebar: () => {}
+  onRenderSidebar: () => {},
+  onUpdateIndicator: () => {}
 };
 
 export function configureModals(config = {}) {
@@ -933,9 +934,394 @@ export function openDoctorModal(pushHistory = false) {
   return openCommandLinesModal("/doctor", "LinCode 运行诊断 (/doctor)", `工作目录: ${state.cwd}`, pushHistory);
 }
 
-export function openUpdateModal(subcommand = "status", pushHistory = false) {
-  const line = subcommand ? `/update ${subcommand}` : "/update";
-  return openCommandLinesModal(line, `检查与框架更新 (${line})`, `当前版本: v${state.version || "unknown"}`, pushHistory);
+function resolveUpdaterApiBase() {
+  const sections = Array.isArray(state.settingsSections) ? state.settingsSections : [];
+  const match = sections.find(
+    (s) => s && (s.id === "lineda-updater" || (typeof s.statusApiPath === "string" && /\/api\/plugins\/[^/]+-updater\/status$/.test(s.statusApiPath)))
+  );
+  if (!match || typeof match.statusApiPath !== "string") return null;
+  const base = match.statusApiPath.replace(/\/status$/, "");
+  return {
+    statusUrl: `${base}/status`,
+    checkUrl: `${base}/check`,
+    relyUrl: `${base}/update-rely`,
+    fullUrl: `${base}/update-full`
+  };
+}
+
+function stopUpdaterPolling() {
+  if (state.updaterPollTimer) {
+    clearInterval(state.updaterPollTimer);
+    state.updaterPollTimer = null;
+  }
+}
+
+function startUpdaterPolling() {
+  if (state.updaterPollTimer) return;
+  state.updaterPollTimer = setInterval(() => {
+    void refreshUpdaterStatusQuiet().then(() => {
+      const status = state.updaterStatus?.job?.status;
+      if (state.modal?.kind === "update") {
+        renderModal();
+      }
+      if (status !== "running" && !state.updaterStatus?.job?.restarting) {
+        stopUpdaterPolling();
+      }
+    });
+  }, 600);
+}
+
+function applyUpdaterState(data) {
+  if (!data || typeof data !== "object") return;
+  state.updaterStatus = data;
+  const avail = data.available && typeof data.available === "object" ? data.available : null;
+  if (avail) {
+    state.updaterAvailable = {
+      hasUpdate: Boolean(avail.hasUpdate),
+      primaryKind: avail.primaryKind ?? null,
+      summary: typeof avail.summary === "string" ? avail.summary : ""
+    };
+  }
+  hooks.onUpdateIndicator();
+}
+
+export async function refreshUpdaterStatusQuiet() {
+  const urls = resolveUpdaterApiBase();
+  if (!urls) return null;
+  try {
+    const data = await api(urls.statusUrl);
+    applyUpdaterState(data);
+    if (state.modal?.kind === "update") renderModal();
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export function handleUpdaterSseEvent(eventName, payload) {
+  if (!payload || typeof payload !== "object") return;
+  if (eventName === "updater:available") {
+    const summary =
+      payload.available && typeof payload.available.summary === "string"
+        ? payload.available.summary
+        : `发现新版本 v${payload.latestVersion || ""}`;
+    state.updaterAvailable = {
+      hasUpdate: true,
+      primaryKind: payload.targetKind ?? (payload.installMode === "framework" ? "rely" : "full"),
+      summary,
+      latestVersion: payload.latestVersion
+    };
+    hooks.onUpdateIndicator();
+    void refreshUpdaterStatusQuiet();
+    return;
+  }
+  if (eventName === "updater:progress") {
+    const prev = state.updaterStatus && typeof state.updaterStatus === "object" ? state.updaterStatus : {};
+    state.updaterStatus = { ...prev, job: payload };
+    hooks.onUpdateIndicator();
+    if (state.modal?.kind === "update") {
+      syncUpdateModalActions();
+      renderModal();
+    }
+    if (payload.status !== "running" && !payload.restarting) {
+      stopUpdaterPolling();
+    }
+    return;
+  }
+  if (eventName === "updater:updated") {
+    const prev = state.updaterStatus && typeof state.updaterStatus === "object" ? state.updaterStatus : {};
+    const prevJob = prev.job && typeof prev.job === "object" ? prev.job : {};
+    state.updaterStatus = {
+      ...prev,
+      job: {
+        ...prevJob,
+        status: "done",
+        restarting: true,
+        restartMessage: "更新已完成，正在重启并等待自动重连…"
+      }
+    };
+    hooks.onUpdateIndicator();
+    if (state.modal?.kind === "update") {
+      syncUpdateModalActions();
+      renderModal();
+    }
+  }
+}
+
+let activeUpdateTab = "notes";
+
+function computeUpdateProgressPercent(job) {
+  if (!job || typeof job !== "object") return 0;
+  if (typeof job.percent === "number" && Number.isFinite(job.percent) && job.status === "running") {
+    return Math.max(0, Math.min(100, Math.round(job.percent)));
+  }
+  const steps = Array.isArray(job.steps) ? job.steps : [];
+  if (steps.length === 0) return job.status === "done" ? 100 : 0;
+  const doneCount = steps.filter((s) => s.status === "done").length;
+  const activeCount = steps.some((s) => s.status === "in_progress") ? 0.5 : 0;
+  return Math.min(100, Math.round(((doneCount + activeCount) / steps.length) * 100));
+}
+
+function renderUpdateModalBody(body) {
+  const data = state.updaterStatus;
+  const wrap = el("div", "update-modal-view");
+  if (!data) {
+    wrap.append(el("div", "dialog-empty", "正在读取版本与更新状态…"));
+    body.append(wrap);
+    return;
+  }
+
+  const job = data.job && typeof data.job === "object" ? data.job : null;
+  const fw = data.framework && typeof data.framework === "object" ? data.framework : null;
+  const prod = data.product && typeof data.product === "object" ? data.product : null;
+  const avail = data.available && typeof data.available === "object" ? data.available : null;
+  const isRunning = job?.status === "running" || job?.restarting === true;
+  if (isRunning) activeUpdateTab = "log";
+
+  // 1. 版本概览卡片（固定结构）
+  const card = el("div", "update-version-card");
+  if (prod) {
+    const row = el("div", "update-version-row");
+    row.append(el("span", "update-version-label", `${state.brand?.productName || "LinEDA"} 本体`));
+    const right = el("div", "update-version-row");
+    const verText = prod.hasUpdate && prod.latestVersion
+      ? `v${prod.currentVersion} → v${prod.latestVersion}`
+      : `v${prod.currentVersion || state.version || "unknown"}`;
+    right.append(el("span", "update-version-value", verText));
+    right.append(el("span", `update-pill ${prod.hasUpdate ? "available" : "ok"}`, prod.hasUpdate ? "有新版本" : "最新"));
+    row.append(right);
+    card.append(row);
+  }
+  if (fw) {
+    const row = el("div", "update-version-row");
+    row.append(el("span", "update-version-label", "LinCode 框架"));
+    const right = el("div", "update-version-row");
+    const verText = fw.hasUpdate && fw.latestVersion
+      ? `v${fw.currentVersion} → v${fw.latestVersion}`
+      : `v${fw.currentVersion || "unknown"}`;
+    right.append(el("span", "update-version-value", verText));
+    right.append(el("span", `update-pill ${fw.hasUpdate ? "available" : "ok"}`, fw.hasUpdate ? "有新版本" : "最新"));
+    row.append(right);
+    card.append(row);
+  }
+  const summaryRow = el("div", "update-version-row");
+  summaryRow.append(el("span", "update-version-label", "状态"));
+  const pillCls = job?.status === "running"
+    ? "running"
+    : job?.status === "error"
+      ? "error"
+      : avail?.hasUpdate
+        ? "available"
+        : "ok";
+  const pillText = job?.restarting
+    ? "重启中"
+    : job?.status === "running"
+      ? "更新中"
+      : job?.status === "error"
+        ? "失败"
+        : avail?.hasUpdate
+          ? "可更新"
+          : "就绪";
+  summaryRow.append(el("span", `update-pill ${pillCls}`, pillText));
+  card.append(summaryRow);
+  wrap.append(card);
+
+  // 2. 常驻进度条区（始终占位，避免弹窗高度跳动）
+  const pct = job ? computeUpdateProgressPercent(job) : 0;
+  const stripCls = `update-progress-strip${job?.restarting ? " is-restarting" : ""}${job?.status === "error" ? " is-error" : ""}`;
+  const strip = el("div", stripCls);
+  const stripHead = el("div", "update-progress-head");
+  const stripLabel = job?.restarting
+    ? (job.restartMessage || "更新已完成，正在重启并等待自动重连…")
+    : job?.status === "error"
+      ? (job.error || job.phase || "更新失败")
+      : job?.status === "running"
+        ? (job.phase || "正在更新…")
+        : job?.status === "done"
+          ? (job.phase || "更新已完成")
+          : avail?.hasUpdate
+            ? (avail.summary || "发现可用更新")
+            : "当前已是最新版本，准备就绪";
+  stripHead.append(el("span", "truncate", stripLabel), el("span", "update-version-value", `${job?.restarting ? 100 : pct}%`));
+  const track = el("div", "update-progress-track");
+  const fill = el("div", "update-progress-fill");
+  fill.style.width = `${job?.restarting ? 100 : pct}%`;
+  track.append(fill);
+  strip.append(stripHead, track);
+  wrap.append(strip);
+
+  // 3. 固定高度滚动内容区（版本说明 / 更新日志 双页签切换，高度锁定 210px）
+  const detailPanel = el("div", "update-detail-panel");
+  const head = el("div", "update-notes-head");
+  const tabs = el("div", "update-tab-bar");
+  const notesBtn = el("button", `update-tab-btn${activeUpdateTab === "notes" ? " active" : ""}`, "版本说明");
+  notesBtn.type = "button";
+  notesBtn.addEventListener("click", () => { activeUpdateTab = "notes"; renderModal(); });
+  const logBtn = el("button", `update-tab-btn${activeUpdateTab === "log" ? " active" : ""}`, "更新日志");
+  logBtn.type = "button";
+  logBtn.addEventListener("click", () => { activeUpdateTab = "log"; renderModal(); });
+  tabs.append(notesBtn, logBtn);
+  head.append(tabs);
+
+  const notesText = job?.releaseNotes || (prod?.hasUpdate ? prod.releaseNotes : "") || (fw?.hasUpdate ? fw.releaseNotes : "") || "";
+  const releaseUrl = job?.releaseUrl || (prod?.hasUpdate ? prod.releaseUrl : "") || (fw?.hasUpdate ? fw.releaseUrl : "") || "";
+  if (releaseUrl && /^https:\/\/github\.com\//.test(releaseUrl)) {
+    const link = document.createElement("a");
+    link.className = "update-notes-link";
+    link.href = releaseUrl;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "GitHub 发布页 ↗";
+    head.append(link);
+  }
+  detailPanel.append(head);
+
+  const scrollBox = el("div", "update-scroll-box");
+  if (activeUpdateTab === "log") {
+    const steps = Array.isArray(job?.steps) ? job.steps : [];
+    if (steps.length === 0) {
+      scrollBox.append(el("div", "update-scroll-empty", "点击下方更新按钮后，这里将实时滚动显示更新进度明细。"));
+    } else {
+      const list = el("div", "update-steps-list");
+      for (const st of steps) {
+        const icon = st.status === "done" ? "✓" : st.status === "failed" ? "✗" : st.status === "in_progress" ? "▸" : "○";
+        const row = el("div", `update-step-row ${st.status}`);
+        row.append(el("span", "update-step-icon", icon));
+        const textWrap = el("div", "");
+        textWrap.append(el("div", "", st.title));
+        if (st.detail) textWrap.append(el("div", "update-step-detail", st.detail));
+        row.append(textWrap);
+        list.append(row);
+      }
+      scrollBox.append(list);
+      if (isRunning) {
+        setTimeout(() => { scrollBox.scrollTop = scrollBox.scrollHeight; }, 0);
+      }
+    }
+  } else if (notesText) {
+    renderSafeMarkdown(scrollBox, notesText);
+  } else {
+    scrollBox.append(el("div", "update-scroll-empty", "暂无新版本发布说明（可点击「重新检查」拉取最新 GitHub Release 说明）。"));
+  }
+  detailPanel.append(scrollBox);
+  wrap.append(detailPanel);
+
+  body.append(wrap);
+}
+
+function syncUpdateModalActions() {
+  if (!state.modal || state.modal.kind !== "update") return;
+  const urls = resolveUpdaterApiBase();
+  if (!urls) return;
+  const data = state.updaterStatus;
+  const job = data?.job;
+  const running = job?.status === "running" || job?.restarting === true;
+  const fw = data?.framework;
+  const prod = data?.product;
+
+  const actions = [
+    {
+      label: "重新检查",
+      disabled: running,
+      onClick: async () => {
+        try {
+          const res = await post(urls.checkUrl, {});
+          if (res?.state) applyUpdaterState(res.state);
+          else await refreshUpdaterStatusQuiet();
+          syncUpdateModalActions();
+          renderModal();
+        } catch (err) {
+          showToast(`检查更新失败: ${err.message}`, "error");
+        }
+      }
+    }
+  ];
+
+  if (fw?.canInstall !== false) {
+    actions.push({
+      label: fw?.hasUpdate ? `更新框架至 v${fw.latestVersion}` : "更新 LinCode 框架",
+      primary: Boolean(fw?.hasUpdate && !prod?.hasUpdate),
+      disabled: running,
+      onClick: async () => {
+        try {
+          const res = await post(urls.relyUrl, {});
+          if (res?.state) applyUpdaterState(res.state);
+          startUpdaterPolling();
+          syncUpdateModalActions();
+          renderModal();
+        } catch (err) {
+          showToast(`启动框架更新失败: ${err.message}`, "error");
+        }
+      }
+    });
+  }
+
+  if (prod?.canInstall) {
+    actions.push({
+      label: prod?.hasUpdate ? `全量更新至 v${prod.latestVersion}` : "全量更新 LinEDA",
+      primary: Boolean(prod?.hasUpdate),
+      disabled: running,
+      onClick: async () => {
+        try {
+          const res = await post(urls.fullUrl, {});
+          if (res?.state) applyUpdaterState(res.state);
+          startUpdaterPolling();
+          syncUpdateModalActions();
+          renderModal();
+        } catch (err) {
+          showToast(`启动整包更新失败: ${err.message}`, "error");
+        }
+      }
+    });
+  }
+
+  state.modal.actions = actions;
+  state.modal.subtitle = data?.statusBadge || `当前版本: v${state.version || "unknown"}`;
+}
+
+export async function openUpdateModal(subcommand = "check", pushHistory = false) {
+  const urls = resolveUpdaterApiBase();
+  if (!urls) {
+    const line = subcommand ? `/update ${subcommand}` : "/update";
+    return openCommandLinesModal(line, `检查与框架更新 (${line})`, `当前版本: v${state.version || "unknown"}`, pushHistory);
+  }
+
+  openModal({
+    kind: "update",
+    title: "版本更新",
+    subtitle: `当前版本: v${state.version || "unknown"}`,
+    size: "medium",
+    footerHint: "Esc 隐藏弹窗，更新会在后台继续",
+    customRender: renderUpdateModalBody,
+    actions: [],
+    onClose: () => {
+      stopUpdaterPolling();
+    }
+  }, pushHistory);
+
+  await refreshUpdaterStatusQuiet();
+  syncUpdateModalActions();
+  renderModal();
+
+  const normalized = String(subcommand || "check").trim().toLowerCase();
+  try {
+    if (normalized === "rely") {
+      const res = await post(urls.relyUrl, {});
+      if (res?.state) applyUpdaterState(res.state);
+      startUpdaterPolling();
+    } else if (normalized === "apply") {
+      const res = await post(urls.fullUrl, {});
+      if (res?.state) applyUpdaterState(res.state);
+      startUpdaterPolling();
+    } else if (normalized === "check") {
+      const res = await post(urls.checkUrl, {});
+      if (res?.state) applyUpdaterState(res.state);
+    }
+  } catch (err) {
+    showToast(`更新操作失败: ${err.message}`, "error");
+  }
+  syncUpdateModalActions();
+  renderModal();
 }
 
 export function openCommandsModal(pushHistory = false) {

@@ -58,6 +58,8 @@ import {
   openToolsModal,
   openTrajectoryModal,
   openUpdateModal,
+  handleUpdaterSseEvent,
+  refreshUpdaterStatusQuiet,
   refreshSubagentsQuiet
 } from "./modals.js";
 import {
@@ -99,8 +101,25 @@ configureModals({
   onReloadCurrentMessages: reloadCurrentMessages,
   onSwitchSession: switchSession,
   onCreateSession: createNewTaskSession,
-  onRenderSidebar: renderSidebar
+  onRenderSidebar: renderSidebar,
+  onUpdateIndicator: renderSidebarUpdateButton
 });
+
+function renderSidebarUpdateButton() {
+  const btn = $("sidebar-update-btn");
+  if (!btn) return;
+  const avail = state.updaterAvailable;
+  const job = state.updaterStatus?.job;
+  const isRunning = job?.status === "running" || job?.restarting === true;
+  const hasUpdate = Boolean(avail?.hasUpdate);
+  btn.classList.toggle("hidden", !hasUpdate && !isRunning);
+  btn.classList.toggle("is-updating", isRunning);
+  if (isRunning) {
+    btn.title = job?.restarting ? "更新已完成，正在重启…" : `正在更新：${job?.phase || "处理中…"}`;
+  } else if (hasUpdate) {
+    btn.title = avail?.summary ? `${avail.summary}（点击查看更新说明）` : "发现新版本，点击查看更新说明";
+  }
+}
 
 // ── 双态视图切换与共享 InputCard 迁移 ─────────────────────────────
 
@@ -960,7 +979,13 @@ async function runSlashCommand(rawLine) {
   if (cmd === "/trajectory" || cmd === "/trace") { await openTrajectoryModal(); return; }
   if (cmd === "/cost") { await openCostModal(); return; }
   if (cmd === "/doctor") { await openDoctorModal(); return; }
-  if (cmd === "/update" && !arg) { await openUpdateModal("check"); return; }
+  if (cmd === "/update" || cmd === "/updata") {
+    const sub = arg.toLowerCase();
+    if (!sub || sub === "check" || sub === "status" || sub === "rely" || sub === "apply") {
+      await openUpdateModal(sub || "check");
+      return;
+    }
+  }
   if (cmd === "/init" && !arg) { await openInitModal(); return; }
   if (cmd === "/tools") { await openPluginsPage("tools"); return; }
   if (cmd === "/plugins") { await openPluginsPage("all"); return; }
@@ -1748,7 +1773,8 @@ const SSE_EVENTS = [
   "session:switched", "session:forked", "session:deleted", "session:cleared",
   "session:active-deleted", "models:updated", "plugins:changed",
   "subagent:spawned", "subagent:progress", "subagent:completed",
-  "subagent:failed", "subagent:cancelled"
+  "subagent:failed", "subagent:cancelled",
+  "updater:available", "updater:progress", "updater:updated"
 ];
 
 function getOrCreateBgSnapshot(sid) {
@@ -2350,6 +2376,12 @@ function handleSseEvent(name, data) {
       void refreshSubagentsQuiet();
       break;
 
+    case "updater:available":
+    case "updater:progress":
+    case "updater:updated":
+      handleUpdaterSseEvent(name, data);
+      break;
+
     default:
       break;
   }
@@ -2367,8 +2399,13 @@ async function connectSse() {
       state.sseConnected = true;
       setConnection(true);
       if (wasDisconnected) {
+        if (state.updaterStatus?.job?.restarting) {
+          window.location.reload();
+          return;
+        }
         void refreshState().catch(() => {});
         void refreshSessions().catch(() => {});
+        void refreshUpdaterStatusQuiet();
       }
     };
     source.onerror = () => {
@@ -4661,6 +4698,10 @@ function bindEvents() {
     if (window.innerWidth < 900) toggleDrawer(false);
     openSettingsModal();
   });
+  $("sidebar-update-btn")?.addEventListener("click", () => {
+    if (window.innerWidth < 900) toggleDrawer(false);
+    void openUpdateModal("status");
+  });
   $("theme-toggle-btn")?.addEventListener("click", toggleThemeQuick);
   $("workspace-group-toggle")?.addEventListener("click", (ev) => {
     const btn = ev.currentTarget;
@@ -4723,6 +4764,8 @@ function bindEvents() {
 // ── 启动 ─────────────────────────────────────────────────────────
 async function bootstrap() {
   await Promise.all([refreshState(), refreshSessions(), refreshModels(), refreshCommands()]);
+  void refreshUpdaterStatusQuiet();
+  setTimeout(() => { void refreshUpdaterStatusQuiet(); }, 2500);
   await reloadCurrentMessages();
   await connectSse();
 }

@@ -156,7 +156,10 @@ export const state = {
   renderRaf: 0,
   imeComposing: false,
   inputHistory: [],
-  inputHistoryIdx: -1
+  inputHistoryIdx: -1,
+  updaterStatus: null,
+  updaterAvailable: null,
+  updaterPollTimer: null
 };
 
 export function hasActiveDock() {

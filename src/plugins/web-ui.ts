@@ -103,6 +103,7 @@ const FORWARDED_EVENTS: readonly string[] = [
   "subagent:failed",
   "subagent:cancelled",
   "updater:available",
+  "updater:progress",
   "updater:updated"
 ];
 
@@ -319,6 +320,7 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         "runtime:mode:changed",
         "runtime:permission:changed",
         "updater:available",
+        "updater:progress",
         "updater:updated"
       ]);
 

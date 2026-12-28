@@ -24,7 +24,9 @@ export function openModal(spec, pushHistory = false) {
 }
 
 export function closeModal(popBack = false) {
+  const prev = state.modal;
   if (popBack && state.modalStack.length > 0) {
+    prev?.onClose?.();
     state.modal = state.modalStack.pop();
     state.modalSelectedIdx = 0;
     state.modalSearch = "";
@@ -33,6 +35,7 @@ export function closeModal(popBack = false) {
   }
   state.modal = null;
   state.modalStack = [];
+  prev?.onClose?.();
   $("dialog-modal")?.classList.add("hidden");
 }
 
@@ -93,7 +96,9 @@ export function renderModal() {
 
   const body = $("dialog-body");
   body.replaceChildren();
-  if (m.form && Array.isArray(m.form.fields)) {
+  if (typeof m.customRender === "function") {
+    m.customRender(body);
+  } else if (m.form && Array.isArray(m.form.fields)) {
     const fieldNodes = [];
     const form = el("div", "dialog-form");
     for (const field of m.form.fields) {
@@ -214,8 +219,10 @@ export function renderModal() {
   const actions = $("dialog-actions");
   actions.replaceChildren();
   for (const act of m.actions ?? []) {
-    const btn = el("button", `tui-btn small${act.danger ? " danger" : ""}`, act.label);
+    const cls = `tui-btn small${act.primary ? " primary" : ""}${act.danger ? " danger" : ""}`;
+    const btn = el("button", cls, act.label);
     btn.type = "button";
+    if (act.disabled) btn.disabled = true;
     btn.addEventListener("click", () => act.onClick(getCurrentSelectedModalItem()));
     actions.append(btn);
   }

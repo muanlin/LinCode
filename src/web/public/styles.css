@@ -597,6 +597,264 @@ body.collapse-right .sidebar-resize-handle.right-handle {
   flex: 1;
 }
 
+.sidebar-update-btn {
+  position: relative;
+  color: var(--brand);
+  background: var(--brand-dim);
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+.sidebar-update-btn:hover {
+  background: color-mix(in srgb, var(--brand) 22%, transparent);
+  color: var(--brand);
+}
+.update-indicator-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--brand);
+  box-shadow: 0 0 0 2px var(--bg-sidebar, var(--bg));
+}
+.sidebar-update-btn.is-updating .update-indicator-dot {
+  animation: update-pulse 1.2s ease-in-out infinite;
+}
+@keyframes update-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.25); opacity: 0.55; }
+}
+
+/* ── 更新弹窗视图（版本卡片 / 更新说明 / 实时进度） ── */
+.update-modal-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 2px 6px;
+}
+.update-version-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-code);
+}
+.update-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+.update-version-label {
+  color: var(--text-secondary);
+}
+.update-version-value {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text);
+}
+.update-pill {
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.update-pill.available {
+  background: var(--brand-dim);
+  color: var(--brand);
+}
+.update-pill.running {
+  background: rgba(251, 191, 36, 0.16);
+  color: var(--amber);
+}
+.update-pill.ok {
+  background: rgba(52, 211, 153, 0.14);
+  color: var(--green, #34d399);
+}
+.update-pill.error {
+  background: rgba(248, 113, 113, 0.15);
+  color: var(--red);
+}
+.update-progress-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--le-code, var(--bg-code));
+}
+.update-progress-strip.is-restarting {
+  border-color: color-mix(in srgb, var(--brand) 45%, transparent);
+  background: var(--brand-dim);
+}
+.update-progress-strip.is-restarting .update-progress-head {
+  color: var(--brand);
+  font-weight: 500;
+}
+.update-progress-strip.is-error {
+  border-color: color-mix(in srgb, var(--red) 45%, transparent);
+  background: rgba(248, 113, 113, 0.1);
+}
+.update-progress-strip.is-error .update-progress-head {
+  color: var(--red);
+}
+.update-detail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.update-tab-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.update-tab-btn {
+  padding: 3px 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.update-tab-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.update-tab-btn.active {
+  background: var(--brand-dim);
+  color: var(--brand);
+  border-color: color-mix(in srgb, var(--brand) 30%, transparent);
+}
+.update-scroll-box {
+  height: 210px;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.update-scroll-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.update-notes-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.update-notes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.update-notes-link {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--brand);
+  text-decoration: none;
+}
+.update-notes-link:hover {
+  text-decoration: underline;
+}
+.update-notes-box {
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.update-progress-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-code);
+}
+.update-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.update-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.update-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--brand);
+  transition: width 0.2s ease;
+}
+.update-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.update-step-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.update-step-row.in_progress {
+  color: var(--text);
+  font-weight: 500;
+}
+.update-step-row.done {
+  color: var(--green, #34d399);
+}
+.update-step-row.failed {
+  color: var(--red);
+}
+.update-step-icon {
+  width: 14px;
+  flex-shrink: 0;
+  text-align: center;
+  font-family: var(--font-mono);
+}
+.update-step-detail {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.update-restart-banner {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--brand-dim);
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 500;
+}
+
 /* ── 中央与右侧工作区容器 ─────────────────────────────── */
 .workspace-stage {
   flex: 1;
