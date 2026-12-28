@@ -18,7 +18,7 @@ import { createMockModelPlugin } from "../../src/plugins/model-mock.ts";
 import { createLocalPolicyPlugin, computeArgsHash } from "../../src/plugins/policy-local.ts";
 import { createDenyApprovalPlugin } from "../../src/plugins/approval-deny.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
-import { createFilesWriteToolPlugin } from "../../src/plugins/tool-files-write.ts";
+import { createFilesWriteToolPlugin } from "../../src/plugins/builtin-tools.ts";
 import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
 import { createAgentLoopPlugin } from "../../src/plugins/agent-loop.ts";

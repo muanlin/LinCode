@@ -6,6 +6,7 @@
  * 防止 Prompt Injection / 恶意文件内容触发 XSS 窃取 Bearer Token。
  */
 
+import { configureSettingsPanel, openSettingsModal, closeSettingsModal, renderSettingsPanel, getActiveSettingsTab } from "./settings-panel.js";
 import {
   PERMISSION_OPTIONS,
   buildPluginCategories,
@@ -54,7 +55,6 @@ import {
   openMcpModal,
   openModelsModal,
   openProviderEditorModal,
-  openRagModal,
   openSessionsModal,
   openTasksModal,
   openThinkingModal,
@@ -129,7 +129,6 @@ function renderSidebarUpdateButton() {
 let pluginsViewOpen = false;
 let pluginsActiveTab = "all";
 let expandedPluginId = null;
-let archivedDeleteAllConfirming = false;
 
 function updatePluginsBackButton() {
   const btn = $("plugins-back-btn");
@@ -357,8 +356,8 @@ function renderHeaderAndMeta() {
     chatInput.placeholder = state.isRunning
       ? "正在执行… 点击右侧按钮可停止"
       : isChat
-        ? "继续输入任务，@ 引用文件…"
-        : "描述你的任务，或使用 @ 引用文件…";
+        ? "继续输入，@ 引用文件，/ 调出命令"
+        : "输入任务，@ 引用文件，/ 调出命令";
   }
 }
 
@@ -995,7 +994,6 @@ async function runSlashCommand(rawLine) {
   if (cmd === "/mcp" && !arg) { await openMcpModal(); return; }
   if (cmd === "/hooks") { await openHooksModal(); return; }
   if (cmd === "/commands" && !arg) { await openCommandsModal(); return; }
-  if (cmd === "/rag") { await openRagModal(arg); return; }
   if (cmd === "/agents") { await openAgentsModal(); return; }
   if (cmd === "/perm") { togglePermPopup(true); return; }
   if (cmd === "/clear") {
@@ -1446,7 +1444,7 @@ function unarchiveSessionById(sessionId) {
   if (!set.delete(sessionId)) return;
   saveArchivedSessionSet(set);
   renderSessionDrawer();
-  if (!$("settings-modal")?.classList.contains("hidden") && settingsActiveTab === "archived") {
+  if (!$("settings-modal")?.classList.contains("hidden") && getActiveSettingsTab() === "archived") {
     renderSettingsPanel("archived");
   }
   showToast("已取消归档");
@@ -1462,7 +1460,7 @@ async function deleteSessionById(sessionId) {
     showToast("已彻底删除会话");
     await refreshSessions();
     await reloadCurrentMessages();
-    if (!$("settings-modal")?.classList.contains("hidden") && settingsActiveTab === "archived") {
+    if (!$("settings-modal")?.classList.contains("hidden") && getActiveSettingsTab() === "archived") {
       renderSettingsPanel("archived");
     }
   } catch (err) {
@@ -2233,33 +2231,6 @@ function handleSseEvent(name, data) {
       }
       break;
 
-    case "approval:pending":
-      state.pendingApprovals.push(data);
-      state.dockSelectedIdx = 0;
-      syncViewMode();
-      break;
-
-    case "approval:resolved":
-      state.pendingApprovals = state.pendingApprovals.filter((a) => a.approvalId !== data.approvalId);
-      state.dockSelectedIdx = 0;
-      if (data.reason !== "session_memory") {
-        state.entries.push({ kind: "note", level: "", text: `ℹ 审批已${data.approved ? "批准" : "拒绝"}（${data.reason}）` });
-      }
-      renderTranscript();
-      break;
-
-    case "question:pending":
-      state.pendingQuestions.push(data);
-      initQuestionDraft(data);
-      syncViewMode();
-      break;
-
-    case "question:resolved":
-      state.pendingQuestions = state.pendingQuestions.filter((q) => q.questionId !== data.questionId);
-      if (state.questionDraft?.questionId === data.questionId) state.questionDraft = null;
-      syncViewMode();
-      break;
-
     case "task:plan:updated":
       state.taskPlan = data;
       renderSidebar();
@@ -2319,7 +2290,7 @@ function handleSseEvent(name, data) {
     case "models:updated":
       void refreshModels().then(() => {
         if (modelPopupMode) renderModelPopup();
-        if (!$("settings-modal")?.classList.contains("hidden") && settingsActiveTab === "models") {
+        if (!$("settings-modal")?.classList.contains("hidden") && getActiveSettingsTab() === "models") {
           renderSettingsPanel("models");
         }
         showToast("检测到配置文件更新，已自动刷新模型");
@@ -2715,8 +2686,6 @@ function switchReviewTab(tabName) {
 }
 
 let modelPopupMode = null; // null | "models" | "thinking"
-let settingsActiveTab = "general";
-let expandedProviderId = null;
 
 function openConfigFilePath(targetPath) {
   const filePath = targetPath || state.configFiles?.modelsPath || "~/.lincode/models.json";
@@ -2845,7 +2814,7 @@ function renderModelPopup() {
 
   if (configuredModels.length === 0) {
     main.append(
-      el("div", "model-popup-empty", "暂无已配置的在线模型（当前可能处于离线 Mock 模式）")
+      el("div", "model-popup-empty", "暂无已配置模型")
     );
   } else {
     const list = el("div", "model-popup-list");
@@ -2898,7 +2867,7 @@ function renderModelPopup() {
 
   const foot = el("button", "model-popup-footer");
   foot.type = "button";
-  foot.textContent = "在「设置 → 模型与提供商」中配置模型 →";
+  foot.textContent = "管理模型与提供商 →";
   foot.addEventListener("click", (ev) => {
     ev.stopPropagation();
     closeModelPopup();
@@ -2922,752 +2891,38 @@ async function toggleModelPopup(mode) {
   renderModelPopup();
 }
 
-function closeSettingsModal() {
-  $("settings-modal")?.classList.add("hidden");
-}
-
-function syncPluginSettingsNav() {
-  const nav = document.querySelector(".settings-nav");
-  if (!nav) return;
-  nav.querySelectorAll('[data-plugin-settings="1"]').forEach((node) => node.remove());
-  const sections = Array.isArray(state.settingsSections) ? state.settingsSections : [];
-  if (sections.length === 0) return;
-  const anchor = nav.querySelector('[data-settings-tab="models"]');
-  let insertAfter = anchor;
-  for (const sec of sections) {
-    const btn = el("button", "settings-nav-item", sec.navLabel || sec.title);
-    btn.type = "button";
-    btn.setAttribute("data-settings-tab", `plugin:${sec.id}`);
-    btn.setAttribute("data-plugin-settings", "1");
-    btn.addEventListener("click", () => void openSettingsModal(`plugin:${sec.id}`));
-    if (insertAfter && insertAfter.parentNode === nav) {
-      insertAfter.insertAdjacentElement("afterend", btn);
-      insertAfter = btn;
-    } else {
-      nav.append(btn);
-    }
-  }
-}
-
-async function openSettingsModal(initialTab = "general") {
-  closeContextMenu();
-  closeModelPopup();
-  togglePermPopup(false);
-  syncPluginSettingsNav();
-  if (initialTab !== settingsActiveTab) {
-    archivedDeleteAllConfirming = false;
-  }
-  settingsActiveTab = initialTab;
-  $("settings-modal")?.classList.remove("hidden");
-  document.querySelectorAll(".settings-nav-item").forEach((btn) => {
-    btn.classList.toggle("active", btn.getAttribute("data-settings-tab") === settingsActiveTab);
-  });
-  if (settingsActiveTab === "models") {
-    await refreshModels();
-  }
-  renderSettingsPanel(settingsActiveTab);
-}
-
-function renderSettingsPanel(tab) {
-  const titleEl = $("settings-panel-title");
-  const subEl = $("settings-panel-subtitle");
-  const body = $("settings-panel-body");
-  if (!body || !titleEl || !subEl) return;
-  body.replaceChildren();
-
-  if (tab.startsWith("plugin:")) {
-    const secId = tab.slice("plugin:".length);
-    const section = (state.settingsSections ?? []).find((s) => s.id === secId);
-    if (section) {
-      void renderPluginSettingsPanel(section, titleEl, subEl, body);
-      return;
-    }
-  }
-
-  if (tab === "general") {
-    titleEl.textContent = "通用与外观";
-    subEl.textContent = "配置工作台主题、默认运行模式与权限策略。";
-    const pref = localStorage.getItem(THEME_STORAGE_KEY) || "system";
-
-    // 1. 主题外观卡片（双栏卡片）
-    const themeSec = el("div", "settings-section");
-    themeSec.append(el("div", "settings-sec-title", "主题外观"));
-    const cards = el("div", "settings-choice-grid");
-    const themeChoices = [
-      { id: "system", title: "跟随系统", desc: "自动同步 Windows 深浅色模式" },
-      { id: "dark", title: "深色工作台", desc: "低对比深色背景 (#18181B)" },
-      { id: "light", title: "浅色工作台", desc: "纯净浅色背景 (#FFFFFF)" }
-    ];
-    for (const c of themeChoices) {
-      const card = el("button", `settings-choice-card${pref === c.id ? " active" : ""}`);
-      card.type = "button";
-      card.append(el("div", "choice-card-title", c.title), el("div", "choice-card-desc", c.desc));
-      card.addEventListener("click", () => {
-        localStorage.setItem(THEME_STORAGE_KEY, c.id);
-        applyThemePreference(c.id);
-        renderSettingsPanel("general");
-      });
-      cards.append(card);
-    }
-    themeSec.append(cards);
-    body.append(themeSec);
-
-    // 2. 运行模式与权限档位
-    const execSec = el("div", "settings-section");
-    execSec.append(el("div", "settings-sec-title", "执行与权限"));
-    const listBox = el("div", "settings-card-list");
-
-    const modeRow = el("div", "settings-row");
-    const modeInfo = el("div", "settings-row-info");
-    modeInfo.append(el("div", "settings-row-title", "运行模式"), el("div", "settings-row-desc", "Build 允许读写文件与执行命令；Plan 仅做只读分析规划"));
-    const modeSeg = el("div", "settings-seg");
-    for (const m of [{ id: "build", label: "Build" }, { id: "plan", label: "Plan" }]) {
-      const b = el("button", `settings-seg-btn${state.mode === m.id ? " active" : ""}`, m.label);
-      b.type = "button";
-      b.addEventListener("click", async () => {
-        await setRuntimeMode(m.id);
-        renderSettingsPanel("general");
-      });
-      modeSeg.append(b);
-    }
-    modeRow.append(modeInfo, modeSeg);
-
-    const permRow = el("div", "settings-row");
-    const permInfo = el("div", "settings-row-info");
-    permInfo.append(el("div", "settings-row-title", "权限档位"), el("div", "settings-row-desc", "控制工具执行与文件写入时的自动审批边界"));
-    const permSel = document.createElement("select");
-    permSel.className = "settings-select";
-    for (const opt of PERMISSION_OPTIONS) {
-      const o = document.createElement("option");
-      o.value = opt.mode;
-      o.textContent = opt.label;
-      permSel.append(o);
-    }
-    permSel.value = state.permissionMode;
-    permSel.addEventListener("change", async () => {
-      await setPermissionMode(permSel.value);
-      renderSettingsPanel("general");
-    });
-    permRow.append(permInfo, permSel);
-
-    listBox.append(modeRow, permRow);
-    execSec.append(listBox);
-    body.append(execSec);
-
-    // 3. 阅读与动效偏好
-    const displaySec = el("div", "settings-section");
-    displaySec.append(el("div", "settings-sec-title", "阅读与可访问性"));
-    const displayBox = el("div", "settings-card-list");
-
-    const fontRow = el("div", "settings-row");
-    const fontInfo = el("div", "settings-row-info");
-    fontInfo.append(el("div", "settings-row-title", "正文字号"), el("div", "settings-row-desc", "调整对话与文档正文的默认阅读字号"));
-    const fontSeg = el("div", "settings-seg");
-    const curFont = localStorage.getItem(FONT_SIZE_KEY) || "normal";
-    for (const f of [{ id: "compact", label: "紧凑" }, { id: "normal", label: "标准" }, { id: "comfortable", label: "舒适" }]) {
-      const b = el("button", `settings-seg-btn${curFont === f.id ? " active" : ""}`, f.label);
-      b.type = "button";
-      b.addEventListener("click", () => {
-        localStorage.setItem(FONT_SIZE_KEY, f.id);
-        applyDisplayPreferences();
-        renderSettingsPanel("general");
-      });
-      fontSeg.append(b);
-    }
-    fontRow.append(fontInfo, fontSeg);
-
-    const motionRow = el("div", "settings-row");
-    const motionInfo = el("div", "settings-row-info");
-    motionInfo.append(el("div", "settings-row-title", "减少动态效果"), el("div", "settings-row-desc", "关闭界面过渡动画与滑入动效"));
-    const reduceOn = localStorage.getItem(REDUCE_MOTION_KEY) === "1";
-    const motionSw = el("button", `plugin-switch${reduceOn ? " on" : ""}`);
-    motionSw.type = "button";
-    motionSw.setAttribute("role", "switch");
-    motionSw.setAttribute("aria-checked", reduceOn ? "true" : "false");
-    motionSw.append(el("span", "plugin-switch-thumb"));
-    motionSw.addEventListener("click", () => {
-      localStorage.setItem(REDUCE_MOTION_KEY, reduceOn ? "0" : "1");
-      applyDisplayPreferences();
-      renderSettingsPanel("general");
-    });
-    motionRow.append(motionInfo, motionSw);
-
-    displayBox.append(fontRow, motionRow);
-    displaySec.append(displayBox);
-    body.append(displaySec);
-
-    // 4. 工作区管理
-    const wsSec = el("div", "settings-section");
-    wsSec.append(el("div", "settings-sec-title", "工作区管理"));
-    const wsBox = el("div", "settings-card-list");
-    const curWsRow = el("div", "settings-row");
-    const curWsInfo = el("div", "settings-row-info");
-    curWsInfo.append(el("div", "settings-row-title", "当前授权工作区"), el("div", "settings-row-desc", state.cwd || "未设置"));
-    const pickWsBtn = el("button", "ui-btn small", "切换目录");
-    pickWsBtn.type = "button";
-    pickWsBtn.addEventListener("click", () => {
-      closeSettingsModal();
-      requestSwitchWorkspace(null);
-    });
-    curWsRow.append(curWsInfo, pickWsBtn);
-    wsBox.append(curWsRow);
-
-    const savedWs = readSavedWorkspaces();
-    const curNorm = (state.cwd || "").trim().replace(/[\\/]+$/, "").toLowerCase();
-    for (const wsPath of savedWs) {
-      if (wsPath.toLowerCase() === curNorm) continue;
-      const r = el("div", "settings-row");
-      const i = el("div", "settings-row-info");
-      i.append(el("div", "settings-row-title", workspaceBasename(wsPath)), el("div", "settings-row-desc", wsPath));
-      const a = el("div", "settings-row-actions");
-      const swBtn = el("button", "ui-btn small", "切换");
-      swBtn.type = "button";
-      swBtn.addEventListener("click", () => { closeSettingsModal(); requestSwitchWorkspace(wsPath); });
-      const rmBtn = el("button", "ui-btn small", "移除");
-      rmBtn.type = "button";
-      rmBtn.addEventListener("click", () => {
-        const next = readSavedWorkspaces().filter((x) => x.toLowerCase() !== wsPath.toLowerCase());
-        localStorage.setItem(SAVED_WORKSPACES_KEY, JSON.stringify(next));
-        renderSavedWorkspacesList();
-        renderSettingsPanel("general");
-      });
-      a.append(swBtn, rmBtn);
-      r.append(i, a);
-      wsBox.append(r);
-    }
-    wsSec.append(wsBox);
-    body.append(wsSec);
-    return;
-  }
-
-  if (tab === "models") {
-    titleEl.textContent = "模型";
-    subEl.textContent = "填入各提供商的 API 密钥即可使用其模型，修改配置文件后将自动同步刷新。";
-
-    const providers = state.modelProviders ?? [];
-    const listWrap = el("div", "provider-accordion-list");
-    if (providers.length === 0) {
-      listWrap.append(
-        el("div", "settings-empty", "当前未装配统一模型管理器（如处于离线 Mock 模式）。请以默认模式启动 LinCode 后配置在线模型。")
-      );
-    } else {
-      for (const p of providers) {
-        const isExpanded = expandedProviderId === p.id;
-        const card = el("div", `provider-card${isExpanded ? " expanded" : ""}`);
-
-        // 顶部折叠行：名称 + 内置/自定义标签 + 绿点状态 + 编辑/删除按钮
-        const headRow = el("div", "provider-card-head");
-        const headLeft = el("div", "provider-head-left");
-        headLeft.append(el("span", "provider-name", p.displayName));
-        if (!p.builtin) {
-          headLeft.append(el("span", "provider-tag", "自定义"));
-        }
-        if (p.hasApiKey) {
-          const dot = el("span", "provider-status-dot ok");
-          dot.title = p.apiKeySource === "stored" ? "API 密钥已保存" : "使用环境变量密钥";
-          headLeft.append(dot);
-        }
-        const headRight = el("div", "provider-head-actions");
-        const toggleBtn = el("button", "ui-btn small", isExpanded ? "收起" : "编辑");
-        toggleBtn.type = "button";
-        toggleBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          expandedProviderId = isExpanded ? null : p.id;
-          renderSettingsPanel("models");
-        });
-        headRight.append(toggleBtn);
-        if (!p.builtin) {
-          const delBtn = el("button", "ui-btn small danger", "删除");
-          delBtn.type = "button";
-          delBtn.addEventListener("click", async (ev) => {
-            ev.stopPropagation();
-            try {
-              await api(`/api/models/providers/${encodeURIComponent(p.id)}`, { method: "DELETE" });
-              showToast(`已删除提供商 ${p.displayName}`);
-              if (expandedProviderId === p.id) expandedProviderId = null;
-              await refreshModels();
-              renderSettingsPanel("models");
-            } catch (err) {
-              showToast(`删除失败: ${err?.message || err}`, "error");
-            }
-          });
-          headRight.append(delBtn);
-        }
-        headRow.append(headLeft, headRight);
-        headRow.addEventListener("click", () => {
-          expandedProviderId = isExpanded ? null : p.id;
-          renderSettingsPanel("models");
-        });
-        card.append(headRow);
-
-        // 展开内联配置区（直接填 API Key + 获取可用模型 + 模型列表）
-        if (isExpanded) {
-          const detail = el("div", "provider-card-body");
-
-          if (p.apiKeyEnv) {
-            const keySec = el("div", "provider-field");
-            keySec.append(el("div", "provider-field-label", `API 密钥（${p.apiKeyEnv}）`));
-            const keyRow = el("div", "provider-key-row");
-            const keyInput = document.createElement("input");
-            keyInput.type = "password";
-            keyInput.className = "ui-input";
-            keyInput.autocomplete = "off";
-            keyInput.placeholder = p.hasApiKey
-              ? `当前已配置：${p.maskedApiKey || "••••••••"}（输入新密钥可覆盖）`
-              : `粘贴 ${p.displayName} API Key 即可直接使用…`;
-            const saveKeyBtn = el("button", "ui-btn primary small", "保存");
-            saveKeyBtn.type = "button";
-            saveKeyBtn.addEventListener("click", async () => {
-              const val = keyInput.value.trim();
-              if (!val) {
-                showToast("请先输入 API 密钥", "error");
-                return;
-              }
-              try {
-                await post("/api/models/key", { envName: p.apiKeyEnv, apiKey: val });
-                showToast(`已保存 ${p.displayName} API 密钥`);
-                await refreshModels();
-                await refreshState();
-                renderSettingsPanel("models");
-              } catch (err) {
-                showToast(`保存失败: ${err?.message || err}`, "error");
-              }
-            });
-            keyRow.append(keyInput, saveKeyBtn);
-            keySec.append(keyRow);
-            detail.append(keySec);
-          }
-
-          // 模型子区：内置「获取可用模型」按钮 + 模型行列表
-          const modelsSec = el("div", "provider-field");
-          const modelsHead = el("div", "provider-models-head");
-          modelsHead.append(el("div", "provider-field-label", `模型（${(p.models ?? []).length}）`));
-          const modelsHeadActs = el("div", "provider-head-actions");
-          const testResultEl = el("div", "provider-test-result hidden");
-          if (p.hasApiKey) {
-            const testBtn = el("button", "ui-btn small", "测试连接");
-            testBtn.type = "button";
-            testBtn.addEventListener("click", async () => {
-              testBtn.disabled = true;
-              testBtn.textContent = "测试中…";
-              testResultEl.className = "provider-test-result";
-              testResultEl.textContent = "正在验证服务端连通性…";
-              const t0 = performance.now();
-              try {
-                const res = await post("/api/models/discover", { providerId: p.id });
-                const ms = Math.round(performance.now() - t0);
-                const count = Array.isArray(res.models) ? res.models.length : 0;
-                testResultEl.className = "provider-test-result ok";
-                testResultEl.textContent = `✓ 连接成功（${ms} ms），检测到 ${count} 个可用模型`;
-              } catch (err) {
-                testResultEl.className = "provider-test-result err";
-                testResultEl.textContent = `✗ 连接失败：${err?.message || err}`;
-              } finally {
-                testBtn.disabled = false;
-                testBtn.textContent = "测试连接";
-              }
-            });
-            modelsHeadActs.append(testBtn);
-          }
-          const discoverBtn = el("button", "ui-btn small", "获取可用模型");
-          discoverBtn.type = "button";
-          discoverBtn.addEventListener("click", () => {
-            closeSettingsModal();
-            void openDiscoverModal(p, false);
-          });
-          const advBtn = el("button", "ui-btn small", "高级配置");
-          advBtn.type = "button";
-          advBtn.addEventListener("click", () => {
-            closeSettingsModal();
-            openProviderEditorModal(p, false);
-          });
-          modelsHeadActs.append(discoverBtn, advBtn);
-          modelsHead.append(modelsHeadActs);
-          modelsSec.append(modelsHead, testResultEl);
-
-          const mList = el("div", "provider-model-list");
-          const providerModels = (state.models ?? []).filter((m) => m.provider === p.id);
-          if (providerModels.length === 0) {
-            mList.append(el("div", "provider-model-empty", "暂无模型，点击右侧「获取可用模型」拉取。"));
-          } else {
-            for (const m of providerModels) {
-              const mRow = el("button", `provider-model-row${m.active ? " active" : ""}`);
-              mRow.type = "button";
-              const mLeft = el("div", "provider-model-left");
-              mLeft.append(
-                el("span", "provider-model-name", formatModelDisplayName(m.model)),
-                el("span", "provider-model-id", m.model)
-              );
-              const mRight = el("span", "provider-model-status", m.active ? "✓ 当前使用" : p.hasApiKey ? "点击切换" : "需密钥");
-              mRow.append(mLeft, mRight);
-              mRow.addEventListener("click", async () => {
-                if (!p.hasApiKey) {
-                  showToast(`请先在上方填写 ${p.displayName} 的 API 密钥`, "error");
-                  return;
-                }
-                await selectModelAndThinking(m, undefined);
-                renderSettingsPanel("models");
-              });
-              mList.append(mRow);
-            }
-          }
-          modelsSec.append(mList);
-          detail.append(modelsSec);
-          card.append(detail);
-        }
-
-        listWrap.append(card);
-      }
-    }
-    body.append(listWrap);
-
-    // 底部：添加自定义提供商 + 配置文件索引
-    const footerRow = el("div", "settings-models-footer");
-    const addBtn = el("button", "ui-btn small", "+ 添加自定义提供商");
-    addBtn.type = "button";
-    addBtn.addEventListener("click", () => {
-      closeSettingsModal();
-      openProviderEditorModal(undefined, false);
-    });
-    footerRow.append(addBtn);
-
-    const modelsPath = state.configFiles?.modelsPath;
-    if (modelsPath) {
-      const idxBtn = el("button", "link-btn muted-link config-index-link", `配置文件：${modelsPath}`);
-      idxBtn.type = "button";
-      idxBtn.title = "点击打开或复制配置文件路径";
-      idxBtn.addEventListener("click", () => openConfigFilePath(modelsPath));
-      footerRow.append(idxBtn);
-    }
-    body.append(footerRow);
-    return;
-  }
-
-  if (tab === "archived") {
-    titleEl.textContent = "已归档";
-    subEl.textContent = "归档的会话已从左侧导航隐藏，可随时取消归档或从磁盘彻底删除。";
-    const archivedSet = getArchivedSessionSet();
-    const archivedSessions = state.sessions.filter((s) => archivedSet.has(s.sessionId));
-
-    if (archivedSessions.length > 0) {
-      const toolbar = el("div", "settings-toolbar");
-      if (!archivedDeleteAllConfirming) {
-        const restoreAllBtn = el("button", "ui-btn small", "全部取消归档");
-        restoreAllBtn.type = "button";
-        restoreAllBtn.addEventListener("click", () => {
-          saveArchivedSessionSet(new Set());
-          renderSessionDrawer();
-          renderSettingsPanel("archived");
-          showToast("已恢复全部归档会话");
-        });
-        const deleteAllBtn = el("button", "ui-btn small danger", "全部删除");
-        deleteAllBtn.type = "button";
-        deleteAllBtn.addEventListener("click", () => {
-          archivedDeleteAllConfirming = true;
-          renderSettingsPanel("archived");
-        });
-        toolbar.append(restoreAllBtn, deleteAllBtn);
-      } else {
-        const warnText = el(
-          "span",
-          "archived-confirm-hint",
-          `确定彻底删除全部 ${archivedSessions.length} 个已归档会话？此操作不可恢复`
-        );
-        const confirmBtn = el("button", "ui-btn small danger", `确认全部删除 (${archivedSessions.length})`);
-        confirmBtn.type = "button";
-        const cancelBtn = el("button", "ui-btn small", "取消");
-        cancelBtn.type = "button";
-        cancelBtn.addEventListener("click", () => {
-          archivedDeleteAllConfirming = false;
-          renderSettingsPanel("archived");
-        });
-        confirmBtn.addEventListener("click", async () => {
-          confirmBtn.disabled = true;
-          cancelBtn.disabled = true;
-          confirmBtn.textContent = "删除中…";
-          const targetIds = archivedSessions.map((s) => s.sessionId);
-          try {
-            const res = await post("/api/sessions/batch-delete", { sessionIds: targetIds });
-            saveArchivedSessionSet(new Set());
-            archivedDeleteAllConfirming = false;
-            await refreshSessions();
-            await refreshState();
-            await reloadCurrentMessages();
-            renderSettingsPanel("archived");
-            const count = typeof res?.deletedCount === "number" ? res.deletedCount : targetIds.length;
-            showToast(`已彻底删除 ${count} 个已归档会话`);
-          } catch (err) {
-            confirmBtn.disabled = false;
-            cancelBtn.disabled = false;
-            confirmBtn.textContent = `确认全部删除 (${targetIds.length})`;
-            showToast(`批量删除失败: ${err?.message || err}`, "error");
-          }
-        });
-        toolbar.append(warnText, confirmBtn, cancelBtn);
-      }
-      body.append(toolbar);
-    } else {
-      archivedDeleteAllConfirming = false;
-    }
-
-    const listBox = el("div", "settings-card-list");
-    if (archivedSessions.length === 0) {
-      listBox.append(el("div", "settings-empty", "暂无已归档的会话。你可以在左侧会话行点击 ⋮ 选择「归档会话」。"));
-    } else {
-      for (const s of archivedSessions) {
-        const row = el("div", "settings-row");
-        const info = el("div", "settings-row-info");
-        const title = (s.preview && s.preview.trim()) ? s.preview.trim() : `会话 ${s.sessionId.slice(0, 8)}`;
-        info.append(
-          el("div", "settings-row-title", title),
-          el("div", "settings-row-desc", `${s.sessionId} · ${s.messageCount} 条消息`)
-        );
-        const acts = el("div", "settings-row-actions");
-        const unarchiveBtn = el("button", "ui-btn small", "取消归档");
-        unarchiveBtn.type = "button";
-        unarchiveBtn.addEventListener("click", () => unarchiveSessionById(s.sessionId));
-        const delBtn = el("button", "ui-btn small danger", "彻底删除");
-        delBtn.type = "button";
-        delBtn.addEventListener("click", () => void deleteSessionById(s.sessionId));
-        acts.append(unarchiveBtn, delBtn);
-        row.append(info, acts);
-        listBox.append(row);
-      }
-    }
-    body.append(listBox);
-    return;
-  }
-
-  if (tab === "help") {
-    titleEl.textContent = "帮助与命令";
-    subEl.textContent = "在输入框输入 `/` 可快速调出指令面板，或通过下方入口查看工具与命令参考。";
-
-    const quickSec = el("div", "settings-section");
-    quickSec.append(el("div", "settings-sec-title", "常用斜杠指令"));
-    const cmdList = el("div", "settings-card-list");
-    const highlights = [
-      { cmd: "/plan", desc: "切换至只读规划模式，Logo 与主色变为蓝色" },
-      { cmd: "/build", desc: "切换至读写构建模式，Logo 与主色变为紫色" },
-      { cmd: "/compact", desc: "压缩历史对话上下文以释放 Token 空间" },
-      { cmd: "/fork", desc: "从当前会话派生出独立分支会话" },
-      { cmd: "/diff", desc: "查看当前会话产生的文件变更详情" },
-      { cmd: "/doctor", desc: "检查工作区环境与安全配置" }
-    ];
-    for (const h of highlights) {
-      const row = el("div", "settings-row");
-      const info = el("div", "settings-row-info");
-      info.append(el("div", "settings-row-title", h.cmd), el("div", "settings-row-desc", h.desc));
-      row.append(info);
-      cmdList.append(row);
-    }
-    quickSec.append(cmdList);
-    body.append(quickSec);
-
-    const moreRow = el("div", "settings-toolbar");
-    const toolsBtn = el("button", "ui-btn small", "打开插件与工具");
-    toolsBtn.type = "button";
-    toolsBtn.addEventListener("click", () => { closeSettingsModal(); void openPluginsPage("tools"); });
-    const fullHelpBtn = el("button", "ui-btn small", "打开完整命令面板");
-    fullHelpBtn.type = "button";
-    fullHelpBtn.addEventListener("click", () => { closeSettingsModal(); openHelpModal(); });
-    moreRow.append(toolsBtn, fullHelpBtn);
-    body.append(moreRow);
-    return;
-  }
-
-  if (tab === "plugins") {
-    titleEl.textContent = "插件";
-    subEl.textContent = `当前已注册 ${(state.plugins ?? []).length} 个插件与工具模块。`;
-    const listBox = el("div", "settings-card-list");
-    const row = el("div", "settings-row");
-    const info = el("div", "settings-row-info");
-    info.append(el("div", "settings-row-title", "管理内置工具与扩展插件"), el("div", "settings-row-desc", "统一查看、启用/停用或热重载所有插件与工具"));
-    const btn = el("button", "ui-btn primary small", "打开插件页面");
-    btn.type = "button";
-    btn.addEventListener("click", () => {
-      closeSettingsModal();
-      void openPluginsPage();
-    });
-    row.append(info, btn);
-    listBox.append(row);
-    body.append(listBox);
-    return;
-  }
-
-  // about
-  titleEl.textContent = "环境与更新";
-  subEl.textContent = "查看当前版本、工作区路径并执行环境自检或检查更新。";
-  const listBox = el("div", "settings-card-list");
-  const verRow = el("div", "settings-row");
-  verRow.append(
-    (() => {
-      const i = el("div", "settings-row-info");
-      i.append(el("div", "settings-row-title", `${state.brand?.productName || "LinCode"} ${state.version ? `v${state.version}` : ""}`), el("div", "settings-row-desc", state.cwd || ""));
-      return i;
-    })(),
-    (() => {
-      const a = el("div", "settings-row-actions");
-      const docBtn = el("button", "ui-btn small", "环境自检");
-      docBtn.type = "button";
-      docBtn.addEventListener("click", () => { closeSettingsModal(); void openDoctorModal(); });
-      const updBtn = el("button", "ui-btn primary small", "检查更新");
-      updBtn.type = "button";
-      updBtn.addEventListener("click", () => { closeSettingsModal(); void openUpdateModal(); });
-      a.append(docBtn, updBtn);
-      return a;
-    })()
-  );
-  listBox.append(verRow);
-  body.append(listBox);
-}
-
-async function renderPluginSettingsPanel(section, titleEl, subEl, body, preloadedData = null) {
-  titleEl.textContent = section.title || section.navLabel;
-  subEl.textContent = section.description || "";
-  body.replaceChildren(el("div", "settings-empty", "正在检测当前配置状态…"));
-
-  let data = preloadedData;
-  if (!data) {
-    try {
-      data = await api(section.statusApiPath);
-    } catch (err) {
-      body.replaceChildren(el("div", "settings-empty", `加载失败: ${err?.message || err}`));
-      return;
-    }
-  }
-
-  body.replaceChildren();
-
-  // 1. 当前状态卡片
-  const statusSec = el("div", "settings-section");
-  statusSec.append(el("div", "settings-sec-title", "当前状态"));
-  const statusCard = el("div", "settings-card-list");
-  const statusRow = el("div", "settings-row");
-  const statusInfo = el("div", "settings-row-info");
-  const titleLine = el("div", "settings-row-title-line");
-  const level = data.statusLevel || (data.ok ? "ok" : "error");
-  titleLine.append(
-    el("span", `settings-pill ${level}`, data.statusBadge || (data.ok ? "已就绪" : "未配置")),
-    el("span", "settings-row-title", data.statusText || (data.ok ? "配置正常" : "尚未配置"))
-  );
-  statusInfo.append(titleLine);
-  if (data.detail) {
-    const desc = el("div", "settings-row-desc settings-desc-wrap", data.detail);
-    statusInfo.append(desc);
-  }
-  statusRow.append(statusInfo);
-  statusCard.append(statusRow);
-  statusSec.append(statusCard);
-
-  if (Array.isArray(data.guide) && data.guide.length > 0) {
-    const guideBox = el("div", "settings-guide");
-    for (const line of data.guide) {
-      guideBox.append(el("div", "settings-guide-line", String(line)));
-    }
-    statusSec.append(guideBox);
-  }
-  body.append(statusSec);
-
-  // 2. 配置表单与操作按钮
-  const formSec = el("div", "settings-section");
-  formSec.append(el("div", "settings-sec-title", "路径与配置"));
-  const formCard = el("div", "settings-card-list");
-  const fieldInputs = new Map();
-  const initialValues = data.values && typeof data.values === "object" ? data.values : {};
-
-  for (const field of section.fields ?? []) {
-    const fieldRow = el("div", "settings-field-stack");
-    fieldRow.append(el("div", "settings-row-title", field.label));
-    if (field.description) {
-      fieldRow.append(el("div", "settings-row-desc settings-desc-wrap", field.description));
-    }
-    const input = document.createElement("input");
-    input.type = "text";
-    input.className = "ui-input";
-    input.autocomplete = "off";
-    input.placeholder = field.placeholder || "";
-    input.value = typeof initialValues[field.key] === "string" ? initialValues[field.key] : "";
-    fieldInputs.set(field.key, input);
-    fieldRow.append(input);
-    formCard.append(fieldRow);
-  }
-  formSec.append(formCard);
-
-  const toolbar = el("div", "settings-toolbar");
-  const saveBtn = el("button", "ui-btn primary small", section.saveLabel || "测试并保存");
-  saveBtn.type = "button";
-  const submitValues = async (overrideValues = null) => {
-    const values = overrideValues ?? Object.fromEntries(
-      Array.from(fieldInputs.entries()).map(([k, inp]) => [k, inp.value.trim()])
-    );
-    saveBtn.disabled = true;
-    try {
-      const res = await post(section.saveApiPath, { values });
-      showToast(res?.message || (res?.ok ? "配置已保存" : "配置校验未通过"), res?.ok === false ? "error" : "info");
-      await renderPluginSettingsPanel(section, titleEl, subEl, body, res?.state ?? null);
-    } catch (err) {
-      showToast(`保存失败: ${err?.message || err}`, "error");
-    } finally {
-      saveBtn.disabled = false;
-    }
-  };
-  saveBtn.addEventListener("click", () => void submitValues());
-  toolbar.append(saveBtn);
-
-  for (const act of section.actions ?? []) {
-    const variantCls = act.variant === "primary" ? "primary " : act.variant === "danger" ? "danger " : "";
-    const actBtn = el("button", `ui-btn ${variantCls}small`, act.label);
-    actBtn.type = "button";
-    actBtn.addEventListener("click", async () => {
-      actBtn.disabled = true;
-      const origText = actBtn.textContent;
-      actBtn.textContent = "处理中…";
-      try {
-        const res = (act.method || "POST") === "GET" ? await api(act.apiPath) : await post(act.apiPath, {});
-        showToast(res?.message || "操作已完成", res?.ok === false ? "error" : "info");
-        await renderPluginSettingsPanel(section, titleEl, subEl, body, res?.state ?? null);
-      } catch (err) {
-        showToast(`操作失败: ${err?.message || err}`, "error");
-        actBtn.disabled = false;
-        actBtn.textContent = origText;
-      }
-    });
-    toolbar.append(actBtn);
-  }
-  formSec.append(toolbar);
-  body.append(formSec);
-
-  // 3. 自动探测候选列表（如有）
-  if (Array.isArray(data.candidates) && data.candidates.length > 0) {
-    const candSec = el("div", "settings-section");
-    candSec.append(el("div", "settings-sec-title", `已发现的候选路径 (${data.candidates.length})`));
-    const candBox = el("div", "settings-card-list");
-    const primaryFieldKey = section.fields?.[0]?.key || "cliPath";
-    for (const c of data.candidates) {
-      const row = el("div", "settings-row");
-      const info = el("div", "settings-row-info");
-      const line = el("div", "settings-row-title-line");
-      line.append(el("span", "settings-row-title", c.path));
-      if (c.version) line.append(el("span", "settings-pill ok", `v${c.version}`));
-      info.append(line);
-      if (c.source) {
-        info.append(el("div", "settings-row-desc", c.source));
-      }
-      const useBtn = el("button", "ui-btn small", c.active ? "当前使用" : "选用此路径");
-      useBtn.type = "button";
-      useBtn.disabled = Boolean(c.active);
-      useBtn.addEventListener("click", () => {
-        const inp = fieldInputs.get(primaryFieldKey);
-        if (inp) inp.value = c.path;
-        void submitValues({ [primaryFieldKey]: c.path });
-      });
-      row.append(info, useBtn);
-      candBox.append(row);
-    }
-    candSec.append(candBox);
-    body.append(candSec);
-  }
-}
+configureSettingsPanel({
+  $,
+  closeContextMenu,
+  closeModelPopup,
+  togglePermPopup,
+  applyThemePreference,
+  applyDisplayPreferences,
+  setRuntimeMode,
+  setPermissionMode,
+  permissionOptions: PERMISSION_OPTIONS,
+  requestSwitchWorkspace,
+  readSavedWorkspaces,
+  workspaceBasename,
+  renderSavedWorkspacesList,
+  refreshModels,
+  refreshState,
+  refreshSessions,
+  reloadCurrentMessages,
+  openDiscoverModal,
+  openProviderEditorModal,
+  selectModelAndThinking,
+  openConfigFilePath,
+  getArchivedSessionSet,
+  saveArchivedSessionSet,
+  renderSessionDrawer,
+  unarchiveSessionById,
+  deleteSessionById,
+  openPluginsPage,
+  openHelpModal,
+  openDoctorModal,
+  openUpdateModal
+});
 
 function formatOverviewDuration(ms) {
   const sec = Math.max(0, Math.floor((ms || 0) / 1000));
@@ -3861,11 +3116,8 @@ const PLUGIN_ICON_PATHS = {
   "tool-document": ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z", "M14 2v6h6"],
   "tool-web": ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M2 12h20", "M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z"],
   "tool-question": ["M12 17h.01", "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z"],
-  "tool-calculator": ["M4 2h16v20H4z", "M8 6h8", "M8 12h2", "M14 12h2", "M8 16h2", "M14 16h2"],
-  "tool-native-c": ["M6 6h12v12H6z", "M9 2v4", "M15 2v4", "M9 18v4", "M15 18v4"],
   "subagent": ["M12 8V4H8", "M4 8h16v12H4z", "M9 14h.01", "M15 14h.01"],
   "subagent-external": ["M12 8V4H8", "M4 8h16v12H4z", "m14 14 4 4"],
-  "rag-basic": ["m12 2 9 5-9 5-9-5 9-5Z", "m3 12 9 5 9-5"],
   "mcp-client": ["M12 22v-5", "M9 8V2", "M15 8V2", "M18 8v4a6 6 0 0 1-12 0V8Z"],
   // 核心插件
   "agent-loop": ["M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8", "M21 3v5h-5"],
@@ -3878,8 +3130,6 @@ const PLUGIN_ICON_PATHS = {
   "policy-readonly": ["M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"],
   "tools": ["M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"],
   "sandbox-local": ["M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"],
-  "sandbox-docker": ["M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"],
-  "sandbox-remote": ["M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"],
   "context-basic": ["M22 12h-4l-3 9L9 3l-3 9H2"],
   "compaction-basic": ["M4 14h6v6", "M20 10h-6V4", "m14 10 7-7", "m3 21 7-7"],
   "storage-jsonl": ["M12 5a9 3 0 1 0 0 6 9 3 0 1 0 0-6Z", "M3 5v14a9 3 0 0 0 18 0V5"],
@@ -3893,7 +3143,6 @@ const PLUGIN_ICON_PATHS = {
   "commands": ["M4 17 10 11 4 5", "M12 19h8"],
   "hooks": ["M13 2 3 14h9l-1 8 10-12h-9l1-8Z"],
   "trajectory": ["M22 12h-4l-3 9L9 3l-3 9H2"],
-  "plugin-builder": ["M12 3v3", "M12 18v3", "m4.93 4.93 2.12 2.12", "m16.95 16.95 2.12 2.12", "M2 12h3", "M19 12h3"],
   "updater": ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m7 10 5 5 5-5", "M12 15V3"]
 };
 
@@ -3924,8 +3173,6 @@ const PLUGIN_FRIENDLY_META = {
   "policy-readonly": { title: "只读安全策略", desc: "严格拦截所有写入与命令执行的只读策略", color: "#f59e0b", cat: "core" },
   "tools": { title: "工具执行流水线", desc: "统一负责工具注册、参数修复校验、超时与脱敏", color: "#6366f1", cat: "core" },
   "sandbox-local": { title: "本地执行沙箱", desc: "提供受工作区与环境变量隔离的本地命令沙箱", color: "#64748b", cat: "core" },
-  "sandbox-docker": { title: "Docker 容器沙箱", desc: "在隔离的 Docker 容器内执行命令", color: "#0ea5e9", cat: "core" },
-  "sandbox-remote": { title: "远程执行沙箱", desc: "将命令执行委托给远程受控环境", color: "#0ea5e9", cat: "core" },
   "context-basic": { title: "上下文预算裁剪", desc: "按模型窗口动态投影历史消息并提升缓存命中率", color: "#8b5cf6", cat: "core" },
   "compaction-basic": { title: "上下文自动压缩", desc: "长对话达到阈值时自动摘要压缩早期历史", color: "#8b5cf6", cat: "core" },
   "context-nested-rules": { title: "嵌套规则加载", desc: "按子目录自动加载就近 AGENTS/GEMINI 规则", color: "#8b5cf6", cat: "core" },
@@ -3952,18 +3199,14 @@ const PLUGIN_FRIENDLY_META = {
   "tool-document": { title: "文档解析与生成", desc: "读取、导出与转换 PDF、Word、Excel、PPT 文档", color: "#f59e0b", cat: "tools" },
   "tool-web": { title: "网页搜索与抓取", desc: "联网检索（Tavily/Brave/Exa/DDG）与安全抓取网页", color: "#06b6d4", cat: "tools" },
   "tool-question": { title: "交互式提问", desc: "需求不明确时向用户发起结构化选项确认", color: "#ec4899", cat: "tools" },
-  "tool-calculator": { title: "数值计算器", desc: "执行安全的本地数学表达式求值", color: "#14b8a6", cat: "tools" },
-  "tool-native-c": { title: "原生 C 桥接工具", desc: "调用受控的本地原生扩展能力", color: "#64748b", cat: "tools" },
   "subagent": { title: "子智能体", desc: "派发独立上下文子代理并发执行调研或审核任务", color: "#3b82f6", cat: "tools" },
   "subagent-external": { title: "外部子智能体适配", desc: "桥接外部 CLI 智能体后端协同执行子任务", color: "#3b82f6", cat: "tools" },
-  "rag-basic": { title: "工作区语义检索 (RAG)", desc: "基于 BM25 与向量的混合代码语义检索", color: "#8b5cf6", cat: "tools" },
   "mcp-client": { title: "MCP 协议客户端", desc: "连接外部 MCP 工具服务器、资源与提示模板", color: "#0ea5e9", cat: "tools" },
   // 其他分类
   "commands": { title: "斜杠命令注册中心", desc: "统一管理 /help、/models、/plugins 等交互命令", color: "#64748b", cat: "other" },
   "hooks": { title: "生命周期钩子", desc: "支持 PreToolUse / PostToolUse / TurnEnd 外部脚本", color: "#f97316", cat: "other" },
   "trajectory": { title: "执行轨迹记录", desc: "采集每回合步骤、耗时、策略决策与 Token 消耗", color: "#06b6d4", cat: "other" },
-  "plugin-builder": { title: "插件构建器", desc: "通过对话自动生成并热挂载自定义插件", color: "#d946ef", cat: "other" },
-  "updater": { title: "框架更新服务", desc: "检查与安装 LinCode 运行时及受管文件更新", color: "#64748b", cat: "other" }
+  "updater": { title: "版本更新", desc: "检查并安装新版本", color: "#64748b", cat: "other" }
 };
 
 const BUILTIN_PLUGIN_CAT_MAP = Object.fromEntries(
@@ -3995,41 +3238,24 @@ async function openPluginsPage(tab = "all") {
 }
 
 function openAddPluginGuideModal() {
-  const builder = (state.plugins ?? []).find((p) => p.id === "plugin-builder");
-  const builderEnabled = Boolean(builder?.enabled);
+  const stateDir = state.brand?.stateDir || ".lincode";
   state.modalStack = [];
   state.modal = {
     title: "添加插件",
-    subtitle: "支持本地自动发现插件或使用插件构建器对话生成",
     size: "medium",
     items: [
       {
-        id: "enable-builder",
-        label: builderEnabled ? "插件构建器已启用" : "启用插件构建器 (plugin-builder)",
-        description: `启用后可直接在对话中描述需求，让 ${state.brand?.productName || "LinCode"} 自动编写并热挂载插件`,
-        badge: builderEnabled ? "已启用" : "点击启用"
+        id: "local-dir",
+        label: `本地插件目录 (${stateDir}/plugins/)`,
+        description: "放入插件文件后点击刷新"
       },
       {
-        id: "local-dir",
-        label: `本地插件目录 (${state.brand?.stateDir || ".lincode"}/plugins/)`,
-        description: `将符合契约的 .ts / .js 插件文件放入当前工作区 ${state.brand?.stateDir || ".lincode"}/plugins/ 后点击「刷新」即可自动加载`
+        id: "npm-pkg",
+        label: "独立 npm 插件包",
+        description: "在配置中声明 packageName"
       }
     ],
-    onSelect: async (item) => {
-      if (item.id === "enable-builder" && !builderEnabled) {
-        try {
-          await post("/api/plugins/plugin-builder/toggle", { enabled: true });
-          showToast("已启用插件构建器");
-          closeModal();
-          await refreshPlugins();
-          renderPluginsPage();
-        } catch (err) {
-          showToast(`启用失败: ${err?.message || err}`, "error");
-        }
-      } else {
-        closeModal();
-      }
-    }
+    onSelect: () => closeModal()
   };
   state.modalSelectedIdx = 0;
   renderModal();
@@ -4689,8 +3915,7 @@ function bindEvents() {
   });
   $("onboarding-ws-btn")?.addEventListener("click", () => requestSwitchWorkspace(null));
   $("onboarding-model-btn")?.addEventListener("click", () => {
-    expandedProviderId = "deepseek";
-    void openSettingsModal("models");
+    void openSettingsModal("models", { expandProvider: "deepseek" });
   });
   $("welcome-workspace-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -4855,7 +4080,7 @@ function applyBrand(brand) {
   const tLogo = $("token-brand-logo");
   if (tLogo) tLogo.replaceChildren(createLinCodeLogoSvg("lincode-logo", name));
   const tokenHeading = document.querySelector("#token-gate .token-brand h2");
-  if (tokenHeading) tokenHeading.textContent = name;
+  if (tokenHeading) tokenHeading.replaceChildren(createLinCodeWordmarkSvg("lincode-wordmark-nav", name));
   const onboardingStrong = document.querySelector("#onboarding-banner .onboarding-text strong");
   if (onboardingStrong) onboardingStrong.textContent = `欢迎使用 ${name}`;
   if (typeof brand.tagline === "string" && brand.tagline.trim()) {

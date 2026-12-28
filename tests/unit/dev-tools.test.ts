@@ -16,9 +16,9 @@ import {
   type SlashCommandIo
 } from "../../src/contracts/services.ts";
 import { createCommandsPlugin } from "../../src/plugins/commands.ts";
-import { createFilesEditToolPlugin } from "../../src/plugins/tool-files-edit.ts";
-import { createFilesReadToolPlugin } from "../../src/plugins/tool-files-read.ts";
-import { createFilesWriteToolPlugin } from "../../src/plugins/tool-files-write.ts";
+import { createFilesEditToolPlugin } from "../../src/plugins/builtin-tools.ts";
+import { createFilesReadToolPlugin } from "../../src/plugins/builtin-tools.ts";
+import { createFilesWriteToolPlugin } from "../../src/plugins/builtin-tools.ts";
 import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
 import { createTaskPlanPlugin } from "../../src/plugins/task-plan.ts";

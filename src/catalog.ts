@@ -14,26 +14,20 @@ import { createModePolicyPlugin } from "./plugins/policy-mode.ts";
 import { createDenyApprovalPlugin } from "./plugins/approval-deny.ts";
 import { createTuiApprovalPlugin } from "./plugins/approval-tui.ts";
 import { createToolsPlugin } from "./plugins/tools.ts";
-import { createCalculatorToolPlugin } from "./plugins/tool-calculator.ts";
-import { createFilesReadToolPlugin } from "./plugins/tool-files-read.ts";
-import { createFilesEditToolPlugin } from "./plugins/tool-files-edit.ts";
-import { createFilesWriteToolPlugin } from "./plugins/tool-files-write.ts";
-import { createFilesDeleteToolPlugin } from "./plugins/tool-files-delete.ts";
-import { createCodeSearchToolPlugin } from "./plugins/tool-code-search.ts";
-import { createLspToolPlugin } from "./plugins/tool-lsp.ts";
-import { createWebToolsPlugin } from "./plugins/tool-web.ts";
-import { createShellToolPlugin } from "./plugins/tool-shell.ts";
-import { createQuestionToolPlugin } from "./plugins/tool-question.ts";
-import { createDocumentToolPlugin } from "./plugins/tool-document.ts";
-import { createLocalSandboxPlugin } from "./plugins/sandbox-local.ts";
-import { createDockerSandboxPlugin } from "./plugins/sandbox-docker.ts";
-import { createRemoteSandboxPlugin } from "./plugins/sandbox-remote.ts";
-import { createNativeCToolPlugin } from "./plugins/tool-native-c.ts";
-import { createPluginBuilderPlugin } from "./plugins/plugin-builder/index.ts";
 import {
-  createPluginManagerPlugin,
-  type PluginManagerController
-} from "./plugins/plugin-manager.ts";
+  createCodeSearchToolPlugin,
+  createDocumentToolPlugin,
+  createFilesDeleteToolPlugin,
+  createFilesEditToolPlugin,
+  createFilesReadToolPlugin,
+  createFilesWriteToolPlugin,
+  createLspToolPlugin,
+  createQuestionToolPlugin,
+  createShellToolPlugin,
+  createWebToolsPlugin
+} from "./plugins/builtin-tools.ts";
+import { createLocalSandboxPlugin } from "./plugins/sandbox-local.ts";
+import { createPluginManagerPlugin, type PluginManagerController } from "./plugins/plugin-manager.ts";
 import { createMemorySessionPlugin } from "./plugins/session-memory.ts";
 import { createJsonlSessionPlugin } from "./plugins/storage-jsonl.ts";
 import { createCommandsPlugin } from "./plugins/commands.ts";
@@ -55,7 +49,6 @@ import { createDialogSelectorPlugin } from "./plugins/dialog-selector.ts";
 import { createTrajectoryPlugin } from "./plugins/trajectory.ts";
 import { createSubagentPlugin } from "./plugins/subagent.ts";
 import { createExternalSubagentPlugin } from "./plugins/subagent-external.ts";
-import { createRagBasicPlugin } from "./plugins/rag-basic.ts";
 import { createUpdaterPlugin } from "./plugins/updater.ts";
 
 /**
@@ -75,7 +68,6 @@ export function createBuiltinCatalog(
   catalog.set("approval-deny", () => createDenyApprovalPlugin());
   catalog.set("approval-tui", () => createTuiApprovalPlugin());
   catalog.set("tools", () => createToolsPlugin() as PluginDefinition<unknown>);
-  catalog.set("tool-calculator", () => createCalculatorToolPlugin());
   catalog.set("tool-files-read", () => createFilesReadToolPlugin() as PluginDefinition<unknown>);
   catalog.set("tool-files-edit", () => createFilesEditToolPlugin() as PluginDefinition<unknown>);
   catalog.set("tool-files-write", () => createFilesWriteToolPlugin() as PluginDefinition<unknown>);
@@ -87,10 +79,6 @@ export function createBuiltinCatalog(
   catalog.set("tool-question", () => createQuestionToolPlugin());
   catalog.set("tool-document", () => createDocumentToolPlugin() as PluginDefinition<unknown>);
   catalog.set("sandbox-local", () => createLocalSandboxPlugin() as PluginDefinition<unknown>);
-  catalog.set("sandbox-docker", () => createDockerSandboxPlugin() as PluginDefinition<unknown>);
-  catalog.set("sandbox-remote", () => createRemoteSandboxPlugin() as PluginDefinition<unknown>);
-  catalog.set("tool-native-c", () => createNativeCToolPlugin() as PluginDefinition<unknown>);
-  catalog.set("plugin-builder", () => createPluginBuilderPlugin() as PluginDefinition<unknown>);
   catalog.set(
     "plugin-manager",
     () =>
@@ -115,7 +103,6 @@ export function createBuiltinCatalog(
   catalog.set("trajectory", () => createTrajectoryPlugin() as PluginDefinition<unknown>);
   catalog.set("subagent", () => createSubagentPlugin() as PluginDefinition<unknown>);
   catalog.set("subagent-external", () => createExternalSubagentPlugin() as PluginDefinition<unknown>);
-  catalog.set("rag-basic", () => createRagBasicPlugin() as PluginDefinition<unknown>);
   catalog.set("updater", () => createUpdaterPlugin() as PluginDefinition<unknown>);
   catalog.set("cli-tui", () => createCliTuiPlugin({ onExit: onCliExit, ...workspace }));
   // Web UI 仅在配置显式装配时启动；includeCli === false 只过滤 cli/cli-tui，

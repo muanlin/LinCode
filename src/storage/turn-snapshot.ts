@@ -12,6 +12,7 @@ import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ChatMessage } from "../contracts/model.ts";
 import { resolveSafeWritePath } from "../core/path-guard.ts";
+import { extractPatchPaths } from "../tools/apply-patch.ts";
 
 export interface FileSnapshotState {
   readonly path: string;
@@ -61,6 +62,7 @@ function buffersEqual(a: Buffer | null, b: Buffer | null): boolean {
  */
 export function extractMutatedPathsFromToolArgs(toolName: string, rawArguments: string): string[] {
   const mutatingTools = new Set([
+    "apply_patch",
     "write_file",
     "edit_file",
     "delete_path",
@@ -92,6 +94,9 @@ export function extractMutatedPathsFromToolArgs(toolName: string, rawArguments: 
     return [];
   }
   const obj = parsed as Record<string, unknown>;
+  if (toolName === "apply_patch" && typeof obj["patch"] === "string") {
+    return extractPatchPaths(obj["patch"]);
+  }
   const paths: string[] = [];
   for (const key of ["path", "file_path", "filePath", "sourcePath", "targetPath", "outputPath"]) {
     const val = obj[key];

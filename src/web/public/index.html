@@ -15,7 +15,7 @@
         <span id="token-brand-logo" class="brand-logo-wrap" aria-hidden="true"></span>
         <h2>LinCode</h2>
       </div>
-      <p>请粘贴启动横幅中的访问令牌（<code>#token=</code> 后的字符串）。令牌仅保存在当前标签页的 <code>sessionStorage</code> 中。</p>
+      <p>请粘贴终端启动横幅中的访问令牌。</p>
       <input id="token-input" class="ui-input" type="password" placeholder="输入访问令牌…" autocomplete="off" />
       <button id="token-submit" class="ui-btn primary full-width" type="button">连接工作台</button>
       <p id="token-error" class="error-text"></p>
@@ -120,7 +120,7 @@
 
           <div id="onboarding-banner" class="onboarding-banner hidden" aria-label="首次使用引导">
             <div class="onboarding-text">
-              <strong>欢迎使用 LinCode</strong> · 请先选择工作区并配置一个模型服务商的 API 密钥即可开始任务。
+              <strong>欢迎使用 LinCode</strong> · 请先配置模型 API 密钥以开始使用
             </div>
             <div class="onboarding-actions">
               <button id="onboarding-ws-btn" class="ui-btn small" type="button">选择工作区</button>
@@ -353,7 +353,7 @@
     <div id="attachment-bar" class="attachment-bar hidden"></div>
     <input id="attach-file-input" type="file" multiple class="hidden" />
     <div class="input-card-body">
-      <textarea id="chat-input" rows="1" placeholder="描述你的任务，或使用 @ 引用文件…"></textarea>
+      <textarea id="chat-input" rows="1" placeholder="输入任务，@ 引用文件，/ 调出命令"></textarea>
     </div>
     <div class="input-card-meta">
       <div class="meta-left">
@@ -417,21 +417,21 @@
     <div class="settings-shell">
       <aside class="settings-nav" aria-label="设置分类">
         <div class="settings-nav-title">设置</div>
-        <button class="settings-nav-item active" type="button" data-settings-tab="general">通用与外观</button>
-        <button class="settings-nav-item" type="button" data-settings-tab="models">模型与提供商</button>
+        <button class="settings-nav-item active" type="button" data-settings-tab="general">通用</button>
+        <button class="settings-nav-item" type="button" data-settings-tab="models">模型</button>
         <button class="settings-nav-item" type="button" data-settings-tab="archived">已归档</button>
         <button class="settings-nav-item" type="button" data-settings-tab="plugins">插件</button>
-        <button class="settings-nav-item" type="button" data-settings-tab="help">帮助与命令</button>
-        <button class="settings-nav-item" type="button" data-settings-tab="about">环境与更新</button>
+        <button class="settings-nav-item" type="button" data-settings-tab="help">命令</button>
+        <button class="settings-nav-item" type="button" data-settings-tab="about">关于与更新</button>
       </aside>
       <section class="settings-main">
         <header class="settings-main-head">
           <div>
-            <h2 id="settings-panel-title" class="settings-panel-title">通用与外观</h2>
+            <h2 id="settings-panel-title" class="settings-panel-title">通用</h2>
             <p id="settings-panel-subtitle" class="settings-panel-subtitle"></p>
           </div>
           <div class="settings-head-actions">
-            <button id="settings-open-config-btn" class="ui-chip-btn" type="button" title="打开模型配置文件 (~/.lincode/models.json)">打开配置文件</button>
+            <button id="settings-open-config-btn" class="ui-chip-btn hidden" type="button" title="打开模型配置文件 (~/.lincode/models.json)">打开配置文件</button>
             <button id="settings-close-btn" class="icon-btn modal-x-btn" type="button" title="关闭设置" aria-label="关闭设置">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
             </button>

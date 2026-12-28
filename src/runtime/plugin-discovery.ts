@@ -10,7 +10,8 @@ import { basename, dirname, extname, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PluginDefinition } from "../contracts/plugin.ts";
 import { isInsideRoot } from "../core/path-guard.ts";
-import { adaptPluginModule } from "./dsh-compat.ts";
+import { adaptPluginModule } from "./plugin-compat.ts";
+export { adaptPluginModule };
 
 export interface DiscoveredPluginCandidate {
   fallbackId: string;

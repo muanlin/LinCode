@@ -23,8 +23,6 @@ plugins:
   - id: sandbox-local
   - id: tool-shell
   - id: tool-document
-  - id: plugin-builder
-    enabled: false
   - id: session-memory
   - id: session-manager
   - id: context-basic
@@ -33,5 +31,4 @@ plugins:
   - id: dialog-selector
   - id: trajectory
   - id: plugin-manager
-  - id: updater
   - id: cli-tui

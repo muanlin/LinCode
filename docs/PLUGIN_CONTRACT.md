@@ -2,7 +2,7 @@
 
 ## 独立角色回合
 
-`lincode/sdk` 导出 `runRoleTurn`、`RoleTurnOptions` 和 `RoleTurnResult`。调用方提供本次模型、稳定的公共前缀、专业提示、当前任务、工具白名单、取消信号与回合预算。执行函数应委托 `ToolExecutorKey` 的 `execute`，沿用宿主权限和钩子。执行器不会读取父会话、工作区提示、工具发现记录或其他角色的消息。模型适配器收到 `ModelRequest.restrictTools` 时必须禁用自动附加的搜索等工具。
+`lincode/sdk` 导出 `runRoleTurn`、`RoleTurnOptions` 和 `RoleTurnResult`。`maxToolCalls` 按请求计入无效参数和复用。`onToolAttempt` 按处理结果回报执行、拒绝、复用或执行状态未知，签名包含原始业务数据，仅宜存摘要。`reuseToolResult` 可用来源调用 ID 异步核对数据版本。调用方提供本次模型、稳定的公共前缀、专业提示、当前任务、工具白名单、取消信号与回合预算。执行函数应委托 `ToolExecutorKey` 的 `execute`，沿用宿主权限和钩子。执行器不会读取父会话、工作区提示、工具发现记录或其他角色的消息。模型适配器收到 `ModelRequest.restrictTools` 时必须禁用自动附加的搜索等工具。
 
 返回的 `history` 只供同一角色续跑，不含系统前缀。调用方负责按任务和角色分开保存，跨角色传递经过校验的业务产物。审核应使用空历史。用量中的 `cachedPromptTokens` 为服务端报告的实际命中量，未报告时保留未知。公共前缀的顺序和内容应稳定，专业权限优先于缓存命中。
 

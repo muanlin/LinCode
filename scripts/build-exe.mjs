@@ -29,8 +29,7 @@ function runStep(cmd, args, label) {
 
 function collectAssets() {
   const assets = {
-    "package.json": resolve(rootDir, "package.json"),
-    "lincode-manifest.json": resolve(rootDir, "lincode-manifest.json")
+    "package.json": resolve(rootDir, "package.json")
   };
 
   const configsDir = resolve(rootDir, "configs");
@@ -65,10 +64,6 @@ function collectAssets() {
 }
 
 async function main() {
-  // 1. 生成最新清单
-  const manifestScript = resolve(rootDir, "scripts", "generate-manifest.mjs");
-  runStep(process.execPath, [manifestScript], "生成 lincode-manifest.json");
-
   if (existsSync(seaWorkDir)) {
     rmSync(seaWorkDir, { recursive: true, force: true });
   }

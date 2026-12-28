@@ -1,447 +1,313 @@
 /**
- * LinCode - 自动检查更新与框架子集同步插件 (updater)
+ * LinCode - 通用参数化更新器插件 (updater)
  *
- * 独立可插拔插件，提供 `UpdaterServiceKey` 并向 `CommandRegistryKey` 注册 `/update` 命令：
- * - `/update` / `/update check`：从 GitHub 探测新版本
- * - `/update apply [--dry-run] [--allow-major] [--conflict=<mode>]`：按需差量更新（支持全量与下游部分框架子集）
- * - `/update status`：查看当前安装形态、订阅模块、本地修改与可回滚快照
- * - `/update init`：自动嗅探下游衍生项目包含的框架子集并生成 `.lincode/framework-lock.json`
- * - `/update rollback [backupId]`：一键回滚最近一次更新快照
+ * 下游项目（如 LinEDA）可直接传入自身 productName / repo / frameworkRepo 复用，
+ * 自动获得 /update 斜杠命令、UpdaterServiceKey 与 Web UI 标准更新弹窗契约。
  */
 
-import { stripVTControlCharacters } from "node:util";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
-  DialogServiceKey,
   UpdaterServiceKey,
-  type DialogService,
-  type UpdaterConflictStrategy,
-  type UpdaterMethodOverride,
-  type UpdaterService
+  WebServerServiceKey,
+  type UpdaterCheckSummary,
+  type UpdaterService,
+  type UpdaterStatusView
 } from "../contracts/services.ts";
 import {
   checkForUpdates,
+  detectInstallMode,
   formatUpdateCheckLines,
   formatUpdateResultLines,
-  formatUpdateStatusLines,
-  getUpdateStatus,
-  initFrameworkLock,
-  rollbackUpdate,
-  runUpdate
+  runUpdate,
+  type UpdaterHostConfig
 } from "../updater/index.ts";
-import { runInteractiveUpdate } from "../updater/tui-worker.ts";
+import { APP_VERSION } from "../version.ts";
 
-export interface UpdaterPluginConfig {
-  projectRoot?: string | undefined;
-  repo?: string | undefined;
-  channel?: "stable" | "main" | undefined;
-  mirrorBaseUrl?: string | undefined;
-  timeoutMs?: number | undefined;
-  checkIntervalMinutes?: number | undefined;
-  allowMajor?: boolean | undefined;
-  conflictStrategy?: UpdaterConflictStrategy | undefined;
+export interface UpdaterPluginConfig extends UpdaterHostConfig {
+  readonly routePrefix?: string | undefined;
 }
 
-const VALID_CONFLICT_STRATEGIES = new Set<UpdaterConflictStrategy>([
-  "write-upstream-sidecar",
-  "skip",
-  "keep-local",
-  "use-upstream"
-]);
-
-const VALID_METHODS = new Set<UpdaterMethodOverride>([
-  "git",
-  "npm",
-  "pnpm",
-  "yarn",
-  "bun",
-  "full",
-  "subset"
-]);
-
-const UPDATE_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-
-const isInteractiveTui = () => Boolean(process.stdin.isTTY && process.stdout.isTTY);
-
-function safeUpdateLines(lines: readonly string[]): string[] {
-  return lines.flatMap((line) => stripVTControlCharacters(line).split(/[\r\n\u2028\u2029]+/u)).map((line) => {
-    const text = line.replace(/[\x00-\x1f\x7f-\x9f]/gu, "").slice(0, 500);
-    const commandFailure = text.indexOf("Command failed:");
-    return commandFailure === -1 ? text : `${text.slice(0, commandFailure)}更新子进程执行失败`;
-  });
-}
-
-async function withUpdateProgress<T>(
-  dialog: DialogService | undefined,
-  title: string,
-  initialPhase: string,
-  signal: AbortSignal,
-  run: (report: (phase: string) => void) => Promise<T>
-): Promise<T> {
-  if (!dialog || !isInteractiveTui() || dialog.isModalOpen() || signal.aborted) return await run(() => {});
-
-  let phase = initialPhase;
-  let frame = 0;
-  let visible = true;
-  let timer: NodeJS.Timeout | undefined;
-  const lines = () => [`${UPDATE_FRAMES[frame]} ${phase}`];
-  const ownsModal = () => visible && dialog.isModalOpen() &&
-    (!dialog.getRenderState || dialog.getRenderState()?.title === title);
-  const stop = () => { clearInterval(timer); visible = false; };
-  const close = () => {
-    if (ownsModal()) dialog.closeModal();
-    stop();
-  };
-  dialog.openModal({ title, size: "compact", lines: lines(), footerHint: "Esc 隐藏进度，更新继续", onClose: stop });
-  if (visible) {
-    timer = setInterval(() => {
-      if (!ownsModal()) { stop(); return; }
-      frame = (frame + 1) % UPDATE_FRAMES.length;
-      dialog.updateModal({ lines: lines() });
-    }, 100).unref();
-  }
-  signal.addEventListener("abort", close, { once: true });
-  try {
-    return await run((next) => {
-      phase = next;
-      if (ownsModal()) dialog.updateModal({ lines: lines() });
-    });
-  } finally {
-    signal.removeEventListener("abort", close);
-    close();
-  }
-}
-
-export function createUpdaterPlugin(): PluginDefinition<UpdaterPluginConfig> {
+export function createUpdaterPlugin(
+  defaults: Partial<UpdaterPluginConfig> = {}
+): PluginDefinition<UpdaterPluginConfig> {
   return {
     id: "updater",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    optionalRequires: [CommandRegistryKey, WebServerServiceKey],
     provides: [UpdaterServiceKey],
-    optionalRequires: [CommandRegistryKey, DialogServiceKey],
 
     validateConfig(raw: unknown): UpdaterPluginConfig {
       const r = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
-      const channel =
-        r["channel"] === "stable" || r["channel"] === "main" ? r["channel"] : undefined;
-      const conflictStrategy =
-        typeof r["conflictStrategy"] === "string" &&
-        VALID_CONFLICT_STRATEGIES.has(r["conflictStrategy"] as UpdaterConflictStrategy)
-          ? (r["conflictStrategy"] as UpdaterConflictStrategy)
-          : undefined;
+      const str = (k: string): string | undefined =>
+        typeof r[k] === "string" && r[k].trim() !== "" ? r[k].trim() : undefined;
       return {
-        projectRoot:
-          typeof r["projectRoot"] === "string" && r["projectRoot"].trim() !== ""
-            ? r["projectRoot"].trim()
-            : undefined,
-        repo:
-          typeof r["repo"] === "string" && r["repo"].trim() !== "" ? r["repo"].trim() : undefined,
-        channel,
-        mirrorBaseUrl:
-          typeof r["mirrorBaseUrl"] === "string" && r["mirrorBaseUrl"].trim() !== ""
-            ? r["mirrorBaseUrl"].trim()
-            : undefined,
-        timeoutMs:
-          typeof r["timeoutMs"] === "number" && Number.isFinite(r["timeoutMs"]) && r["timeoutMs"] >= 200
-            ? Math.floor(r["timeoutMs"])
-            : undefined,
-        checkIntervalMinutes:
-          typeof r["checkIntervalMinutes"] === "number" &&
-          Number.isFinite(r["checkIntervalMinutes"]) &&
-          r["checkIntervalMinutes"] >= 0
-            ? r["checkIntervalMinutes"]
-            : undefined,
-        allowMajor: typeof r["allowMajor"] === "boolean" ? r["allowMajor"] : undefined,
-        conflictStrategy
+        productName: str("productName") ?? defaults.productName ?? "LinCode",
+        currentVersion: str("currentVersion") ?? defaults.currentVersion ?? APP_VERSION,
+        repo: str("repo") ?? defaults.repo ?? "muanlin/LinCode",
+        packageName: str("packageName") ?? defaults.packageName ?? "lincode",
+        seaAssetPrefix: str("seaAssetPrefix") ?? defaults.seaAssetPrefix ?? "lincode",
+        frameworkName: str("frameworkName") ?? defaults.frameworkName,
+        frameworkRepo: str("frameworkRepo") ?? defaults.frameworkRepo,
+        frameworkVersion: str("frameworkVersion") ?? defaults.frameworkVersion,
+        projectRoot: str("projectRoot") ?? defaults.projectRoot ?? process.cwd(),
+        routePrefix: str("routePrefix") ?? defaults.routePrefix ?? "lincode-updater",
+        fetchImpl: defaults.fetchImpl
       };
     },
 
     activate(ctx, config) {
-      const commands = ctx.getOptional(CommandRegistryKey);
-      const dialog = ctx.getOptional(DialogServiceKey);
+      let lastCheck: UpdaterStatusView["available"];
+      let lastCheckResult: UpdaterCheckSummary | undefined;
+      let job: {
+        status: "idle" | "running" | "done" | "error";
+        kind?: "full" | "rely";
+        phase: string;
+        percent?: number;
+        error?: string;
+        restarting?: boolean;
+      } = { status: "idle", phase: "就绪" };
+      const hasFramework = Boolean(config.frameworkRepo);
+      const routePrefix = config.routePrefix ?? "lincode-updater";
+      const statusPath = `/api/plugins/${routePrefix}/status`;
 
-      const baseOpts = {
-        projectRoot: config.projectRoot,
-        repo: config.repo,
-        channel: config.channel,
-        mirrorBaseUrl: config.mirrorBaseUrl,
-        timeoutMs: config.timeoutMs,
-        checkIntervalMinutes: config.checkIntervalMinutes
+      const buildWebStatus = () => {
+        const installMode = detectInstallMode(config.projectRoot);
+        const currentVersion = config.currentVersion ?? APP_VERSION;
+        const productName = config.productName ?? "LinCode";
+        const canInstall = installMode === "sea" || installMode === "npm";
+        const prodHasUpdate = Boolean(lastCheckResult?.ok && lastCheckResult.hasUpdate);
+        const fwHasUpdate = Boolean(hasFramework && lastCheckResult?.ok && lastCheckResult.hasFrameworkUpdate);
+        const anyUpdate = prodHasUpdate || fwHasUpdate;
+        const statusLevel: "ok" | "warn" | "error" =
+          job.status === "error" || lastCheckResult?.ok === false ? "error" : anyUpdate ? "warn" : "ok";
+        const statusBadge = anyUpdate
+          ? `新版本 v${prodHasUpdate ? lastCheckResult?.latestVersion : lastCheckResult?.frameworkLatestVersion}`
+          : `v${currentVersion}`;
+        const statusText =
+          lastCheckResult?.ok === false
+            ? (lastCheckResult.error ?? "检查更新失败")
+            : anyUpdate
+              ? (lastCheck?.summary ?? "发现新版本")
+              : lastCheckResult?.ok
+                ? "已是最新版本"
+                : "就绪";
+
+        return {
+          ok: lastCheckResult ? lastCheckResult.ok : true,
+          productName,
+          installMode,
+          currentVersion,
+          repo: config.repo ?? "muanlin/LinCode",
+          statusLevel,
+          statusBadge,
+          statusText,
+          checked: Boolean(lastCheckResult),
+          hasFramework,
+          product: {
+            name: productName,
+            currentVersion,
+            ...(lastCheckResult?.latestVersion ? { latestVersion: lastCheckResult.latestVersion } : {}),
+            hasUpdate: prodHasUpdate,
+            canInstall,
+            ...(lastCheckResult?.releaseNotes ? { releaseNotes: lastCheckResult.releaseNotes } : {}),
+            ...(lastCheckResult?.releaseUrl ? { releaseUrl: lastCheckResult.releaseUrl } : {})
+          },
+          ...(hasFramework
+            ? {
+                frameworkName: config.frameworkName,
+                frameworkRepo: config.frameworkRepo,
+                frameworkCurrentVersion: config.frameworkVersion,
+                framework: {
+                  name: config.frameworkName ?? "LinCode",
+                  repo: config.frameworkRepo,
+                  currentVersion: config.frameworkVersion ?? APP_VERSION,
+                  ...(lastCheckResult?.frameworkLatestVersion
+                    ? { latestVersion: lastCheckResult.frameworkLatestVersion }
+                    : {}),
+                  hasUpdate: fwHasUpdate,
+                  canInstall: true
+                }
+              }
+            : {}),
+          ...(lastCheck ? { available: lastCheck } : {}),
+          job
+        };
       };
 
-      // 跟踪已落盘版本，避免重复提示已安装待重启的版本。
-      let sessionInstalledVersion: string | undefined;
-
       const service: UpdaterService = {
-        async check(options) {
-          const res = await checkForUpdates({
-            ...baseOpts,
-            forceCheck: options?.forceCheck ?? true
-          });
-          if (res.ok && res.hasUpdate && res.latestVersion && res.latestVersion !== sessionInstalledVersion) {
-            ctx.emit("updater:available", {
-              currentVersion: res.currentVersion,
-              latestVersion: res.latestVersion,
+        async check(opts) {
+          const res = await checkForUpdates({ ...config, forceCheck: opts?.forceCheck });
+          lastCheckResult = res;
+          if (res.ok && (res.hasUpdate || (hasFramework && res.hasFrameworkUpdate))) {
+            const primaryKind: "full" | "rely" = res.hasUpdate ? "full" : "rely";
+            const summary = res.hasUpdate
+              ? `发现 ${res.productName} v${res.latestVersion}`
+              : `发现 ${res.frameworkName ?? "LinCode"} v${res.frameworkLatestVersion}`;
+            lastCheck = { hasUpdate: true, primaryKind, summary };
+            void ctx.emit("updater:available", {
+              currentVersion: res.hasUpdate ? res.currentVersion : (res.frameworkCurrentVersion ?? res.currentVersion),
+              latestVersion: (res.hasUpdate ? res.latestVersion : res.frameworkLatestVersion) ?? "",
               targetTag: res.targetTag,
-              installMode: res.installMode,
-              releaseUrl: res.releaseUrl
-            });
+              installMode: res.hasUpdate ? res.installMode : "framework",
+              releaseUrl: res.releaseUrl,
+              releaseNotes: res.releaseNotes,
+              targetKind: primaryKind
+            }).catch(() => {});
+          } else if (res.ok) {
+            lastCheck = { hasUpdate: false, primaryKind: null, summary: "当前已是最新版本" };
+          } else {
+            lastCheck = undefined;
           }
-          return {
-            ok: res.ok,
-            projectRoot: res.projectRoot,
-            installMode: res.installMode,
-            repo: res.repo,
-            currentVersion: res.currentVersion,
-            latestVersion: res.latestVersion,
-            ...(sessionInstalledVersion ? { installedVersion: sessionInstalledVersion } : {}),
-            targetTag: res.targetTag,
-            releaseUrl: res.releaseUrl,
-            hasUpdate: res.hasUpdate && res.latestVersion !== sessionInstalledVersion,
-            upgradeKind: res.upgradeKind,
-            fromCache: res.fromCache,
-            hasLockFile: res.hasLockFile,
-            error: res.error
-          };
+          return res;
         },
-
-        async apply(options) {
-          const res = await runUpdate({
-            ...baseOpts,
-            targetVersion: options?.targetVersion,
-            method: options?.method,
-            executePackageManager: options?.executePackageManager,
-            dryRun: options?.dryRun,
-            allowMajor: options?.allowMajor ?? config.allowMajor,
-            conflictStrategy: options?.conflictStrategy ?? config.conflictStrategy,
-            verifyTypecheck: true
-          });
-          if (res.updated && res.check.latestVersion) {
-            sessionInstalledVersion = res.check.latestVersion;
-            ctx.emit("updater:updated", {
-              fromVersion: res.check.currentVersion,
-              toVersion: res.check.latestVersion,
+        async apply(opts) {
+          const targetKind = opts?.target ?? "full";
+          job = { status: "running", kind: targetKind, phase: "正在执行更新…", percent: 25 };
+          void ctx.emit("updater:progress", {
+            status: "running",
+            kind: targetKind,
+            phase: "正在执行更新…"
+          }).catch(() => {});
+          const res = await runUpdate({ ...config, target: targetKind, dryRun: opts?.dryRun });
+          job = res.ok
+            ? {
+                status: "done",
+                kind: targetKind,
+                phase: res.message,
+                percent: 100,
+                ...(res.updated ? { restarting: true } : {})
+              }
+            : {
+                status: "error",
+                kind: targetKind,
+                phase: res.message,
+                error: res.message
+              };
+          void ctx.emit("updater:progress", {
+            status: res.ok ? "done" : "error",
+            kind: targetKind,
+            phase: res.message,
+            ...(res.ok ? {} : { error: res.message })
+          }).catch(() => {});
+          if (res.ok && res.updated) {
+            void ctx.emit("updater:updated", {
+              fromVersion: config.currentVersion ?? APP_VERSION,
+              toVersion: "latest",
               installMode: res.installMode,
               restartRequired: true
-            });
+            }).catch(() => {});
           }
-          return {
-            ok: res.ok,
-            updated: res.updated,
-            installMode: res.installMode,
-            message: res.message,
-            warnings: res.warnings
-          };
+          return res;
         },
-
         async getStatus() {
-          const st = await getUpdateStatus(config.projectRoot);
           return {
-            projectRoot: st.projectRoot,
-            installMode: st.installMode,
-            currentVersion: st.currentVersion,
-            hasLockFile: st.hasLockFile,
-            repo: st.repo,
-            modules: st.modules,
-            managedFileCount: st.managedFileCount,
-            locallyModifiedFiles: st.locallyModifiedFiles,
-            missingManagedFiles: st.missingManagedFiles,
-            backupCount: st.backups.length
-          };
-        },
-
-        async initFrameworkLock(projectRoot?: string) {
-          const res = await initFrameworkLock({
-            ...baseOpts,
-            projectRoot: projectRoot ?? config.projectRoot
-          });
-          return {
-            lockPath: res.lockPath,
-            installMode: res.lock.installMode,
-            version: res.lock.version,
-            modules: res.lock.modules,
-            matchedFileCount: res.discovery.matchedFileCount,
-            skippedFrameworkFiles: res.discovery.skippedFrameworkFiles
-          };
-        },
-
-        async rollback(backupId?: string) {
-          const rb = await rollbackUpdate(config.projectRoot, backupId);
-          return {
-            rolledBack: rb.rolledBack,
-            backupId: rb.backupId,
-            message: rb.message
+            productName: config.productName ?? "LinCode",
+            installMode: detectInstallMode(config.projectRoot),
+            currentVersion: config.currentVersion ?? APP_VERSION,
+            repo: config.repo ?? "muanlin/LinCode",
+            ...(config.frameworkName ? { frameworkName: config.frameworkName } : {}),
+            ...(config.frameworkRepo ? { frameworkRepo: config.frameworkRepo } : {}),
+            ...(config.frameworkVersion ? { frameworkCurrentVersion: config.frameworkVersion } : {}),
+            ...(lastCheck ? { available: lastCheck } : {})
           };
         }
       };
 
       ctx.provide(UpdaterServiceKey, service);
 
+      const commands = ctx.getOptional(CommandRegistryKey);
       if (commands) {
-        ctx.onDispose(
-          commands.register({
-            name: "/update",
-            description:
-              "检查 GitHub 新版本、按需更新框架子集或回滚（支持 --dry-run / --allow-major / --conflict=...）",
-            usage: "/update [check|apply|status|init|rollback]",
-            execute: async ({ args, cwd, io }) => {
-              const sub = (args[0] ?? "check").toLowerCase();
-              const showLines = (title: string, subtitle: string, lines: string[]): void => {
-                if (ctx.signal.aborted) return;
-                const display = isInteractiveTui() ? safeUpdateLines(lines) : lines;
-                if (dialog && !dialog.isModalOpen()) {
-                  dialog.openModal({
-                    title,
-                    subtitle: isInteractiveTui() ? safeUpdateLines([subtitle])[0] : subtitle,
-                    size: "medium",
-                    lines: display,
-                    footerHint: "↑/↓ 滚动 · Esc 关闭"
-                  });
-                  return;
-                }
-                for (const line of display) {
-                  io.raw(line);
-                }
-              };
-
-              if (sub === "status") {
-                const status = await getUpdateStatus(config.projectRoot);
-                showLines(
-                  "LinCode 更新与框架子集状态 (/update status)",
-                  `形态: ${status.installMode} · 当前 v${status.currentVersion}`,
-                  formatUpdateStatusLines(status)
-                );
-                return;
-              }
-
-              if (sub === "init") {
-                const res = await initFrameworkLock({
-                  ...baseOpts,
-                  projectRoot: config.projectRoot ?? cwd
-                });
-                const lines = [
-                  `锁文件路径: ${res.lockPath ?? ".lincode/framework-lock.json"}`,
-                  `安装形态: ${res.lock.installMode}`,
-                  `基准版本: v${res.lock.version}`,
-                  `订阅模块 (${res.lock.modules.length}): ${res.lock.modules.join(", ") || "(无)"}`,
-                  `命中受管文件: ${res.discovery.matchedFileCount} 个`,
-                  `跳过无关 LinCode 文件: ${res.discovery.skippedFrameworkFiles} 个`
-                ];
-                showLines("初始化框架子集锁文件 (/update init)", "已完成本地框架指纹扫描", lines);
-                return;
-              }
-
-              if (sub === "rollback") {
-                const backupId = args[1];
-                const rb = await rollbackUpdate(config.projectRoot, backupId);
-                const lines = [
-                  rb.message,
-                  ...(rb.restoredFiles.length > 0
-                    ? [`已还原文件 (${rb.restoredFiles.length}):`, ...rb.restoredFiles.map((f) => `  - ${f}`)]
-                    : []),
-                  ...(rb.removedAddedFiles.length > 0
-                    ? [
-                        `已清理新增文件 (${rb.removedAddedFiles.length}):`,
-                        ...rb.removedAddedFiles.map((f) => `  - ${f}`)
-                      ]
-                    : [])
-                ];
-                showLines(
-                  "回滚框架更新 (/update rollback)",
-                  rb.rolledBack ? "回滚成功" : "未执行回滚",
-                  lines
-                );
-                return;
-              }
-
-              if (sub === "apply") {
-                const dryRun = args.includes("--dry-run");
-                const allowMajor = args.includes("--allow-major") || config.allowMajor === true;
-                const conflictArg = args.find((a) => a.startsWith("--conflict="));
-                const rawConflict = conflictArg?.slice("--conflict=".length);
-                const conflictStrategy =
-                  rawConflict && VALID_CONFLICT_STRATEGIES.has(rawConflict as UpdaterConflictStrategy)
-                    ? (rawConflict as UpdaterConflictStrategy)
-                    : config.conflictStrategy;
-                const targetArg = args.find((a) => a.startsWith("--target="));
-                const targetVersion = targetArg?.slice("--target=".length).trim() || undefined;
-                const methodArg = args.find((a) => a.startsWith("--method="));
-                const rawMethod = methodArg?.slice("--method=".length).trim();
-                const method =
-                  rawMethod && VALID_METHODS.has(rawMethod as UpdaterMethodOverride)
-                    ? (rawMethod as UpdaterMethodOverride)
-                    : undefined;
-
-                const updateOptions = {
-                  ...baseOpts,
-                  targetVersion,
-                  method,
-                  dryRun,
-                  allowMajor,
-                  conflictStrategy,
-                  verifyTypecheck: true
-                };
-                let res: Awaited<ReturnType<typeof runUpdate>>;
-                try {
-                  res = await withUpdateProgress(dialog, "更新 LinCode", "准备更新", ctx.signal, (report) =>
-                    isInteractiveTui() ? runInteractiveUpdate(updateOptions, report) : runUpdate(updateOptions));
-                } catch (error) {
-                  if (!ctx.signal.aborted) {
-                    const message = error instanceof Error ? error.message : String(error);
-                    io.error(`更新未完成：${isInteractiveTui() ? safeUpdateLines([message])[0] : message}`);
-                  }
-                  return;
-                }
-                if (ctx.signal.aborted) return;
-                if (res.updated && res.check.latestVersion) {
-                  sessionInstalledVersion = res.check.latestVersion;
-                  ctx.emit("updater:updated", {
-                    fromVersion: res.check.currentVersion,
-                    toVersion: res.check.latestVersion,
-                    installMode: res.installMode,
-                    restartRequired: true
-                  });
-                }
-                const lines = formatUpdateResultLines(res);
-                if (res.updated) {
-                  lines.push("提示: 更新已落盘，重启 LinCode 后立即加载最新版本。");
-                }
-                showLines(
-                  dryRun ? "更新变更预览 (/update apply --dry-run)" : "执行框架更新 (/update apply)",
-                  res.ok ? (res.updated ? "更新成功" : "无需更改") : "更新未完成",
-                  lines
-                );
-                return;
-              }
-
-              const check = await withUpdateProgress(dialog, "检查 LinCode 更新", "查询上游版本", ctx.signal,
-                () => checkForUpdates({ ...baseOpts, forceCheck: true }));
-              if (ctx.signal.aborted) return;
-              const lines = formatUpdateCheckLines(check);
-              if (sessionInstalledVersion && check.latestVersion === sessionInstalledVersion) {
-                lines.push(`已就绪: 本次会话已安装 v${sessionInstalledVersion}，请重启 LinCode 使新版本生效。`);
-              } else if (check.ok && check.hasUpdate && check.latestVersion) {
-                ctx.emit("updater:available", {
-                  currentVersion: check.currentVersion,
-                  latestVersion: check.latestVersion,
-                  targetTag: check.targetTag,
-                  installMode: check.installMode,
-                  releaseUrl: check.releaseUrl
-                });
-              }
-              showLines(
-                "检查 LinCode 更新 (/update)",
-                sessionInstalledVersion && check.latestVersion === sessionInstalledVersion
-                  ? `已安装 v${sessionInstalledVersion}（待重启）`
-                  : check.hasUpdate
-                    ? `发现新版本 v${check.latestVersion}`
-                    : `当前 v${check.currentVersion}`,
-                lines
-              );
+        ctx.onDispose(commands.register({
+          name: "/update",
+          description: hasFramework ? "检查或更新当前产品与底层框架版本" : "检查或更新当前版本",
+          usage: hasFramework ? "/update [check|apply|rely|status]" : "/update [check|apply|status]",
+          async execute({ args, io }) {
+            const sub = (args[0] || "check").trim().toLowerCase();
+            if (sub === "apply" || sub === "full") {
+              for (const line of formatUpdateResultLines(await service.apply({ target: "full" }))) io.info(line);
+              return;
             }
-          })
-        );
+            if (sub === "rely" || sub === "framework") {
+              if (!hasFramework) {
+                io.info("[update] 当前产品无独立底层框架，请使用 /update apply");
+                return;
+              }
+              for (const line of formatUpdateResultLines(await service.apply({ target: "rely" }))) io.info(line);
+              return;
+            }
+            if (sub === "status") {
+              const st = await service.getStatus();
+              io.info(`[update] ${st.productName} v${st.currentVersion} (${st.installMode}) · ${st.repo}`);
+              return;
+            }
+            for (const line of formatUpdateCheckLines(await service.check({ forceCheck: true }))) io.info(line);
+          }
+        }));
+      }
+
+      const web = ctx.getOptional(WebServerServiceKey);
+      if (web?.registerRoute) {
+        ctx.onDispose(web.registerRoute({
+          pluginId: routePrefix,
+          method: "GET",
+          subpath: "status",
+          async handler() { return { status: 200, body: buildWebStatus() }; }
+        }));
+        ctx.onDispose(web.registerRoute({
+          pluginId: routePrefix,
+          method: "POST",
+          subpath: "check",
+          async handler() {
+            const res = await service.check({ forceCheck: true });
+            const message = res.ok
+              ? (res.hasUpdate || (hasFramework && res.hasFrameworkUpdate)
+                  ? (lastCheck?.summary ?? "发现新版本")
+                  : "当前已是最新版本")
+              : (res.error ?? "检查更新失败");
+            return { status: 200, body: { ...res, message, state: buildWebStatus() } };
+          }
+        }));
+        ctx.onDispose(web.registerRoute({
+          pluginId: routePrefix,
+          method: "POST",
+          subpath: "update-full",
+          async handler() {
+            const res = await service.apply({ target: "full" });
+            return { status: 200, body: { ...res, state: buildWebStatus() } };
+          }
+        }));
+        if (hasFramework) {
+          ctx.onDispose(web.registerRoute({
+            pluginId: routePrefix,
+            method: "POST",
+            subpath: "update-rely",
+            async handler() {
+              const res = await service.apply({ target: "rely" });
+              return { status: 200, body: { ...res, state: buildWebStatus() } };
+            }
+          }));
+        }
+      }
+      if (web?.registerSettingsSection) {
+        ctx.onDispose(web.registerSettingsSection({
+          id: routePrefix,
+          pluginId: routePrefix,
+          navLabel: "版本与更新",
+          title: "版本与更新",
+          statusApiPath: statusPath,
+          saveApiPath: `/api/plugins/${routePrefix}/check`,
+          fields: [],
+          actions: hasFramework
+            ? [
+                { id: "update-rely", label: "更新框架", apiPath: `/api/plugins/${routePrefix}/update-rely` },
+                { id: "update-full", label: "更新产品", apiPath: `/api/plugins/${routePrefix}/update-full` }
+              ]
+            : [
+                { id: "update-full", label: "立即更新", apiPath: `/api/plugins/${routePrefix}/update-full` }
+              ]
+        }));
       }
     }
   };

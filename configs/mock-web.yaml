@@ -25,8 +25,6 @@ plugins:
   - id: tool-shell
   - id: tool-question
   - id: tool-document
-  - id: plugin-builder
-    enabled: false
   - id: storage-jsonl
   - id: session-manager
   - id: context-basic
@@ -34,7 +32,6 @@ plugins:
   - id: agent-loop
   - id: trajectory
   - id: plugin-manager
-  - id: updater
   - id: web-ui
     config:
       host: 127.0.0.1

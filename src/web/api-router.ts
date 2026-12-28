@@ -23,8 +23,6 @@ import type {
   PermissionPolicyMode,
   PermissionService,
   PluginManagerService,
-  RagSearchMode,
-  RagService,
   RuntimeMode,
   SessionManager,
   SessionService,
@@ -72,7 +70,6 @@ export interface WebApiDeps {
   pluginManager?: PluginManagerService | undefined;
   subagentService?: SubagentService | undefined;
   compactionService?: CompactionService | undefined;
-  ragService?: RagService | undefined;
   hookService?: HookService | undefined;
   commandRegistry?: CommandRegistry | undefined;
   toolRegistry?: ToolRegistry | undefined;
@@ -121,6 +118,7 @@ const STATIC_FILES: Readonly<Record<string, { file: string; contentType: string 
   "/modal-engine.js": { file: "modal-engine.js", contentType: "text/javascript; charset=utf-8" },
   "/modals.js": { file: "modals.js", contentType: "text/javascript; charset=utf-8" },
   "/prompt-dock.js": { file: "prompt-dock.js", contentType: "text/javascript; charset=utf-8" },
+  "/settings-panel.js": { file: "settings-panel.js", contentType: "text/javascript; charset=utf-8" },
   "/state.js": { file: "state.js", contentType: "text/javascript; charset=utf-8" },
   "/transcript.js": { file: "transcript.js", contentType: "text/javascript; charset=utf-8" },
   "/favicon.svg": { file: "favicon.svg", contentType: "image/svg+xml; charset=utf-8" }
@@ -156,10 +154,6 @@ function isThinkingLevel(value: unknown): value is ThinkingLevel {
     value === "high" ||
     value === "max"
   );
-}
-
-function isRagSearchMode(value: unknown): value is RagSearchMode {
-  return value === "hybrid" || value === "bm25" || value === "vector";
 }
 
 function parseQuestionAnswers(raw: unknown): string[][] | null | undefined {
@@ -931,39 +925,6 @@ export function createWebApiHandler(
         currentSessionId() || undefined
       );
       sendJson(res, 200, { ...result, contextPressure: pressure });
-      return;
-    }
-
-    if (method === "GET" && pathname === "/api/rag/stats") {
-      const rag = requireService(deps.ragService, "代码检索 (RAG)");
-      sendJson(res, 200, { stats: rag.getStats() });
-      return;
-    }
-
-    if (method === "POST" && pathname === "/api/rag/search") {
-      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-      const query = body["query"];
-      if (typeof query !== "string" || query.trim() === "") {
-        throw new HttpError(400, "query 必须是非空字符串");
-      }
-      const topK =
-        typeof body["topK"] === "number" && Number.isInteger(body["topK"]) && body["topK"] > 0
-          ? Math.min(20, body["topK"])
-          : undefined;
-      const mode = body["mode"] !== undefined ? body["mode"] : undefined;
-      if (mode !== undefined && !isRagSearchMode(mode)) {
-        throw new HttpError(400, "mode 仅支持 hybrid | bm25 | vector");
-      }
-      const rag = requireService(deps.ragService, "代码检索 (RAG)");
-      const hits = await rag.search(query.trim(), { topK, mode });
-      sendJson(res, 200, { hits, stats: rag.getStats() });
-      return;
-    }
-
-    if (method === "POST" && pathname === "/api/rag/reindex") {
-      const rag = requireService(deps.ragService, "代码检索 (RAG)");
-      const stats = await rag.reindex();
-      sendJson(res, 200, { stats });
       return;
     }
 

@@ -18,9 +18,7 @@
     { "id": "tool-shell" },
     { "id": "tool-question" },
     { "id": "tool-document" },
-    { "id": "plugin-builder", "enabled": false },
     { "id": "compaction-basic" },
-    { "id": "rag-basic" },
     {
       "id": "mcp-client",
       "enabled": false,

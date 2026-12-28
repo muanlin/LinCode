@@ -25,8 +25,7 @@ import { createCommandsPlugin } from "../../src/plugins/commands.ts";
 import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
-import { createPluginBuilderPlugin } from "../../src/plugins/plugin-builder/index.ts";
-import { createShellToolPlugin } from "../../src/plugins/tool-shell.ts";
+import { createShellToolPlugin } from "../../src/plugins/builtin-tools.ts";
 import { createTuiApprovalPlugin, type ApprovalUiEvent } from "../../src/plugins/approval-tui.ts";
 import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
@@ -89,7 +88,7 @@ describe("Plan / Build 模式、终端命令与插件构建功能", () => {
     const policy = runtime.getService(PolicyServiceKey);
 
     assert.equal((await policy.evaluate("read_file", { path: "README.md" })).decision, "allow");
-    assert.equal((await policy.evaluate("inspect_plugin_contracts", {})).decision, "allow");
+    assert.equal((await policy.evaluate("glob", {})).decision, "allow");
 
     const planWrite = await policy.evaluate("write_file", { path: "a.ts", content: "x" });
     assert.equal(planWrite.decision, "deny");
@@ -105,7 +104,7 @@ describe("Plan / Build 模式、终端命令与插件构建功能", () => {
       "allow"
     );
     assert.equal(
-      (await policy.evaluate("scaffold_plugin", { targetPath: "a.ts", pluginId: "demo" })).decision,
+      (await policy.evaluate("edit_file", { path: "a.ts", oldText: "x", newText: "y" })).decision,
       "allow"
     );
     assert.equal(
@@ -198,77 +197,6 @@ describe("Plan / Build 模式、终端命令与插件构建功能", () => {
       true
     );
     await runtime2.shutdown();
-  });
-
-  it("plugin-builder 在 Build 模式下可生成 native 与 dsh 插件", async () => {
-    const tempDir = await mkdtemp(join(tmpdir(), "lincode-build-"));
-    try {
-      const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
-      await runtime.startAll([
-        { plugin: createModeManagerPlugin(), config: { defaultMode: "plan" } },
-        { plugin: createModePolicyPlugin() },
-        { plugin: createToolsPlugin() },
-        { plugin: createPluginBuilderPlugin(), config: { rootDir: tempDir } }
-      ]);
-
-      const modeService = runtime.getService(ModeServiceKey);
-      const executor = runtime.getService(ToolExecutorKey);
-
-      const inspectRes = await executor.execute({
-        id: "call-1",
-        name: "inspect_plugin_contracts",
-        rawArguments: "{}"
-      });
-      assert.equal(inspectRes.ok, true);
-      assert.match(inspectRes.output, /"apiVersion": "1\.0"/);
-      assert.match(inspectRes.output, /ModeServiceKey/);
-
-      const deniedRes = await executor.execute({
-        id: "call-2",
-        name: "scaffold_plugin",
-        rawArguments: JSON.stringify({ targetPath: "plugins/demo.ts", pluginId: "demo-tool" })
-      });
-      assert.equal(deniedRes.ok, false);
-      assert.match(deniedRes.output, /Plan 只读模式/);
-
-      modeService.setMode("build");
-
-      const nativeRes = await executor.execute({
-        id: "call-3",
-        name: "scaffold_plugin",
-        rawArguments: JSON.stringify({
-          targetPath: "plugins/native-demo.ts",
-          pluginId: "native-demo",
-          style: "native",
-          kind: "tool"
-        })
-      });
-      assert.equal(nativeRes.ok, true);
-      const nativeCode = await readFile(join(tempDir, "plugins/native-demo.ts"), "utf-8");
-      assert.match(nativeCode, /PLUGIN_API_VERSION/);
-      assert.match(nativeCode, /ToolRegistryKey/);
-      assert.match(nativeCode, /ctx\.onDispose/);
-
-      const dshRes = await executor.execute({
-        id: "call-4",
-        name: "scaffold_plugin",
-        rawArguments: JSON.stringify({
-          targetPath: "plugins/dsh-demo.ts",
-          pluginId: "dsh-demo",
-          style: "dsh",
-          kind: "command"
-        })
-      });
-      assert.equal(dshRes.ok, true);
-      const dshCode = await readFile(join(tempDir, "plugins/dsh-demo.ts"), "utf-8");
-      assert.match(dshCode, /export const name = "dsh-demo"/);
-      assert.match(dshCode, /export const inject = \["commands"\]/);
-      assert.match(dshCode, /ctx\.effect/);
-
-      await runtime.shutdown();
-    } finally {
-      await rm(tempDir, { recursive: true, force: true });
-    }
   });
 
   it("agent-loop 在 Build 模式下向模型注入 Build 提示词且不污染会话历史", async () => {

@@ -11,6 +11,7 @@ import { startFromAppConfig } from "../../src/bootstrap.ts";
 import { applyCliConfigOverrides } from "../../src/config/cli-args.ts";
 import { resolveHeadlessPrompt, runHeadlessPrintTurn } from "../../src/ui/headless.ts";
 import type { AppConfig } from "../../src/config/app-config.ts";
+import { ToolRegistryKey } from "../../src/contracts/services.ts";
 
 test("P26 无头单轮执行与管道输入测试", async (t) => {
   await t.test("resolveHeadlessPrompt 支持内联提示词、管道 stdin 与空输入报错", async () => {
@@ -70,7 +71,23 @@ test("P26 无头单轮执行与管道输入测试", async (t) => {
       const runtime = await startFromAppConfig(appConfig, {
         includeCli: false,
         silentLogger: true,
-        rootDir: tempDir
+        rootDir: tempDir,
+        extraBuiltinPlugins: {
+          "tool-calculator": () => ({
+            id: "tool-calculator",
+            version: "1.0.0",
+            apiVersion: "1.0",
+            requires: [ToolRegistryKey],
+            activate(ctx) {
+              ctx.onDispose(ctx.get(ToolRegistryKey).register({
+                name: "calculator",
+                description: "calc",
+                parameters: { type: "object", properties: { op: { type: "string" }, a: { type: "number" }, b: { type: "number" } } },
+                async execute(args) { return String(Number(args.a ?? 0) + Number(args.b ?? 0)); }
+              }));
+            }
+          })
+        }
       });
 
       const stdoutChunks: string[] = [];

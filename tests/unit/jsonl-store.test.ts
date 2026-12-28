@@ -296,7 +296,6 @@ test("P6 JSONL 会话持久化与恢复测试", async (t) => {
         { id: "model-mock", config: { replies } },
         { id: "policy-readonly" },
         { id: "tools" },
-        { id: "tool-calculator" },
         {
           id: "storage-jsonl",
           config: { dir, sessionId: "e2e-persist", systemPrompt: "系统提示" }

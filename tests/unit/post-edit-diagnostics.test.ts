@@ -10,9 +10,9 @@ import {
   ToolRegistryKey,
   type LspDiagnosticsService
 } from "../../src/contracts/services.ts";
-import { createFilesEditToolPlugin } from "../../src/plugins/tool-files-edit.ts";
-import { createFilesWriteToolPlugin } from "../../src/plugins/tool-files-write.ts";
-import { createLspToolPlugin } from "../../src/plugins/tool-lsp.ts";
+import { createFilesEditToolPlugin } from "../../src/plugins/builtin-tools.ts";
+import { createFilesWriteToolPlugin } from "../../src/plugins/builtin-tools.ts";
+import { createLspToolPlugin } from "../../src/plugins/builtin-tools.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
 import {

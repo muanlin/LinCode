@@ -106,7 +106,6 @@ export {
   PermissionServiceKey,
   PluginManagerKey,
   PolicyServiceKey,
-  RagServiceKey,
   SandboxServiceKey,
   SessionManagerKey,
   SessionServiceKey,
@@ -168,11 +167,6 @@ export {
   type QuestionPromptItem,
   type QuestionRequest,
   type QuestionUiEvent,
-  type RagIndexStats,
-  type RagSearchHit,
-  type RagSearchMode,
-  type RagSearchOptions,
-  type RagService,
   type RuntimeMode,
   type SandboxExecRequest,
   type SandboxExecResult,
@@ -216,10 +210,7 @@ export {
   type TrajectoryTurnView,
   type TuiLogo,
   type UpdaterCheckSummary,
-  type UpdaterConflictStrategy,
   type UpdaterInstallMode,
-  type UpdaterMethodOverride,
-  type UpdaterRollbackSummary,
   type UpdaterRunSummary,
   type UpdaterService,
   type UpdaterStatusView,
@@ -240,4 +231,4 @@ export {
   type DshContext,
   type DshInjectSpec,
   type DshPluginSpec
-} from "./runtime/dsh-compat.ts";
+} from "./runtime/plugin-compat.ts";

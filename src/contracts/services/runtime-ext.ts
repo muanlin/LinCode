@@ -194,30 +194,25 @@ export interface HookService {
   listHooks(): readonly HookRuleInfo[];
 }
 
-export type UpdaterInstallMode = "git" | "npm" | "full" | "subset";
-
-export type UpdaterMethodOverride = UpdaterInstallMode | "pnpm" | "yarn" | "bun";
-
-export type UpdaterConflictStrategy =
-  | "write-upstream-sidecar"
-  | "skip"
-  | "keep-local"
-  | "use-upstream";
+export type UpdaterInstallMode = "sea" | "git" | "npm" | "source";
 
 export interface UpdaterCheckSummary {
   readonly ok: boolean;
-  readonly projectRoot: string;
+  readonly productName: string;
   readonly installMode: UpdaterInstallMode;
   readonly repo: string;
   readonly currentVersion: string;
   readonly latestVersion?: string | undefined;
-  readonly installedVersion?: string | undefined;
   readonly targetTag?: string | undefined;
   readonly releaseUrl?: string | undefined;
+  readonly releaseNotes?: string | undefined;
   readonly hasUpdate: boolean;
-  readonly upgradeKind: "none" | "patch" | "minor" | "major" | "prerelease";
   readonly fromCache: boolean;
-  readonly hasLockFile: boolean;
+  readonly frameworkName?: string | undefined;
+  readonly frameworkRepo?: string | undefined;
+  readonly frameworkCurrentVersion?: string | undefined;
+  readonly frameworkLatestVersion?: string | undefined;
+  readonly hasFrameworkUpdate?: boolean | undefined;
   readonly error?: string | undefined;
 }
 
@@ -226,49 +221,30 @@ export interface UpdaterRunSummary {
   readonly updated: boolean;
   readonly installMode: UpdaterInstallMode;
   readonly message: string;
-  readonly warnings: readonly string[];
 }
 
 export interface UpdaterStatusView {
-  readonly projectRoot: string;
+  readonly productName: string;
   readonly installMode: UpdaterInstallMode;
   readonly currentVersion: string;
-  readonly hasLockFile: boolean;
   readonly repo: string;
-  readonly modules: readonly string[];
-  readonly managedFileCount: number;
-  readonly locallyModifiedFiles: readonly string[];
-  readonly missingManagedFiles: readonly string[];
-  readonly backupCount: number;
+  readonly frameworkName?: string | undefined;
+  readonly frameworkRepo?: string | undefined;
+  readonly frameworkCurrentVersion?: string | undefined;
+  readonly available?: {
+    readonly hasUpdate: boolean;
+    readonly primaryKind: "full" | "rely" | null;
+    readonly summary: string;
+  } | undefined;
 }
 
-export interface UpdaterRollbackSummary {
-  readonly rolledBack: boolean;
-  readonly backupId?: string | undefined;
-  readonly message: string;
-}
-
-/** GitHub 版本探测与按需框架子集更新服务契约 */
 export interface UpdaterService {
   check(options?: { forceCheck?: boolean | undefined }): Promise<UpdaterCheckSummary>;
   apply(options?: {
-    targetVersion?: string | undefined;
-    method?: UpdaterMethodOverride | undefined;
-    executePackageManager?: boolean | undefined;
+    target?: "full" | "rely" | undefined;
     dryRun?: boolean | undefined;
-    allowMajor?: boolean | undefined;
-    conflictStrategy?: UpdaterConflictStrategy | undefined;
   }): Promise<UpdaterRunSummary>;
   getStatus(): Promise<UpdaterStatusView>;
-  initFrameworkLock(projectRoot?: string): Promise<{
-    lockPath?: string | undefined;
-    installMode: "full" | "subset";
-    version: string;
-    modules: readonly string[];
-    matchedFileCount: number;
-    skippedFrameworkFiles: number;
-  }>;
-  rollback(backupId?: string): Promise<UpdaterRollbackSummary>;
 }
 
 export const ModeServiceKey = defineServiceKey<ModeService>("runtime.mode");

@@ -3,7 +3,6 @@
     { "id": "model-mock" },
     { "id": "policy-readonly" },
     { "id": "tools" },
-    { "id": "tool-calculator" },
     { "id": "tool-files-read" },
     { "id": "session-memory" },
     { "id": "context-basic" },

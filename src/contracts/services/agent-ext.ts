@@ -362,7 +362,6 @@ export const ModelManagerKey = ModelSwitcherKey;
 export const TaskPlanServiceKey = defineServiceKey<TaskPlanService>("task.plan");
 export const TrajectoryServiceKey = defineServiceKey<TrajectoryService>("agent.trajectory");
 export const SubagentServiceKey = defineServiceKey<SubagentService>("agent.subagent");
-export const RagServiceKey = defineServiceKey<RagService>("rag.service");
 export const CompactionServiceKey = defineServiceKey<CompactionService>("context.compaction");
 
 export interface LspDiagnosticItem {

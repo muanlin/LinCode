@@ -246,3 +246,21 @@ test("不同查询的复用互不消耗次数，长回执指向原调用", async
     assert.equal(JSON.parse(msg.content).ok, true);
   }
 });
+
+test("角色请求逐项计数，拒绝不缓存，动态复用校验来源，复用也占请求预算", async () => {
+  const calls = ["{", "{}", "{}", "{}"].map((rawArguments, i) => ({ name: "read", id: String(i), rawArguments }));
+  const events: string[] = [];
+  const result = await runRoleTurn({ ...options(scripted([
+    { content: "", finishReason: "tool_calls", toolCalls: calls }, { content: "done", finishReason: "stop" }
+  ], [])), maxToolCalls: 4,
+    onToolAttempt: (_, event) => events.push(event.disposition + ":" + event.failed),
+    reuseToolResult: async (_, __, source) => source === "2",
+    execute: async c => c.id === "1" ? { callId: c.id, toolName: c.name, ok: false, executed: false, output: "scope",
+      outcome: { version: 1, status: "failed", retryAdvice: "correct-input", category: "business" } }
+      : { callId: c.id, toolName: c.name, ok: true, output: "ok" }
+  });
+  assert.deepEqual(events, ["rejected:true", "rejected:true", "executed:false", "reused:false"]);
+  assert.equal(result.history.find(m => m.toolCallId === "1")?.toolStatus, "error");
+  await assert.rejects(runRoleTurn({ ...options(scripted(calls.map(c => ({
+    content: "", finishReason: "tool_calls", toolCalls: [c] })), [])), maxSteps: 6 }), /预算耗尽/);
+});

@@ -36,14 +36,13 @@ import { createLocalSandboxService } from "../../src/tools/sandbox-local.ts";
 import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
-import { createFilesWriteToolPlugin } from "../../src/plugins/tool-files-write.ts";
-import { createFilesReadToolPlugin } from "../../src/plugins/tool-files-read.ts";
-import { createFilesEditToolPlugin } from "../../src/plugins/tool-files-edit.ts";
+import { createFilesWriteToolPlugin } from "../../src/plugins/builtin-tools.ts";
+import { createFilesReadToolPlugin } from "../../src/plugins/builtin-tools.ts";
+import { createFilesEditToolPlugin } from "../../src/plugins/builtin-tools.ts";
 import { createLoopGuardPlugin } from "../../src/plugins/loop-guard.ts";
 import { createAgentInstructionRegistryPlugin } from "../../src/plugins/agent-instructions.ts";
 import { createNestedRulesPlugin } from "../../src/plugins/context-nested-rules.ts";
-import { createCodeSearchToolPlugin } from "../../src/plugins/tool-code-search.ts";
-import { createDocumentToolPlugin } from "../../src/plugins/tool-document.ts";
+import { createCodeSearchToolPlugin } from "../../src/plugins/builtin-tools.ts";
 
 const silent = () => ({ info: () => {}, warn: () => {}, error: () => {} });
 const buildMode = { defaultMode: "build", defaultPermission: "allow-all" } as const;
@@ -829,8 +828,7 @@ describe("工作区文件管理", () => {
         { plugin: createModeManagerPlugin(), config: { defaultMode: "plan", defaultPermission: "allow-all" } },
         { plugin: createModePolicyPlugin(), config: { rootDir } },
         { plugin: createToolsPlugin() },
-        { plugin: createCodeSearchToolPlugin(), config: { rootDir } },
-        { plugin: createDocumentToolPlugin(), config: { rootDir } }
+        { plugin: createCodeSearchToolPlugin(), config: { rootDir } }
       ]);
       const policy = runtime.getService(PolicyServiceKey);
       for (const toolName of ["job_output", "wait_for_job", "list_jobs", "discover_tools", "read_tool_output"]) {
@@ -842,7 +840,7 @@ describe("工作区文件管理", () => {
       }
 
       const registry = runtime.getService(ToolRegistryKey);
-      for (const toolName of ["glob", "grep", "read_document", "discover_tools", "read_tool_output"]) {
+      for (const toolName of ["glob", "grep", "discover_tools", "read_tool_output"]) {
         assert.equal(
           registry.get(toolName)?.metadata?.readOnly,
           true,

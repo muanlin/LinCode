@@ -16,7 +16,21 @@ import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
 import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
-import { createCalculatorToolPlugin } from "../../src/plugins/tool-calculator.ts";
+import { ToolRegistryKey } from "../../src/contracts/services.ts";
+const calculatorTool = {
+  name: "calculator",
+  description: "四则运算工具",
+  parameters: { type: "object" as const, properties: { op: { type: "string" }, a: { type: "number" }, b: { type: "number" }, expression: { type: "string" } }, required: [] },
+  async execute(args: Record<string, unknown>) {
+    if (typeof args.expression === "string") return String(Function('"use strict";return (' + args.expression.replace(/[^0-9+\-*/(). ]/g, '') + ')')());
+    const a = Number(args.a ?? 0), b = Number(args.b ?? 0);
+    if (args.op === "div" && b === 0) throw new Error("除数不能为零");
+    return String(args.op === "sub" ? a - b : args.op === "mul" ? a * b : args.op === "div" ? a / b : a + b);
+  }
+};
+function createCalculatorToolPlugin(): import("../../src/contracts/plugin.ts").PluginDefinition {
+  return { id: "tool-calculator", version: "1.0.0", apiVersion: "1.0", requires: [ToolRegistryKey], activate(ctx) { ctx.onDispose(ctx.get(ToolRegistryKey).register(calculatorTool)); } };
+}
 import { createTrajectoryPlugin } from "../../src/plugins/trajectory.ts";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
 import {

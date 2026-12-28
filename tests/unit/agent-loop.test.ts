@@ -23,7 +23,17 @@ import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
 import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { createTaskPlanPlugin } from "../../src/plugins/task-plan.ts";
-import { calculatorTool } from "../../src/tools/calculator.ts";
+const calculatorTool = {
+  name: "calculator",
+  description: "四则运算工具",
+  parameters: { type: "object" as const, properties: { op: { type: "string" }, a: { type: "number" }, b: { type: "number" }, expression: { type: "string" } }, required: [] },
+  async execute(args: Record<string, unknown>) {
+    if (typeof args.expression === "string") return String(Function('"use strict";return (' + args.expression.replace(/[^0-9+\-*/(). ]/g, '') + ')')());
+    const a = Number(args.a ?? 0), b = Number(args.b ?? 0);
+    if (args.op === "div" && b === 0) throw new Error("除数不能为零");
+    return String(args.op === "sub" ? a - b : args.op === "mul" ? a * b : args.op === "div" ? a / b : a + b);
+  }
+};
 
 test("业务验收可拒绝越序工具和过早终态，反馈后允许继续，卸载后恢复原行为", async () => {
   const call = { id: "guard", name: "commit_result", rawArguments: "{}" };

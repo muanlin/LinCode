@@ -28,7 +28,6 @@ npm install
 # 本地基础验证（离线、免 API Key）
 npm run typecheck
 npm test
-npm run eval:agent
 ```
 
 提交 PR 前建议完整执行与 CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）一致的校验链：
@@ -37,7 +36,6 @@ npm run eval:agent
 npm run typecheck
 npm run build
 npm test
-npm run eval:agent
 npm run pack:check
 npm run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plugin
 ```

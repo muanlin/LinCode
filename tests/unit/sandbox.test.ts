@@ -7,9 +7,8 @@ import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
 import { SandboxServiceKey, ToolRegistryKey } from "../../src/contracts/services.ts";
 import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
-import { createDockerSandboxPlugin, buildDockerRunArgs } from "../../src/plugins/sandbox-docker.ts";
 import { createLocalSandboxPlugin } from "../../src/plugins/sandbox-local.ts";
-import { createShellToolPlugin } from "../../src/plugins/tool-shell.ts";
+import { createShellToolPlugin } from "../../src/plugins/builtin-tools.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import {
   createLocalSandboxService,
@@ -109,97 +108,6 @@ test("P13-1: L1 本地沙箱支持环境变量隔离、路径越界拦截、超�
     } else {
       process.env.DEEPSEEK_API_KEY = prevSecret;
     }
-    rmSync(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-  }
-});
-
-test("P13-1: buildDockerRunArgs 与 sandbox-docker 插件构造安全的容器运行参数", async () => {
-  const rootDir = mkdtempSync(path.join(tmpdir(), "lincode-sandbox-docker-"));
-  const subDir = path.join(rootDir, "pkg", "app");
-  mkdirSync(subDir, { recursive: true });
-
-  try {
-    const args = buildDockerRunArgs({
-      hostRootDir: rootDir,
-      hostCwd: subDir,
-      command: "npm test && echo ok",
-      image: "node:22-alpine",
-      networkEnabled: false,
-      memoryLimit: "512m",
-      cpuLimit: "1",
-      readOnlyRoot: true,
-      env: { FOO: "bar" }
-    });
-
-    assert.deepEqual(args.slice(0, 12), [
-      "run",
-      "--rm",
-      "--init",
-      "--pids-limit",
-      "128",
-      "--cap-drop=ALL",
-      "--network",
-      "none",
-      "--memory",
-      "512m",
-      "--cpus",
-      "1"
-    ]);
-    assert.ok(args.includes("--read-only"));
-    assert.ok(args.includes("FOO=bar"));
-    assert.ok(args.includes("LINCODE_SANDBOX=container"));
-    const wIdx = args.indexOf("-w");
-    assert.equal(args[wIdx + 1], "/workspace/pkg/app");
-    assert.deepEqual(args.slice(-3), ["sh", "-c", "npm test && echo ok"]);
-
-    let capturedShell: boolean | undefined;
-    let capturedArgs: readonly string[] | undefined;
-
-    const runtime = new PluginRuntime();
-    await runtime.startAll([
-      { plugin: createModeManagerPlugin(), config: { defaultMode: "build" } },
-      { plugin: createModePolicyPlugin(), config: {} },
-      { plugin: createToolsPlugin(), config: {} },
-      {
-        plugin: createDockerSandboxPlugin(),
-        config: {
-          rootDir,
-          image: "node:22-alpine",
-          networkEnabled: false,
-          commandRunner: async (opts: SpawnSandboxOptions) => {
-            capturedShell = opts.shell;
-            capturedArgs = opts.args;
-            return {
-              exitCode: 0,
-              stdout: "from-docker",
-              stderr: "",
-              truncated: false,
-              sandboxKind: "container"
-            };
-          }
-        }
-      },
-      { plugin: createShellToolPlugin(), config: { rootDir } }
-    ]);
-
-    try {
-      const registry = runtime.getService(ToolRegistryKey);
-      const sandbox = runtime.getService(SandboxServiceKey);
-      assert.equal(sandbox.getInfo().kind, "container");
-
-      const runTool = registry.get("run_command");
-      assert.ok(runTool);
-      const raw = await runTool.execute({ command: "echo hi", cwd: "pkg/app" });
-      const parsed = JSON.parse(raw) as { exitCode: number; stdout: string; sandbox: string };
-      assert.equal(parsed.exitCode, 0);
-      assert.equal(parsed.stdout, "from-docker");
-      assert.equal(parsed.sandbox, "container");
-      assert.equal(capturedShell, false);
-      assert.ok(capturedArgs?.includes("/workspace/pkg/app"));
-    } finally {
-      await runtime.shutdown();
-    }
-  } finally {
     rmSync(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });

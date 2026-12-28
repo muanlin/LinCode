@@ -87,8 +87,6 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "grep",
   "update_plan",
   "question",
-  "inspect_plugin_contracts",
-  "validate_plugin",
   "session_list",
   "session_search",
   "session_fork",
@@ -99,8 +97,6 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "wait_for_job",
   "discover_tools",
   "read_tool_output",
-  "rag_search",
-  "rag_reindex",
   "web_search",
   "mcp_list_resources",
   "mcp_read_resource",
@@ -116,8 +112,7 @@ const DEFAULT_BUILD_TOOLS = [
   "move_file",
   "export_document",
   "convert_document",
-  "scaffold_plugin",
-  "mount_plugin",
+  "apply_patch",
   "kill_job",
   "run_command"
 ];

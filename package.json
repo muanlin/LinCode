@@ -1,6 +1,6 @@
 {
   "name": "lincode",
-  "version": "1.7.2",
+  "version": "1.7.3",
   "license": "MIT",
   "author": "muanlin",
   "homepage": "https://github.com/muanlin/LinCode#readme",
@@ -11,7 +11,7 @@
   "bugs": {
     "url": "https://github.com/muanlin/LinCode/issues"
   },
-  "description": "牢固基础框架 + 可插拔业务插件的本地 TypeScript AI Agent 框架",
+  "description": "零第三方运行时依赖的通用 TypeScript AI Agent 底座（微内核 + 可插拔插件，驱动 CLI、TUI、原生桌面端与下游领域 Agent）",
   "keywords": [
     "ai-agent",
     "plugin-framework",
@@ -55,7 +55,6 @@
     "desktop/LinCode.Desktop/*.cs",
     "desktop/LinCode.Desktop/LinCode.Desktop.csproj",
     "desktop/LinCode.Desktop/brand.json",
-    "lincode-manifest.json",
     "README.md"
   ],
   "bin": {
@@ -71,11 +70,9 @@
     "build:exe": "node scripts/build-exe.mjs",
     "build:desktop": "node scripts/build-desktop.mjs",
     "build:installer": "node scripts/build-installer.mjs",
-    "manifest:generate": "node scripts/generate-manifest.mjs",
     "prepack": "node scripts/build.mjs",
     "pack:check": "npm pack --dry-run",
     "plugin:check": "node scripts/verify-plugin-pkg.mjs",
-    "eval:agent": "node scripts/eval-agent.mjs",
     "dev:tui": "node src/bootstrap.ts --config configs/default-tui.json",
     "dev:web": "node src/bootstrap.ts --config configs/default-web.yaml",
     "dev:full": "node src/bootstrap.ts --config configs/full-tui.json",

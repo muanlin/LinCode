@@ -17,7 +17,14 @@ export interface RoleTurnOptions {
   readonly maxToolCalls: number;
   readonly history?: readonly ChatMessage[] | undefined;
   /** 对动态查询可由调用方关闭历史复用，保留原有角色上下文。 */
-  readonly reuseToolResult?: (call: ToolCall, output: string) => boolean;
+  readonly reuseToolResult?: (call: ToolCall, output: string, sourceCallId: string) => boolean | Promise<boolean>;
+  /** 每个进入处理的请求只报告一次。签名可能包含参数，仅用于调用方本地聚合。 */
+  readonly onToolAttempt?: (call: ToolCall, event: {
+    disposition: "executed" | "rejected" | "reused" | "unknown";
+    signature?: string;
+    failed: boolean;
+    reason?: string;
+  }) => void;
 }
 
 export interface RoleTurnResult {
@@ -93,7 +100,7 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
   history.push({ role: "user", content: task, ...(options.taskParts?.length ? { parts: options.taskParts } : {}) });
   const prefix: ChatMessage[] = [{ role: "system", content: commonPrefix }, { role: "system", content: rolePrompt }];
   const specs = tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
-  let callsExecuted = 0;
+  let requests = 0;
   let duplicateHits = 0;
   let usage: ModelUsage | undefined;
   let unknownCached = false;
@@ -117,7 +124,7 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
         ...(response.reasoningContent ? { reasoningContent: response.reasoningContent } : {}) });
       return { reply: response.content, history, timing: { durationMs: Date.now() - started, toolMs, reused: duplicateHits }, ...(usage ? { usage } : {}) };
     }
-    if (callsExecuted + calls.length > maxToolCalls || step + 1 >= maxSteps) throw new Error("角色回合预算耗尽");
+    if (requests + calls.length > maxToolCalls || step + 1 >= maxSteps) throw new Error("角色回合预算耗尽");
     // 整批预检白名单与调用标识，避免前面的工具已执行后才发现后续调用越权。
     const batchIds = new Set<string>();
     for (const call of calls) {
@@ -132,15 +139,19 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
     for (const call of calls) {
       signal.throwIfAborted();
       const sig = tryStrictToolCallSignature(call);
+      requests++;
       if (!sig.ok) {
+        options.onToolAttempt?.(call, { disposition: "rejected", failed: true, reason: "invalid-json" });
         history.push({ role: "tool",
           content: JSON.stringify({ ok: false, error: sig.error + "，请修正参数 JSON 格式后继续。" }),
           toolCallId: call.id, toolName: call.name, toolExecuted: false, toolStatus: "error" });
         continue;
       }
       const cached = signatureOutputs.get(sig.signature);
-      if (cached && (options.reuseToolResult?.(call, cached.output) ?? true)) {
+      if (cached && (await options.reuseToolResult?.(call, cached.output, cached.id) ?? true)) {
+        signal.throwIfAborted();
         duplicateHits += 1;
+        options.onToolAttempt?.(call, { disposition: "reused", failed: false, signature: sig.signature });
         // 原结果仍在本轮历史内。长回执只指向原调用，不把同一份正文重复送进后续每一轮。
         const content = JSON.stringify({
           ok: true, reusedFromHistory: true, sourceCallId: cached.id,
@@ -150,24 +161,30 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
         history.push({ role: "tool", content, toolCallId: call.id, toolName: call.name, toolExecuted: false, toolStatus: "completed" });
         continue;
       }
-      callsExecuted += 1;
       const start = Date.now();
-      const result = await abortable(() => execute(call, signal), signal);
+      const result = await abortable(() => execute(call, signal), signal).catch((error: unknown) => {
+        options.onToolAttempt?.(call, { disposition: "unknown", failed: true, signature: sig.signature, reason: "executor-threw" });
+        throw error;
+      });
       const outcome = result.outcome;
-      const failed = !result.ok || (outcome !== undefined && outcome.status !== "succeeded");
+      const mismatch = result.callId !== call.id || result.toolName !== call.name;
+      const failed = mismatch || outcome?.stopToolCalls === true || !result.ok || (outcome !== undefined && outcome.status !== "succeeded");
+      options.onToolAttempt?.(call, { signature: sig.signature, failed,
+        disposition: mismatch ? "unknown" : result.executed === false ? "rejected" : "executed",
+        ...(failed ? { reason: mismatch ? "receipt-mismatch" : outcome?.category ?? "execution" } : {}) });
       const correctable = outcome?.status === "failed" && outcome.retryAdvice === "correct-input" &&
         outcome.category !== "policy" && outcome.stateChanged !== true;
       // 纯查询抛错也会收到宿主的 unknown。保留失败回执供角色改查，不重放，也不缓存。
       const queryError = !result.ok && result.executed === true && outcome?.category === "execution" &&
         outcome.status === "unknown" && outcome.retryAdvice === "verify-first" && outcome.stateChanged !== true &&
         tools.some(tool => tool.name === call.name && tool.metadata?.readOnly === true);
-      if (result.callId !== call.id || result.toolName !== call.name || outcome?.stopToolCalls ||
+      if (mismatch || outcome?.stopToolCalls ||
           (failed && !correctable && !queryError)) {
         throw new Error("角色工具执行失败或被策略阻止: " + call.name);
       }
       const end = Date.now();
       toolMs += end - start;
-      if (outcome?.stateChanged) signatureOutputs.clear();
+      if (outcome?.stateChanged || outcome?.status === "unknown") signatureOutputs.clear();
       else if (failed) signatureOutputs.delete(sig.signature);
       if (!failed && result.executed !== false && !outcome?.stateChanged) signatureOutputs.set(sig.signature, { id: call.id, output: result.output });
       history.push({ role: "tool", content: result.output, toolCallId: call.id, toolName: call.name,

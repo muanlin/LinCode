@@ -22,6 +22,26 @@ import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
 import { createMockModelPlugin } from "../../src/plugins/model-mock.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 
+function createTestCalcPlugin(): PluginDefinition<unknown> {
+  return {
+    id: "tool-calculator",
+    version: "1.0.0",
+    apiVersion: PLUGIN_API_VERSION,
+    requires: [ToolRegistryKey],
+    activate(ctx) {
+      ctx.onDispose(ctx.get(ToolRegistryKey).register({
+        name: "calculator",
+        description: "测试用计算器工具",
+        parameters: { type: "object", properties: { op: { type: "string" }, a: { type: "number" }, b: { type: "number" } }, required: [] },
+        async execute(args) {
+          const a = Number(args.a ?? 0), b = Number(args.b ?? 0);
+          return String(args.op === "sub" ? a - b : args.op === "mul" ? a * b : args.op === "div" ? a / b : a + b);
+        }
+      }));
+    }
+  };
+}
+
 test("P5 能力插件化与配置装配集成测试", async (t) => {
   await t.test("1. 通过插件配置装配后完整执行 2+3 计算工具链", async () => {
     const config: AppConfig = {
@@ -49,7 +69,7 @@ test("P5 能力插件化与配置装配集成测试", async (t) => {
       ]
     };
 
-    const runtime = await startFromAppConfig(config, { includeCli: false, silentLogger: true });
+    const runtime = await startFromAppConfig(config, { includeCli: false, silentLogger: true, extraBuiltinPlugins: { "tool-calculator": createTestCalcPlugin } });
     const runner = runtime.getService(AgentRunnerKey);
     const res = await runner.runTurn("请计算 2 + 3");
 
@@ -75,7 +95,7 @@ test("P5 能力插件化与配置装配集成测试", async (t) => {
       ]
     };
 
-    const runtime = await startFromAppConfig(config, { includeCli: false, silentLogger: true, persistPluginState: false });
+    const runtime = await startFromAppConfig(config, { includeCli: false, silentLogger: true, persistPluginState: false, extraBuiltinPlugins: { "tool-calculator": createTestCalcPlugin } });
     const registry = runtime.getService(ToolRegistryKey);
     const executor = runtime.getService(ToolExecutorKey);
 
@@ -109,7 +129,7 @@ test("P5 能力插件化与配置装配集成测试", async (t) => {
     };
 
     await assert.rejects(
-      () => startFromAppConfig(config, { includeCli: false, silentLogger: true }),
+      () => startFromAppConfig(config, { includeCli: false, silentLogger: true, extraBuiltinPlugins: { "tool-calculator": createTestCalcPlugin } }),
       /缺少必需服务.*policy\.service/
     );
   });

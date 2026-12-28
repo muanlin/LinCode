@@ -19,7 +19,7 @@ import {
 } from "../contracts/services.ts";
 import type { ChatMessage, ModelProvider } from "../contracts/model.ts";
 import { computeDynamicContextBudget, resolveModelContextSpecs } from "../model/model-specs.ts";
-import { formatCompactionSummaryMessage } from "../context/compaction.ts";
+import { formatCompactionSummaryMessage, microPruneOldToolOutputs } from "../context/compaction.ts";
 
 export interface BasicContextConfig {
   /** 显式固定最大消息数（省略时随当前模型上下文窗口动态放大，避免长任务提前失忆） */
@@ -36,6 +36,8 @@ export interface BasicContextConfig {
   historicalBatchSize?: number | undefined;
   /** 显式固定最大字符数（省略时随模型上下文窗口动态计算） */
   maxTotalChars?: number | undefined;
+  /** 未启用显式 historical* 压缩时，自动对更早的超长工具输出做非破坏性微折叠（默认开启） */
+  microPruneOldTools?: boolean | undefined;
 }
 
 const DEFAULT_MAX_MESSAGES = 120;
@@ -83,6 +85,9 @@ function projectMessage(
 
 const PRESERVED_ARG_KEYS = new Set([
   "projectDir",
+  "expectedVersion",
+  "baseVersion",
+  "dryRun",
   "designId",
   "planId",
   "draftId",
@@ -106,14 +111,16 @@ function compactHistoricalToolArguments(toolName: string, rawArguments: string, 
     const parsed: unknown = JSON.parse(rawArguments);
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
       const record = parsed as Record<string, unknown>;
-      const kept: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(record)) {
+      const kept: Record<string, unknown> = Object.create(null);
+      const priority = (key: string) => /^(expectedVersion|baseVersion|action|dryRun|projectDir)$/.test(key) ? 2 : Number(PRESERVED_ARG_KEYS.has(key));
+      for (const [k, v] of Object.entries(record).sort(([a], [b]) => priority(b) - priority(a))) {
         const serialized = JSON.stringify(v);
         if (PRESERVED_ARG_KEYS.has(k) && serialized !== undefined && serialized.length <= 160) {
           kept[k] = v;
         } else if (serialized !== undefined && serialized.length <= 64) {
           kept[k] = v;
         }
+        if (JSON.stringify(kept).length > Math.max(maxChars, 160)) delete kept[k];
       }
       const summary = JSON.stringify(kept);
       if (summary.length <= Math.max(maxChars, 160)) {
@@ -145,7 +152,8 @@ function projectHistoricalAssistant(
           const missing = schema.required?.some(key => !Object.hasOwn(kept, key)) ||
             (schema.anyOf?.length && !schema.anyOf.some(group => group.required.every(key => Object.hasOwn(kept, key))));
           // 避免把只有 goal 的计划、只有目录的脚本等残缺历史当作示例。
-          if (missing) {
+          const preview = "dryRun" in kept && kept.dryRun === true;
+          if (missing || preview) {
             try {
               const full: unknown = JSON.parse(tc.rawArguments);
               if (full && typeof full === "object" && tc.rawArguments.length <= 4 * historicalToolArgChars) return tc;
@@ -180,6 +188,24 @@ function projectHistoricalTool(msg: ChatMessage, maxChars: number): ChatMessage 
   const head = Math.ceil(maxChars / 2);
   const tail = Math.floor(maxChars / 2);
   const failure = recoveryNote(msg);
+  // 保留已核验快照的版本和翻页位置，不能把截断的结构当成可复制的写入参数。
+  if (maxChars >= 160 && msg.toolStatus === "completed" && msg.content.startsWith("{")) {
+    try {
+      const value: unknown = JSON.parse(msg.content);
+      if (value && typeof value === "object" && "baseVersion" in value && typeof value.baseVersion === "string") {
+        const metadata = Object.fromEntries(Object.entries(value).filter(([k, v]) =>
+          /^(baseVersion|ok|dryRun|saved|committed|unit|partial|nextOffset)$/.test(k) &&
+          (typeof v === "boolean" || typeof v === "number" || typeof v === "string")));
+        const header = JSON.stringify(metadata);
+        if (header.length <= maxChars) {
+          const start = msg.content.indexOf('"baseVersion"');
+          if (start + value.baseVersion.length + 16 > head) {
+            return { ...msg, content: failure + header + "\n[历史回执摘要，需核对当前版本及原始完整参数]" };
+          }
+        }
+      }
+    } catch { /* 仅完整 JSON 可提取版本 */ }
+  }
   return {
     ...msg,
     content: `${failure}\n${msg.content.slice(0, head)}\n... [历史工具输出已省略，原文共 ${msg.content.length} 字符] ...\n${tail ? msg.content.slice(-tail) : ""}`
@@ -460,7 +486,11 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
             }
           }
           foldRepeatedReads(dialog);
-          return [...systemMsgs, ...dialog];
+          const finalDialog =
+            !enableHistorical && config.microPruneOldTools !== false
+              ? microPruneOldToolOutputs(dialog)
+              : dialog;
+          return [...systemMsgs, ...finalDialog];
         }
       });
     }

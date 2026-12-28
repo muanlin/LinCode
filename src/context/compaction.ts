@@ -314,3 +314,40 @@ export function formatCompactionSummaryMessage(
     content: `[历史上下文摘要 · 已压缩 ${compactedMessageCount} 条早期消息]\n${summary.trim()}`
   };
 }
+
+export interface MicroPruneOptions {
+  readonly keepRecentToolMessages?: number | undefined;
+  readonly maxOldToolChars?: number | undefined;
+  readonly headChars?: number | undefined;
+  readonly tailChars?: number | undefined;
+}
+
+/**
+ * 非破坏性旧工具输出微折叠：保留最近 N 条完整工具结果，仅折叠更早的超长工具输出。
+ * 不修改原始会话数组与对象，只返回发给模型的新切片。
+ */
+export function microPruneOldToolOutputs(
+  messages: readonly ChatMessage[],
+  options: MicroPruneOptions = {}
+): ChatMessage[] {
+  const keepRecent = options.keepRecentToolMessages ?? 6;
+  const maxOldChars = options.maxOldToolChars ?? 4_000;
+  const headChars = options.headChars ?? 600;
+  const tailChars = options.tailChars ?? 400;
+
+  const toolIndexes: number[] = [];
+  for (let i = 0; i < messages.length; i += 1) {
+    if (messages[i]?.role === "tool") toolIndexes.push(i);
+  }
+  if (toolIndexes.length <= keepRecent) return [...messages];
+
+  const foldable = new Set(toolIndexes.slice(0, toolIndexes.length - keepRecent));
+  return messages.map((msg, idx) => {
+    if (!foldable.has(idx) || msg.content.length <= maxOldChars) return msg;
+    const notice = `\n...[旧工具输出已微折叠，原长 ${msg.content.length} 字符]...\n`;
+    return {
+      ...msg,
+      content: `${msg.content.slice(0, headChars)}${notice}${msg.content.slice(msg.content.length - tailChars)}`
+    };
+  });
+}

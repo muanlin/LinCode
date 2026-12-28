@@ -53,13 +53,13 @@ internal sealed class MainForm : Form
             TextAlign = ContentAlignment.MiddleCenter,
             Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Regular),
             ForeColor = Color.FromArgb(0xA1, 0xA1, 0xAA),
-            BackColor = Color.FromArgb(0x18, 0x18, 0x1B)
+            BackColor = Color.FromArgb(0x1F, 0x1F, 0x1F)
         };
 
         _webView = new WebView2
         {
             Dock = DockStyle.Fill,
-            DefaultBackgroundColor = Color.FromArgb(0x18, 0x18, 0x1B),
+            DefaultBackgroundColor = Color.FromArgb(0x1F, 0x1F, 0x1F),
             Visible = false
         };
 

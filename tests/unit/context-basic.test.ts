@@ -347,3 +347,26 @@ test("历史同参成功回执只折叠逐字相同的副本，最近失败保�
     assert.match(failed[2]!.content, /business unknown verify-first stateChanged=true/);
   } finally { await runtime.shutdown(); }
 });
+
+test("历史试算保留整批参数和回执尾部的版本，近期组与原始消息不变", async () => {
+  const runtime = await startFromAppConfig({ plugins: [
+    { id: "mode-manager" }, { id: "policy-mode" }, { id: "tools" },
+    { id: "context-basic", config: { historicalToolArgChars: 120, historicalToolChars: 180, recentToolGroups: 1 } }
+  ] }, { includeCli: false, silentLogger: true });
+  try {
+    runtime.getService(ToolRegistryKey).register({ name: "preview", description: "preview",
+      parameters: { type: "object", properties: { dryRun: { type: "boolean" }, items: { type: "array" } } },
+      async execute() { return ""; } });
+    const rawArguments = JSON.stringify({ dryRun: true, items: ["x".repeat(230)] });
+    const content = JSON.stringify({ ok: true, details: "x".repeat(500), baseVersion: "v012", nextOffset: 16 });
+    const messages = ["first", "second"].flatMap((id): ChatMessage[] => [
+      { role: "assistant", content: "", toolCalls: [{ id, name: "preview", rawArguments }] },
+      { role: "tool", toolCallId: id, content, toolStatus: "completed" }
+    ]);
+    const view = runtime.getService(ContextBuilderKey).buildMessages(messages);
+    assert.equal(view[0]?.toolCalls?.[0]?.rawArguments, rawArguments);
+    assert.match(view[1]!.content, /"baseVersion":"v012","nextOffset":16/);
+    assert.equal(view[3]?.content, content);
+    assert.equal(messages[1]?.content, content);
+  } finally { await runtime.shutdown(); }
+});

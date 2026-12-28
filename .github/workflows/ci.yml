@@ -51,9 +51,6 @@ jobs:
       - name: Run test suite
         run: npm test
 
-      - name: Run offline agent evaluation
-        run: npm run eval:agent
-
       - name: Verify npm package tarball
         run: npm run pack:check
 

@@ -15,9 +15,9 @@ import {
 import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
 import { createTaskPlanPlugin } from "../../src/plugins/task-plan.ts";
-import { createFilesDeleteToolPlugin } from "../../src/plugins/tool-files-delete.ts";
-import { createFilesReadToolPlugin } from "../../src/plugins/tool-files-read.ts";
-import { createFilesWriteToolPlugin } from "../../src/plugins/tool-files-write.ts";
+import { createFilesDeleteToolPlugin } from "../../src/plugins/builtin-tools.ts";
+import { createFilesReadToolPlugin } from "../../src/plugins/builtin-tools.ts";
+import { createFilesWriteToolPlugin } from "../../src/plugins/builtin-tools.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
 import { startFromAppConfig, validateAppConfig } from "../../src/bootstrap.ts";

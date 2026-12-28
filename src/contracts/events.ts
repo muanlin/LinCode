@@ -96,8 +96,6 @@ export interface LinCodeEventMap {
     status: string;
     message?: string | undefined;
   };
-
-  // 自动更新状态事件
   "updater:available": {
     currentVersion: string;
     latestVersion: string;
@@ -118,12 +116,6 @@ export interface LinCodeEventMap {
     releaseUrl?: string | undefined;
     percent?: number | undefined;
     phase: string;
-    steps?: readonly {
-      id: string;
-      title: string;
-      status: "pending" | "in_progress" | "done" | "failed";
-      detail?: string | undefined;
-    }[] | undefined;
     error?: string | undefined;
     restarting?: boolean | undefined;
     restartMessage?: string | undefined;

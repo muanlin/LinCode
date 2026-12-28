@@ -28,14 +28,14 @@ export function initQuestionDraft(qItem) {
 function getCurrentDockOptions() {
   if (state.pendingApprovals.length > 0) {
     const item = state.pendingApprovals[0];
-    const opts = [{ id: "allow", label: "允许执行", description: "仅本次放行该操作" }];
+    const opts = [{ id: "allow", label: "允许执行" }];
     if (!item.requireExplicitConfirm && item.suggestedRule) {
       opts.push({ id: "allow_session", label: "本会话记住", description: item.suggestedRule.label });
-      opts.push({ id: "allow_project", label: "项目永久记住", description: `${item.suggestedRule.label}（写入本地权限文件）` });
+      opts.push({ id: "allow_project", label: "项目永久记住", description: item.suggestedRule.label });
     } else if (!item.requireExplicitConfirm) {
-      opts.push({ id: "allow_session", label: "本次会话始终允许", description: `本会话内自动放行 ${item.toolName}` });
+      opts.push({ id: "allow_session", label: "本会话始终允许" });
     }
-    opts.push({ id: "deny", label: "拒绝执行", description: "拦截本次工具调用" });
+    opts.push({ id: "deny", label: "拒绝执行" });
     return opts;
   }
   if (state.questionDraft) {
@@ -182,7 +182,6 @@ export function renderPromptDock() {
     dock.append(optList);
 
     const foot = el("div", "dock-footer");
-    foot.append(el("span", "dock-footer-note", "请选择授权范围"));
     const btns = el("div", "dock-footer-actions");
     const denyBtn = el("button", "tui-btn danger small", "拒绝");
     denyBtn.addEventListener("click", () => void submitApprovalDecision("deny"));
@@ -297,7 +296,6 @@ export function renderPromptDock() {
     dock.append(optList);
 
     const foot = el("div", "dock-footer");
-    foot.append(el("span", "dock-footer-note", q.multiple ? "可多选，选好后点击提交" : "点击选项即可提交"));
     const btns = el("div", "dock-footer-actions");
     const cancelBtn = el("button", "tui-btn small", "取消");
     cancelBtn.addEventListener("click", () => void submitQuestionAnswers(true));

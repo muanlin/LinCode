@@ -16,8 +16,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import * as servicesMod from "../../src/contracts/services.ts";
 import * as sdkMod from "../../src/sdk.ts";
-import { resolveDshServiceKey } from "../../src/runtime/dsh-compat.ts";
-import { CONTRACT_SUMMARY } from "../../src/plugins/plugin-builder/templates.ts";
 
 const SRC_DIR = resolve(process.cwd(), "src");
 
@@ -132,7 +130,7 @@ test("架构边界与契约同步守卫", async (t) => {
     assert.deepEqual(anyViolations, [], `检测到 any 类型逃逸:\n${anyViolations.join("\n")}`);
   });
 
-  await t.test("6. 全部 ServiceKey 必须同步导出于 sdk.ts、CONTRACT_SUMMARY 与 DSH_SERVICE_MAP", () => {
+  await t.test("6. 全部 ServiceKey 必须同步导出于 sdk.ts", () => {
     const serviceEntries = Object.entries(servicesMod).filter(
       ([name, val]) =>
         name.endsWith("Key") &&
@@ -141,26 +139,13 @@ test("架构边界与契约同步守卫", async (t) => {
         typeof (val as { id?: unknown }).id === "string"
     );
 
-    const uniqueIds = new Set<string>();
+    assert.ok(serviceEntries.length > 0, "services.ts 至少应导出一个 ServiceKey");
     for (const [keyName, keyObj] of serviceEntries) {
-      const id = (keyObj as { id: string }).id;
-      uniqueIds.add(id);
-
       assert.equal(
         (sdkMod as Record<string, unknown>)[keyName],
         keyObj,
         `src/sdk.ts 缺少 ServiceKey 导出: ${keyName}`
       );
-      assert.equal(
-        resolveDshServiceKey(id).id,
-        id,
-        `DSH_SERVICE_MAP 缺少标准服务 ID 映射: ${id}`
-      );
-    }
-
-    const summaryIds = new Set(CONTRACT_SUMMARY.serviceKeys.map((item) => item.id));
-    for (const id of uniqueIds) {
-      assert.ok(summaryIds.has(id), `CONTRACT_SUMMARY.serviceKeys 遗漏了服务 ID: ${id}`);
     }
   });
 

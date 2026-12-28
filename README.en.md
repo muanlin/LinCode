@@ -1,6 +1,6 @@
 <div align="center">
 
-# LinCode
+<h1>LinCode</h1>
 
 **A Zero-Runtime-Dependency Universal TypeScript AI Agent Harness**
 
@@ -17,18 +17,18 @@
 
 ---
 
-LinCode is a local-first, **universal TypeScript AI Agent harness** built with **zero third-party runtime dependencies** around a **rock-solid microkernel + pluggable business plugins** architecture. The microkernel handles dependency graph resolution, scoped resource disposal, event dispatch, and fault isolation—while models, tools, permission policies, sandboxes, session storage, retrieval, and user interfaces are all swappable plugins assembled via configuration.
+LinCode is a local-first, **universal TypeScript AI Agent harness** built with **zero third-party runtime dependencies** around a **rock-solid microkernel + pluggable business plugins** architecture. The microkernel handles dependency graph resolution, scoped resource disposal, event dispatch, and fault isolation—while models, tools, permission policies, sandboxing, session storage, updates, and user interfaces are all swappable plugins assembled via configuration.
 
 Use LinCode directly as a local coding and workspace agent, or embed it as the foundation for your own domain-specific AI agents via `lincode/sdk`, `lincode/host`, and modular sub-exports.
 
 ## Key Features
 
-- **Microkernel & Strict Plugin Isolation**: 49 built-in composable plugins. Plugins never import each other's internals—they collaborate exclusively through `lincode/sdk` and typed `ServiceKey` contracts (enforced by CI architecture tests), with deterministic `PluginScope` cleanup and transactional hot reload.
+- **Microkernel & Strict Plugin Isolation**: 42 built-in composable plugins. Plugins never import each other's internals—they collaborate exclusively through `lincode/sdk` and typed `ServiceKey` contracts (enforced by CI architecture tests), with deterministic `PluginScope` cleanup and transactional hot reload.
 - **Multi-Surface UIs**: Run the exact same runtime across a full-screen terminal (TUI), a local browser workbench (Web UI), a native Windows WebView2 desktop shell, or headless CI/script mode (`-p` / `--json`).
 - **Extensible Agent Foundation**: Exposes `lincode/sdk`, `lincode/host`, `lincode/workspace`, `lincode/documents`, and `lincode/updater`. Downstream plugins can register tools, slash commands, custom Web API routes, Web UI panels, and dedicated Web settings sections.
 - **Unified Model Management**: Connect DeepSeek, Zhipu GLM, iFlytek Spark, Alibaba Bailian, Anthropic Claude, OpenAI-compatible endpoints, or an offline Mock provider through `model-manager`, with streaming reasoning, multimodal attachments, model discovery, and live `/models` switching.
-- **Defense-in-Depth Governance**: `Plan` (read-only) / `Build` (controlled write) modes, 4 permission tiers, path-traversal and sensitive-file guards, interactive approval bridges, local/container sandboxes, and local credential storage (`~/.lincode/credentials.json`).
-- **End-to-End Agent Capabilities**: Built-in workspace file operations, code search, shell execution, office document tools, MCP client, subagent orchestration, hybrid retrieval (RAG), context compaction, task planning, lifecycle hooks, and JSONL trajectory persistence.
+- **Defense-in-Depth Governance**: `Plan` (read-only) / `Build` (controlled write) modes, 4 permission tiers, path-traversal and sensitive-file guards, interactive approval bridges, local execution sandbox, and local credential storage (`~/.lincode/credentials.json`).
+- **End-to-End Agent Capabilities**: Built-in workspace file operations, code search, shell execution, multi-file atomic patching (`apply_patch`) with `/undo` snapshots, LSP diagnostics, web search & fetch, office document tools, MCP client, subagent orchestration, context compaction & micro-pruning, task planning, lifecycle hooks, and JSONL trajectory persistence.
 
 ## Architecture at a Glance
 
@@ -62,7 +62,7 @@ This launches the full-screen terminal UI with an offline Mock model—**no API 
 | Default TUI (Live Model) | `npm run dev:tui` | Loads `configs/default-tui.json` |
 | Local Web Workbench | `npm run dev:web` | Loads `configs/default-web.yaml`; open the printed local URL |
 | Full-Featured TUI | `npm run dev:full` | Adds lifecycle hooks and an MCP client template |
-| Headless Single-Turn | `npm start -- -p "Compute 12 * 34" --json` | Structured JSON output for scripts and CI |
+| Headless Single-Turn | `npm start -- -p "Summarize the project layout" --json` | Structured JSON output for scripts and CI |
 | Environment Diagnostics | `npm start -- --doctor` | Offline health & security check (never prints secrets) |
 
 ### Connecting a Model Provider
@@ -79,7 +79,7 @@ $env:DEEPSEEK_API_KEY="your_api_key"
 npm.cmd run dev:tui
 ```
 
-You can also manage providers and save credentials to `~/.lincode/credentials.json` interactively via `/models` in the TUI or the Provider Manager in the Web UI.
+You can also manage providers and save credentials to `~/.lincode/credentials.json` interactively via `/models` in the TUI or **Settings → Models** in the Web UI / Desktop app.
 
 ### Global CLI Installation
 
@@ -101,7 +101,7 @@ LinCode builds into an npm package, standalone Node SEA executables, a native Wi
 | Standalone CLI binary (Node SEA) | `npm run build:exe` | Produces `dist/lincode.exe` (and platform binary) |
 | Windows Desktop Host (WebView2) | `npm run build:desktop` | Windows + .NET 8 SDK -> `dist-desktop/` |
 | Windows Installers (Desktop + CLI) | `npm run build:installer` | Windows + .NET 8 SDK + Inno Setup 6 |
-| Typecheck / Tests / Offline Eval | `npm run typecheck` · `npm test` · `npm run eval:agent` | Deterministic, offline verification |
+| Typecheck & Tests | `npm run typecheck` · `npm test` | Deterministic, offline verification |
 
 See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for full build options, debugging tips, and embedding LinCode in downstream projects.
 
@@ -116,7 +116,7 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for full build options, debugging
 | [Architecture Overview](docs/ARCHITECTURE.md) | 4-layer boundaries, `ServiceKey` DAG & governance pipeline |
 | [Configuration Reference](docs/CONFIGURATION.md) | JSON/YAML configs, env vars, plugin specs & CLI flags |
 | [Plugin Guide](docs/PLUGIN_BUILDING_GUIDE.md) · [Plugin Contract](docs/PLUGIN_CONTRACT.md) · [Examples](examples/README.md) | Build, test, and package plugins with `lincode/sdk` |
-| [Testing & Evaluation](docs/TESTING.md) | Test matrix, architecture boundary guards & offline benchmarks |
+| [Testing Guide](docs/TESTING.md) | Layered test matrix & architecture boundary guards |
 | [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md) | How to contribute, PR checklist, coding standards & vulnerability reporting |
 
 ## Contributing & Feedback

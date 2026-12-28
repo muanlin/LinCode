@@ -21,8 +21,8 @@ import { createModeManagerPlugin } from "../../src/plugins/mode-manager.ts";
 import { createModePolicyPlugin } from "../../src/plugins/policy-mode.ts";
 import { createSessionManagerPlugin } from "../../src/plugins/session-manager/index.ts";
 import { createJsonlSessionPlugin } from "../../src/plugins/storage-jsonl.ts";
-import { createFilesReadToolPlugin } from "../../src/plugins/tool-files-read.ts";
-import { createFilesWriteToolPlugin } from "../../src/plugins/tool-files-write.ts";
+import { createFilesReadToolPlugin } from "../../src/plugins/builtin-tools.ts";
+import { createFilesWriteToolPlugin } from "../../src/plugins/builtin-tools.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
 

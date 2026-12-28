@@ -190,8 +190,8 @@ test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失�
     lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"]
   });
 
-  // 2304: Cannot find name, 2305: Module has no exported member, 2552: Did you mean, 2588: Cannot assign to const
-  const fatalCodes = new Set([2304, 2305, 2552, 2588]);
+  // 2300: Duplicate identifier, 2304: Cannot find name, 2305: Module has no exported member, 2552: Did you mean, 2588: Cannot assign to const
+  const fatalCodes = new Set([2300, 2304, 2305, 2552, 2588]);
   const violations: string[] = [];
   for (const d of ts.getPreEmitDiagnostics(program)) {
     if (!fatalCodes.has(d.code)) continue;
@@ -200,6 +200,11 @@ test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失�
     violations.push(`${d.file?.fileName ?? "unknown"}:${pos ? pos.line + 1 : 0} [TS${d.code}] ${msg}`);
   }
   assert.deepEqual(violations, [], `Web 前端存在未定义标识符或缺失导入:\n${violations.join("\n")}`);
+
+  const routerCode = readFileSync(resolve(process.cwd(), "src/web/api-router.ts"), "utf8");
+  const missingStatic = readdirSync(publicDir)
+    .filter((f) => f.endsWith(".js") && !routerCode.includes(`"/${f}"`));
+  assert.deepEqual(missingStatic, [], `api-router.ts STATIC_FILES 缺少前端脚本:\n${missingStatic.join("\n")}`);
 
   const html = readFileSync(join(publicDir, "index.html"), "utf8");
   const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]!));

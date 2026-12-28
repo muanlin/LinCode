@@ -186,16 +186,16 @@ export function overviewTotals(state) {
 }
 
 export const PERMISSION_OPTIONS = [
-  { mode: "ask", icon: "⚑", label: "每次询问", description: "文件写入与终端命令均弹窗确认" },
-  { mode: "auto-safe", icon: "◈", label: "自动审批", description: "当前模型独立审查安全性，放行或拒绝并建议替代方案" },
-  { mode: "allow-all", icon: "⚡", label: "全部允许", description: "除高危破坏性操作外均自动放行" },
-  { mode: "deny-all", icon: "✕", label: "严格拦截", description: "仅允许只读分析与查询工具" }
+  { mode: "ask", icon: "⚑", label: "每次询问", description: "写入与命令需确认" },
+  { mode: "auto-safe", icon: "◈", label: "自动审批", description: "模型审查安全性后放行" },
+  { mode: "allow-all", icon: "⚡", label: "全部允许", description: "自动放行常规操作" },
+  { mode: "deny-all", icon: "✕", label: "严格拦截", description: "仅允许只读操作" }
 ];
 
 export const COMMAND_ORDER = [
   "/plan", "/build", "/new", "/fork", "/compact", "/perm",
   "/models", "/thinking", "/sessions", "/tasks", "/diff", "/plugins",
-  "/doctor", "/help", "/clear", "/trajectory", "/cost", "/init", "/mcp", "/hooks", "/commands", "/rag", "/agents", "/keys"
+  "/doctor", "/update", "/help", "/clear", "/trajectory", "/cost", "/init", "/mcp", "/hooks", "/commands", "/agents", "/keys"
 ];
 
 export const BUILTIN_WEB_COMMANDS = [
@@ -215,10 +215,10 @@ export const BUILTIN_WEB_COMMANDS = [
   { name: "/trajectory", description: "查看执行轨迹与审批决策", usage: "/trajectory" },
   { name: "/cost", description: "统计当前会话 Token 与步数开销", usage: "/cost" },
   { name: "/doctor", description: "执行环境、API Key 与工作区配置安全自检", usage: "/doctor" },
+  { name: "/update", description: "检查或更新版本", usage: "/update" },
   { name: "/plugins", description: "管理内置工具、能力与扩展插件", usage: "/plugins" },
   { name: "/mcp", description: "查看 MCP 服务、资源与提示词", usage: "/mcp" },
   { name: "/hooks", description: "查看声明式生命周期钩子规则", usage: "/hooks" },
-  { name: "/rag", description: "工作区混合代码检索与重建索引", usage: "/rag [查询词]" },
   { name: "/agents", description: "查看运行中子代理与后端", usage: "/agents" },
   { name: "/perm", description: "切换权限策略档位", usage: "/perm" }
 ];

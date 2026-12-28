@@ -113,67 +113,21 @@ export function createLinCodeLogoSvg(className, brandName = "LinCode") {
 }
 
 export function createLinCodeWordmarkSvg(className, brandName = "LinCode") {
-  const ns = "http://www.w3.org/2000/svg";
-  const label = brandName || "LinCode";
-  const isEda = label === "LinEDA";
-  if (label !== "LinCode" && !isEda) {
-    return el("span", className || "lincode-wordmark", label);
-  }
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", isEda ? "0 0 156 40" : "0 0 164 40");
-  svg.setAttribute("class", className || "lincode-wordmark");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", label);
-
-  const g = document.createElementNS(ns, "g");
-  g.setAttribute("stroke", "currentColor");
-  g.setAttribute("stroke-width", "4.2");
-  g.setAttribute("stroke-linecap", "round");
-  g.setAttribute("stroke-linejoin", "round");
-
-  const addPath = (d) => {
-    const p = document.createElementNS(ns, "path");
-    p.setAttribute("d", d);
-    g.append(p);
-  };
-  const addCircle = (cx, cy, r, parent = g, fill = null) => {
-    const c = document.createElementNS(ns, "circle");
-    c.setAttribute("cx", String(cx));
-    c.setAttribute("cy", String(cy));
-    c.setAttribute("r", String(r));
-    if (fill) c.setAttribute("fill", fill);
-    parent.append(c);
-  };
-
-  // 几何圆润笔画字标：共用 L i n 前缀
-  addPath("M9 8v23h13");
-  addPath("M32 17v14");
-  addPath("M43 31V17m0 5.5c0-4 2.8-6 6.8-6s6.7 2.2 6.7 6.5V31");
-
-  if (isEda) {
-    // E D A（与 LinCode 同笔画粗细与圆角风格）
-    addPath("M83 8H69v23h14M69 19.5h11.5");
-    addPath("M94 8v23h6.5c6.8 0 11.5-4.7 11.5-11.5S107.3 8 100.5 8H94Z");
-    addPath("M122 31l10-23 10 23M125.5 23.5h13");
+  const label = (brandName || "LinCode").trim() || "LinCode";
+  const wrap = el("span", `brand-wordmark ${className || "lincode-wordmark"}`);
+  wrap.setAttribute("aria-label", label);
+  const idx = label.indexOf("i");
+  if (idx !== -1) {
+    if (idx > 0) wrap.append(document.createTextNode(label.slice(0, idx)));
+    const iWrap = el("span", "wm-i");
+    iWrap.setAttribute("aria-hidden", "true");
+    iWrap.append(document.createTextNode("\u0131"), el("span", "wordmark-accent-dot"));
+    wrap.append(iWrap);
+    if (idx + 1 < label.length) wrap.append(document.createTextNode(label.slice(idx + 1)));
   } else {
-    addPath("M84 12.2A11 11 0 1 0 84 26.8");
-    addCircle(99.5, 24, 7);
-    addCircle(122.5, 24, 7);
-    addPath("M129.5 8v23");
-    addPath("M140.5 23.8h13.5c0-4.2-3-6.8-6.8-6.8a7 7 0 1 0 5.4 11.4");
+    wrap.textContent = label;
   }
-  svg.append(g);
-
-  // i 上方的几何品牌点（随 Build 紫 / Plan 蓝呼应）
-  const dot = document.createElementNS(ns, "circle");
-  dot.setAttribute("cx", "32");
-  dot.setAttribute("cy", "9.5");
-  dot.setAttribute("r", "2.7");
-  dot.setAttribute("class", "wordmark-accent-dot");
-  svg.append(dot);
-
-  return svg;
+  return wrap;
 }
 
 function appendInlineFormatted(parent, text) {

@@ -10,7 +10,7 @@ import {
   parseLspFrames,
   parseTscDiagnostics
 } from "../../src/tools/lsp-client.ts";
-import { createLspToolPlugin } from "../../src/plugins/tool-lsp.ts";
+import { createLspToolPlugin } from "../../src/plugins/builtin-tools.ts";
 import { createReadOnlyPolicyPlugin } from "../../src/plugins/policy-readonly.ts";
 import { createToolsPlugin } from "../../src/plugins/tools.ts";
 import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";

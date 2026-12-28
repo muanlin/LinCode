@@ -64,10 +64,13 @@ export function renderModal() {
   const items = m.form ? [] : getFilteredModalItems();
   const selectableItems = items.filter((it) => !it.isHeader);
   const totalSelectable = allItems.filter((it) => !it.isHeader).length;
-  $("dialog-subtitle").textContent =
+  const subtitleText =
     typeof m.dynamicSubtitle === "function"
       ? m.dynamicSubtitle(selectableItems.length, totalSelectable)
       : m.subtitle || "";
+  const subtitleNode = $("dialog-subtitle");
+  subtitleNode.textContent = subtitleText;
+  subtitleNode.classList.toggle("hidden", !subtitleText);
   $("dialog-back-btn").classList.toggle("hidden", state.modalStack.length === 0);
 
   const searchRow = $("dialog-search-row");
@@ -218,6 +221,7 @@ export function renderModal() {
 
   const actions = $("dialog-actions");
   actions.replaceChildren();
+  const hasActions = Array.isArray(m.actions) && m.actions.length > 0;
   for (const act of m.actions ?? []) {
     const cls = `tui-btn small${act.primary ? " primary" : ""}${act.danger ? " danger" : ""}`;
     const btn = el("button", cls, act.label);
@@ -226,4 +230,6 @@ export function renderModal() {
     btn.addEventListener("click", () => act.onClick(getCurrentSelectedModalItem()));
     actions.append(btn);
   }
+  const footNode = document.querySelector(".dialog-foot");
+  footNode?.classList.toggle("hidden", !hintText && !hasActions);
 }

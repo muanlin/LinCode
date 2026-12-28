@@ -40,15 +40,6 @@ import { isSeaRuntime } from "./core/sea-assets.ts";
 import { createPathAttachments } from "./context/attachments.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "./diagnostics/doctor.ts";
 import { assertSupportedNodeVersion } from "./diagnostics/node-version.ts";
-import {
-  checkForUpdates,
-  formatUpdateCheckLines,
-  formatUpdateResultLines,
-  initFrameworkLock,
-  rollbackUpdate,
-  runStartupAutoUpdate,
-  runUpdate
-} from "./updater/index.ts";
 import { findLatestSessionId } from "./storage/jsonl-store.ts";
 import { APP_VERSION } from "./version.ts";
 import type { PluginDefinition } from "./contracts/plugin.ts";
@@ -631,58 +622,6 @@ export async function runBootstrap(input: string | ApplicationHostOptions = {}):
     return;
   }
 
-  if (cli.initFrameworkLock) {
-    const res = await initFrameworkLock({ projectRoot: workspaceDir });
-    console.log(`[update] 已生成框架锁文件: ${res.lockPath ?? ".lincode/framework-lock.json"}`);
-    console.log(
-      `[update] 识别形态: ${res.lock.installMode} · 版本: v${res.lock.version} · 模块 (${res.lock.modules.length}): ${res.lock.modules.join(", ") || "(无)"}`
-    );
-    console.log(
-      `[update] 命中受管文件 ${res.discovery.matchedFileCount} 个，跳过未包含的 LinCode 文件 ${res.discovery.skippedFrameworkFiles} 个`
-    );
-    return;
-  }
-
-  if (cli.rollbackUpdate) {
-    const rb = await rollbackUpdate(host.workspaceDir);
-    console.log(rb.message);
-    if (!rb.rolledBack) {
-      process.exitCode = 1;
-    }
-    return;
-  }
-
-  if (cli.checkUpdate) {
-    const res = await checkForUpdates({ forceCheck: true, projectRoot: host.workspaceDir });
-    for (const line of formatUpdateCheckLines(res)) {
-      console.log(line);
-    }
-    if (!res.ok) {
-      process.exitCode = 1;
-    }
-    return;
-  }
-
-  if (cli.update) {
-    const res = await runUpdate({
-      projectRoot: host.workspaceDir,
-      targetVersion: cli.updateTarget,
-      method: cli.updateMethod,
-      executePackageManager: cli.updateMethod === "npm" || cli.updateMethod === "pnpm" || cli.updateMethod === "yarn" || cli.updateMethod === "bun",
-      dryRun: cli.dryRun,
-      allowMajor: cli.allowMajor,
-      conflictStrategy: cli.conflictStrategy,
-      verifyTypecheck: true
-    });
-    for (const line of formatUpdateResultLines(res)) {
-      console.log(line);
-    }
-    if (!res.ok) {
-      process.exitCode = 1;
-    }
-    return;
-  }
-
   // 工作区首次信任确认：仅在本地存在插件或工作区配置时介入，交互式终端下询问一次并记录
   const baseOnly = await resolveBootstrapAppConfig({
     configPath,
@@ -747,26 +686,6 @@ export async function runBootstrap(input: string | ApplicationHostOptions = {}):
         2
       )
     );
-    return;
-  }
-
-  // 默认启动期自动从 GitHub 探测新版本并更新（无头 --print、CI 与 --no-update-check 自动跳过）
-  const startupUpdate = await runStartupAutoUpdate({
-    projectRoot: host.workspaceDir,
-    enabled: resolved.appConfig.update?.enabled,
-    mode: resolved.appConfig.update?.mode ?? "auto",
-    repo: resolved.appConfig.update?.repo,
-    channel: resolved.appConfig.update?.channel,
-    mirrorBaseUrl: resolved.appConfig.update?.mirrorBaseUrl,
-    allowMajor: resolved.appConfig.update?.allowMajor,
-    conflictStrategy: resolved.appConfig.update?.conflictStrategy,
-    checkIntervalMinutes: resolved.appConfig.update?.checkIntervalMinutes,
-    timeoutMs: resolved.appConfig.update?.timeoutMs,
-    headless: cli.print || cli.acp,
-    disableUpdateCheck: cli.noUpdateCheck || applicationRootDir !== undefined
-  });
-  if (startupUpdate.relaunched) {
-    process.exitCode = startupUpdate.relaunchExitCode ?? 0;
     return;
   }
 

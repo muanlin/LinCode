@@ -58,13 +58,12 @@ export async function openModelsModal(pushHistory = false) {
 
   openModal({
     title: "模型切换",
-    subtitle: `当前模型：${formatModelDisplayName(state.currentModel?.name ?? "LinCode")}`,
+    subtitle: `当前：${formatModelDisplayName(state.currentModel?.name ?? "LinCode")}`,
     size: "medium",
     searchable: true,
     searchPlaceholder: "搜索模型或服务商…",
-    emptyText: "当前暂无可切换的在线模型（如处于离线 Mock 模式，可点击下方「提供商管理」查看或添加模型服务商）",
+    emptyText: "暂无可用模型",
     items,
-    footerHint: "点击模型即可切换，未配置密钥时将自动引导录入",
     actions: [
       {
         label: "配置 API Key",
@@ -118,9 +117,8 @@ export function openApiKeyModal(entry, pushHistory = true) {
     size: "compact",
     inputMode: true,
     maskInput: true,
-    inputHint: `请输入 ${envName}：将保存到服务端用户目录的受限权限凭证文件（~/.lincode/credentials.json，仅当前用户可读写），绝不写入日志或工作区配置`,
+    inputHint: "",
     inputPlaceholder: "粘贴 API Key…",
-    footerHint: "保存后将自动刷新可用模型列表",
     onSubmitInput: async (val) => {
       if (!val.trim()) return;
       try {
@@ -152,7 +150,6 @@ export async function openThinkingModal(pushHistory = false) {
     title: "思考强度",
     subtitle: formatModelDisplayName(state.currentModel?.name ?? ""),
     size: "compact",
-    footerHint: "点击档位即可立即生效",
     items: choices.map((lv) => ({
       id: lv ?? "__default__",
       label: formatThinkingLabel(lv).text,
@@ -222,7 +219,6 @@ export async function openProviderManagerModal(pushHistory = true) {
       badgeWarn: !p.hasApiKey,
       provider: p
     })),
-    footerHint: "点击列表项编辑，或通过下方按钮添加与发现模型",
     actions: [
       {
         label: "添加提供商",
@@ -330,11 +326,9 @@ export function openProviderEditorModal(provider, pushHistory = true) {
 
   openModal({
     title: isEdit ? `编辑提供商 · ${provider.displayName}` : "添加提供商",
-    subtitle:
-      "API Key 保存到服务端 ~/.lincode/credentials.json（仅当前用户可读写），不写入 models.json 或日志",
+    subtitle: "",
     size: "medium",
     form: { fields, submitLabel: isEdit ? "保存修改" : "创建并保存" },
-    footerHint: "填写后点击保存 · Esc 返回",
     onSubmitForm: async (values) => {
       try {
         const id = String(values.id ?? "").trim();
@@ -437,7 +431,6 @@ export async function openDiscoverModal(provider, pushHistory = true) {
         }
       }
     ],
-    footerHint: "输入关键字实时过滤 · 勾选后点击「采纳选中模型」",
     onToggleItem: (item, checked) => {
       if (checked) selected.add(item.id);
       else selected.delete(item.id);
@@ -502,7 +495,6 @@ export async function openSessionsModal(pushHistory = false) {
         session: s
       };
     }),
-    footerHint: "点击会话切换；支持在任务执行中切换或新建会话",
     actions: [
       {
         label: "+ 新建",
@@ -734,61 +726,6 @@ export async function openToolsModal(pushHistory = false) {
       badge: t.interactive ? "交互" : undefined
     }))
   }, pushHistory);
-}
-
-export async function openRagModal(initialQuery = "", pushHistory = false) {
-  if (!initialQuery) {
-    let statsText = "工作区检索索引";
-    try {
-      const s = await api("/api/rag/stats");
-      statsText = `${s.stats.fileCount} 文件 · ${s.stats.chunkCount} 分块`;
-    } catch {
-      /* 可能未装配 rag-basic */
-    }
-    openModal({
-      title: "代码检索 (RAG)",
-      subtitle: statsText,
-      size: "medium",
-      inputMode: true,
-      inputHint: "输入检索关键词（BM25 + 向量混合检索），或点击下方重建索引",
-      inputPlaceholder: "例如：PluginRuntime reload",
-      actions: [
-        {
-          label: "重建索引",
-          onClick: async () => {
-            try {
-              const r = await post("/api/rag/reindex");
-              showToast(`索引完成: ${r.stats.fileCount} 文件 / ${r.stats.chunkCount} 分块`);
-              await openRagModal("", false);
-            } catch (err) {
-              showToast(`重建失败: ${err.message}`, "error");
-            }
-          }
-        }
-      ],
-      onSubmitInput: (q) => {
-        if (q.trim()) void openRagModal(q.trim(), true);
-      }
-    }, pushHistory);
-    return;
-  }
-
-  try {
-    const res = await post("/api/rag/search", { query: initialQuery, topK: 8 });
-    const lines = (res.hits ?? []).flatMap((h, idx) => [
-      `#${idx + 1} ${h.path}:${h.startLine}-${h.endLine} (score=${h.score.toFixed(3)})`,
-      h.snippet,
-      ""
-    ]);
-    openModal({
-      title: `RAG 检索结果 · "${initialQuery}"`,
-      subtitle: `命中 ${(res.hits ?? []).length} 条`,
-      size: "large",
-      preLines: lines.length > 0 ? lines : ["未找到相关片段"]
-    }, pushHistory);
-  } catch (err) {
-    showToast(`RAG 检索失败: ${err.message}`, "error");
-  }
 }
 
 function showAgentDetail(r, push) {
@@ -1107,11 +1044,11 @@ function renderUpdateModalBody(body) {
   );
   const hasUpdate = Boolean(avail?.hasUpdate);
 
-  // 1. 版本概览卡片（精简为本体与框架两行）
+  // 1. 版本概览卡片（仅在存在独立框架时展示框架行）
   const card = el("div", "update-version-card");
   if (prod) {
     const row = el("div", "update-version-row");
-    row.append(el("span", "update-version-label", `${state.brand?.productName || "LinCode"} 本体`));
+    row.append(el("span", "update-version-label", state.brand?.productName || "LinCode"));
     const right = el("div", "update-version-row");
     const verText = prod.hasUpdate && prod.latestVersion
       ? `v${prod.currentVersion} → v${prod.latestVersion}`
@@ -1123,7 +1060,7 @@ function renderUpdateModalBody(body) {
   }
   if (fw) {
     const row = el("div", "update-version-row");
-    row.append(el("span", "update-version-label", "LinCode 框架"));
+    row.append(el("span", "update-version-label", `${fw.name || "LinCode"} 框架`));
     const right = el("div", "update-version-row");
     const verText = fw.hasUpdate && fw.latestVersion
       ? `v${fw.currentVersion} → v${fw.latestVersion}`
@@ -1136,8 +1073,6 @@ function renderUpdateModalBody(body) {
   wrap.append(card);
 
   if (!hasUpdate && !hasJobActivity) {
-    const hintText = job?.phase && job.phase !== "就绪" ? job.phase : "当前已是最新版本，无需更新。";
-    wrap.append(el("div", "update-idle-hint", hintText));
     body.append(wrap);
     return;
   }
@@ -1244,7 +1179,7 @@ function syncUpdateModalActions() {
 
   if (prod?.hasUpdate && prod?.canInstall) {
     actions.push({
-      label: `全量更新至 v${prod.latestVersion}`,
+      label: fw ? `全量更新至 v${prod.latestVersion}` : `立即更新 v${prod.latestVersion}`,
       primary: true,
       disabled: running,
       onClick: async () => {
@@ -1275,9 +1210,8 @@ export async function openUpdateModal(subcommand = "check", pushHistory = false)
   openModal({
     kind: "update",
     title: "版本更新",
-    subtitle: `当前版本: v${state.version || "unknown"}`,
+    subtitle: `v${state.version || "unknown"}`,
     size: "medium",
-    footerHint: "Esc 隐藏弹窗，更新会在后台继续",
     customRender: renderUpdateModalBody,
     actions: [],
     onClose: () => {
@@ -1320,8 +1254,8 @@ export function openInitModal(pushHistory = false) {
 
 export function openKeysModal(pushHistory = false) {
   openModal({
-    title: "快捷键面板 (Shortcuts)",
-    subtitle: "与 cli-tui 保持一致的键盘优先热键",
+    title: "快捷键",
+    subtitle: "",
     size: "medium",
     items: [
       { id: "k1", label: "Tab", description: "输入框为空时切换 Plan / Build 模式" },
@@ -1339,8 +1273,8 @@ export function openKeysModal(pushHistory = false) {
 
 export function openHelpModal() {
   openModal({
-    title: `LinCode v${state.version} · 帮助与诊断`,
-    subtitle: `工作目录: ${state.cwd}`,
+    title: `${state.brand?.productName || "LinCode"} v${state.version}`,
+    subtitle: "",
     size: "medium",
     items: [
       { id: "models", label: "模型与 API Key (/models)", description: "切换厂商预设、配置 Key 与思考强度", badge: formatModelDisplayName(state.currentModel?.name ?? "") },
@@ -1352,9 +1286,8 @@ export function openHelpModal() {
       { id: "commands", label: "自定义命令 (/commands)", description: "查看并重载 .lincode/commands/*.md 模板" },
       { id: "cost", label: "Token 开销统计 (/cost)", description: "查看当前会话各回合与累计 Token 消耗" },
       { id: "doctor", label: "运行诊断自检 (/doctor)", description: "检查 Node 环境、API Key 与工作区安全配置" },
-      { id: "update", label: "检查与框架更新 (/update)", description: "查看更新状态、按需同步 LinCode 子集或回滚快照" },
+      { id: "update", label: "版本更新 (/update)", description: "检查并安装新版本" },
       { id: "init", label: "初始化工作区规范 (/init)", description: "预览或生成项目根目录 LINCODE.md 协作模板" },
-      { id: "rag", label: "代码检索 (/rag)", description: "混合 BM25 + 向量检索工作区资料" },
       { id: "keys", label: "快捷键面板 (/keys)", description: "查看全部键盘快捷键" }
     ],
     onSelect: (item) => {
@@ -1369,7 +1302,6 @@ export function openHelpModal() {
       else if (item.id === "doctor") void openDoctorModal(true);
       else if (item.id === "update") void openUpdateModal("status", true);
       else if (item.id === "init") void openInitModal(true);
-      else if (item.id === "rag") void openRagModal("", true);
       else if (item.id === "keys") openKeysModal(true);
     }
   });
