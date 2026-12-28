@@ -198,7 +198,7 @@ export interface SessionService {
   switchSession?(sessionId: string): Promise<SessionSwitchResult>;
   forkSession?(newSessionId: string, upToIndex?: number, options?: { activate: boolean }): Promise<SessionForkResult>;
   /** 在回合执行和延后的会话操作期间保护活跃会话。 */
-  withTurn?<T>(run: () => Promise<T>): Promise<T>;
+  withTurn?<T>(run: () => Promise<T>, sessionId?: string): Promise<T>;
   /** 在回合内登记会话操作，等终态事件派发后执行。 */
   deferSessionChange?(change: () => Promise<unknown>): boolean;
   listSessionIds?(): Promise<string[]> | string[];
@@ -264,6 +264,8 @@ export interface ContextBuilder {
 }
 
 export interface AgentTurnOptions {
+  /** 指定本轮所属会话 ID；省略时使用当前活跃会话 */
+  sessionId?: string | undefined;
   /** 随本轮用户消息附带的多模态图像或文件附件 */
   attachments?: readonly ContentPart[] | undefined;
   /** 可选的按任务工具投影；工具发现入口仍保持可用 */

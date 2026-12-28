@@ -253,3 +253,43 @@ export function mergeSlashCommandLists(serverCommands, rawQuery = "") {
   list.sort((a, b) => (rank.get(a.name) ?? 100) - (rank.get(b.name) ?? 100) || a.name.localeCompare(b.name));
   return list;
 }
+
+export function formatRelativeTime(isoString, nowMs = Date.now()) {
+  if (!isoString) return "";
+  const ms = Date.parse(String(isoString));
+  if (!Number.isFinite(ms)) return "";
+  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+  if (diffSec < 60) return "刚刚";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 30) return `${diffDay}d`;
+  const diffMo = Math.floor(diffDay / 30);
+  if (diffMo < 12) return `${diffMo}mo`;
+  return `${Math.floor(diffDay / 365)}y`;
+}
+
+export function formatExactTimestamp(isoString) {
+  if (!isoString) return "";
+  const ms = Date.parse(String(isoString));
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function sortSessionsByTime(sessions) {
+  if (!Array.isArray(sessions)) return [];
+  return [...sessions].sort((a, b) => {
+    const ta = Date.parse(String(a?.updatedAt || ""));
+    const tb = Date.parse(String(b?.updatedAt || ""));
+    if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) {
+      return tb - ta;
+    }
+    const timeCmp = String(b?.updatedAt || "").localeCompare(String(a?.updatedAt || ""));
+    if (timeCmp !== 0) return timeCmp;
+    return String(b?.sessionId || "").localeCompare(String(a?.sessionId || ""));
+  });
+}

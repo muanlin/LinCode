@@ -26,12 +26,15 @@ export interface RecoveryReport {
   lastSeq: number;
   truncatedTail: boolean;
   unfinishedToolCallsRecovered: number;
+  /** 最后一个有效事件的时间戳，供崩溃恢复补齐合成结果时沿用而不漂移排序时间 */
+  lastTimestamp?: string | undefined;
 }
 
 export interface JsonlSessionFileSummary {
   readonly messageCount: number;
   readonly firstUserContent?: string | undefined;
   readonly firstNonSystemContent?: string | undefined;
+  readonly lastTimestamp?: string | undefined;
 }
 
 /**
@@ -62,6 +65,7 @@ export async function summarizeJsonlSessionFile(
   let messageCount = 0;
   let firstUserContent: string | undefined;
   let firstNonSystemContent: string | undefined;
+  let lastTimestamp: string | undefined;
   let pendingToolCallIds: Set<string> | undefined;
 
   for (let i = 0; i < lines.length; i += 1) {
@@ -107,6 +111,7 @@ export async function summarizeJsonlSessionFile(
     if (typeof parsed["timestamp"] !== "string") {
       throw new Error("事件缺少 timestamp 字符串");
     }
+    lastTimestamp = parsed["timestamp"];
 
     const type = parsed["type"];
     if (type === "turn_end") {
@@ -160,7 +165,8 @@ export async function summarizeJsonlSessionFile(
   return {
     messageCount,
     ...(firstUserContent !== undefined ? { firstUserContent } : {}),
-    ...(firstNonSystemContent !== undefined ? { firstNonSystemContent } : {})
+    ...(firstNonSystemContent !== undefined ? { firstNonSystemContent } : {}),
+    ...(lastTimestamp !== undefined ? { lastTimestamp } : {})
   };
 }
 
@@ -459,25 +465,30 @@ export class JsonlSessionStore {
       : undefined;
     const unfinishedToolCallsRecovered = repairUnfinishedToolCalls(messages);
 
+    const lastTimestamp = log?.events.at(-1)?.timestamp;
+
     return {
       messages,
       lastSeq: this.lastSeq,
       truncatedTail,
-      unfinishedToolCallsRecovered
+      unfinishedToolCallsRecovered,
+      ...(lastTimestamp !== undefined ? { lastTimestamp } : {})
     };
   }
 
-  appendMessage(message: ChatMessage): Promise<void> {
-    return this.appendEvent({ type: "message", message });
+  appendMessage(message: ChatMessage, timestamp?: string): Promise<void> {
+    return this.appendEvent({ type: "message", message }, timestamp);
   }
 
   appendTurnEnd(event: Omit<SessionTurnEndEvent, "formatVersion" | "sessionId" | "seq" | "timestamp">): Promise<void> {
     return this.appendEvent(event);
   }
 
-  private appendEvent(payload:
-    | { type: "message"; message: ChatMessage }
-    | Omit<SessionTurnEndEvent, "formatVersion" | "sessionId" | "seq" | "timestamp">
+  private appendEvent(
+    payload:
+      | { type: "message"; message: ChatMessage }
+      | Omit<SessionTurnEndEvent, "formatVersion" | "sessionId" | "seq" | "timestamp">,
+    timestamp?: string
   ): Promise<void> {
     // 序号与事件在写入队列内分配，确保失败时不会留下空洞。
     const write = this.writeChain.then(async () => {
@@ -491,7 +502,7 @@ export class JsonlSessionStore {
         formatVersion: SESSION_FORMAT_VERSION,
         sessionId: this.sessionId,
         seq: nextSeq,
-        timestamp: new Date().toISOString(),
+        timestamp: timestamp ?? new Date().toISOString(),
         ...payload
       };
       const separator = this.needsNewline ? "\n" : "";

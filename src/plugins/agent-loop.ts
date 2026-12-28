@@ -262,8 +262,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       const IGNORE_SNAPSHOT_ENTRIES = new Set([".git", ".lincode", config.workspaceStateDir, "node_modules"]);
       const activeSteeringQueues = new Map<string, string[]>();
       ctx.onDispose(() => activeSteeringQueues.clear());
-      let lastWorkspaceEntries: Set<string> | undefined;
-      let checkedInitialRestore = false;
+      const lastWorkspaceEntriesBySession = new Map<string, Set<string>>();
+      const checkedInitialRestoreSessions = new Set<string>();
 
       const snapshotWorkspaceTopLevel = async (): Promise<Set<string> | undefined> => {
         try {
@@ -274,17 +274,15 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
         }
       };
 
-      ctx.on("session:switched", () => {
-        lastWorkspaceEntries = undefined;
-        checkedInitialRestore = false;
+      ctx.on<{ sessionId?: string }>("session:cleared", (ev) => {
+        const sid = ev?.sessionId ?? session.getSessionId?.() ?? "default";
+        lastWorkspaceEntriesBySession.delete(sid);
+        checkedInitialRestoreSessions.delete(sid);
       });
-      ctx.on("session:cleared", () => {
-        lastWorkspaceEntries = undefined;
-        checkedInitialRestore = false;
-      });
-      ctx.on("session:active-deleted", () => {
-        lastWorkspaceEntries = undefined;
-        checkedInitialRestore = false;
+      ctx.on<{ oldSessionId?: string }>("session:active-deleted", (ev) => {
+        const sid = ev?.oldSessionId ?? session.getSessionId?.() ?? "default";
+        lastWorkspaceEntriesBySession.delete(sid);
+        checkedInitialRestoreSessions.delete(sid);
       });
 
       let released = false;
@@ -309,7 +307,9 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           signal?: AbortSignal,
           turnOptions?: AgentTurnOptions
         ): Promise<AgentTurnResult> {
-          const activeSessionId = session.getSessionId?.();
+          const activeSessionId = turnOptions?.sessionId ?? session.getSessionId?.();
+          const sessionKey = activeSessionId ?? "default";
+          const sidField = activeSessionId ? { sessionId: activeSessionId } : {};
           const trimmed = userInput.trim();
           const hasAttachments =
             turnOptions?.attachments !== undefined && turnOptions.attachments.length > 0;
@@ -344,13 +344,16 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
           // 判断本轮之前是否已有历史消息（恢复的会话），并对比工作区外部变动
           const preHistory = session.getHistory();
-          const hasRestoredHistory = !checkedInitialRestore && preHistory.some((m) => m.role !== "system");
-          checkedInitialRestore = true;
+          const hasRestoredHistory =
+            !checkedInitialRestoreSessions.has(sessionKey) &&
+            preHistory.some((m) => m.role !== "system");
+          checkedInitialRestoreSessions.add(sessionKey);
 
           const currentEntries = await snapshotWorkspaceTopLevel();
+          const lastWorkspaceEntries = lastWorkspaceEntriesBySession.get(sessionKey);
           let workspaceDeltaHint: string | undefined;
           if (lastWorkspaceEntries && currentEntries) {
-            const added = [...currentEntries].filter((x) => !lastWorkspaceEntries!.has(x));
+            const added = [...currentEntries].filter((x) => !lastWorkspaceEntries.has(x));
             const removed = [...lastWorkspaceEntries].filter((x) => !currentEntries.has(x));
             if (added.length > 0 || removed.length > 0) {
               const parts: string[] = [];
@@ -383,7 +386,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               ? { parts: materializedParts }
               : {})
           });
-          await ctx.emit("agent:turn:start", { userInput: effectiveUserContent });
+          await ctx.emit("agent:turn:start", { ...sidField, userInput: effectiveUserContent });
 
           let steps = 0;
           const turnStartedAt = Date.now();
@@ -475,9 +478,13 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             error?: string | undefined;
             endReason?: string | undefined;
           }): Promise<ModelUsage | undefined> => {
-            lastWorkspaceEntries = await snapshotWorkspaceTopLevel();
+            const nextSnapshot = await snapshotWorkspaceTopLevel();
+            if (nextSnapshot) {
+              lastWorkspaceEntriesBySession.set(sessionKey, nextSnapshot);
+            }
             const usage = buildUsage();
             await ctx.emit("agent:turn:end", {
+              ...sidField,
               status: payload.status,
               steps: payload.steps,
               toolCallsExecuted: payload.toolCallsExecuted,
@@ -544,7 +551,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             if (!reply?.trim()) return;
             if (signal?.aborted || ctx.signal.aborted) return savePartialAndCancel();
             append({ role: "assistant", content: reply });
-            await ctx.emit("agent:text:delta", { delta: reply, step: steps });
+            await ctx.emit("agent:text:delta", { ...sidField, delta: reply, step: steps });
             return finishTurn({ status: "partial", reply, steps, toolCallsExecuted }, reason);
           };
           let pending: string | undefined;
@@ -555,11 +562,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               let finalResponse: ModelResponse | undefined;
               for await (const ev of model.completeStream(req)) {
                 if (ev.type === "reasoning_delta") {
-                  await ctx.emit("agent:reasoning:delta", { delta: ev.delta, step });
+                  await ctx.emit("agent:reasoning:delta", { ...sidField, delta: ev.delta, step });
                 } else if (ev.type === "text_delta") {
                   stepStreamedText += ev.delta;
                   // 收尾时先缓冲正文，避免将模型输出的伪工具调用流式显示给用户。
-                  if (!budgetWrapupDone && !pending) await ctx.emit("agent:text:delta", { delta: ev.delta, step });
+                  if (!budgetWrapupDone && !pending) await ctx.emit("agent:text:delta", { ...sidField, delta: ev.delta, step });
                 } else if (ev.type === "done") {
                   finalResponse = ev.response;
                 }
@@ -571,11 +578,11 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             }
             const res = await model.complete(req);
             if (res.reasoningContent) {
-              await ctx.emit("agent:reasoning:delta", { delta: res.reasoningContent, step });
+              await ctx.emit("agent:reasoning:delta", { ...sidField, delta: res.reasoningContent, step });
             }
             if (res.content.length > 0) {
               stepStreamedText = res.content;
-              if (!budgetWrapupDone && !pending) await ctx.emit("agent:text:delta", { delta: res.content, step });
+              if (!budgetWrapupDone && !pending) await ctx.emit("agent:text:delta", { ...sidField, delta: res.content, step });
             }
             return res;
           };
@@ -605,7 +612,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             }
 
             steps += 1;
-            await ctx.emit("agent:step:start", { step: steps });
+            await ctx.emit("agent:step:start", { ...sidField, step: steps });
             await compactionService?.compactIfNeeded(activeSessionId, signal);
             const baseMessages = contextBuilder.buildMessages(session.getHistory(), {
               sessionId: activeSessionId
@@ -723,6 +730,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             pending = guards?.pending();
             const modelToolSpecs = budgetWrapupDone ? [] : getModelToolSpecs();
             await ctx.emit("agent:prompt:built", {
+              ...sidField,
               step: steps,
               messageCount: messages.length,
               systemPrompts: messages.filter((m) => m.role === "system").map((m) => m.content),
@@ -830,6 +838,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               await ctx.emit("agent:text:delta", { delta: response.content, step: steps });
             }
             await ctx.emit("agent:step:end", {
+              ...sidField,
               step: steps,
               modelMs: Math.max(0, Date.now() - stepStartedAt),
               replyPreview: response.content.slice(0, 160),
@@ -1304,6 +1313,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               }
               const endedAt = execRes.endedAt ?? Date.now();
               await ctx.emit("agent:tool:end", {
+                ...sidField,
                 durationMs: Math.max(0, endedAt - execRes.startedAt),
                 callId: result.callId,
                 name: result.toolName,
@@ -1394,6 +1404,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                   for (const item of batch) {
                     toolCallsExecuted += 1;
                     await ctx.emit("agent:tool:start", {
+                      ...sidField,
                       callId: item.id,
                       name: item.name,
                       rawArguments: item.rawArguments
@@ -1410,6 +1421,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
               toolCallsExecuted += 1;
               await ctx.emit("agent:tool:start", {
+                ...sidField,
                 callId: call.id,
                 name: call.name,
                 rawArguments: call.rawArguments
@@ -1421,7 +1433,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
             for (const userMsg of pendingUserMessages) {
               append({ role: "user", content: userMsg });
-              await ctx.emit("agent:question:answered", { content: userMsg });
+              await ctx.emit("agent:question:answered", { ...sidField, content: userMsg });
             }
             await drainSteeredMessages();
 
@@ -1561,7 +1573,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           ctx.signal.throwIfAborted();
           const id = Symbol();
           const run = () => runner.runTurn(input, turnSignal, options);
-          const work = turnScope.run(id, () => session.withTurn ? session.withTurn(run) : run());
+          const work = turnScope.run(id, () => session.withTurn ? session.withTurn(run, options?.sessionId) : run());
           turns.set(id, work);
           try {
             return await work;

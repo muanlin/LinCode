@@ -40,13 +40,14 @@ export interface LinCodeEventMap {
   "agent:step:start": { step: number; sessionId?: string | undefined };
   "agent:step:end": { step: number; sessionId?: string | undefined; usage?: ModelUsage | undefined };
   "agent:prompt:built": {
+    sessionId?: string | undefined;
     step: number;
     messageCount: number;
     systemPrompts: readonly string[];
     toolNames: readonly string[];
   };
-  "agent:text:delta": { delta: string; step: number };
-  "agent:reasoning:delta": { delta: string; step: number };
+  "agent:text:delta": { sessionId?: string | undefined; delta: string; step: number };
+  "agent:reasoning:delta": { sessionId?: string | undefined; delta: string; step: number };
   "agent:artifact:created": {
     callId: string;
     toolName: string;
@@ -55,6 +56,7 @@ export interface LinCodeEventMap {
   };
   /** 每次工具调用的终态（策略放行后才会派发），供循环守卫、上下文提示等插件观察 */
   "agent:tool:result": {
+    sessionId?: string | undefined;
     callId: string;
     toolName: string;
     args: Record<string, unknown>;
@@ -75,6 +77,7 @@ export interface LinCodeEventMap {
 
   // 策略、权限、模型与交互桥接事件
   "policy:decision": {
+    sessionId?: string | undefined;
     toolName: string;
     decision: "allow" | "deny";
     reason?: string | undefined;

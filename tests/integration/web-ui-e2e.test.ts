@@ -464,13 +464,66 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       assert.equal(snapshot.messages[0]?.text, "开始 P18 全链路测试");
       assert.equal(snapshot.messages[1]?.content?.find((part) => part.type === "tool")?.state?.status, "pending");
 
+      // 运行中支持切换与新建会话（后台会话保持运行，不返回 409）
       const switchWhileRunning = await api("/api/sessions/other/switch", { method: "POST" });
-      assert.equal(switchWhileRunning.status, 409);
+      assert.equal(switchWhileRunning.status, 200);
+      await switchWhileRunning.text();
       const commandWhileRunning = await api("/api/commands/execute", {
         method: "POST",
         body: JSON.stringify({ line: "/new" })
       });
-      assert.equal(commandWhileRunning.status, 409);
+      assert.equal(commandWhileRunning.status, 200);
+      await commandWhileRunning.text();
+
+      const bgStateRes = await api("/api/state");
+      assert.equal(bgStateRes.status, 200);
+      const bgState = (await bgStateRes.json()) as {
+        isRunning: boolean;
+        runningSessionIds: string[];
+        pendingQuestionSessionIds: string[];
+      };
+      assert.equal(bgState.isRunning, false);
+      assert.ok(bgState.runningSessionIds.includes("p18-web"));
+      assert.ok(bgState.pendingQuestionSessionIds.includes("p18-web"));
+
+      const switchBack = await api("/api/sessions/p18-web/switch", { method: "POST" });
+      assert.equal(switchBack.status, 200);
+      await switchBack.text();
+      const backStateRes = await api("/api/state");
+      const backState = (await backStateRes.json()) as {
+        isRunning: boolean;
+        pendingQuestions: unknown[];
+      };
+      assert.equal(backState.isRunning, true);
+      assert.equal(backState.pendingQuestions.length, 1);
+
+      // 同一会话内并发发起 turn 仍应返回 409
+      const sameSessionTurn = await api("/api/chat/turn", {
+        method: "POST",
+        body: JSON.stringify({ sessionId: "p18-web", input: "同会话并发" })
+      });
+      assert.equal(sameSessionTurn.status, 409);
+      await sameSessionTurn.text();
+
+      // 空闲会话 B 在 p18-web 后台运行期间仍可执行 /compact 与 /help 命令
+      const switchToIdle = await api("/api/sessions/other/switch", { method: "POST" });
+      assert.equal(switchToIdle.status, 200);
+      await switchToIdle.text();
+      const helpOnIdle = await api("/api/commands/execute", {
+        method: "POST",
+        body: JSON.stringify({ line: "/help" })
+      });
+      assert.equal(helpOnIdle.status, 200);
+      await helpOnIdle.text();
+      const compactOnIdle = await api("/api/compact", {
+        method: "POST",
+        body: JSON.stringify({ force: true })
+      });
+      assert.equal(compactOnIdle.status, 200);
+      await compactOnIdle.text();
+      const switchBackAgain = await api("/api/sessions/p18-web/switch", { method: "POST" });
+      assert.equal(switchBackAgain.status, 200);
+      await switchBackAgain.text();
 
       const qAnsRes = await api(`/api/questions/${qPending.questionId}/answer`, {
         method: "POST",

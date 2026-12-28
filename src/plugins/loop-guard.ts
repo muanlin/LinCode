@@ -81,21 +81,38 @@ export function createLoopGuardPlugin(): PluginDefinition<LoopGuardConfig> {
     activate(ctx, config) {
       const exclude = new Set(config.exclude);
       const restartAfter = new Set(config.restartCountAfter);
-      let currentSignature: string | undefined;
-      let repeatCount = 0;
-      let pendingReminder: string | undefined;
-
-      const reset = (): void => {
-        currentSignature = undefined;
-        repeatCount = 0;
+      interface GuardSessionState {
+        currentSignature: string | undefined;
+        repeatCount: number;
+        pendingReminder: string | undefined;
+      }
+      const sessionStates = new Map<string, GuardSessionState>();
+      const getState = (sessionId?: string): GuardSessionState => {
+        const key = sessionId ?? "default";
+        let state = sessionStates.get(key);
+        if (!state) {
+          state = { currentSignature: undefined, repeatCount: 0, pendingReminder: undefined };
+          sessionStates.set(key, state);
+        }
+        return state;
       };
 
-      ctx.onDispose(ctx.on("agent:turn:start", reset));
-      ctx.onDispose(ctx.on("session:switched", reset));
-      ctx.onDispose(ctx.on("session:cleared", reset));
+      const reset = (sessionId?: string): void => {
+        const state = sessionStates.get(sessionId ?? "default");
+        if (state) {
+          state.currentSignature = undefined;
+          state.repeatCount = 0;
+        }
+      };
+
+      ctx.onDispose(ctx.on<{ sessionId?: string }>("agent:turn:start", (ev) => reset(ev?.sessionId)));
+      ctx.onDispose(ctx.on<{ sessionId?: string }>("session:cleared", (ev) => {
+        sessionStates.delete(ev?.sessionId ?? "default");
+      }));
 
       ctx.onDispose(
         ctx.on<{
+          sessionId?: string;
           callId: string;
           toolName: string;
           args: Record<string, unknown>;
@@ -106,36 +123,40 @@ export function createLoopGuardPlugin(): PluginDefinition<LoopGuardConfig> {
             return;
           }
           if (restartAfter.has(ev.toolName) && ev.ok) {
-            reset();
+            reset(ev.sessionId);
             return;
           }
+          const state = getState(ev.sessionId);
           const signature = `${ev.toolName}\n${stableJsonStringify(ev.args)}`;
-          if (signature === currentSignature) {
-            repeatCount += 1;
+          if (signature === state.currentSignature) {
+            state.repeatCount += 1;
           } else {
-            currentSignature = signature;
-            repeatCount = 1;
+            state.currentSignature = signature;
+            state.repeatCount = 1;
           }
-          if (!config.thresholds.includes(repeatCount)) {
+          if (!config.thresholds.includes(state.repeatCount)) {
             return;
           }
-          const detailed = repeatCount > config.thresholds[0]!;
+          const detailed = state.repeatCount > config.thresholds[0]!;
           const preview = stableJsonStringify(ev.args).slice(0, config.argumentsPreviewChars);
-          pendingReminder = detailed
+          state.pendingReminder = detailed
             ? [
-                `[循环提醒] 你已连续 ${repeatCount} 次以完全相同的参数调用工具 "${ev.toolName}"：${preview}`,
+                `[循环提醒] 你已连续 ${state.repeatCount} 次以完全相同的参数调用工具 "${ev.toolName}"：${preview}`,
                 "重复同样的调用通常不会带来新结果。请先检查上一次的返回内容，然后换一种方法、补充更多信息，或向用户说明遇到的阻碍并结束当前步骤。"
               ].join("\n")
-            : `[循环提醒] 你已连续 ${repeatCount} 次以相同的参数调用工具 "${ev.toolName}"。请先分析上一次的结果，再决定是否真的需要再次调用。`;
+            : `[循环提醒] 你已连续 ${state.repeatCount} 次以相同的参数调用工具 "${ev.toolName}"。请先分析上一次的结果，再决定是否真的需要再次调用。`;
         })
       );
 
       ctx.onDispose(
         ctx.get(AgentInstructionRegistryKey).register({
           id: "loop-guard",
-          contribute() {
-            const reminder = pendingReminder;
-            pendingReminder = undefined;
+          contribute(input) {
+            const state = sessionStates.get(input.sessionId ?? "default");
+            const reminder = state?.pendingReminder;
+            if (state) {
+              state.pendingReminder = undefined;
+            }
             if (reminder === undefined) {
               return [];
             }
@@ -144,7 +165,12 @@ export function createLoopGuardPlugin(): PluginDefinition<LoopGuardConfig> {
         })
       );
 
-      ctx.onDispose(ctx.on("agent:turn:end", () => { pendingReminder = undefined; }));
+      ctx.onDispose(ctx.on<{ sessionId?: string }>("agent:turn:end", (ev) => {
+        const state = sessionStates.get(ev?.sessionId ?? "default");
+        if (state) {
+          state.pendingReminder = undefined;
+        }
+      }));
     }
   };
 }

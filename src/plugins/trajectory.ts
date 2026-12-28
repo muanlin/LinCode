@@ -207,43 +207,46 @@ export function createTrajectoryPlugin(): PluginDefinition {
       const recorder = new TrajectoryRecorder();
 
       const activeSid = (): string => session.getSessionId?.() ?? "default";
+      const eventSid = (ev: { sessionId?: string | undefined }): string => ev.sessionId ?? activeSid();
 
-      ctx.on<{ userInput: string }>("agent:turn:start", (ev) => {
-        recorder.onTurnStart(activeSid(), ev.userInput);
+      ctx.on<{ sessionId?: string; userInput: string }>("agent:turn:start", (ev) => {
+        recorder.onTurnStart(eventSid(ev), ev.userInput);
       });
-      ctx.on<{ step: number }>("agent:step:start", (ev) => {
-        recorder.onStepStart(activeSid(), ev.step);
+      ctx.on<{ sessionId?: string; step: number }>("agent:step:start", (ev) => {
+        recorder.onStepStart(eventSid(ev), ev.step);
       });
       ctx.on<{
+        sessionId?: string;
         step: number;
         messageCount: number;
         systemPrompts: readonly string[];
         toolNames: readonly string[];
       }>("agent:prompt:built", (ev) => {
-        recorder.onPromptBuilt(activeSid(), ev);
+        recorder.onPromptBuilt(eventSid(ev), ev);
       });
-      ctx.on<{ step: number; modelMs?: number; replyPreview: string; usage?: ModelUsage }>("agent:step:end", (ev) => {
-        recorder.onStepEnd(activeSid(), ev);
+      ctx.on<{ sessionId?: string; step: number; modelMs?: number; replyPreview: string; usage?: ModelUsage }>("agent:step:end", (ev) => {
+        recorder.onStepEnd(eventSid(ev), ev);
       });
-      ctx.on<{ callId: string; name: string; rawArguments: string }>("agent:tool:start", (ev) => {
-        recorder.onToolStart(activeSid(), ev);
+      ctx.on<{ sessionId?: string; callId: string; name: string; rawArguments: string }>("agent:tool:start", (ev) => {
+        recorder.onToolStart(eventSid(ev), ev);
       });
       ctx.on<{
+        sessionId?: string;
         toolName: string;
         mode: string;
         permissionMode: string;
         decision: "allow" | "deny";
         reason?: string;
       }>("policy:decision", (ev) => {
-        recorder.onPolicyDecision(activeSid(), ev);
+        recorder.onPolicyDecision(eventSid(ev), ev);
       });
-      ctx.on<{ callId: string; ok: boolean; durationMs?: number; executed?: boolean; outputPreview: string; outcome?: TrajectoryStepView["tools"][number]["outcome"] }>("agent:tool:end", (ev) => {
-        recorder.onToolEnd(activeSid(), ev);
+      ctx.on<{ sessionId?: string; callId: string; ok: boolean; durationMs?: number; executed?: boolean; outputPreview: string; outcome?: TrajectoryStepView["tools"][number]["outcome"] }>("agent:tool:end", (ev) => {
+        recorder.onToolEnd(eventSid(ev), ev);
       });
-      ctx.on<{ status: "completed" | "cancelled" | "budget_exhausted" | "partial" | "blocked" | "error" }>(
+      ctx.on<{ sessionId?: string; status: "completed" | "cancelled" | "budget_exhausted" | "partial" | "blocked" | "error" }>(
         "agent:turn:end",
         (ev) => {
-          recorder.onTurnEnd(activeSid(), ev.status);
+          recorder.onTurnEnd(eventSid(ev), ev.status);
         }
       );
       ctx.on<{ sourceSessionId: string; sessionId: string }>("session:forked", (ev) => {

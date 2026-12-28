@@ -89,7 +89,10 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
   let activeAutocomplete: TuiAutocompleteController | undefined;
   let resizeHandler: (() => void) | undefined;
   let running = false;
-  let activeTurnController: AbortController | undefined;
+  const activeTurns = new Map<string, { controller: AbortController; promise?: Promise<void> }>();
+  let viewedSessionId = "default";
+  const isViewedRunning = (): boolean => activeTurns.has(viewedSessionId);
+  const getViewedTurn = () => activeTurns.get(viewedSessionId);
 
   const tuiOut: TuiOutput = options.output ?? {
     get isTTY() {
@@ -987,7 +990,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         }
       );
 
+      viewedSessionId = activeSid();
       ctx.on<{ sessionId: string; created?: boolean }>("session:switched", (ev) => {
+        viewedSessionId = ev.sessionId;
         sessionAlwaysAllowed.clear();
         closePermPopup();
         const history = session.getHistory();
@@ -1013,22 +1018,31 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 : `已切换到空会话 '${ev.sessionId}'，可直接开始对话。`
             );
           }
+          if (!activeTurns.has(ev.sessionId)) {
+            renderer.settleTurn();
+          }
           return;
         }
         const restoredTokens = sessionTokenTotals.get(ev.sessionId) ?? 0;
         renderer.loadSessionMessages(history, ev.sessionId, restoredTokens);
+        if (activeTurns.has(ev.sessionId)) {
+          renderer.beginTurn();
+        } else {
+          renderer.settleTurn();
+        }
       });
 
       // 删除活跃会话前：若模型正在输出，强制打断并等待收敛（带短暂超时防工具自调用死锁）
       ctx.on("session:active-delete:before", async () => {
-        if (activeTurnController) {
+        const active = getViewedTurn();
+        if (active) {
           suppressTurnEndUi = true;
-          if (!activeTurnController.signal.aborted) {
-            activeTurnController.abort();
+          if (!active.controller.signal.aborted) {
+            active.controller.abort();
           }
-          if (activeTurnPromise) {
+          if (active.promise) {
             await Promise.race([
-              activeTurnPromise.catch(() => {}),
+              active.promise.catch(() => {}),
               new Promise<void>((resolveWait) => setTimeout(resolveWait, 250))
             ]);
           }
@@ -1063,7 +1077,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
       const cleanup = (): void => {
         running = false;
-        activeTurnController?.abort();
+        for (const entry of activeTurns.values()) {
+          entry.controller.abort();
+        }
         activeAutocomplete?.dispose();
         activeAutocomplete = undefined;
         if (resizeHandler) {
@@ -1077,38 +1093,38 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         renderer.dispose();
       };
 
-      ctx.on<{ step: number }>("agent:step:start", (ev) => {
-        if (suppressTurnEndUi) {
+      ctx.on<{ sessionId?: string; step: number }>("agent:step:start", (ev) => {
+        if (suppressTurnEndUi || (ev.sessionId && ev.sessionId !== viewedSessionId)) {
           return;
         }
         renderer.startThinking(ev.step);
       });
 
-      ctx.on<{ delta: string; step: number }>("agent:reasoning:delta", (ev) => {
-        if (suppressTurnEndUi) {
+      ctx.on<{ sessionId?: string; delta: string; step: number }>("agent:reasoning:delta", (ev) => {
+        if (suppressTurnEndUi || (ev.sessionId && ev.sessionId !== viewedSessionId)) {
           return;
         }
         renderer.onReasoningDelta(ev.delta, ev.step);
       });
 
-      ctx.on<{ step: number; usage?: ModelUsage }>("agent:step:end", (ev) => {
-        if (suppressTurnEndUi) {
+      ctx.on<{ sessionId?: string; step: number; usage?: ModelUsage }>("agent:step:end", (ev) => {
+        if (suppressTurnEndUi || (ev.sessionId && ev.sessionId !== viewedSessionId)) {
           return;
         }
         renderer.onStepEnd(ev.usage);
       });
 
-      ctx.on<{ delta: string; step: number }>("agent:text:delta", (ev) => {
-        if (suppressTurnEndUi) {
+      ctx.on<{ sessionId?: string; delta: string; step: number }>("agent:text:delta", (ev) => {
+        if (suppressTurnEndUi || (ev.sessionId && ev.sessionId !== viewedSessionId)) {
           return;
         }
         renderer.onTextDelta(ev.delta);
       });
 
-      ctx.on<{ callId: string; name: string; rawArguments?: string }>(
+      ctx.on<{ sessionId?: string; callId: string; name: string; rawArguments?: string }>(
         "agent:tool:start",
         (ev) => {
-          if (suppressTurnEndUi) {
+          if (suppressTurnEndUi || (ev.sessionId && ev.sessionId !== viewedSessionId)) {
             return;
           }
           renderer.onToolStart(ev.callId, ev.name, ev.rawArguments);
@@ -1116,39 +1132,45 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       );
 
       ctx.on<{
+        sessionId?: string;
         callId: string;
         name: string;
         ok: boolean;
         outputPreview?: string;
         fullOutput?: string;
       }>("agent:tool:end", (ev) => {
-        if (suppressTurnEndUi) {
+        if (suppressTurnEndUi || (ev.sessionId && ev.sessionId !== viewedSessionId)) {
           return;
         }
         renderer.onToolEnd(ev.callId, ev.name, ev.ok, ev.outputPreview, ev.fullOutput);
       });
 
-      ctx.on<{ content: string }>("agent:question:answered", (ev) => {
-        if (suppressTurnEndUi) {
+      ctx.on<{ sessionId?: string; content: string }>("agent:question:answered", (ev) => {
+        if (suppressTurnEndUi || (ev.sessionId && ev.sessionId !== viewedSessionId)) {
           return;
         }
         renderer.appendUserMessage(ev.content);
       });
 
-      ctx.on<{ content: string }>("agent:turn:steered", (ev) => {
-        if (suppressTurnEndUi) {
+      ctx.on<{ sessionId?: string; content: string }>("agent:turn:steered", (ev) => {
+        if (suppressTurnEndUi || (ev.sessionId && ev.sessionId !== viewedSessionId)) {
           return;
         }
         renderer.appendUserMessage(ev.content);
       });
 
       ctx.on<{
+        sessionId?: string;
         status: "completed" | "budget_exhausted" | "partial" | "blocked" | "cancelled" | "error";
         steps: number;
         toolCallsExecuted: number;
         usage?: ModelUsage;
         endReason?: string;
       }>("agent:turn:end", (ev) => {
+        if (ev.sessionId && ev.sessionId !== viewedSessionId) {
+          renderer.showStatusToast(`后台会话 '${ev.sessionId}' 已结束`);
+          return;
+        }
         if (suppressTurnEndUi) {
           return;
         }
@@ -1232,8 +1254,10 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           imageBadges.length > 0 ? { imageBadges } : undefined
         );
 
+        const turnSessionId = activeSid();
         const turnController = new AbortController();
-        activeTurnController = turnController;
+        const turnEntry: { controller: AbortController; promise?: Promise<void> } = { controller: turnController };
+        activeTurns.set(turnSessionId, turnEntry);
         suppressTurnEndUi = false;
         const onStop = (): void => turnController.abort();
         ctx.signal.addEventListener("abort", onStop, { once: true });
@@ -1244,10 +1268,13 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             await runner.runTurn(
               turnPrompt,
               turnController.signal,
-              outgoingAttachments.length > 0 ? { attachments: outgoingAttachments } : undefined
+              {
+                sessionId: turnSessionId,
+                ...(outgoingAttachments.length > 0 ? { attachments: outgoingAttachments } : {})
+              }
             );
           } catch (err: unknown) {
-            if (!suppressTurnEndUi) {
+            if (!suppressTurnEndUi && turnSessionId === viewedSessionId) {
               const msg = err instanceof Error ? err.message : String(err);
               if (turnController.signal.aborted) {
                 renderer.renderWarning("已取消当前生成。");
@@ -1257,11 +1284,12 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             }
           } finally {
             // 异常/取消未触发 agent:turn:end 时兜底收口忙碌动画与耗时统计
-            if (!suppressTurnEndUi) {
+            if (!suppressTurnEndUi && turnSessionId === viewedSessionId) {
               renderer.settleTurn();
             }
-            activeTurnController = undefined;
-            activeTurnPromise = undefined;
+            if (activeTurns.get(turnSessionId) === turnEntry) {
+              activeTurns.delete(turnSessionId);
+            }
             suppressTurnEndUi = false;
             ctx.signal.removeEventListener("abort", onStop);
             if (pendingMode !== undefined && modeService) {
@@ -1273,7 +1301,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             }
           }
         })();
-        activeTurnPromise = runPromise;
+        turnEntry.promise = runPromise;
         await runPromise;
         return "continue";
       };
@@ -1371,7 +1399,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
           };
 
           rawInput = new RawTuiInput(tuiIn, {
-            isBusy: () => activeTurnController !== undefined,
+            isBusy: () => isViewedRunning(),
             onChange: (text, cursor, selection) => {
               renderer.clearTranscriptSelection();
               renderer.setInputState(text, cursor, rawInput?.isMultiline, selection);
@@ -1401,8 +1429,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               renderer.clearScreen();
             },
             onInterrupt: () => {
-              if (activeTurnController && !activeTurnController.signal.aborted) {
-                activeTurnController.abort();
+              const current = getViewedTurn();
+              if (current && !current.controller.signal.aborted) {
+                current.controller.abort();
                 return;
               }
               autocomplete.dispose();
@@ -1417,7 +1446,12 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               if (!trimmed) {
                 return;
               }
-              const queued = runner.steer?.(trimmed, { sessionId: session.getSessionId?.() });
+              const firstCmd = trimmed.split(/\s+/, 1)[0]?.toLowerCase() ?? "";
+              if (firstCmd === "/new" || firstCmd === "/sessions") {
+                submitLine(trimmed);
+                return;
+              }
+              const queued = runner.steer?.(trimmed, { sessionId: viewedSessionId });
               if (queued) {
                 renderer.appendUserMessage(`[已排队纠偏] ${trimmed}`);
               }
@@ -1434,7 +1468,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               if (!modeService) {
                 return;
               }
-              if (activeTurnController !== undefined) {
+              if (isViewedRunning()) {
                 const currentVisual = pendingMode ?? modeService.getMode();
                 const nextVisual: RuntimeMode = currentVisual === "plan" ? "build" : "plan";
                 pendingMode = nextVisual === modeService.getMode() ? undefined : nextVisual;
@@ -1516,7 +1550,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               }
             },
             onPasteShortcut: () => {
-              if (activeTurnController !== undefined) {
+              if (isViewedRunning()) {
                 return;
               }
               void (async () => {
@@ -1659,7 +1693,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               const dispatchMainLeftPress = (pressEv: SgrMouseEvent): void => {
                 handleTuiLeftPress(pressEv, {
                   renderer,
-                  isTurnActive: () => activeTurnController !== undefined,
+                  isTurnActive: () => isViewedRunning(),
                   isPermPopupOpen: () => permPopupOpen,
                   closePermPopup,
                   closePopup,
@@ -1706,7 +1740,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
               // 处理拖拽选区（输入框选区复制/删除 & 会话区任意文本选区复制）
               if (ev.kind === "drag" && ev.button === "left") {
-                if (mouseDrag?.kind === "input" && activeTurnController === undefined) {
+                if (mouseDrag?.kind === "input" && !isViewedRunning()) {
                   const nextCursor = renderer.hitTestInputCursor(ev.x, ev.y);
                   if (nextCursor !== undefined) {
                     rawInput?.setSelection(mouseDrag.anchor, nextCursor);
@@ -1750,7 +1784,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 if (
                   hit.target === "input" &&
                   !permPopupOpen &&
-                  activeTurnController === undefined
+                  !isViewedRunning()
                 ) {
                   renderer.clearTranscriptSelection();
                   rawInput?.setCursor(hit.cursorIndex);
@@ -1799,8 +1833,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         });
 
         rl.on("SIGINT", () => {
-          if (activeTurnController && !activeTurnController.signal.aborted) {
-            activeTurnController.abort();
+          const current = getViewedTurn();
+          if (current && !current.controller.signal.aborted) {
+            current.controller.abort();
             return;
           }
           running = false;
@@ -1850,7 +1885,9 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
     stop() {
       running = false;
-      activeTurnController?.abort();
+      for (const entry of activeTurns.values()) {
+        entry.controller.abort();
+      }
       rawInput?.stop();
       rl?.close();
     }

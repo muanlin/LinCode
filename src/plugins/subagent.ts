@@ -185,7 +185,15 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
           defaultTimeoutMs: config.defaultTimeoutMs
         });
 
-      let currentTurnBudget = createBudgetTracker();
+      const turnBudgets = new Map<string, SharedBudgetTracker>();
+      const getTurnBudget = (sid = session.getSessionId?.() ?? "default"): SharedBudgetTracker => {
+        let tracker = turnBudgets.get(sid);
+        if (!tracker) {
+          tracker = createBudgetTracker();
+          turnBudgets.set(sid, tracker);
+        }
+        return tracker;
+      };
 
       ctx.on<{ provider?: ModelProvider }>("model:switched", (ev) => {
         if (ev.provider) {
@@ -193,13 +201,17 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
         }
       });
 
-      ctx.on("agent:turn:start", () => {
-        currentTurnBudget = createBudgetTracker();
+      ctx.on<{ sessionId?: string }>("agent:turn:start", (ev) => {
+        const sid = ev?.sessionId ?? session.getSessionId?.() ?? "default";
+        turnBudgets.set(sid, createBudgetTracker());
       });
 
-      const cancelAllActive = (): number => {
+      const cancelAllActive = (ownerSessionId?: string): number => {
         let count = 0;
-        for (const controller of activeControllers.values()) {
+        for (const [id, controller] of activeControllers.entries()) {
+          if (ownerSessionId !== undefined && runs.get(id)?.ownerSessionId !== ownerSessionId) {
+            continue;
+          }
           if (!controller.signal.aborted) {
             controller.abort();
             count += 1;
@@ -208,11 +220,12 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
         return count;
       };
 
-      ctx.on("agent:turn:end", () => {
-        cancelAllActive();
+      ctx.on<{ sessionId?: string }>("agent:turn:end", (ev) => {
+        const sid = ev?.sessionId ?? session.getSessionId?.();
+        cancelAllActive(sid);
       });
-      ctx.on("session:cleared", () => {
-        const owner = session.getSessionId?.() ?? "";
+      ctx.on<{ sessionId?: string }>("session:cleared", (ev) => {
+        const owner = ev?.sessionId ?? session.getSessionId?.() ?? "";
         for (const [id, run] of runs) {
           if (run.ownerSessionId === owner && run.finishedAt) {
             runs.delete(id);
@@ -220,8 +233,8 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
           }
         }
       });
-      ctx.on("session:active-deleted", () => {
-        cancelAllActive();
+      ctx.on<{ oldSessionId?: string }>("session:active-deleted", (ev) => {
+        cancelAllActive(ev?.oldSessionId ?? session.getSessionId?.());
       });
 
       const registerBackend = (backend: SubagentBackend): Disposer => {
@@ -294,7 +307,7 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
               maxSteps: localMaxSteps,
               maxToolCalls: localMaxToolCalls
             },
-            sharedBudget: currentTurnBudget,
+            sharedBudget: getTurnBudget(),
             restrictToReadOnlyTools: isPlanMode ? readOnlySet : undefined,
             signal: context.signal,
             persistStore,
@@ -335,7 +348,7 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
 
         const parentRun = request.parentRunId ? runs.get(request.parentRunId) : undefined;
         const depth = parentRun ? parentRun.depth + 1 : 1;
-        currentTurnBudget.assertDepthAllowed(depth);
+        getTurnBudget(parentRun?.ownerSessionId ?? session.getSessionId?.() ?? "default").assertDepthAllowed(depth);
 
         const runId = `sub-${randomUUID().slice(0, 8)}`;
         const mode: SubagentContextMode = request.mode ?? "isolated";
@@ -492,9 +505,10 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
           return found ? { ...found } : undefined;
         },
         cancelRun: cancelRunTree,
-        cancelAll: cancelAllActive,
+        cancelAll: () => cancelAllActive(),
         getBudgetSnapshot() {
-          const snap = currentTurnBudget.getSnapshot();
+          const tracker = getTurnBudget();
+          const snap = tracker.getSnapshot();
           let activeRuns = 0;
           let queuedRuns = 0;
           for (const r of runs.values()) {
@@ -503,7 +517,7 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
           }
           return {
             ...snap,
-            maxDepth: currentTurnBudget.maxDepth,
+            maxDepth: tracker.maxDepth,
             activeRuns,
             queuedRuns,
             totalRuns: runs.size

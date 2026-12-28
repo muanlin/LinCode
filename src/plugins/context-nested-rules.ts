@@ -61,22 +61,35 @@ export function createNestedRulesPlugin(workspaceDir = process.cwd()): PluginDef
     },
 
     activate(ctx, config) {
-      const surfaced = new Set<string>();
-      let injectedCount = 0;
-      let pending: string[] = [];
+      interface NestedRulesSessionState {
+        surfaced: Set<string>;
+        injectedCount: number;
+        pending: string[];
+      }
+      const sessionStates = new Map<string, NestedRulesSessionState>();
+      const getState = (sessionId?: string): NestedRulesSessionState => {
+        const key = sessionId ?? "default";
+        let st = sessionStates.get(key);
+        if (!st) {
+          st = { surfaced: new Set<string>(), injectedCount: 0, pending: [] };
+          sessionStates.set(key, st);
+        }
+        return st;
+      };
 
       ctx.onDispose(
-        ctx.on<{ toolName: string; args: Record<string, unknown>; ok: boolean }>(
+        ctx.on<{ sessionId?: string; toolName: string; args: Record<string, unknown>; ok: boolean }>(
           "agent:tool:result",
           (ev) => {
             if (!ev.ok || !WATCHED_TOOLS.has(ev.toolName)) {
               return;
             }
+            const st = getState(ev.sessionId);
             const items = Array.isArray(ev.args.items) ? ev.args.items : [ev.args];
             for (const item of items) {
               const path = item?.targetPath ?? item?.path;
-              if (typeof path === "string" && injectedCount < config.maxFilesPerSession) {
-                void collectRulesFor(dirname(path.replace(/\\/g, "/")));
+              if (typeof path === "string" && st.injectedCount < config.maxFilesPerSession) {
+                void collectRulesFor(st, dirname(path.replace(/\\/g, "/")));
               }
             }
           }
@@ -84,19 +97,19 @@ export function createNestedRulesPlugin(workspaceDir = process.cwd()): PluginDef
       );
 
       /** 自文件所在目录向上（不含根目录）收集尚未提示过的指令文件 */
-      async function collectRulesFor(relativeDir: string): Promise<void> {
+      async function collectRulesFor(st: NestedRulesSessionState, relativeDir: string): Promise<void> {
         let dir = relativeDir === "." || relativeDir === "" ? "" : relativeDir;
         while (dir !== "") {
           for (const fileName of config.fileNames) {
-            if (injectedCount >= config.maxFilesPerSession) {
+            if (st.injectedCount >= config.maxFilesPerSession) {
               return;
             }
             const relativePath = `${dir}/${fileName}`;
             const key = relativePath.toLowerCase();
-            if (surfaced.has(key)) {
+            if (st.surfaced.has(key)) {
               continue;
             }
-            surfaced.add(key);
+            st.surfaced.add(key);
             try {
               const absolute = await resolveSafeExistingPath(config.rootDir, relativePath);
               const content = (await readFile(absolute, "utf8")).trim();
@@ -104,8 +117,8 @@ export function createNestedRulesPlugin(workspaceDir = process.cwd()): PluginDef
                 continue;
               }
               const truncated = content.slice(0, config.maxChars);
-              injectedCount += 1;
-              pending.push(
+              st.injectedCount += 1;
+              st.pending.push(
                 `以下是目录 "${dir}/" 的 ${fileName}，操作该目录下的文件时请遵守其中的约定：\n${truncated}` +
                   (truncated.length < content.length ? "\n… (内容过长，已截断；可用 read_file 读取完整内容)" : "")
               );
@@ -121,12 +134,13 @@ export function createNestedRulesPlugin(workspaceDir = process.cwd()): PluginDef
       ctx.onDispose(
         ctx.get(AgentInstructionRegistryKey).register({
           id: "context-nested-rules",
-          contribute() {
-            if (pending.length === 0) {
+          contribute(input) {
+            const st = sessionStates.get(input.sessionId ?? "default");
+            if (!st || st.pending.length === 0) {
               return [];
             }
-            const lines = pending;
-            pending = [];
+            const lines = st.pending;
+            st.pending = [];
             return lines;
           }
         })
@@ -134,10 +148,18 @@ export function createNestedRulesPlugin(workspaceDir = process.cwd()): PluginDef
 
       // 指令文件由模型持续遵守，因此不在会话切换时重复注入
       ctx.onDispose(
-        ctx.on("session:cleared", () => {
-          surfaced.clear();
-          injectedCount = 0;
-          pending = [];
+        ctx.on<{ sessionId?: string }>("session:cleared", (ev) => {
+          sessionStates.delete(ev?.sessionId ?? "default");
+        })
+      );
+      ctx.onDispose(
+        ctx.on<{ sessionId?: string }>("session:deleted", (ev) => {
+          if (ev?.sessionId) sessionStates.delete(ev.sessionId);
+        })
+      );
+      ctx.onDispose(
+        ctx.on<{ oldSessionId?: string }>("session:active-deleted", (ev) => {
+          if (ev?.oldSessionId) sessionStates.delete(ev.oldSessionId);
         })
       );
     }

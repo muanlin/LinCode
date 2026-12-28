@@ -262,8 +262,9 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
       let server: Server | undefined;
       let actualPort = config.port;
       let running = false;
-      let activeTurnController: AbortController | undefined;
+      let activeTurnControllers: ReadonlyMap<string, AbortController> = new Map();
       let cleanedUp = false;
+      const sessionService = ctx.get(SessionServiceKey);
       const pluginRoutes = new Map<string, WebPluginRoute>();
       const pluginPanels = new Map<string, WebPanelSpec>();
       const pluginSettingsSections = new Map<string, WebSettingsSectionSpec>();
@@ -273,7 +274,7 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
 
       const handler = createWebApiHandler({
         agentRunner: ctx.get(AgentRunnerKey),
-        sessionService: ctx.get(SessionServiceKey),
+        sessionService,
         sessionManager: ctx.getOptional(SessionManagerKey),
         modeService: ctx.getOptional(ModeServiceKey),
         permissionService: ctx.getOptional(PermissionServiceKey),
@@ -300,18 +301,46 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         cwd: config.cwd ?? process.cwd(),
         ...(config.brand ? { brand: config.brand } : {}),
         hostCheck,
-        onTurnError: (message) => {
+        onTurnError: (message, sessionId) => {
           ctx.logger.error(`对话回合执行失败: ${message}`);
-          sseHub.broadcast("web:turn:error", { error: message });
+          sseHub.broadcast("web:turn:error", {
+            error: message,
+            ...(sessionId ? { sessionId } : {})
+          });
         },
-        onTurnController: (controller) => {
-          activeTurnController = controller;
+        onActiveTurnsChanged: (turns) => {
+          activeTurnControllers = turns;
         }
       });
+
+      const GLOBAL_FORWARDED_EVENTS = new Set([
+        "models:updated",
+        "plugins:changed",
+        "runtime:mode:changed",
+        "runtime:permission:changed",
+        "updater:available",
+        "updater:updated"
+      ]);
 
       // 运行时事件 → SSE 广播（ctx.on 随 PluginScope 自动回收）
       for (const eventName of FORWARDED_EVENTS) {
         ctx.on<unknown>(eventName, (payload) => {
+          const sid = sessionService.getSessionId?.();
+          if (eventName === "task:files:updated" && Array.isArray(payload) && sid) {
+            sseHub.broadcast(eventName, { sessionId: sid, files: payload });
+            return;
+          }
+          if (
+            sid &&
+            !GLOBAL_FORWARDED_EVENTS.has(eventName) &&
+            typeof payload === "object" &&
+            payload !== null &&
+            !Array.isArray(payload) &&
+            !("sessionId" in payload)
+          ) {
+            sseHub.broadcast(eventName, { ...(payload as Record<string, unknown>), sessionId: sid });
+            return;
+          }
           sseHub.broadcast(eventName, payload);
         });
       }
@@ -322,27 +351,30 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
       });
 
       ctx.on<ApprovalUiEvent>("ui:approval:request", (ev) => {
+        const sid = sessionService.getSessionId?.();
         if (!ev.claim) {
-          return approvalBridge.handleApprovalEvent(ev);
+          return approvalBridge.handleApprovalEvent(ev, sid);
         }
         if (ev.claim()) {
-          void approvalBridge.handleApprovalEvent(ev).catch(() => ev.respond(false));
+          void approvalBridge.handleApprovalEvent(ev, sid).catch(() => ev.respond(false));
         }
       });
       ctx.on<QuestionUiEvent>("ui:question:request", (ev) => {
+        const sid = sessionService.getSessionId?.();
         if (!ev.claim) {
-          return questionBridge.handleQuestionEvent(ev);
+          return questionBridge.handleQuestionEvent(ev, sid);
         }
         if (ev.claim()) {
-          void questionBridge.handleQuestionEvent(ev).catch(() => ev.respond(null));
+          void questionBridge.handleQuestionEvent(ev, sid).catch(() => ev.respond(null));
         }
       });
 
-      for (const sessionResetEvent of ["session:switched", "session:cleared", "session:active-deleted"]) {
-        ctx.on<unknown>(sessionResetEvent, () => {
-          approvalBridge.clearSessionMemory();
-        });
-      }
+      ctx.on<{ sessionId?: string }>("session:cleared", (ev) => {
+        approvalBridge.clearSessionMemory(ev?.sessionId ?? sessionService.getSessionId?.());
+      });
+      ctx.on<{ oldSessionId?: string }>("session:active-deleted", (ev) => {
+        approvalBridge.clearSessionMemory(ev?.oldSessionId);
+      });
 
       const webService: WebServerService = {
         getInfo() {
@@ -424,7 +456,9 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
           return;
         }
         cleanedUp = true;
-        activeTurnController?.abort();
+        for (const controller of activeTurnControllers.values()) {
+          controller.abort();
+        }
         approvalBridge.dispose();
         questionBridge.dispose();
         sseHub.closeAll();

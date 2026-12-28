@@ -96,9 +96,11 @@ export interface WebApiDeps {
   } | undefined;
   hostCheck: { host: string; port: number; allowRemote: boolean };
   /** 异步 Turn 失败时的脱敏日志出口（不含令牌） */
-  onTurnError?: ((message: string) => void) | undefined;
+  onTurnError?: ((message: string, sessionId?: string) => void) | undefined;
   /** Turn 控制器变化通知：插件停机时据此中止进行中的回合 */
   onTurnController?: ((controller: AbortController | undefined) => void) | undefined;
+  /** 活跃回合集合变化通知：插件停机时据此中止所有后台会话回合 */
+  onActiveTurnsChanged?: ((turns: ReadonlyMap<string, AbortController>) => void) | undefined;
 }
 
 /** 与 storage 层会话 ID 规则保持一致的本地校验（避免导入存储实现） */
@@ -192,26 +194,46 @@ function sendJsonText(res: ServerResponse, statusCode: number, body: string): vo
 export function createWebApiHandler(
   deps: WebApiDeps
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  // 单实例 Turn 控制器：防止并发 runTurn 污染同一会话
-  let activeTurnController: AbortController | undefined;
-  let pendingOperation = false;
+  // 按会话隔离的 Turn 控制器：允许不同会话并发执行与切换，同一会话禁止并发 runTurn
+  const activeTurns = new Map<string, AbortController>();
+  let switchChain: Promise<void> = Promise.resolve();
 
-  const isTurnRunning = (): boolean => activeTurnController !== undefined;
+  const notifyActiveTurns = (): void => {
+    deps.onActiveTurnsChanged?.(new Map(activeTurns));
+    deps.onTurnController?.(activeTurns.values().next().value);
+  };
+
+  const isSessionRunning = (sessionId: string): boolean => activeTurns.has(sessionId);
+
+  const assertSessionIdle = (sessionId: string): void => {
+    if (isSessionRunning(sessionId)) {
+      throw new HttpError(409, "当前会话正在运行，请等待当前回合结束或切换其他会话");
+    }
+  };
 
   const assertIdle = (): void => {
-    if (isTurnRunning() || pendingOperation) {
-      throw new HttpError(409, "当前会话正在运行或切换，请等待当前操作结束");
+    if (activeTurns.size > 0) {
+      throw new HttpError(409, "当前有会话正在运行，请等待当前操作结束");
+    }
+  };
+
+  const withSessionSwitchLock = async <T>(operation: () => Promise<T>): Promise<T> => {
+    const previous = switchChain;
+    let release!: () => void;
+    switchChain = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await operation();
+    } finally {
+      release();
     }
   };
 
   const withIdle = async <T>(operation: () => Promise<T>): Promise<T> => {
     assertIdle();
-    pendingOperation = true;
-    try {
-      return await operation();
-    } finally {
-      pendingOperation = false;
-    }
+    return withSessionSwitchLock(operation);
   };
 
   const currentSessionId = (): string =>
@@ -244,25 +266,35 @@ export function createWebApiHandler(
     if (input.trim() === "" && (!attachments || attachments.length === 0)) {
       throw new HttpError(400, "input 必须是非空字符串，或提供至少一个合法附件");
     }
-    assertIdle();
+    const rawTargetId = body["sessionId"];
+    if (rawTargetId !== undefined && typeof rawTargetId !== "string") {
+      throw new HttpError(400, "sessionId 必须是字符串");
+    }
+    const sessionId =
+      typeof rawTargetId === "string" && rawTargetId.trim() !== ""
+        ? assertSessionId(rawTargetId.trim())
+        : currentSessionId();
+    assertSessionIdle(sessionId);
 
     const controller = new AbortController();
-    activeTurnController = controller;
-    deps.onTurnController?.(controller);
-    const sessionId = currentSessionId();
+    activeTurns.set(sessionId, controller);
+    notifyActiveTurns();
     sendJson(res, 202, { accepted: true, sessionId });
 
     // 异步执行 Turn，过程事件由 agent-loop 经 SSE 推送；此处只负责生命周期收尾
     void deps.agentRunner
-      .runTurn(input, controller.signal, attachments ? { attachments } : undefined)
+      .runTurn(input, controller.signal, {
+        ...(attachments ? { attachments } : {}),
+        sessionId
+      })
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
-        deps.onTurnError?.(message);
+        deps.onTurnError?.(message, sessionId);
       })
       .finally(() => {
-        if (activeTurnController === controller) {
-          activeTurnController = undefined;
-          deps.onTurnController?.(undefined);
+        if (activeTurns.get(sessionId) === controller) {
+          activeTurns.delete(sessionId);
+          notifyActiveTurns();
         }
       });
   };
@@ -276,14 +308,14 @@ export function createWebApiHandler(
     const manager = deps.sessionManager;
     if (rawId !== undefined) {
       const sessionId = assertSessionId(rawId);
-      const result = await withIdle(() => manager
+      const result = await withSessionSwitchLock(() => manager
         ? manager.switchSession(sessionId)
         : requireService(deps.sessionService.switchSession?.bind(deps.sessionService), "会话切换")(sessionId));
       sendJson(res, 200, { sessionId: result.sessionId, created: result.created });
       return;
     }
     const createSession = requireService(manager?.createSession?.bind(manager), "会话创建");
-    const result = await withIdle(() => createSession());
+    const result = await withSessionSwitchLock(() => createSession());
     sendJson(res, 200, { sessionId: result.sessionId, created: result.created });
   };
 
@@ -304,18 +336,18 @@ export function createWebApiHandler(
       }
       assertSessionId(newSessionId);
     }
-    assertIdle();
+    assertSessionIdle(sessionId);
     if (sessionId !== currentSessionId()) {
       throw new HttpError(400, "仅支持分叉当前活跃会话，请先切换到目标会话");
     }
     if (deps.sessionManager?.forkSession) {
       const fork = deps.sessionManager.forkSession.bind(deps.sessionManager);
-      const result = await withIdle(() => fork({ upToIndex, newSessionId }));
+      const result = await withSessionSwitchLock(() => fork({ upToIndex, newSessionId }));
       sendJson(res, 200, result);
       return;
     }
     const fork = requireService(deps.sessionService.forkSession?.bind(deps.sessionService), "会话分叉");
-    const result = await withIdle(() => fork(
+    const result = await withSessionSwitchLock(() => fork(
       typeof newSessionId === "string" ? newSessionId : `fork-${Date.now()}`,
       upToIndex
     ));
@@ -410,7 +442,8 @@ export function createWebApiHandler(
           ...(clientPrefs.leftSidebarWidth !== undefined ? { leftSidebarWidth: clientPrefs.leftSidebarWidth } : {}),
           ...(clientPrefs.rightSidebarWidth !== undefined ? { rightSidebarWidth: clientPrefs.rightSidebarWidth } : {})
         },
-        isRunning: isTurnRunning(),
+        isRunning: isSessionRunning(sid),
+        runningSessionIds: [...activeTurns.keys()],
         model: currentModel
           ? {
               name: currentModel.name,
@@ -422,8 +455,10 @@ export function createWebApiHandler(
         contextPressure,
         taskPlan: deps.taskPlanService?.getPlan() ?? null,
         fileDiffs: deps.taskPlanService?.getFileChanges() ?? [],
-        pendingApprovals: deps.approvalBridge.listPending(),
-        pendingQuestions: deps.questionBridge?.listPending() ?? [],
+        pendingApprovals: deps.approvalBridge.listPending(sid),
+        pendingQuestions: deps.questionBridge?.listPending(sid) ?? [],
+        pendingApprovalSessionIds: deps.approvalBridge.listPendingSessionIds(),
+        pendingQuestionSessionIds: deps.questionBridge?.listPendingSessionIds() ?? [],
         subagents: sessionRuns(sid),
         subagentBudget: deps.subagentService?.getBudgetSnapshot?.() ?? null,
         plugins: deps.pluginManager?.listPlugins() ?? [],
@@ -469,11 +504,17 @@ export function createWebApiHandler(
     }
 
     if (method === "POST" && pathname === "/api/chat/cancel") {
-      const controller = activeTurnController;
+      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes).catch(() => ({})));
+      const rawTargetId = body["sessionId"];
+      const targetId =
+        typeof rawTargetId === "string" && rawTargetId.trim() !== ""
+          ? assertSessionId(rawTargetId.trim())
+          : currentSessionId();
+      const controller = activeTurns.get(targetId);
       if (controller) {
         controller.abort();
       }
-      sendJson(res, 200, { cancelled: controller !== undefined });
+      sendJson(res, 200, { cancelled: controller !== undefined, sessionId: targetId });
       return;
     }
 
@@ -483,8 +524,13 @@ export function createWebApiHandler(
       if (typeof message !== "string" || message.trim() === "") {
         throw new HttpError(400, "message 必须是非空字符串");
       }
+      const rawTargetId = body["sessionId"];
+      const targetId =
+        typeof rawTargetId === "string" && rawTargetId.trim() !== ""
+          ? assertSessionId(rawTargetId.trim())
+          : currentSessionId();
       const queued =
-        deps.agentRunner.steer?.(message.trim(), { sessionId: currentSessionId() }) === true;
+        deps.agentRunner.steer?.(message.trim(), { sessionId: targetId }) === true;
       if (!queued) {
         throw new HttpError(409, "当前没有正在执行的回合，无法插入中途纠偏");
       }
@@ -495,6 +541,7 @@ export function createWebApiHandler(
     if (method === "GET" && pathname === "/api/sessions") {
       sendJson(res, 200, {
         currentSessionId: currentSessionId(),
+        runningSessionIds: [...activeTurns.keys()],
         sessions: await listSessionSummaries()
       });
       return;
@@ -536,7 +583,10 @@ export function createWebApiHandler(
         }
       }
       try {
-        const summary = await withIdle(async () => {
+        for (const id of uniqueIds) {
+          assertSessionIdle(id);
+        }
+        const summary = await withSessionSwitchLock(async () => {
           const deletedIds: string[] = [];
           const notFoundIds: string[] = [];
           let activeReset = false;
@@ -867,7 +917,7 @@ export function createWebApiHandler(
       const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
       const instructions = typeof body["instructions"] === "string" ? body["instructions"] : undefined;
       const force = typeof body["force"] === "boolean" ? body["force"] : true;
-      assertIdle();
+      assertSessionIdle(currentSessionId());
       const compaction = requireService(deps.compactionService, "上下文压缩");
       const result = await compaction.compact({
         sessionId: currentSessionId() || undefined,
@@ -942,7 +992,15 @@ export function createWebApiHandler(
         error: (msg) => lines.push({ kind: "error", text: msg }),
         raw: (msg) => lines.push({ kind: "raw", text: msg })
       };
-      const result = await withIdle(() => registry.executeWithResult(line.trim(), deps.cwd ?? process.cwd(), io));
+      const trimmedLine = line.trim();
+      const firstToken = trimmedLine.split(/\s+/, 1)[0]?.toLowerCase() ?? "";
+      const allowWhileRunning = firstToken === "/new" || firstToken === "/sessions";
+      if (!allowWhileRunning) {
+        assertSessionIdle(currentSessionId());
+      }
+      const result = await withSessionSwitchLock(() =>
+        registry.executeWithResult(trimmedLine, deps.cwd ?? process.cwd(), io)
+      );
       sendJson(res, 200, {
         handled: result.handled,
         action: result.action,
@@ -1113,7 +1171,7 @@ export function createWebApiHandler(
         }
         if (method === "POST" && action === "switch" && segments.length === 4) {
           const manager = deps.sessionManager;
-          const result = await withIdle(() => manager
+          const result = await withSessionSwitchLock(() => manager
             ? manager.switchSession(sessionId)
             : requireService(
                 deps.sessionService.switchSession?.bind(deps.sessionService),
@@ -1128,10 +1186,11 @@ export function createWebApiHandler(
         }
         if (method === "DELETE" && action === undefined && segments.length === 3) {
           try {
+            assertSessionIdle(sessionId);
             if (deps.sessionManager) {
               if (sessionId === currentSessionId() && deps.sessionManager.deleteActiveSession) {
                 const deleteActive = deps.sessionManager.deleteActiveSession.bind(deps.sessionManager);
-                const switched = await withIdle(() => deleteActive());
+                const switched = await withSessionSwitchLock(() => deleteActive());
                 sendJson(res, 200, {
                   deleted: true,
                   activeReset: true,
@@ -1140,12 +1199,12 @@ export function createWebApiHandler(
                 return;
               }
               const deleteSession = deps.sessionManager.deleteSession.bind(deps.sessionManager);
-              await withIdle(() => deleteSession(sessionId));
+              await withSessionSwitchLock(() => deleteSession(sessionId));
               sendJson(res, 200, { deleted: true });
               return;
             }
             const deleter = deps.sessionService.deleteSession?.bind(deps.sessionService);
-            const deleted = deleter ? await withIdle(async () => deleter(sessionId)) : false;
+            const deleted = deleter ? await withSessionSwitchLock(async () => deleter(sessionId)) : false;
             sendJson(res, 200, { deleted });
             return;
           } catch (err: unknown) {

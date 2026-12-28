@@ -28,8 +28,8 @@
 
 - **提供**：
   - `SessionServiceKey`、接口 `SessionService`（`services/core.ts`）：`getHistory`、`append`、`clear`、`switchSession`、`forkSession`、`listSessionIds`、`getSessionMessages`、`deleteSession`。
-  - 第三方存储可实现 `withTurn`、`deferSessionChange` 和 `forkSession` 的 `activate: false` 选项，以支持回合结束后再切换会话。实现 `readSessionEvents` 可为导出提供原始事件时间和序号。
-  - `SessionManagerKey`、接口 `SessionManager`（`services/core.ts`）：会话列表摘要、搜索、导出（`md`/`json`/`jsonl`/`transcript`）、分叉与删除。
+  - 第三方存储可实现 `withTurn(run, sessionId?)`、`deferSessionChange` 和 `forkSession` 的 `activate: false` 选项，以支持按会话隔离的并发回合与回合结束后再切换会话。实现 `readSessionEvents` 可为导出提供原始事件时间和序号。
+  - `SessionManagerKey`、接口 `SessionManager`（`services/core.ts`）：会话列表摘要（按最后更新时间倒序，不因当前激活会话改变顺序）、搜索、导出（`md`/`json`/`jsonl`/`transcript`）、分叉与删除。
 - **消费**：`CommandRegistryKey`、`DialogServiceKey`（可选，`/sessions` 与 `/fork` 弹窗）、`ToolRegistryKey`（默认仅注册 `session_list`、`session_search`、`session_fork`）。
 
 ## 4. 核心机制与不变量

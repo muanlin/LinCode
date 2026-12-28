@@ -418,4 +418,101 @@ describe("官方会话管理插件 (session-manager)", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("listSessions 严格按时间倒序排列，切换会话不打乱顺序", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-sm-sort-"));
+    const sessionDir = join(dir, "sessions");
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    try {
+      await runtime.startAll([
+        {
+          plugin: createJsonlSessionPlugin(),
+          config: { dir: sessionDir, sessionId: "older", systemPrompt: "sys" }
+        },
+        { plugin: createCommandsPlugin() },
+        { plugin: createReadOnlyPolicyPlugin() },
+        { plugin: createToolsPlugin() },
+        {
+          plugin: createSessionManagerPlugin(),
+          config: { dir: sessionDir, exportDir: join(dir, "exports") }
+        }
+      ]);
+
+      const session = runtime.getService(SessionServiceKey);
+      const manager = runtime.getService(SessionManagerKey);
+
+      session.append({ role: "user", content: "较早的会话" });
+      await new Promise((r) => setTimeout(r, 30));
+      await manager.switchSession("newer");
+      session.append({ role: "user", content: "最新的会话" });
+      await new Promise((r) => setTimeout(r, 30));
+
+      const beforeSwitch = await manager.listSessions();
+      assert.deepEqual(
+        beforeSwitch.map((s) => s.sessionId),
+        ["newer", "older"]
+      );
+
+      // 切回较早会话后，列表顺序仍应保持 newest 在最上方
+      await manager.switchSession("older");
+      const afterSwitch = await manager.listSessions();
+      assert.deepEqual(
+        afterSwitch.map((s) => s.sessionId),
+        ["newer", "older"]
+      );
+      assert.equal(afterSwitch[1]?.active, true);
+      assert.equal(afterSwitch[0]?.active, false);
+    } finally {
+      await runtime.shutdown();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("切换到含未完成工具调用的崩溃旧会话时，恢复补齐不漂移 updatedAt 排序", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-sm-crash-sort-"));
+    const sessionDir = join(dir, "sessions");
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    try {
+      await runtime.startAll([
+        {
+          plugin: createJsonlSessionPlugin(),
+          config: { dir: sessionDir, sessionId: "crashed-old", systemPrompt: "sys" }
+        },
+        { plugin: createCommandsPlugin() },
+        { plugin: createReadOnlyPolicyPlugin() },
+        { plugin: createToolsPlugin() },
+        {
+          plugin: createSessionManagerPlugin(),
+          config: { dir: sessionDir, exportDir: join(dir, "exports") }
+        }
+      ]);
+
+      const session = runtime.getService(SessionServiceKey);
+      const manager = runtime.getService(SessionManagerKey);
+
+      // 构造未完成的 toolCall，模拟崩溃前旧会话
+      session.append({ role: "user", content: "旧崩溃会话" });
+      session.append({
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "tc-crash-1", name: "read_file", rawArguments: '{"path":"a.ts"}' }]
+      });
+      await new Promise((r) => setTimeout(r, 40));
+
+      await manager.switchSession("fresh-new");
+      session.append({ role: "user", content: "最新正常会话" });
+      await new Promise((r) => setTimeout(r, 40));
+
+      // 切回崩溃旧会话触发 recover 写入合成 tool 结果
+      await manager.switchSession("crashed-old");
+      const list = await manager.listSessions();
+      assert.deepEqual(
+        list.map((s) => s.sessionId),
+        ["fresh-new", "crashed-old"]
+      );
+    } finally {
+      await runtime.shutdown();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

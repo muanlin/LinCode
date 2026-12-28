@@ -297,21 +297,46 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
       const approval = ctx.getOptional(ApprovalPortKey);
       const permissionService = ctx.getOptional(PermissionServiceKey);
       const pluginManager = ctx.getOptional(PluginManagerKey);
-      const fileObservations = new FileObservationTracker();
-      // 哈希检查只允许移动，不能用来代替覆盖、编辑或删除之前的文本读取。
-      const moveObservations = new FileObservationTracker();
-      ctx.on<{ toolName: string; args: Record<string, unknown>; ok: boolean }>("agent:tool:result", (ev) => {
+      interface PolicySessionState {
+        fileObservations: FileObservationTracker;
+        moveObservations: FileObservationTracker;
+        sessionCreatedPaths: Set<string>;
+        modelReviewAllowCache: Set<string>;
+        sessionLearnedRules: PermissionRuleProposal[];
+      }
+      const policyStates = new Map<string, PolicySessionState>();
+      let fallbackSessionId = "default";
+      const resolveSessionKey = (explicit?: string): string =>
+        explicit ?? activeSessionService?.getSessionId?.() ?? fallbackSessionId;
+      const getPolicyState = (explicit?: string): PolicySessionState => {
+        const key = resolveSessionKey(explicit);
+        let st = policyStates.get(key);
+        if (!st) {
+          st = {
+            fileObservations: new FileObservationTracker(),
+            // 哈希检查只允许移动，不能用来代替覆盖、编辑或删除之前的文本读取。
+            moveObservations: new FileObservationTracker(),
+            sessionCreatedPaths: new Set<string>(),
+            modelReviewAllowCache: new Set<string>(),
+            sessionLearnedRules: []
+          };
+          policyStates.set(key, st);
+        }
+        return st;
+      };
+      ctx.on<{ sessionId?: string; toolName: string; args: Record<string, unknown>; ok: boolean }>("agent:tool:result", (ev) => {
         if (!ev.ok) return;
         const path = ev.args["path"];
+        const st = getPolicyState(ev.sessionId);
         if (ev.toolName === "file_info" && ev.args.sha256 === true && typeof path === "string") {
-          return moveObservations.recordRead(config.rootDir, path);
+          return st.moveObservations.recordRead(config.rootDir, path);
         }
         if ((ev.toolName === "read_file" || ev.toolName === "read_image") && typeof path === "string") {
-          return fileObservations.recordRead(config.rootDir, path);
+          return st.fileObservations.recordRead(config.rootDir, path);
         }
         if (ev.toolName !== "write_file" && ev.toolName !== "edit_file") return;
         // 返回 Promise 使事件总线等待记录完成，保证紧接着的下一次修改能看到最新状态
-        return typeof path === "string" ? fileObservations.recordWrite(config.rootDir, path) : undefined;
+        return typeof path === "string" ? st.fileObservations.recordWrite(config.rootDir, path) : undefined;
       });
       let toolRegistry: ToolRegistry | undefined;
       if (options.trustToolMetadata !== false) {
@@ -337,7 +362,6 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
       ctx.on<{ id: string }>("subagent:backend:unregistered", (ev) => {
         externalBackendReadOnly.delete(ev.id);
       });
-      const sessionCreatedPaths = new Set<string>();
       const readOnlySet = new Set(config.readOnlyTools);
       const buildSet = new Set(config.buildTools);
       const protectedPaths = await Promise.all(config.protectedSourceDirs.map(async (path) => {
@@ -371,27 +395,35 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
       };
 
       ctx.on<readonly string[]>("task:created-paths:updated", (paths) => {
-        sessionCreatedPaths.clear();
+        const st = getPolicyState();
+        st.sessionCreatedPaths.clear();
         for (const p of paths) {
-          sessionCreatedPaths.add(p);
+          st.sessionCreatedPaths.add(p);
         }
       });
-      const modelReviewAllowCache = new Set<string>();
-      const sessionLearnedRules: PermissionRuleProposal[] = [];
       const projectLearnedRules: PermissionRuleProposal[] = await loadProjectPermissionRules(
         config.rootDir,
         config.workspaceStateDir ?? ".lincode"
       ).catch(() => []);
-      const clearFileState = () => {
-        sessionCreatedPaths.clear();
-        fileObservations.clear();
-        moveObservations.clear();
-        modelReviewAllowCache.clear();
-        sessionLearnedRules.length = 0;
-      };
-      ctx.on("session:switched", clearFileState);
-      ctx.on("session:cleared", clearFileState);
-      ctx.on("session:active-deleted", clearFileState);
+      ctx.on<{ sessionId?: string }>("session:switched", (ev) => {
+        fallbackSessionId = ev?.sessionId ?? activeSessionService?.getSessionId?.() ?? "default";
+      });
+      ctx.on<{ sessionId?: string }>("session:cleared", (ev) => {
+        policyStates.delete(ev?.sessionId ?? resolveSessionKey());
+      });
+      ctx.on<{ oldSessionId?: string; newSessionId?: string }>("session:active-deleted", (ev) => {
+        if (ev?.oldSessionId) {
+          policyStates.delete(ev.oldSessionId);
+        } else {
+          policyStates.delete(resolveSessionKey());
+        }
+        fallbackSessionId = ev?.newSessionId ?? activeSessionService?.getSessionId?.() ?? "default";
+      });
+      ctx.on<{ sessionId?: string }>("session:deleted", (ev) => {
+        if (ev?.sessionId) {
+          policyStates.delete(ev.sessionId);
+        }
+      });
 
       /**
        * 独立模型安全审查器：
@@ -412,7 +444,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           return null;
         }
         const argsHash = computeArgsHash(params.toolName, params.args);
-        if (modelReviewAllowCache.has(argsHash)) {
+        if (getPolicyState().modelReviewAllowCache.has(argsHash)) {
           return { decision: "allow" };
         }
 
@@ -495,7 +527,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           });
 
           if (decision === "allow") {
-            modelReviewAllowCache.add(argsHash);
+            getPolicyState().modelReviewAllowCache.add(argsHash);
             return { decision: "allow" };
           }
           if (decision === "deny") {
@@ -569,7 +601,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
         }
         if (suggestedRule && !params.requireExplicitConfirm) {
           if (decision.scope === "session") {
-            appendUniquePermissionRule(sessionLearnedRules, suggestedRule);
+            appendUniquePermissionRule(getPolicyState().sessionLearnedRules, suggestedRule);
           } else if (decision.scope === "project") {
             appendUniquePermissionRule(projectLearnedRules, suggestedRule);
             await saveProjectPermissionRule(
@@ -704,7 +736,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
             ruleAllowed = false;
           } else if (
             !ruleAllowed &&
-            [...sessionLearnedRules, ...projectLearnedRules].some((rule) =>
+            [...getPolicyState().sessionLearnedRules, ...projectLearnedRules].some((rule) =>
               matchesLearnedAllowRule(rule, toolName, ruleArgs)
             )
           ) {
@@ -724,10 +756,11 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
               if (typeof rawTarget !== "string") {
                 continue;
               }
-              const observation = await fileObservations.check(config.rootDir, rawTarget);
+              const st = getPolicyState();
+              const observation = await st.fileObservations.check(config.rootDir, rawTarget);
               if (!observation.ok) {
                 if (toolName === "move_file") {
-                  const checked = await moveObservations.check(config.rootDir, rawTarget);
+                  const checked = await st.moveObservations.check(config.rootDir, rawTarget);
                   if (checked.ok) continue;
                   return { decision: "deny", reason: observation.reason + " 移动文件也可先用 file_info 设置 sha256=true 校验。" };
                 }
@@ -878,7 +911,7 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
               };
             }
 
-            const createdPaths = new Set(sessionCreatedPaths);
+            const createdPaths = new Set(getPolicyState().sessionCreatedPaths);
 
             if (toolName === "move_file" && plan) {
               const evaluation = await evaluateDeleteTargets({

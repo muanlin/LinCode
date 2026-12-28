@@ -11,6 +11,8 @@ import {
   type AgentGuard,
   HookServiceKey,
   PolicyServiceKey,
+  SessionServiceKey,
+  type SessionService,
   ToolExecutorKey,
   ToolRegistryKey,
   type ToolExecutor,
@@ -250,16 +252,23 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
       let outputReferenceSequence = 0;
       let storedOutputChars = 0;
 
+      let activeSession: SessionService | undefined;
+      ctx.inject([SessionServiceKey], (subCtx) => {
+        activeSession = subCtx.get(SessionServiceKey);
+        return () => { activeSession = undefined; };
+      });
       const notifyToolResult = (payload: {
         callId: string;
         toolName: string;
         args: Record<string, unknown>;
         ok: boolean;
         executed: boolean;
-      }): Promise<void> =>
-        ctx.emit("agent:tool:result", payload).catch((emitErr: unknown) => {
+      }): Promise<void> => {
+        const sid = activeSession?.getSessionId?.();
+        return ctx.emit("agent:tool:result", sid ? { ...payload, sessionId: sid } : payload).catch((emitErr: unknown) => {
           ctx.logger.warn(`派发 agent:tool:result 事件失败: ${emitErr instanceof Error ? emitErr.message : String(emitErr)}`);
         });
+      };
 
       const storeOutputReference = (content: string): string | undefined => {
         if (
@@ -572,7 +581,9 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
               }
             }
             if (artifacts && artifacts.length > 0) {
+              const sid = activeSession?.getSessionId?.();
               await ctx.emit("agent:artifact:created", {
+                ...(sid ? { sessionId: sid } : {}),
                 callId: call.id,
                 toolName: call.name,
                 artifacts

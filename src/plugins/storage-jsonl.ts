@@ -2,6 +2,7 @@
  * LinCode - JSONL 持久化会话插件 (storage-jsonl)
  *
  * 与 session-memory 提供完全相同的 SessionServiceKey，可无缝替换。
+ * 支持按会话隔离的并发回合：切换或新建会话不会打断后台运行中的会话。
  */
 
 import { randomBytes } from "node:crypto";
@@ -29,6 +30,12 @@ export interface JsonlSessionConfig {
   systemPrompt: string;
 }
 
+interface LoadedSession {
+  store: JsonlSessionStore;
+  messages: ChatMessage[];
+  persistedCount: number;
+}
+
 async function recoverAndPersistSession(
   store: JsonlSessionStore,
   sessionId: string,
@@ -44,9 +51,9 @@ async function recoverAndPersistSession(
     logger.warn(
       `恢复时发现 ${report.unfinishedToolCallsRecovered} 个未完成工具调用，已标记效果未知`
     );
-    // 合成结果必须落盘，否则下次恢复时若历史已继续推进，未配对的 toolCalls 将无法再被补齐。
+    // 合成结果必须落盘，且沿用最后有效事件时间，避免仅仅打开崩溃过的旧会话就让它在左侧列表跳到最上面。
     for (const msg of report.messages.slice(persistedCount)) {
-      await store.appendMessage(msg);
+      await store.appendMessage(msg, report.lastTimestamp);
     }
     await store.flush();
     persistedCount = report.messages.length;
@@ -84,38 +91,99 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
 
     async activate(ctx, config) {
       let currentSessionId = config.sessionId;
-      let store = new JsonlSessionStore(config.dir, currentSessionId);
-      const initial = await recoverAndPersistSession(store, currentSessionId, ctx.logger);
-      const messages: ChatMessage[] = initial.messages;
-      let persistedCount = initial.persistedCount;
+      const sessions = new Map<string, LoadedSession>();
 
-      const seedSystemPrompt = (): void => {
-        if (messages.length === 0 && config.systemPrompt.trim() !== "") {
-          messages.push({ role: "system", content: config.systemPrompt });
+      const seedSystemPrompt = (entry: LoadedSession): void => {
+        if (entry.messages.length === 0 && config.systemPrompt.trim() !== "") {
+          entry.messages.push({ role: "system", content: config.systemPrompt });
         }
       };
 
-      // 仅在内存中预置 systemPrompt，直到出现首条真实对话消息时再懒落盘，避免空会话产生冗余文件
-      seedSystemPrompt();
+      const loadSessionEntry = async (
+        sessionId: string
+      ): Promise<{ entry: LoadedSession; created: boolean }> => {
+        const existing = sessions.get(sessionId);
+        if (existing) {
+          return { entry: existing, created: false };
+        }
+        const nextStore = new JsonlSessionStore(config.dir, sessionId);
+        const recovered = await recoverAndPersistSession(nextStore, sessionId, ctx.logger);
+        const created = recovered.messages.length === 0;
+        const entry: LoadedSession = {
+          store: nextStore,
+          messages: [...recovered.messages],
+          persistedCount: recovered.persistedCount
+        };
+        // 仅在内存中预置 systemPrompt，直到出现首条真实对话消息时再懒落盘，避免空会话产生冗余文件
+        seedSystemPrompt(entry);
+        sessions.set(sessionId, entry);
+        return { entry, created };
+      };
 
-      ctx.onDispose(async () => {
-        await store.flush();
-      });
+      const ensureLoaded = async (sessionId: string): Promise<LoadedSession> => {
+        return (await loadSessionEntry(sessionId)).entry;
+      };
+
+      await loadSessionEntry(currentSessionId);
 
       const activity = new SessionActivity((error) => {
         ctx.logger.error("回合结束后的会话切换失败: " + (error instanceof Error ? error.message : String(error)));
       });
+
+      const resolveSessionId = (): string => activity.getTurnSessionId() ?? currentSessionId;
+
+      const getLoaded = (sessionId: string): LoadedSession => {
+        const entry = sessions.get(sessionId);
+        if (entry) {
+          return entry;
+        }
+        const fallback = sessions.get(currentSessionId);
+        if (fallback) {
+          return fallback;
+        }
+        const created: LoadedSession = {
+          store: new JsonlSessionStore(config.dir, sessionId),
+          messages: [],
+          persistedCount: 0
+        };
+        seedSystemPrompt(created);
+        sessions.set(sessionId, created);
+        return created;
+      };
+
+      ctx.onDispose(async () => {
+        await Promise.all([...sessions.values()].map((entry) => entry.store.flush()));
+      });
+
       ctx.provide(SessionServiceKey, {
-        withTurn: (run) => activity.withTurn(run),
+        async withTurn<T>(run: () => Promise<T>, targetSessionId?: string): Promise<T> {
+          const sid = targetSessionId ?? currentSessionId;
+          await ensureLoaded(sid);
+          try {
+            return await activity.withTurn(sid, run);
+          } finally {
+            // 仅在 activity.withTurn 退出（回合完全结束且 isTurnActive(sid) 为 false）后回收后台会话内存
+            if (sid !== currentSessionId && !activity.isTurnActive(sid)) {
+              const entry = sessions.get(sid);
+              if (entry) {
+                await entry.store.flush();
+                if (sid !== currentSessionId && !activity.isTurnActive(sid)) {
+                  sessions.delete(sid);
+                }
+              }
+            }
+          }
+        },
         deferSessionChange: (change) => activity.defer(change),
         getHistory() {
-          return messages;
+          return getLoaded(resolveSessionId()).messages;
         },
         append(message: ChatMessage) {
-          messages.push(message);
-          const toPersist = messages.slice(persistedCount);
-          persistedCount = messages.length;
-          const activeStore = store;
+          const entry = getLoaded(resolveSessionId());
+          entry.messages.push(message);
+          const toPersist = entry.messages.slice(entry.persistedCount);
+          entry.persistedCount = entry.messages.length;
+          const activeStore = entry.store;
           for (const msg of toPersist) {
             void activeStore.appendMessage(msg).catch((err: unknown) => {
               const errMsg = err instanceof Error ? err.message : String(err);
@@ -124,40 +192,41 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
           }
         },
         recordTurnEnd(event) {
-          const activeStore = store;
+          const entry = getLoaded(resolveSessionId());
+          const activeStore = entry.store;
           void activeStore.appendTurnEnd({ ...event, type: "turn_end" }).catch((err: unknown) => {
             const errMsg = err instanceof Error ? err.message : String(err);
             ctx.logger.error(`JSONL 回合诊断写入失败: ${errMsg}`);
           });
         },
         clear() {
-          activity.assertCanMutate();
-          messages.length = 0;
-          persistedCount = 0;
-          const activeStore = store;
-          seedSystemPrompt();
+          const sid = resolveSessionId();
+          activity.assertCanMutate(sid);
+          const entry = getLoaded(sid);
+          entry.messages.length = 0;
+          entry.persistedCount = 0;
+          const activeStore = entry.store;
+          seedSystemPrompt(entry);
           void activeStore.clear().catch((err: unknown) => {
             const msg = err instanceof Error ? err.message : String(err);
             ctx.logger.error(`JSONL 清空失败: ${msg}`);
           });
         },
         getSessionId() {
-          return currentSessionId;
+          return resolveSessionId();
         },
         getStorageDir() {
           return config.dir;
         },
         async readSessionEvents(targetSessionId) {
-          const targetStore = targetSessionId === currentSessionId
-            ? store
-            : new JsonlSessionStore(config.dir, targetSessionId);
+          const loaded = sessions.get(targetSessionId);
+          const targetStore = loaded?.store ?? new JsonlSessionStore(config.dir, targetSessionId);
           await targetStore.flush();
           return targetStore.readEvents();
         },
         async readSessionTimeline(targetSessionId) {
-          const targetStore = targetSessionId === currentSessionId
-            ? store
-            : new JsonlSessionStore(config.dir, targetSessionId);
+          const loaded = sessions.get(targetSessionId);
+          const targetStore = loaded?.store ?? new JsonlSessionStore(config.dir, targetSessionId);
           await targetStore.flush();
           return targetStore.readTimelineEvents();
         },
@@ -168,25 +237,31 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
               .filter((e) => e.isFile() && e.name.endsWith(".jsonl"))
               .map((e) => e.name.slice(0, -".jsonl".length))
               .filter((id) => SESSION_ID_PATTERN.test(id));
-            return [...new Set([currentSessionId, ...ids])];
+            return [...new Set([currentSessionId, ...sessions.keys(), ...ids])];
           } catch (err: unknown) {
             if (err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT") {
-              return [currentSessionId];
+              return [...new Set([currentSessionId, ...sessions.keys()])];
             }
             throw err;
           }
         },
         async getSessionMessages(targetSessionId: string) {
-          if (targetSessionId === currentSessionId) {
-            return [...messages];
+          const loaded = sessions.get(targetSessionId);
+          if (loaded) {
+            return [...loaded.messages];
           }
           const targetReport = await new JsonlSessionStore(config.dir, targetSessionId).recover();
           return targetReport.messages.length > 0 ? targetReport.messages : undefined;
         },
         async deleteSession(targetSessionId: string) {
           const validId = assertValidSessionId(targetSessionId);
-          if (validId === currentSessionId) {
+          if (validId === currentSessionId || activity.isTurnActive(validId)) {
             return false;
+          }
+          const loaded = sessions.get(validId);
+          if (loaded) {
+            await loaded.store.flush();
+            sessions.delete(validId);
           }
           try {
             await unlink(resolve(config.dir, `${validId}.jsonl`));
@@ -199,39 +274,59 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
           }
         },
         async switchSession(targetSessionId: string) {
-          return activity.mutate(async () => {
-            await store.flush();
-            const nextStore = new JsonlSessionStore(config.dir, targetSessionId);
-            const recovered = await recoverAndPersistSession(nextStore, targetSessionId, ctx.logger);
-            const created = recovered.messages.length === 0;
+          return activity.mutateSwitch(async () => {
+            const validId = assertValidSessionId(targetSessionId);
+            const oldId = currentSessionId;
+            const oldEntry = sessions.get(oldId);
+            if (oldEntry) {
+              await oldEntry.store.flush();
+            }
 
-            store = nextStore;
-            currentSessionId = targetSessionId;
-            messages.length = 0;
-            messages.push(...recovered.messages);
-            persistedCount = recovered.persistedCount;
-            seedSystemPrompt();
+            const existing = sessions.get(validId);
+            if (existing) {
+              currentSessionId = validId;
+              if (oldId !== currentSessionId && !activity.isTurnActive(oldId)) {
+                sessions.delete(oldId);
+              }
+              return {
+                sessionId: currentSessionId,
+                messages: [...existing.messages],
+                created: false
+              };
+            }
 
+            const { entry, created } = await loadSessionEntry(validId);
+            currentSessionId = validId;
+            if (oldId !== currentSessionId && !activity.isTurnActive(oldId)) {
+              sessions.delete(oldId);
+            }
             return {
               sessionId: currentSessionId,
-              messages: [...messages],
+              messages: [...entry.messages],
               created
             };
           });
         },
         async forkSession(newSessionId, upToIndex, options) {
           const activate = options?.activate !== false;
-          return activity.mutate(async () => {
-            await store.flush();
+          const runFork = async () => {
+            const sourceSessionId = resolveSessionId();
+            const sourceEntry = getLoaded(sourceSessionId);
+            await sourceEntry.store.flush();
             const validId = assertValidSessionId(newSessionId);
+            if (sessions.has(validId)) {
+              throw new Error(`目标分叉会话 '${validId}' 已存在，禁止覆盖`);
+            }
             const nextStore = new JsonlSessionStore(config.dir, validId);
             const existing = await nextStore.recover();
             if (existing.messages.length > 0) {
               throw new Error(`目标分叉会话 '${validId}' 已存在，禁止覆盖`);
             }
 
-            const sourceSessionId = currentSessionId;
-            const { messages: forkedMessages, forkedUpToIndex } = buildForkSlice(messages, upToIndex);
+            const { messages: forkedMessages, forkedUpToIndex } = buildForkSlice(
+              sourceEntry.messages,
+              upToIndex
+            );
 
             const shouldPersist = !activate || forkedMessages.some((m) => m.role !== "system");
             if (shouldPersist) {
@@ -242,11 +337,16 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
             }
 
             if (activate) {
-              store = nextStore;
+              const oldId = currentSessionId;
+              sessions.set(validId, {
+                store: nextStore,
+                messages: [...forkedMessages],
+                persistedCount: shouldPersist ? forkedMessages.length : 0
+              });
               currentSessionId = validId;
-              messages.length = 0;
-              messages.push(...forkedMessages);
-              persistedCount = shouldPersist ? forkedMessages.length : 0;
+              if (oldId !== currentSessionId && !activity.isTurnActive(oldId)) {
+                sessions.delete(oldId);
+              }
             }
 
             return {
@@ -255,7 +355,15 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
               forkedUpToIndex,
               messages: [...forkedMessages]
             };
-          }, !activate);
+          };
+
+          if (activate) {
+            return activity.mutateSwitch(async () => {
+              const sourceSessionId = resolveSessionId();
+              return activity.mutate(sourceSessionId, runFork, false);
+            });
+          }
+          return activity.mutate(resolveSessionId(), runFork, true);
         }
       });
     }

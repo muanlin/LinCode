@@ -12,12 +12,15 @@ import {
   formatAgentUsage,
   overviewTotals,
   formatArgsPreview,
+  formatExactTimestamp,
   formatModelDisplayName,
+  formatRelativeTime,
   formatThinkingLabel,
   isToolExpandable,
   isToolGroupCollapsed,
   mergeSlashCommandLists,
-  resolveToolDisplay
+  resolveToolDisplay,
+  sortSessionsByTime
   // @ts-expect-error 纯浏览器 ESM JS 模块，无 .d.ts 声明文件
 } from "../../src/web/public/formatters.js";
 
@@ -89,6 +92,26 @@ test("P22 Web 前端 ESM 纯函数单元测试 (formatters.js)", () => {
     name: string;
   }>;
   assert.ok(merged.some((c) => c.name === "/hooks"));
+
+  const now = Date.parse("2026-12-28T12:00:00.000Z");
+  assert.equal(formatRelativeTime("2026-12-28T11:59:30.000Z", now), "刚刚");
+  assert.equal(formatRelativeTime("2026-12-28T11:55:00.000Z", now), "5m");
+  assert.equal(formatRelativeTime("2026-12-27T21:00:00.000Z", now), "15h");
+  assert.equal(formatRelativeTime("2026-12-26T12:00:00.000Z", now), "2d");
+  assert.equal(formatRelativeTime("2026-09-28T12:00:00.000Z", now), "3mo");
+  assert.equal(formatRelativeTime("2025-12-28T12:00:00.000Z", now), "1y");
+  assert.equal(formatRelativeTime("", now), "");
+  assert.match(formatExactTimestamp("2026-12-28T12:00:00.000Z"), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+
+  const sorted = sortSessionsByTime([
+    { sessionId: "older", updatedAt: "2026-12-26T12:00:00.000Z", active: true },
+    { sessionId: "newest", updatedAt: "2026-12-28T11:00:00.000Z", active: false },
+    { sessionId: "middle", updatedAt: "2026-12-27T11:00:00.000Z", active: false }
+  ]);
+  assert.deepEqual(
+    sorted.map((s: { sessionId: string }) => s.sessionId),
+    ["newest", "middle", "older"]
+  );
 });
 
 test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失导出与零失效 DOM ID", () => {

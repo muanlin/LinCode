@@ -200,12 +200,16 @@ test("插件化 Agent 循环与计算工具测试", async (t) => {
       const session = runtime.getService(SessionServiceKey);
       const turn = runner.runTurn("开始");
       await ready.promise;
-      await assert.rejects(session.switchSession!("other"), /当前会话正在运行/);
+      // 会话进行中允许切换到其他会话，且原会话继续独立运行并在卸载时将取消终态写回原会话
+      const originId = session.getSessionId?.() ?? "default";
+      await session.switchSession!("other");
+      assert.equal(session.getSessionId?.(), "other");
       const unloaded = await runtime.unmount("agent-loop");
       assert.deepEqual(unloaded.errors, []);
       assert.equal((await turn).status, "cancelled");
-      assert.match(session.getHistory().at(-1)?.content ?? "", /已生成片段[\s\S]*生成已取消/);
-      await session.switchSession!("other");
+      const originMessages = await session.getSessionMessages!(originId);
+      assert.match(originMessages?.at(-1)?.content ?? "", /已生成片段[\s\S]*生成已取消/);
+      assert.equal(session.getSessionId?.(), "other");
     } finally {
       await runtime.shutdown();
     }

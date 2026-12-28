@@ -103,6 +103,24 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
         string,
         { mtimeMs: number; size: number; messageCount: number; preview: string; updatedAt: string }
       >();
+      const memoryUpdatedAtCache = new Map<string, { count: number; updatedAt: string }>();
+
+      const resolveMemoryUpdatedAt = (id: string, messages: readonly ChatMessage[]): string => {
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          const t = messages[i]?.time;
+          const stamp = t?.end ?? t?.start;
+          if (typeof stamp === "number" && Number.isFinite(stamp) && stamp > 0) {
+            return new Date(stamp).toISOString();
+          }
+        }
+        const cached = memoryUpdatedAtCache.get(id);
+        if (cached && cached.count === messages.length) {
+          return cached.updatedAt;
+        }
+        const updatedAt = new Date().toISOString();
+        memoryUpdatedAtCache.set(id, { count: messages.length, updatedAt });
+        return updatedAt;
+      };
 
       const loadSessionMessages = async (targetId: string): Promise<ChatMessage[]> => {
         const currentId = session.getSessionId?.() ?? "default";
@@ -166,6 +184,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           }
         }
         diskSummaryCache.delete(oldId);
+        memoryUpdatedAtCache.delete(oldId);
 
         await ctx.emit("session:active-deleted", { oldSessionId: oldId, newSessionId: result.sessionId });
         return result;
@@ -249,29 +268,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
           const allIds = await readAllSessionIds();
           const summaries: SessionSummary[] = [];
 
-          if (allIds.has(currentId)) {
-            const history = session.getHistory();
-            const hasNonSystem = history.some((m) => m.role !== "system");
-            let updatedAt: string | undefined;
-            try {
-              const st = await stat(resolve(sessionDir, `${currentId}.jsonl`));
-              updatedAt = st.mtime.toISOString();
-            } catch {
-              // 内存会话或尚未发出首条消息的懒落盘会话
-            }
-            if (hasNonSystem || updatedAt !== undefined) {
-              summaries.push({
-                sessionId: currentId,
-                messageCount: history.length,
-                updatedAt: updatedAt ?? new Date().toISOString(),
-                preview: buildPreview(history),
-                active: true
-              });
-            }
-          }
-
-          const otherIds = [...allIds].filter((id) => id !== currentId);
-          const loadOtherSummary = async (id: string): Promise<SessionSummary | undefined> => {
+          const loadSummaryForId = async (id: string, active: boolean): Promise<SessionSummary | undefined> => {
             const filePath = resolve(sessionDir, `${id}.jsonl`);
             try {
               const st = await stat(filePath);
@@ -280,10 +277,10 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                 if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
                   return {
                     sessionId: id,
-                    messageCount: cached.messageCount,
+                    messageCount: active ? session.getHistory().length : cached.messageCount,
                     updatedAt: cached.updatedAt,
                     preview: cached.preview,
-                    active: false
+                    active
                   };
                 }
                 const summary = await summarizeJsonlSessionFile(filePath, id);
@@ -291,7 +288,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                   return undefined;
                 }
                 const preview = formatPreviewText(summary.firstUserContent ?? summary.firstNonSystemContent);
-                const updatedAt = st.mtime.toISOString();
+                const updatedAt = summary.lastTimestamp ?? st.mtime.toISOString();
                 diskSummaryCache.set(id, {
                   mtimeMs: st.mtimeMs,
                   size: st.size,
@@ -301,10 +298,10 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
                 });
                 return {
                   sessionId: id,
-                  messageCount: summary.messageCount,
+                  messageCount: active ? session.getHistory().length : summary.messageCount,
                   updatedAt,
                   preview,
-                  active: false
+                  active
                 };
               }
             } catch (err: unknown) {
@@ -314,13 +311,26 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
               }
             }
 
-            // 仅当磁盘无对应 .jsonl（如 session-memory 内存后端）时才回退读取内存会话
+            // 仅当磁盘无对应 .jsonl（如 session-memory 内存后端或懒落盘活跃会话）时回退读取内存会话
+            if (active) {
+              const history = session.getHistory();
+              if (!history.some((m) => m.role !== "system")) {
+                return undefined;
+              }
+              return {
+                sessionId: id,
+                messageCount: history.length,
+                updatedAt: resolveMemoryUpdatedAt(id, history),
+                preview: buildPreview(history),
+                active: true
+              };
+            }
             const memMsgs = await session.getSessionMessages?.(id);
             if (memMsgs !== undefined) {
               return {
                 sessionId: id,
                 messageCount: memMsgs.length,
-                updatedAt: new Date().toISOString(),
+                updatedAt: resolveMemoryUpdatedAt(id, memMsgs),
                 preview: buildPreview(memMsgs),
                 active: false
               };
@@ -328,10 +338,18 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
             return undefined;
           };
 
+          if (allIds.has(currentId)) {
+            const currentSummary = await loadSummaryForId(currentId, true);
+            if (currentSummary) {
+              summaries.push(currentSummary);
+            }
+          }
+
+          const otherIds = [...allIds].filter((id) => id !== currentId);
           const BATCH_SIZE = 8;
           for (let i = 0; i < otherIds.length; i += BATCH_SIZE) {
             const batch = otherIds.slice(i, i + BATCH_SIZE);
-            const results = await Promise.all(batch.map(loadOtherSummary));
+            const results = await Promise.all(batch.map((id) => loadSummaryForId(id, false)));
             for (const item of results) {
               if (item) {
                 summaries.push(item);
@@ -344,12 +362,20 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
               diskSummaryCache.delete(cachedId);
             }
           }
+          for (const cachedId of memoryUpdatedAtCache.keys()) {
+            if (!allIds.has(cachedId)) {
+              memoryUpdatedAtCache.delete(cachedId);
+            }
+          }
 
           summaries.sort((a, b) => {
-            if (a.active !== b.active) {
-              return a.active ? -1 : 1;
+            const ta = Date.parse(a.updatedAt);
+            const tb = Date.parse(b.updatedAt);
+            if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) {
+              return tb - ta;
             }
-            return b.updatedAt.localeCompare(a.updatedAt);
+            const cmp = b.updatedAt.localeCompare(a.updatedAt);
+            return cmp !== 0 ? cmp : b.sessionId.localeCompare(a.sessionId);
           });
           return summaries;
         },
@@ -514,6 +540,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
             throw new Error(`会话 '${validId}' 不存在`);
           }
           diskSummaryCache.delete(validId);
+          memoryUpdatedAtCache.delete(validId);
           await ctx.emit("session:deleted", { sessionId: validId });
         },
 
@@ -525,6 +552,7 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
       const disposers: Disposer[] = [];
       ctx.onDispose(() => {
         diskSummaryCache.clear();
+        memoryUpdatedAtCache.clear();
         for (let i = disposers.length - 1; i >= 0; i -= 1) {
           disposers[i]!();
         }

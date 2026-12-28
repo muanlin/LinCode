@@ -156,7 +156,7 @@ test("P24 /doctor 诊断与 /cost Token 统计", async (t) => {
         assert.ok(costLines.some((l) => l.includes("子角色合计: runs=1, steps=2, tools=3, promptTokens=200, completionTokens=50, totalTokens=250")));
         assert.ok(costLines.some(l => l.includes("主模型与子角色合计 totalTokens=")));
 
-        session.switchSession?.("other-session");
+        await session.switchSession?.("other-session");
         const otherLines: string[] = [];
         await commands.execute("/cost", process.cwd(), {
           info: (m) => otherLines.push(m),

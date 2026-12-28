@@ -60,32 +60,55 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
 
     activate(ctx) {
       const rootDir = workspaceDir ?? process.cwd();
-      const snapshots = new TurnSnapshotManager({ workspaceDir: rootDir });
-      let currentPlan: TaskPlanSnapshot = {
-        steps: [],
-        updatedAt: new Date().toISOString()
+      const getSession = () => ctx.getOptional(SessionServiceKey);
+      let fallbackSessionId = getSession()?.getSessionId?.() ?? "default";
+      const resolveSid = (): string => getSession()?.getSessionId?.() ?? fallbackSessionId;
+
+      interface SessionTaskState {
+        plan: TaskPlanSnapshot;
+        fileChangesMap: Map<string, FileChangeDiffRecord>;
+        createdPathsSet: Set<string>;
+        snapshots: TurnSnapshotManager;
+      }
+
+      const sessionStates = new Map<string, SessionTaskState>();
+      const getTaskState = (sid = resolveSid()): SessionTaskState => {
+        let st = sessionStates.get(sid);
+        if (!st) {
+          st = {
+            plan: { steps: [], updatedAt: new Date().toISOString() },
+            fileChangesMap: new Map<string, FileChangeDiffRecord>(),
+            createdPathsSet: new Set<string>(),
+            snapshots: new TurnSnapshotManager({ workspaceDir: rootDir })
+          };
+          sessionStates.set(sid, st);
+        }
+        return st;
       };
-      const fileChangesMap = new Map<string, FileChangeDiffRecord>();
-      const createdPathsSet = new Set<string>();
+
       const restored = ctx.getRestoredState?.<{
         plan?: TaskPlanSnapshot;
         fileChanges?: FileChangeDiffRecord[];
         createdPaths?: string[];
       }>();
+      const initial = getTaskState(fallbackSessionId);
       if (restored?.plan) {
-        currentPlan = clonePlan(restored.plan);
+        initial.plan = clonePlan(restored.plan);
       }
       for (const ch of restored?.fileChanges ?? []) {
-        fileChangesMap.set(ch.path, { ...ch, diffLines: [...ch.diffLines] });
+        initial.fileChangesMap.set(ch.path, { ...ch, diffLines: [...ch.diffLines] });
       }
       for (const p of restored?.createdPaths ?? []) {
-        createdPathsSet.add(p);
+        initial.createdPathsSet.add(p);
       }
-      ctx.onSaveState?.(() => ({
-        plan: clonePlan(currentPlan),
-        fileChanges: cloneFileChanges([...fileChangesMap.values()]),
-        createdPaths: [...createdPathsSet]
-      }));
+      ctx.onSaveState?.(() => {
+        const st = getTaskState();
+        return {
+          plan: clonePlan(st.plan),
+          fileChanges: cloneFileChanges([...st.fileChangesMap.values()]),
+          createdPaths: [...st.createdPathsSet]
+        };
+      });
       const planListeners = new Set<(plan: TaskPlanSnapshot) => void>();
       const fileListeners = new Set<(changes: readonly FileChangeDiffRecord[]) => void>();
 
@@ -95,8 +118,8 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
           .replace(/^\.\//, "")
           .replace(/\/+$/, "");
 
-      const emitPlan = (): void => {
-        const snapshot = clonePlan(currentPlan);
+      const emitPlan = (sid = resolveSid()): void => {
+        const snapshot = clonePlan(getTaskState(sid).plan);
         for (const listener of [...planListeners]) {
           try {
             listener(snapshot);
@@ -107,8 +130,8 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
         void ctx.emit("task:plan:updated", snapshot).catch(() => {});
       };
 
-      const emitFileChanges = (): void => {
-        const list = cloneFileChanges([...fileChangesMap.values()]);
+      const emitFileChanges = (sid = resolveSid()): void => {
+        const list = cloneFileChanges([...getTaskState(sid).fileChangesMap.values()]);
         for (const listener of [...fileListeners]) {
           try {
             listener(list);
@@ -119,17 +142,19 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
         void ctx.emit("task:files:updated", list).catch(() => {});
       };
 
-      const emitCreatedPaths = (): void => {
-        void ctx.emit<readonly string[]>("task:created-paths:updated", [...createdPathsSet]).catch(() => {});
+      const emitCreatedPaths = (sid = resolveSid()): void => {
+        void ctx.emit<readonly string[]>("task:created-paths:updated", [...getTaskState(sid).createdPathsSet]).catch(() => {});
       };
 
       const service: TaskPlanService = {
         getPlan(): TaskPlanSnapshot {
-          return clonePlan(currentPlan);
+          return clonePlan(getTaskState().plan);
         },
 
         setPlan(goal: string | undefined, steps: readonly TaskStepItem[]): TaskPlanSnapshot {
-          currentPlan = {
+          const sid = resolveSid();
+          const st = getTaskState(sid);
+          st.plan = {
             goal: goal?.trim() ? goal.trim() : undefined,
             steps: steps.map((s, idx) => ({
               id: s.id.trim() || `step-${idx + 1}`,
@@ -139,16 +164,17 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
             })),
             updatedAt: new Date().toISOString()
           };
-          emitPlan();
-          return clonePlan(currentPlan);
+          emitPlan(sid);
+          return clonePlan(st.plan);
         },
 
         clearPlan(): void {
-          currentPlan = {
+          const sid = resolveSid();
+          getTaskState(sid).plan = {
             steps: [],
             updatedAt: new Date().toISOString()
           };
-          emitPlan();
+          emitPlan(sid);
         },
 
         onPlanChange(listener: (plan: TaskPlanSnapshot) => void): Disposer {
@@ -159,16 +185,18 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
         },
 
         getFileChanges(): readonly FileChangeDiffRecord[] {
-          return cloneFileChanges([...fileChangesMap.values()]);
+          return cloneFileChanges([...getTaskState().fileChangesMap.values()]);
         },
 
         recordFileChange(record: Omit<FileChangeDiffRecord, "updatedAt">): FileChangeDiffRecord {
+          const sid = resolveSid();
+          const st = getTaskState(sid);
           const normalizedPath = normalizeRel(record.path);
           let createdChanged = false;
-          if (record.kind === "create" && normalizedPath !== "" && !createdPathsSet.has(normalizedPath)) {
-            createdPathsSet.add(normalizedPath);
+          if (record.kind === "create" && normalizedPath !== "" && !st.createdPathsSet.has(normalizedPath)) {
+            st.createdPathsSet.add(normalizedPath);
             createdChanged = true;
-          } else if (record.kind === "delete" && normalizedPath !== "" && createdPathsSet.delete(normalizedPath)) {
+          } else if (record.kind === "delete" && normalizedPath !== "" && st.createdPathsSet.delete(normalizedPath)) {
             createdChanged = true;
           }
           const entry: FileChangeDiffRecord = {
@@ -178,46 +206,52 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
             updatedAt: new Date().toISOString()
           };
           // 保持最近变更文件靠前/更新位置
-          if (fileChangesMap.has(normalizedPath)) {
-            fileChangesMap.delete(normalizedPath);
+          if (st.fileChangesMap.has(normalizedPath)) {
+            st.fileChangesMap.delete(normalizedPath);
           }
-          fileChangesMap.set(normalizedPath, entry);
-          emitFileChanges();
+          st.fileChangesMap.set(normalizedPath, entry);
+          emitFileChanges(sid);
           if (createdChanged) {
-            emitCreatedPaths();
+            emitCreatedPaths(sid);
           }
           return { ...entry, diffLines: [...entry.diffLines] };
         },
 
         clearFileChanges(): void {
-          const hadCreated = createdPathsSet.size > 0;
-          createdPathsSet.clear();
+          const sid = resolveSid();
+          const st = getTaskState(sid);
+          const hadCreated = st.createdPathsSet.size > 0;
+          st.createdPathsSet.clear();
           if (hadCreated) {
-            emitCreatedPaths();
+            emitCreatedPaths(sid);
           }
-          if (fileChangesMap.size === 0) {
+          if (st.fileChangesMap.size === 0) {
             return;
           }
-          fileChangesMap.clear();
-          emitFileChanges();
+          st.fileChangesMap.clear();
+          emitFileChanges(sid);
         },
 
         getCreatedPaths(): readonly string[] {
-          return [...createdPathsSet];
+          return [...getTaskState().createdPathsSet];
         },
 
         recordCreatedPath(path: string): void {
+          const sid = resolveSid();
+          const st = getTaskState(sid);
           const norm = normalizeRel(path);
-          if (norm !== "" && !createdPathsSet.has(norm)) {
-            createdPathsSet.add(norm);
-            emitCreatedPaths();
+          if (norm !== "" && !st.createdPathsSet.has(norm)) {
+            st.createdPathsSet.add(norm);
+            emitCreatedPaths(sid);
           }
         },
 
         removeCreatedPath(path: string): void {
+          const sid = resolveSid();
+          const st = getTaskState(sid);
           const norm = normalizeRel(path);
-          if (norm !== "" && createdPathsSet.delete(norm)) {
-            emitCreatedPaths();
+          if (norm !== "" && st.createdPathsSet.delete(norm)) {
+            emitCreatedPaths(sid);
           }
         },
 
@@ -230,8 +264,6 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
       };
 
       ctx.provide(TaskPlanServiceKey, service);
-
-      const getSession = () => ctx.getOptional(SessionServiceKey);
 
       const restoreSessionMessages = (
         session: SessionService,
@@ -247,22 +279,27 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
         return [...session.getHistory()];
       };
 
-      ctx.on<{ userInput?: string }>("agent:turn:start", (ev) => {
-        snapshots.beginTurn(ev.userInput ?? "", getSession()?.getHistory().length ?? 0);
+      ctx.on<{ sessionId?: string; userInput?: string }>("agent:turn:start", (ev) => {
+        const sid = ev?.sessionId ?? resolveSid();
+        getTaskState(sid).snapshots.beginTurn(ev.userInput ?? "", getSession()?.getHistory().length ?? 0);
       });
 
-      ctx.on<{ name: string; rawArguments: string }>("agent:tool:start", async (ev) => {
+      ctx.on<{ sessionId?: string; name: string; rawArguments: string }>("agent:tool:start", async (ev) => {
+        const sid = ev?.sessionId ?? resolveSid();
         const paths = extractMutatedPathsFromToolArgs(ev.name, ev.rawArguments);
+        const st = getTaskState(sid);
         for (const p of paths) {
-          await snapshots.captureFileBefore(p);
+          await st.snapshots.captureFileBefore(p);
         }
       });
 
-      ctx.on("agent:turn:end", async () => {
-        await snapshots.commitTurn(getSession()?.getHistory() ?? []);
+      ctx.on<{ sessionId?: string }>("agent:turn:end", async (ev) => {
+        const sid = ev?.sessionId ?? resolveSid();
+        await getTaskState(sid).snapshots.commitTurn(getSession()?.getHistory() ?? []);
       });
 
       ctx.on<{
+        sessionId?: string;
         toolName?: string;
         artifacts?: ReadonlyArray<{
           readonly title?: string;
@@ -271,13 +308,15 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
           readonly path?: string;
         }>;
       }>("agent:artifact:created", (ev) => {
+        const sid = ev?.sessionId ?? resolveSid();
+        const st = getTaskState(sid);
         for (const art of ev.artifacts ?? []) {
           if (typeof art.path !== "string" || art.path.trim() === "") continue;
           const rawPath = art.path.trim();
           const relPath = isAbsolute(rawPath) ? relative(rootDir, rawPath) : rawPath;
           const normPath = normalizeRel(relPath);
           if (!normPath || normPath.startsWith("..")) continue;
-          const existing = fileChangesMap.get(normPath);
+          const existing = st.fileChangesMap.get(normPath);
           if (existing && (existing.addedLines > 0 || existing.removedLines > 0)) {
             continue;
           }
@@ -293,28 +332,51 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
         }
       });
 
-      ctx.on("session:switched", () => {
-        service.clearPlan();
-        service.clearFileChanges();
-        snapshots.clear();
+      ctx.on<{ sessionId?: string }>("session:switched", (ev) => {
+        fallbackSessionId = ev?.sessionId ?? getSession()?.getSessionId?.() ?? "default";
+        emitPlan(fallbackSessionId);
+        emitFileChanges(fallbackSessionId);
+        emitCreatedPaths(fallbackSessionId);
       });
-      ctx.on("session:cleared", () => {
-        service.clearPlan();
-        service.clearFileChanges();
-        snapshots.clear();
+      ctx.on<{ sessionId?: string }>("session:cleared", (ev) => {
+        const sid = ev?.sessionId ?? resolveSid();
+        const st = sessionStates.get(sid);
+        if (st) {
+          st.plan = { steps: [], updatedAt: new Date().toISOString() };
+          st.fileChangesMap.clear();
+          st.createdPathsSet.clear();
+          st.snapshots.clear();
+        }
+        emitPlan(sid);
+        emitFileChanges(sid);
+        emitCreatedPaths(sid);
       });
-      ctx.on("session:active-deleted", () => {
-        service.clearPlan();
-        service.clearFileChanges();
-        snapshots.clear();
+      ctx.on<{ oldSessionId?: string; newSessionId?: string }>("session:active-deleted", (ev) => {
+        if (ev?.oldSessionId) {
+          sessionStates.get(ev.oldSessionId)?.snapshots.clear();
+          sessionStates.delete(ev.oldSessionId);
+        }
+        fallbackSessionId = ev?.newSessionId ?? getSession()?.getSessionId?.() ?? "default";
+        emitPlan(fallbackSessionId);
+        emitFileChanges(fallbackSessionId);
+        emitCreatedPaths(fallbackSessionId);
+      });
+      ctx.on<{ sessionId?: string }>("session:deleted", (ev) => {
+        if (ev?.sessionId) {
+          sessionStates.get(ev.sessionId)?.snapshots.clear();
+          sessionStates.delete(ev.sessionId);
+        }
       });
 
       ctx.onDispose(() => {
         planListeners.clear();
         fileListeners.clear();
-        fileChangesMap.clear();
-        createdPathsSet.clear();
-        snapshots.clear();
+        for (const st of sessionStates.values()) {
+          st.fileChangesMap.clear();
+          st.createdPathsSet.clear();
+          st.snapshots.clear();
+        }
+        sessionStates.clear();
       });
 
       const tools = ctx.getOptional(ToolRegistryKey);
@@ -451,6 +513,7 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
             description: "回滚上一轮文件修改与对话（支持 /undo list | /undo --files）",
             usage: "/undo [list|--files]",
             async execute(cmdCtx) {
+              const snapshots = getTaskState().snapshots;
               const arg = cmdCtx.rawArgs.trim().toLowerCase();
               if (arg === "list") {
                 const list = snapshots.listUndo();
@@ -510,6 +573,7 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
             description: "重做最近一次 /undo 回滚的文件修改与对话",
             usage: "/redo [--files]",
             async execute(cmdCtx) {
+              const snapshots = getTaskState().snapshots;
               const arg = cmdCtx.rawArgs.trim().toLowerCase();
               const filesOnly = arg === "--files" || arg === "--files-only";
               const res = await snapshots.redo();

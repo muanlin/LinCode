@@ -2,7 +2,13 @@
  * LinCode Web UI 业务弹窗集合（与 cli-tui 模态视图逐项对齐）
  */
 
-import { formatAgentUsage, formatModelDisplayName, formatThinkingLabel } from "./formatters.js";
+import {
+  formatAgentUsage,
+  formatModelDisplayName,
+  formatRelativeTime,
+  formatThinkingLabel,
+  sortSessionsByTime
+} from "./formatters.js";
 import { showToast } from "./markdown.js";
 import { closeModal, getFilteredModalItems, openModal, renderModal } from "./modal-engine.js";
 import { api, post, state } from "./state.js";
@@ -13,6 +19,7 @@ const hooks = {
   onRefreshPlugins: async () => {},
   onReloadCurrentMessages: async () => {},
   onSwitchSession: async () => {},
+  onCreateSession: async () => {},
   onRenderSidebar: () => {}
 };
 
@@ -471,29 +478,37 @@ export async function openDiscoverModal(provider, pushHistory = true) {
 
 export async function openSessionsModal(pushHistory = false) {
   await hooks.onRefreshSessions();
+  const orderedSessions = sortSessionsByTime(state.sessions);
   openModal({
     title: "会话管理",
-    subtitle: `共 ${state.sessions.length} 个会话 · 当前：${state.sessionId}`,
+    subtitle: `共 ${orderedSessions.length} 个会话 · 当前：${state.sessionId}`,
     size: "large",
     searchable: true,
     searchPlaceholder: "搜索会话 ID 或摘要…",
-    items: state.sessions.map((s) => ({
-      id: s.sessionId,
-      label: (s.preview && s.preview.trim()) ? s.preview.trim() : s.sessionId,
-      description: `${s.sessionId} · ${s.messageCount} 条消息`,
-      badge: s.active ? "✓ 当前" : `${s.messageCount} 条`,
-      session: s
-    })),
-    footerHint: "点击会话切换；如需删除指定会话，建议在左侧会话行点击 ⋮ 菜单",
+    items: orderedSessions.map((s) => {
+      const rel = formatRelativeTime(s.updatedAt);
+      const isRunning = state.runningSessionIds?.has(s.sessionId);
+      const badge = isRunning
+        ? "执行中"
+        : s.active
+          ? "✓ 当前"
+          : rel || `${s.messageCount} 条`;
+      return {
+        id: s.sessionId,
+        label: (s.preview && s.preview.trim()) ? s.preview.trim() : s.sessionId,
+        description: `${s.sessionId} · ${s.messageCount} 条消息${rel ? ` · ${rel}` : ""}`,
+        badge,
+        session: s
+      };
+    }),
+    footerHint: "点击会话切换；支持在任务执行中切换或新建会话",
     actions: [
       {
         label: "+ 新建",
         onClick: async () => {
           try {
-            await post("/api/sessions", {});
             closeModal();
-            await hooks.onRefreshSessions();
-            await hooks.onReloadCurrentMessages();
+            await hooks.onCreateSession();
           } catch (err) {
             showToast(`新建会话失败: ${err.message}`, "error");
           }

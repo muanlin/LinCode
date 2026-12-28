@@ -20,6 +20,7 @@ export type ApprovalResolveReason = "user" | "session_memory" | "timeout" | "abo
 /** 广播给 Web 前端的挂起审批视图（approval:pending 事件载荷） */
 export interface PendingApprovalView {
   approvalId: string;
+  sessionId?: string | undefined;
   toolName: string;
   targetScope: string;
   summary: string;
@@ -34,6 +35,7 @@ export interface PendingApprovalView {
 /** approval:resolved 事件载荷 */
 export interface ApprovalResolvedEvent {
   approvalId: string;
+  sessionId?: string | undefined;
   approved: boolean;
   reason: ApprovalResolveReason;
 }
@@ -54,7 +56,7 @@ export class WebApprovalBridge {
   private readonly onPending: (item: PendingApprovalView) => void;
   private readonly onResolved: (ev: ApprovalResolvedEvent) => void;
   private readonly pendingMap = new Map<string, PendingEntry>();
-  private readonly sessionAlwaysAllowed = new Set<string>();
+  private readonly sessionAlwaysAllowed = new Map<string, Set<string>>();
   private disposed = false;
 
   constructor(options: WebApprovalBridgeOptions) {
@@ -63,16 +65,30 @@ export class WebApprovalBridge {
     this.onResolved = options.onResolved;
   }
 
-  /** 切换或清空会话时清除本会话内“始终允许”记忆 */
-  clearSessionMemory(): void {
-    this.sessionAlwaysAllowed.clear();
+  private getAllowedSet(sessionId?: string): Set<string> {
+    const key = sessionId ?? "default";
+    let set = this.sessionAlwaysAllowed.get(key);
+    if (!set) {
+      set = new Set<string>();
+      this.sessionAlwaysAllowed.set(key, set);
+    }
+    return set;
+  }
+
+  /** 清空指定会话（或全部会话）的“始终允许”记忆 */
+  clearSessionMemory(sessionId?: string): void {
+    if (sessionId !== undefined) {
+      this.sessionAlwaysAllowed.delete(sessionId);
+    } else {
+      this.sessionAlwaysAllowed.clear();
+    }
   }
 
   /**
    * 处理 ui:approval:request 事件：登记挂起审批并返回直到结案才 resolve 的 Promise。
    * 已卸载或信号已中止时立即拒绝，不产生挂起项。
    */
-  handleApprovalEvent(ev: ApprovalUiEvent): Promise<void> {
+  handleApprovalEvent(ev: ApprovalUiEvent, sessionId?: string): Promise<void> {
     if (this.disposed || ev.signal?.aborted) {
       ev.respond(false);
       return Promise.resolve();
@@ -81,12 +97,13 @@ export class WebApprovalBridge {
     if (
       !ev.request.requireExplicitConfirm &&
       !ev.request.suggestedRule &&
-      this.sessionAlwaysAllowed.has(ev.request.toolName)
+      this.getAllowedSet(sessionId).has(ev.request.toolName)
     ) {
       ev.respond(true);
       try {
         this.onResolved({
           approvalId: `session-${randomUUID()}`,
+          ...(sessionId ? { sessionId } : {}),
           approved: true,
           reason: "session_memory"
         });
@@ -99,6 +116,7 @@ export class WebApprovalBridge {
     const approvalId = randomUUID();
     const view: PendingApprovalView = {
       approvalId,
+      ...(sessionId ? { sessionId } : {}),
       toolName: ev.request.toolName,
       targetScope: ev.request.targetScope,
       summary: ev.request.summary,
@@ -141,7 +159,12 @@ export class WebApprovalBridge {
           ev.respond(approved);
         }
         try {
-          this.onResolved({ approvalId, approved, reason });
+          this.onResolved({
+            approvalId,
+            ...(view.sessionId ? { sessionId: view.sessionId } : {}),
+            approved,
+            reason
+          });
         } catch {
           // 观察者异常不阻断审批结案
         }
@@ -181,14 +204,28 @@ export class WebApprovalBridge {
       !entry.view.requireExplicitConfirm &&
       !entry.view.suggestedRule
     ) {
-      this.sessionAlwaysAllowed.add(entry.view.toolName);
+      this.getAllowedSet(entry.view.sessionId).add(entry.view.toolName);
     }
     entry.settle(approved, "user", scope);
     return true;
   }
 
-  listPending(): PendingApprovalView[] {
-    return [...this.pendingMap.values()].map((entry) => entry.view);
+  listPending(sessionId?: string): PendingApprovalView[] {
+    const all = [...this.pendingMap.values()].map((entry) => entry.view);
+    if (sessionId === undefined) {
+      return all;
+    }
+    return all.filter((item) => !item.sessionId || item.sessionId === sessionId);
+  }
+
+  listPendingSessionIds(): string[] {
+    const ids = new Set<string>();
+    for (const entry of this.pendingMap.values()) {
+      if (entry.view.sessionId) {
+        ids.add(entry.view.sessionId);
+      }
+    }
+    return [...ids];
   }
 
   /** 幂等卸载清理：所有挂起审批以拒绝结案，绝不留下悬空 Promise */

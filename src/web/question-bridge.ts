@@ -13,6 +13,7 @@ export type QuestionResolveReason = "user" | "timeout" | "aborted" | "disposed";
 /** 广播给 Web 前端的挂起提问视图（question:pending 事件载荷） */
 export interface PendingQuestionView {
   questionId: string;
+  sessionId?: string | undefined;
   questions: readonly QuestionPromptItem[];
   timeoutMs: number;
 }
@@ -20,6 +21,7 @@ export interface PendingQuestionView {
 /** question:resolved 事件载荷 */
 export interface QuestionResolvedEvent {
   questionId: string;
+  sessionId?: string | undefined;
   answered: boolean;
   reason: QuestionResolveReason;
 }
@@ -52,7 +54,7 @@ export class WebQuestionBridge {
    * 处理 ui:question:request 事件：登记挂起提问并返回直到结案才 resolve 的 Promise。
    * 已卸载、信号已中止或问题列表为空时立即 respond(null)。
    */
-  handleQuestionEvent(ev: QuestionUiEvent): Promise<void> {
+  handleQuestionEvent(ev: QuestionUiEvent, sessionId?: string): Promise<void> {
     if (this.disposed || ev.signal?.aborted || ev.request.questions.length === 0) {
       ev.respond(null);
       return Promise.resolve();
@@ -61,6 +63,7 @@ export class WebQuestionBridge {
     const questionId = randomUUID();
     const view: PendingQuestionView = {
       questionId,
+      ...(sessionId ? { sessionId } : {}),
       questions: ev.request.questions,
       timeoutMs: this.timeoutMs
     };
@@ -89,6 +92,7 @@ export class WebQuestionBridge {
         try {
           this.onResolved({
             questionId,
+            ...(view.sessionId ? { sessionId: view.sessionId } : {}),
             answered: answers !== null,
             reason
           });
@@ -128,8 +132,22 @@ export class WebQuestionBridge {
     return true;
   }
 
-  listPending(): PendingQuestionView[] {
-    return [...this.pendingMap.values()].map((entry) => entry.view);
+  listPending(sessionId?: string): PendingQuestionView[] {
+    const all = [...this.pendingMap.values()].map((entry) => entry.view);
+    if (sessionId === undefined) {
+      return all;
+    }
+    return all.filter((item) => !item.sessionId || item.sessionId === sessionId);
+  }
+
+  listPendingSessionIds(): string[] {
+    const ids = new Set<string>();
+    for (const entry of this.pendingMap.values()) {
+      if (entry.view.sessionId) {
+        ids.add(entry.view.sessionId);
+      }
+    }
+    return [...ids];
   }
 
   /** 幂等卸载清理：所有挂起提问以 null 结案，绝不留下悬空 Promise */

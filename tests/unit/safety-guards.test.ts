@@ -326,7 +326,7 @@ describe("循环守卫", () => {
       const instructions = runtime.getService(AgentInstructionRegistryKey);
       const args = { command: "npm test" };
       const fire = (n: number, toolName = "run_command", ok = true) =>
-        probe.emit("agent:tool:result", { callId: `c${n}`, toolName, args, ok, executed: true });
+        probe.emit("agent:tool:result", { sessionId: "s1", callId: `c${n}`, toolName, args, ok, executed: true });
 
       await fire(1);
       await fire(2);
@@ -346,7 +346,7 @@ describe("循环守卫", () => {
 
       // 等待类工具成功后结束计数
       await fire(6);
-      await probe.emit("agent:tool:result", { callId: "w", toolName: "wait_for_job", args: { jobId: "j" }, ok: true, executed: true });
+      await probe.emit("agent:tool:result", { sessionId: "s1", callId: "w", toolName: "wait_for_job", args: { jobId: "j" }, ok: true, executed: true });
       await fire(7);
       assert.equal((await instructions.collect({ sessionId: "s1", mode: "build", input: "x" }, 4000)).length, 0);
     } finally {
@@ -555,6 +555,7 @@ describe("就近指令提示", () => {
       ]);
       const instructions = runtime.getService(AgentInstructionRegistryKey);
       await probe.emit("agent:tool:result", {
+        sessionId: "s1",
         callId: "n1",
         toolName: "read_file",
         args: { path: "pkg/a.ts" },

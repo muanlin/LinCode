@@ -42,23 +42,39 @@ export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfi
       const activity = new SessionActivity((error) => {
         ctx.logger.error("回合结束后的会话切换失败: " + (error instanceof Error ? error.message : String(error)));
       });
+
+      const resolveSessionId = (): string => activity.getTurnSessionId() ?? currentSessionId;
+      const ensureSession = (sid: string): ChatMessage[] => {
+        let list = sessions.get(sid);
+        if (!list) {
+          list = buildInitialMessages();
+          sessions.set(sid, list);
+        }
+        return list;
+      };
+
       ctx.provide(SessionServiceKey, {
-        withTurn: (run) => activity.withTurn(run),
+        withTurn<T>(run: () => Promise<T>, targetSessionId?: string): Promise<T> {
+          const sid = targetSessionId ?? currentSessionId;
+          ensureSession(sid);
+          return activity.withTurn(sid, run);
+        },
         deferSessionChange: (change) => activity.defer(change),
         getHistory() {
-          return sessions.get(currentSessionId)!;
+          return ensureSession(resolveSessionId());
         },
         append(message: ChatMessage) {
-          sessions.get(currentSessionId)!.push(message);
+          ensureSession(resolveSessionId()).push(message);
         },
         clear() {
-          activity.assertCanMutate();
-          const list = sessions.get(currentSessionId)!;
+          const sid = resolveSessionId();
+          activity.assertCanMutate(sid);
+          const list = ensureSession(sid);
           list.length = 0;
           list.push(...buildInitialMessages());
         },
         getSessionId() {
-          return currentSessionId;
+          return resolveSessionId();
         },
         listSessionIds() {
           return [...sessions.keys()];
@@ -68,13 +84,13 @@ export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfi
           return list ? [...list] : undefined;
         },
         deleteSession(targetSessionId: string) {
-          if (targetSessionId === currentSessionId) {
+          if (targetSessionId === currentSessionId || activity.isTurnActive(targetSessionId)) {
             return false;
           }
           return sessions.delete(targetSessionId);
         },
         async switchSession(targetSessionId: string) {
-          return activity.mutate(async () => {
+          return activity.mutateSwitch(async () => {
             if (!/^[a-zA-Z0-9_-]+$/.test(targetSessionId)) {
               throw new Error(`非法的 sessionId '${targetSessionId}'，仅允许字母、数字、下划线与连字符`);
             }
@@ -92,13 +108,13 @@ export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfi
         },
         async forkSession(newSessionId, upToIndex, options) {
           const activate = options?.activate !== false;
-          return activity.mutate(async () => {
+          const runFork = async () => {
             const validId = assertValidSessionId(newSessionId);
             if (sessions.has(validId)) {
               throw new Error(`目标分叉会话 '${validId}' 已存在，禁止覆盖`);
             }
-            const sourceSessionId = currentSessionId;
-            const sourceMessages = sessions.get(sourceSessionId)!;
+            const sourceSessionId = resolveSessionId();
+            const sourceMessages = ensureSession(sourceSessionId);
             const { messages: forkedMessages, forkedUpToIndex } = buildForkSlice(
               sourceMessages,
               upToIndex
@@ -113,7 +129,11 @@ export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfi
               forkedUpToIndex,
               messages: [...forkedMessages]
             };
-          }, !activate);
+          };
+          if (activate) {
+            return activity.mutateSwitch(() => activity.mutate(resolveSessionId(), runFork, false));
+          }
+          return activity.mutate(resolveSessionId(), runFork, true);
         }
       });
     }

@@ -12,9 +12,12 @@ import {
   overviewTotals,
   parseJsonObject,
   formatArgsPreview,
+  formatExactTimestamp,
   formatModelDisplayName,
+  formatRelativeTime,
   formatThinkingLabel,
-  mergeSlashCommandLists
+  mergeSlashCommandLists,
+  sortSessionsByTime
 } from "./formatters.js";
 import {
   $,
@@ -95,6 +98,7 @@ configureModals({
   onRefreshPlugins: refreshPlugins,
   onReloadCurrentMessages: reloadCurrentMessages,
   onSwitchSession: switchSession,
+  onCreateSession: createNewTaskSession,
   onRenderSidebar: renderSidebar
 });
 
@@ -360,8 +364,21 @@ function setConnection(online) {
   dot.title = online ? "SSE 已连接" : "SSE 重连中…";
 }
 
+function syncDesktopRunningState() {
+  try {
+    const anyRunning = Boolean(state.isRunning || (state.runningSessionIds && state.runningSessionIds.size > 0));
+    window.chrome?.webview?.postMessage({ type: "lincode:desktop-state", isRunning: anyRunning });
+  } catch {
+    /* 非桌面宿主环境忽略 */
+  }
+}
+
 function setRunning(running) {
   state.isRunning = running;
+  if (state.sessionId) {
+    if (running) state.runningSessionIds.add(state.sessionId);
+    else state.runningSessionIds.delete(state.sessionId);
+  }
   const bar = $("pulse-bar");
   clearInterval(state.pulseTimer);
   if (running) {
@@ -385,11 +402,7 @@ function setRunning(running) {
   renderHeaderAndMeta();
   renderOverviewTelemetry();
   renderSessionDrawer();
-  try {
-    window.chrome?.webview?.postMessage({ type: "lincode:desktop-state", isRunning: Boolean(running) });
-  } catch {
-    /* 非桌面宿主环境忽略 */
-  }
+  syncDesktopRunningState();
 }
 
 // ── 工具显示与 Transcript 1:1 渲染（由 transcript.js 提供） ───────
@@ -920,10 +933,7 @@ async function runSlashCommand(rawLine) {
     return;
   }
   if (cmd === "/new") {
-    selectSession((await post("/api/sessions", {})).sessionId);
-    await refreshSessions();
-    await refreshState();
-    await reloadCurrentMessages();
+    await createNewTaskSession();
     return;
   }
   if (cmd === "/fork") {
@@ -1000,6 +1010,85 @@ async function runSlashCommand(rawLine) {
 
 // ── 数据刷新与 SSE 订阅 ──────────────────────────────────────────
 let stateRequest = 0;
+let sessionSwitchSeq = 0;
+let switchingSession = false;
+const MAX_IDLE_SESSION_CACHE = 20;
+
+function trimSessionCache() {
+  if (state.sessionCache.size <= MAX_IDLE_SESSION_CACHE) return;
+  const idleKeys = [];
+  for (const key of state.sessionCache.keys()) {
+    if (key !== state.sessionId && !state.runningSessionIds.has(key)) {
+      idleKeys.push(key);
+    }
+  }
+  while (state.sessionCache.size > MAX_IDLE_SESSION_CACHE && idleKeys.length > 0) {
+    state.sessionCache.delete(idleKeys.shift());
+  }
+}
+
+function saveCurrentSessionSnapshot() {
+  if (!state.sessionId) return;
+  const chatInput = $("chat-input");
+  const draftText = chatInput ? String(chatInput.value || "") : "";
+  state.sessionCache.set(state.sessionId, {
+    entries: state.entries,
+    sessionTitle: state.sessionTitle,
+    turnStartMs: state.turnStartMs,
+    turnStepTokens: state.turnStepTokens || 0,
+    sessionTotalTokens: state.sessionTotalTokens || 0,
+    sessionElapsedMs: state.sessionElapsedMs || 0,
+    lastTokens: state.lastTokens || 0,
+    optimisticTurnPending: Boolean(state.optimisticTurnPending),
+    taskPlan: state.taskPlan ?? { steps: [], updatedAt: "" },
+    fileDiffs: state.fileDiffs ?? [],
+    collapsedToolGroups: new Set(state.collapsedToolGroups),
+    expandedToolGroups: new Set(state.expandedToolGroups),
+    draftText
+  });
+  trimSessionCache();
+}
+
+function restoreSessionDraft(sid) {
+  const chatInput = $("chat-input");
+  if (!chatInput) return;
+  const draft = state.sessionCache.get(sid)?.draftText ?? "";
+  chatInput.value = draft;
+  autoResizeInput();
+}
+
+function restoreSessionSnapshot(sid) {
+  const snap = state.sessionCache.get(sid);
+  if (!snap) return false;
+  state.entries = snap.entries ?? [];
+  state.sessionTitle = snap.sessionTitle ?? "";
+  state.turnStartMs = snap.turnStartMs ?? 0;
+  state.turnStepTokens = snap.turnStepTokens ?? 0;
+  state.sessionTotalTokens = snap.sessionTotalTokens ?? 0;
+  state.sessionElapsedMs = snap.sessionElapsedMs ?? 0;
+  state.lastTokens = snap.lastTokens ?? 0;
+  state.optimisticTurnPending = Boolean(snap.optimisticTurnPending);
+  state.taskPlan = snap.taskPlan ?? { steps: [], updatedAt: "" };
+  state.fileDiffs = snap.fileDiffs ?? [];
+  state.collapsedToolGroups = snap.collapsedToolGroups instanceof Set ? new Set(snap.collapsedToolGroups) : new Set();
+  state.expandedToolGroups = snap.expandedToolGroups instanceof Set ? new Set(snap.expandedToolGroups) : new Set();
+  return true;
+}
+
+function syncPendingDockForCurrentSession() {
+  const sid = state.sessionId;
+  state.pendingApprovals = (state.allPendingApprovals ?? []).filter((a) => !a.sessionId || a.sessionId === sid);
+  state.pendingQuestions = (state.allPendingQuestions ?? []).filter((q) => !q.sessionId || q.sessionId === sid);
+  if (state.pendingQuestions.length > 0) {
+    const firstQ = state.pendingQuestions[0];
+    if (!state.questionDraft || state.questionDraft.questionId !== firstQ.questionId) {
+      initQuestionDraft(firstQ);
+    }
+  } else {
+    state.questionDraft = null;
+  }
+}
+
 function selectSession(id) {
   if (id === state.sessionId) return;
   if (state.sessionId !== "") {
@@ -1010,6 +1099,7 @@ function selectSession(id) {
   if (Array.isArray(state.sessions) && state.sessions.length > 0) {
     state.sessions = state.sessions.map((s) => ({ ...s, active: s.sessionId === id }));
   }
+  syncPendingDockForCurrentSession();
   state.subagents = [];
   state.subagentBudget = null;
   renderSidebar();
@@ -1037,8 +1127,28 @@ async function refreshState() {
   }
   state.panels = data.panels ?? [];
   state.settingsSections = data.settingsSections ?? [];
+  state.runningSessionIds = new Set(Array.isArray(data.runningSessionIds) ? data.runningSessionIds : []);
+  state.pendingApprovalSessionIds = new Set(
+    Array.isArray(data.pendingApprovalSessionIds) ? data.pendingApprovalSessionIds : []
+  );
+  state.pendingQuestionSessionIds = new Set(
+    Array.isArray(data.pendingQuestionSessionIds) ? data.pendingQuestionSessionIds : []
+  );
   state.pendingApprovals = data.pendingApprovals ?? [];
   state.pendingQuestions = data.pendingQuestions ?? [];
+  state.allPendingApprovals = [
+    ...(state.allPendingApprovals ?? []).filter(
+      (a) => a.sessionId && a.sessionId !== state.sessionId && state.pendingApprovalSessionIds.has(a.sessionId)
+    ),
+    ...state.pendingApprovals
+  ];
+  state.allPendingQuestions = [
+    ...(state.allPendingQuestions ?? []).filter(
+      (q) => q.sessionId && q.sessionId !== state.sessionId && state.pendingQuestionSessionIds.has(q.sessionId)
+    ),
+    ...state.pendingQuestions
+  ];
+  syncPendingDockForCurrentSession();
   if (data.contextPressure) {
     state.maxContextTokens = data.contextPressure.maxContextTokens || 128000;
     state.contextTokens = data.contextPressure.estimatedTokens ?? 0;
@@ -1074,13 +1184,19 @@ async function refreshSessions() {
     const data = await api("/api/sessions");
     if (request !== sessionsRequest) return;
     const activeId = data.currentSessionId || state.sessionId;
-    if (data.currentSessionId && data.currentSessionId !== state.sessionId) {
+    if (Array.isArray(data.runningSessionIds)) {
+      state.runningSessionIds = new Set(data.runningSessionIds);
+    }
+    if (data.currentSessionId && data.currentSessionId !== state.sessionId && !switchingSession) {
+      saveCurrentSessionSnapshot();
       selectSession(data.currentSessionId);
+      restoreSessionDraft(data.currentSessionId);
       void refreshState();
     }
     state.sessions = (data.sessions ?? []).map((s) => ({ ...s, active: s.sessionId === activeId }));
     state.sessionsLoaded = true;
     renderSessionDrawer();
+    syncDesktopRunningState();
   } catch {
     state.sessionsLoaded = true;
     renderSessionDrawer();
@@ -1328,15 +1444,29 @@ async function deleteSessionById(sessionId) {
 
 async function createNewTaskSession() {
   pluginsViewOpen = false;
+  const reqSeq = ++sessionSwitchSeq;
+  switchingSession = true;
   try {
-    selectSession((await post("/api/sessions", {})).sessionId);
+    saveCurrentSessionSnapshot();
+    const res = await post("/api/sessions", {});
+    if (reqSeq !== sessionSwitchSeq) return;
+    saveCurrentSessionSnapshot();
+    selectSession(res.sessionId);
+    loadHistoryIntoEntries([]);
+    restoreSessionDraft(res.sessionId);
+    setRunning(false);
     await refreshSessions();
-    await reloadCurrentMessages();
+    if (reqSeq !== sessionSwitchSeq) return;
+    await refreshState();
     syncViewMode();
     if (window.innerWidth < 900) toggleDrawer(false);
     $("chat-input")?.focus();
   } catch (err) {
     showToast(`新建任务失败: ${err?.message || err}`, "error");
+  } finally {
+    if (reqSeq === sessionSwitchSeq) {
+      switchingSession = false;
+    }
   }
 }
 
@@ -1414,11 +1544,7 @@ function renderSessionDrawer() {
   // 过滤已归档会话，并按更新时间稳定排序（不因选中某个会话而强行置顶跳行）
   const archivedSet = getArchivedSessionSet();
   const visibleSessions = state.sessions.filter((s) => !archivedSet.has(s.sessionId));
-  const stableSorted = [...visibleSessions].sort((a, b) => {
-    const timeCmp = String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
-    if (timeCmp !== 0) return timeCmp;
-    return String(b.sessionId || "").localeCompare(String(a.sessionId || ""));
-  });
+  const stableSorted = sortSessionsByTime(visibleSessions);
   const filtered = kw
     ? stableSorted.filter((s) => s.sessionId.toLowerCase().includes(kw) || (s.preview ?? "").toLowerCase().includes(kw))
     : stableSorted;
@@ -1433,15 +1559,28 @@ function renderSessionDrawer() {
   }
   for (const s of filtered) {
     const isCurrent = Boolean(s.active || s.sessionId === state.sessionId);
+    const isSessionRunning = Boolean(
+      state.runningSessionIds?.has(s.sessionId) || (isCurrent && state.isRunning)
+    );
+    const isSessionPending = Boolean(
+      state.pendingApprovalSessionIds?.has(s.sessionId) ||
+        state.pendingQuestionSessionIds?.has(s.sessionId)
+    );
     const li = el(
       "li",
       `session-item${isCurrent && !pluginsViewOpen ? " active" : ""}${isCurrent && pluginsViewOpen ? " is-current" : ""}`
     );
     const title = (s.preview && s.preview.trim()) ? s.preview.trim() : `会话 ${s.sessionId.slice(0, 8)}`;
-    li.title = title;
+    const relTime = formatRelativeTime(s.updatedAt);
+    const exactTime = formatExactTimestamp(s.updatedAt);
+    li.title = exactTime ? `${title}\n更新于 ${exactTime}` : title;
     li.append(el("div", "session-item-title", title));
-    if (isCurrent && state.isRunning) {
+    if (isSessionPending) {
+      li.append(el("span", "session-pending-badge", "待确认"));
+    } else if (isSessionRunning) {
       li.append(el("span", "session-running-badge", "执行中"));
+    } else if (relTime) {
+      li.append(el("span", "session-item-time", relTime));
     }
     li.addEventListener("click", () => {
       closeContextMenu();
@@ -1531,16 +1670,36 @@ async function switchSession(sessionId) {
     closePluginsPage();
     return;
   }
+  const reqSeq = ++sessionSwitchSeq;
+  switchingSession = true;
   try {
+    saveCurrentSessionSnapshot();
     const res = await post(`/api/sessions/${encodeURIComponent(sessionId)}/switch`);
+    if (reqSeq !== sessionSwitchSeq) return;
+    saveCurrentSessionSnapshot();
     pluginsViewOpen = false;
     selectSession(res.sessionId);
     setStatusMsg("");
-    loadHistoryIntoEntries(res.messages ?? []);
+    const targetRunning = state.runningSessionIds?.has(res.sessionId) ?? false;
+    if (targetRunning && restoreSessionSnapshot(res.sessionId)) {
+      setRunning(true);
+      renderTranscript();
+      renderSidebar();
+      syncViewMode();
+    } else {
+      loadHistoryIntoEntries(res.messages ?? []);
+      setRunning(targetRunning);
+    }
+    restoreSessionDraft(res.sessionId);
     await refreshSessions();
+    if (reqSeq !== sessionSwitchSeq) return;
     await refreshState();
   } catch (err) {
     showToast(`会话切换失败: ${err.message}`, "error");
+  } finally {
+    if (reqSeq === sessionSwitchSeq) {
+      switchingSession = false;
+    }
   }
 }
 
@@ -1592,7 +1751,242 @@ const SSE_EVENTS = [
   "subagent:failed", "subagent:cancelled"
 ];
 
+function getOrCreateBgSnapshot(sid) {
+  let snap = state.sessionCache.get(sid);
+  if (!snap) {
+    snap = {
+      entries: [],
+      sessionTitle: "",
+      turnStartMs: Date.now(),
+      turnStepTokens: 0,
+      sessionTotalTokens: 0,
+      sessionElapsedMs: 0,
+      lastTokens: 0,
+      optimisticTurnPending: false,
+      taskPlan: { steps: [], updatedAt: "" },
+      fileDiffs: [],
+      collapsedToolGroups: new Set(),
+      expandedToolGroups: new Set()
+    };
+    state.sessionCache.set(sid, snap);
+  }
+  return snap;
+}
+
+function handleBackgroundSseEvent(name, data, evSid) {
+  const snap = getOrCreateBgSnapshot(evSid);
+  switch (name) {
+    case "agent:turn:start":
+      state.runningSessionIds.add(evSid);
+      snap.turnStartMs = Date.now();
+      snap.turnStepTokens = 0;
+      if (!snap.sessionTitle && data.userInput) {
+        const line = String(data.userInput).replace(/\s+/g, " ").trim();
+        snap.sessionTitle = line.length > 36 ? `${line.slice(0, 33)}...` : line;
+      }
+      if (snap.optimisticTurnPending) {
+        snap.optimisticTurnPending = false;
+        const lastUser = [...snap.entries].reverse().find((e) => e.kind === "user" && e.optimistic);
+        if (lastUser) {
+          lastUser.text = data.userInput ?? lastUser.text;
+          lastUser.turnStartMs = snap.turnStartMs;
+          delete lastUser.optimistic;
+        } else {
+          snap.entries.push({ kind: "user", text: data.userInput ?? "", turnStartMs: snap.turnStartMs });
+        }
+        if (!snap.entries.some((e) => e.kind === "thinking")) {
+          snap.entries.push({ kind: "thinking", text: "⟳ 正在请求模型..." });
+        }
+      } else {
+        snap.entries.push({ kind: "user", text: data.userInput ?? "", turnStartMs: snap.turnStartMs });
+        snap.entries.push({ kind: "thinking", text: "⟳ 正在请求模型..." });
+      }
+      renderSessionDrawer();
+      syncDesktopRunningState();
+      void refreshSessions();
+      break;
+    case "agent:text:delta": {
+      snap.entries = snap.entries.filter((e) => e.kind !== "thinking");
+      const prevReasoning = [...snap.entries].reverse().find((e) => e.kind === "reasoning" && !e.endedAt);
+      if (prevReasoning) prevReasoning.endedAt = Date.now();
+      const last = snap.entries[snap.entries.length - 1];
+      if (last && last.kind === "assistant" && last.step === data.step) {
+        last.text += data.delta ?? "";
+      } else {
+        snap.entries.push({ kind: "assistant", step: data.step, text: data.delta ?? "" });
+      }
+      break;
+    }
+    case "agent:reasoning:delta": {
+      snap.entries = snap.entries.filter((e) => e.kind !== "thinking");
+      const now = Date.now();
+      const last = snap.entries[snap.entries.length - 1];
+      if (last && last.kind === "reasoning" && last.step === data.step) {
+        last.text += data.delta ?? "";
+        last.endedAt = now;
+      } else {
+        snap.entries.push({ kind: "reasoning", step: data.step, text: data.delta ?? "", startedAt: now, endedAt: now });
+      }
+      break;
+    }
+    case "agent:step:end":
+      if (data.usage?.totalTokens) {
+        snap.turnStepTokens = (snap.turnStepTokens || 0) + data.usage.totalTokens;
+      }
+      break;
+    case "agent:tool:start": {
+      snap.entries = snap.entries.filter((e) => e.kind !== "thinking");
+      const prevReasoning = [...snap.entries].reverse().find((e) => e.kind === "reasoning" && !e.endedAt);
+      if (prevReasoning) prevReasoning.endedAt = Date.now();
+      snap.entries.push({
+        kind: "tool",
+        callId: data.callId,
+        name: data.name,
+        rawArguments: data.rawArguments ?? "",
+        argsPreview: formatArgsPreview(data.rawArguments ?? ""),
+        status: "running",
+        startedAt: Date.now(),
+        collapsed: true
+      });
+      break;
+    }
+    case "agent:tool:end": {
+      const target = [...snap.entries].reverse().find((e) => e.kind === "tool" && e.callId === data.callId);
+      if (target) {
+        target.status = data.ok ? "ok" : "error";
+        target.elapsedMs = target.startedAt ? Date.now() - target.startedAt : undefined;
+        target.fullOutput = data.fullOutput ?? data.outputPreview ?? "";
+        target.subagentReceipt = parseJsonObject(target.fullOutput)?.subagentReceipt;
+        const compact = target.fullOutput.replace(/\r?\n/g, " ⏎ ").trim();
+        target.resultPreview = compact.length > 72 ? `${compact.slice(0, 69)}...` : (compact || "done");
+      }
+      break;
+    }
+    case "agent:artifact:created":
+      if (Array.isArray(data.artifacts) && data.artifacts.length > 0) {
+        snap.entries.push({
+          kind: "artifact",
+          callId: data.callId,
+          toolName: data.toolName,
+          artifacts: data.artifacts
+        });
+      }
+      break;
+    case "agent:question:answered":
+      if (data.content) {
+        snap.entries.push({ kind: "note", level: "", text: data.content });
+      }
+      break;
+    case "agent:turn:steered":
+      if (data.content) {
+        snap.entries.push({ kind: "user", text: data.content });
+      }
+      break;
+    case "policy:decision":
+      if (data.decision === "deny" && data.reason) {
+        snap.entries.push({ kind: "note", level: "warn", text: `⚠ 策略拦截 [${data.toolName}]: ${data.reason}` });
+      }
+      break;
+    case "agent:turn:end":
+    case "web:turn:error": {
+      state.runningSessionIds.delete(evSid);
+      const savedDraft = snap.draftText ?? "";
+      if (savedDraft) {
+        state.sessionCache.set(evSid, { draftText: savedDraft });
+      } else {
+        state.sessionCache.delete(evSid);
+      }
+      renderSessionDrawer();
+      syncDesktopRunningState();
+      void refreshSessions();
+      break;
+    }
+    case "task:plan:updated":
+      snap.taskPlan = data;
+      break;
+    case "task:files:updated":
+      snap.fileDiffs = Array.isArray(data) ? data : (data.files ?? []);
+      break;
+    default:
+      break;
+  }
+}
+
 function handleSseEvent(name, data) {
+  const evSid = data && typeof data === "object" && !Array.isArray(data) && typeof data.sessionId === "string"
+    ? data.sessionId
+    : undefined;
+  if (name === "approval:pending") {
+    if (!state.allPendingApprovals.some((a) => a.approvalId === data.approvalId)) {
+      state.allPendingApprovals = [...(state.allPendingApprovals ?? []), data];
+    }
+    if (evSid) state.pendingApprovalSessionIds.add(evSid);
+    if (!evSid || evSid === state.sessionId) {
+      if (!state.pendingApprovals.some((a) => a.approvalId === data.approvalId)) {
+        state.pendingApprovals.push(data);
+        state.dockSelectedIdx = 0;
+        syncViewMode();
+      }
+    }
+    renderSessionDrawer();
+    return;
+  }
+  if (name === "approval:resolved") {
+    state.allPendingApprovals = (state.allPendingApprovals ?? []).filter((a) => a.approvalId !== data.approvalId);
+    if (evSid && !state.allPendingApprovals.some((a) => a.sessionId === evSid)) {
+      state.pendingApprovalSessionIds.delete(evSid);
+    }
+    if (!evSid || evSid === state.sessionId) {
+      state.pendingApprovals = state.pendingApprovals.filter((a) => a.approvalId !== data.approvalId);
+      state.dockSelectedIdx = 0;
+      if (data.reason !== "session_memory") {
+        state.entries.push({ kind: "note", level: "", text: `ℹ 审批已${data.approved ? "批准" : "拒绝"}（${data.reason}）` });
+      }
+      renderTranscript();
+    }
+    renderSessionDrawer();
+    return;
+  }
+  if (name === "question:pending") {
+    if (!state.allPendingQuestions.some((q) => q.questionId === data.questionId)) {
+      state.allPendingQuestions = [...(state.allPendingQuestions ?? []), data];
+    }
+    if (evSid) state.pendingQuestionSessionIds.add(evSid);
+    if (!evSid || evSid === state.sessionId) {
+      if (!state.pendingQuestions.some((q) => q.questionId === data.questionId)) {
+        state.pendingQuestions.push(data);
+        if (!state.questionDraft || state.questionDraft.questionId !== data.questionId) {
+          initQuestionDraft(data);
+        }
+        syncViewMode();
+      }
+    }
+    renderSessionDrawer();
+    return;
+  }
+  if (name === "question:resolved") {
+    state.allPendingQuestions = (state.allPendingQuestions ?? []).filter((q) => q.questionId !== data.questionId);
+    if (evSid && !state.allPendingQuestions.some((q) => q.sessionId === evSid)) {
+      state.pendingQuestionSessionIds.delete(evSid);
+    }
+    if (!evSid || evSid === state.sessionId) {
+      state.pendingQuestions = state.pendingQuestions.filter((q) => q.questionId !== data.questionId);
+      if (state.questionDraft?.questionId === data.questionId) state.questionDraft = null;
+      syncPendingDockForCurrentSession();
+      syncViewMode();
+    }
+    renderSessionDrawer();
+    return;
+  }
+  if (
+    evSid &&
+    evSid !== state.sessionId &&
+    (name.startsWith("agent:") || name === "web:turn:error" || name === "task:plan:updated" || name === "task:files:updated" || name === "policy:decision")
+  ) {
+    handleBackgroundSseEvent(name, data, evSid);
+    return;
+  }
+
   switch (name) {
     case "agent:turn:start":
       state.turnStartMs = Date.now();
@@ -1624,6 +2018,7 @@ function handleSseEvent(name, data) {
       state.userScrolledUp = false;
       renderTranscript();
       renderSidebar();
+      void refreshSessions();
       break;
 
     case "agent:text:delta": {
@@ -1840,7 +2235,7 @@ function handleSseEvent(name, data) {
       break;
 
     case "task:files:updated":
-      state.fileDiffs = data ?? [];
+      state.fileDiffs = Array.isArray(data) ? data : (data?.files ?? []);
       if (state.fileDiffs.length > 0) state.selectedFileIndex = 0;
       renderSidebar();
       break;
@@ -1861,9 +2256,31 @@ function handleSseEvent(name, data) {
 
     case "session:switched":
     case "session:forked":
+      void refreshSessions();
+      if (!switchingSession) {
+        void refreshState();
+      }
+      break;
+
     case "session:deleted":
+    case "session:active-deleted": {
+      const removedId = name === "session:active-deleted" ? data?.oldSessionId : data?.sessionId;
+      if (removedId) {
+        state.sessionCache.delete(removedId);
+        state.runningSessionIds.delete(removedId);
+        state.pendingApprovalSessionIds.delete(removedId);
+        state.pendingQuestionSessionIds.delete(removedId);
+        state.allPendingApprovals = (state.allPendingApprovals ?? []).filter((a) => a.sessionId !== removedId);
+        state.allPendingQuestions = (state.allPendingQuestions ?? []).filter((q) => q.sessionId !== removedId);
+      }
+      void refreshSessions();
+      if (!switchingSession) {
+        void refreshState();
+      }
+      break;
+    }
+
     case "session:cleared":
-    case "session:active-deleted":
       void refreshSessions();
       void refreshState();
       break;
@@ -2082,7 +2499,9 @@ async function handleSelectedFiles(fileList) {
 async function sendCurrentInput() {
   if (state.isRunning) {
     try {
-      const res = await post("/api/chat/cancel");
+      const res = await post("/api/chat/cancel", {
+        ...(state.sessionId ? { sessionId: state.sessionId } : {})
+      });
       if (!res || res.cancelled === false) {
         state.optimisticTurnPending = false;
         state.entries = state.entries.filter((e) => e.kind !== "thinking");
@@ -2170,6 +2589,7 @@ async function sendCurrentInput() {
 
     await post("/api/chat/turn", {
       input,
+      ...(state.sessionId ? { sessionId: state.sessionId } : {}),
       ...(attachments.length > 0 ? { attachments } : {})
     });
   } catch (err) {
@@ -4267,6 +4687,11 @@ function bindEvents() {
   $("session-filter")?.addEventListener("input", renderSessionDrawer);
   $("drawer-new-session")?.addEventListener("click", () => void createNewTaskSession());
   $("ws-new-task-btn")?.addEventListener("click", () => void createNewTaskSession());
+  setInterval(() => {
+    if (document.visibilityState === "visible" && $("context-menu")?.classList.contains("hidden")) {
+      renderSessionDrawer();
+    }
+  }, 60_000);
   $("drawer-sessions-modal")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     openProjectContextMenu(ev.currentTarget);
