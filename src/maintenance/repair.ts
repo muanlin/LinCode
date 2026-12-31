@@ -15,7 +15,7 @@ import {
   mergeWorkspaceAppConfig,
   validateWorkspaceStoragePaths
 } from "../config/workspace-config.ts";
-import { runDoctorDiagnostics, type DoctorCheckItem } from "../diagnostics/doctor.ts";
+import { runDoctorDiagnostics, type DoctorCheckItem } from "./doctor.ts";
 import { loadDisabledPluginIds, scanLocalPluginFiles } from "../runtime/plugin-discovery.ts";
 import { summarizeJsonlSessionFile } from "../storage/jsonl-store.ts";
 import { createBackup } from "./backup.ts";
@@ -686,8 +686,4 @@ export function formatRepairDiagnosisLines(diag: RepairDiagnosis): string[] {
     lines.push("", "诊断结论: 系统健康，无需修复。");
   }
   return lines;
-}
-
-export async function writeCleanDefaultFile(targetPath: string, data: unknown): Promise<void> {
-  await atomicWriteBuffer(targetPath, `${JSON.stringify(data, null, 2)}\n`);
 }

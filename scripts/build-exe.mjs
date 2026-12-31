@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
+import { APP_VERSION } from "../src/version.ts";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const seaWorkDir = resolve(rootDir, "dist-sea");
@@ -92,9 +93,14 @@ async function main() {
     external: []
   });
 
-  // 3. 写入 sea-config.json 并生成 SEA Blob
+  // 3. 写入 build-meta.json 与 sea-config.json 并生成 SEA Blob
   const blobPath = resolve(seaWorkDir, "sea-prep.blob");
-  const assets = collectAssets();
+  const buildMetaPath = resolve(seaWorkDir, "build-meta.json");
+  writeFileSync(buildMetaPath, JSON.stringify({ version: APP_VERSION }, null, 2), "utf-8");
+  const assets = {
+    ...collectAssets(),
+    "build-meta.json": buildMetaPath
+  };
   const seaConfigPath = resolve(seaWorkDir, "sea-config.json");
   writeFileSync(
     seaConfigPath,

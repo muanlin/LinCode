@@ -275,4 +275,55 @@ test("通用参数化更新器", async (t) => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  await t.test("checkForUpdates 不将同基线 -wip/-dev 开发版误判为落后于正式版", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-upd-dev-"));
+    const cacheFile = join(dir, "cache.json");
+    const mockRelease = (tag: string) =>
+      (async () => new Response(JSON.stringify({ tag_name: tag, body: "notes" }), { status: 200 })) as typeof fetch;
+
+    try {
+      const wipSame = await checkForUpdates({
+        productName: "LinCode",
+        currentVersion: "1.8.0-wip.0.13",
+        repo: "muanlin/LinCode",
+        cacheFile,
+        forceCheck: true,
+        fetchImpl: mockRelease("v1.8.0")
+      });
+      assert.equal(wipSame.hasUpdate, false);
+
+      const devSame = await checkForUpdates({
+        productName: "LinCode",
+        currentVersion: "1.8.0-dev.gf795465",
+        repo: "muanlin/LinCode",
+        cacheFile,
+        forceCheck: true,
+        fetchImpl: mockRelease("v1.8.0")
+      });
+      assert.equal(devSame.hasUpdate, false);
+
+      const wipOlder = await checkForUpdates({
+        productName: "LinCode",
+        currentVersion: "1.8.0-wip.0.13",
+        repo: "muanlin/LinCode",
+        cacheFile,
+        forceCheck: true,
+        fetchImpl: mockRelease("v1.8.1")
+      });
+      assert.equal(wipOlder.hasUpdate, true);
+
+      const rcOlder = await checkForUpdates({
+        productName: "LinCode",
+        currentVersion: "1.8.0-rc.1",
+        repo: "muanlin/LinCode",
+        cacheFile,
+        forceCheck: true,
+        fetchImpl: mockRelease("v1.8.0")
+      });
+      assert.equal(rcOlder.hasUpdate, true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

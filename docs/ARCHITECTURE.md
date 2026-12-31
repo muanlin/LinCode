@@ -19,11 +19,11 @@ flowchart TD
 
   subgraph App["组合根与应用装配层"]
     Bootstrap["src/bootstrap.ts + src/catalog.ts<br/>(配置合并 / CLI 解析 / 内置插件目录)"]
-    Config["src/config/* + src/ui/* + src/diagnostics/*"]
+    Config["src/config/* + src/ui/* + src/maintenance/*"]
   end
 
   subgraph Domain["可复用领域能力库"]
-    Libs["src/model/* · src/tools/* · src/storage/* · src/context/*<br/>src/subagent/* · src/rag/* · src/ui/* · src/web/*"]
+    Libs["src/model/* · src/tools/* · src/storage/* · src/context/*<br/>src/subagent/* · src/ui/* · src/web/*"]
   end
 
   subgraph Plugins["可插拔业务插件层（47 个内置插件 + 外部/npm 插件）"]
@@ -71,7 +71,7 @@ flowchart LR
   subgraph Governance["工具与治理层"]
     Policy["PolicyServiceKey<br/>(policy-mode / readonly / local)"]
     Tools["ToolRegistryKey & ToolExecutorKey<br/>(tools)"]
-    ToolPlugins["tool-* / mcp-client / rag-basic / plugin-builder"]
+    ToolPlugins["tool-* / mcp-client"]
   end
 
   subgraph Orchestration["推理与编排层"]
@@ -190,7 +190,7 @@ sequenceDiagram
 | :--- | :--- | :--- |
 | 01 微内核与运行时 | [01-runtime.md](modules/01-runtime.md) | `src/runtime/*`, `src/contracts/plugin.ts`, `src/sdk.ts`, `src/bootstrap.ts`, `src/catalog.ts` |
 | 02 配置解析与装配 | [02-config.md](modules/02-config.md) | `src/config/*`, `src/core/yaml-parser.ts`, `configs/*` |
-| 03 插件管理与热挂载 | [03-plugin-management.md](modules/03-plugin-management.md) | `src/runtime/{plugin-discovery,package-loader,plugin-validator}.ts`, `src/plugins/{plugin-manager,plugin-builder/*}.ts` |
+| 03 插件管理与热挂载 | [03-plugin-management.md](modules/03-plugin-management.md) | `src/runtime/{plugin-discovery,package-loader}.ts`, `src/maintenance/*`, `src/plugins/{plugin-manager,updater}.ts` |
 | 04 模型接入与切换 | [04-models.md](modules/04-models.md) | `src/model/*`, `src/contracts/model.ts`, `src/plugins/model-manager/*` |
 | 05 循环、上下文与轨迹 | [05-agent-loop-and-context.md](modules/05-agent-loop-and-context.md) | `src/context/*`, `src/storage/trajectory-recorder.ts`, `src/plugins/{agent-loop,context-basic,compaction-basic,task-plan,trajectory}.ts` |
 | 06 工具、沙箱与 MCP | [06-tools-and-sandbox.md](modules/06-tools-and-sandbox.md) | `src/tools/*`, `src/contracts/tool.ts`, `src/plugins/{tools,tool-*,sandbox-*,mcp-client}.ts` |

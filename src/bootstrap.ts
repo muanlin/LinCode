@@ -38,8 +38,8 @@ import { parseSessionExportArgs, runSessionExport, SESSION_EXPORT_USAGE } from "
 import { resolveLinCodePackageRoot } from "./core/package-root.ts";
 import { isSeaRuntime } from "./core/sea-assets.ts";
 import { createPathAttachments } from "./context/attachments.ts";
-import { formatDoctorReportLines, runDoctorDiagnostics } from "./diagnostics/doctor.ts";
-import { assertSupportedNodeVersion } from "./diagnostics/node-version.ts";
+import { formatDoctorReportLines, runDoctorDiagnostics } from "./maintenance/doctor.ts";
+import { assertSupportedNodeVersion } from "./maintenance/node-version.ts";
 import { findLatestSessionId } from "./storage/jsonl-store.ts";
 import {
   createMaintenanceProductProfile,

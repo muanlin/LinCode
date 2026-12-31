@@ -1,13 +1,14 @@
 /**
- * LinCode Web UI 对话流与工具分组 1:1 渲染模块（零 innerHTML 安全渲染）
+ * LinCode Web UI 对话流与工具语义聚合渲染模块（零 innerHTML 安全渲染）
  */
 
 import {
   formatArgsPreview,
+  formatToolActionLabel,
   isToolExpandable,
-  isToolGroupCollapsed as checkToolGroupCollapsed,
   parseJsonObject,
-  resolveToolDisplay
+  resolveToolDisplay,
+  summarizeToolGroup
 } from "./formatters.js";
 import { $, el, renderSafeMarkdown, showToast } from "./markdown.js";
 import { downloadWorkspaceFile, state } from "./state.js";
@@ -26,205 +27,202 @@ export function configureTranscript(config = {}) {
   }
 }
 
-function isToolGroupCollapsed(group) {
-  return checkToolGroupCollapsed(group, state.collapsedToolGroups, state.expandedToolGroups);
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function createActionIconSvg(kind, size = 14) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", `action-icon action-icon-${kind}`);
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+
+  const add = (tag, attrs) => {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    svg.append(node);
+  };
+
+  if (kind === "terminal") {
+    add("rect", { x: 3, y: 4, width: 18, height: 16, rx: 2.5 });
+    add("path", { d: "m7.5 9.5 3 2.5-3 2.5" });
+    add("path", { d: "M12.5 14.5h4" });
+  } else if (kind === "edit") {
+    add("path", { d: "M12 20h9" });
+    add("path", { d: "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" });
+  } else if (kind === "search") {
+    add("circle", { cx: 11, cy: 11, r: 7 });
+    add("path", { d: "m20 20-3.5-3.5" });
+  } else if (kind === "agent") {
+    add("circle", { cx: 12, cy: 6, r: 2.5 });
+    add("circle", { cx: 6, cy: 18, r: 2.5 });
+    add("circle", { cx: 18, cy: 18, r: 2.5 });
+    add("path", { d: "M10.8 8.2 7.2 15.8" });
+    add("path", { d: "M13.2 8.2 16.8 15.8" });
+  } else if (kind === "chevron") {
+    add("path", { d: "m9 18 6-6-6-6" });
+  } else {
+    add("path", { d: "M4 21v-7" });
+    add("path", { d: "M4 10V3" });
+    add("path", { d: "M12 21v-9" });
+    add("path", { d: "M12 8V3" });
+    add("path", { d: "M20 21v-5" });
+    add("path", { d: "M20 12V3" });
+    add("path", { d: "M1 14h6" });
+    add("path", { d: "M9 8h6" });
+    add("path", { d: "M17 16h6" });
+  }
+  return svg;
 }
 
-function buildToolBoxNode(entry) {
-  if (entry.name === "question" && entry.status !== "error") {
-    const args = parseJsonObject(entry.rawArguments);
-    const qCount = Array.isArray(args?.questions) ? Math.max(1, args.questions.length) : 1;
-    const wrap = el("div", "tui-question-summary");
-    const ns = "http://www.w3.org/2000/svg";
-    const icon = document.createElementNS(ns, "svg");
-    icon.setAttribute("class", "q-summary-icon");
-    icon.setAttribute("viewBox", "0 0 24 24");
-    icon.setAttribute("width", "14");
-    icon.setAttribute("height", "14");
-    icon.setAttribute("fill", "none");
-    icon.setAttribute("stroke", "currentColor");
-    icon.setAttribute("stroke-width", "1.9");
-    icon.setAttribute("stroke-linecap", "round");
-    icon.setAttribute("stroke-linejoin", "round");
-    icon.setAttribute("aria-hidden", "true");
-    const circle = document.createElementNS(ns, "circle");
-    circle.setAttribute("cx", "12");
-    circle.setAttribute("cy", "12");
-    circle.setAttribute("r", "10");
-    const p1 = document.createElementNS(ns, "path");
-    p1.setAttribute("d", "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3");
-    const p2 = document.createElementNS(ns, "path");
-    p2.setAttribute("d", "M12 17h.01");
-    icon.append(circle, p1, p2);
+function buildQuestionSummaryNode(entry) {
+  const args = parseJsonObject(entry.rawArguments);
+  const qCount = Array.isArray(args?.questions) ? Math.max(1, args.questions.length) : 1;
+  const wrap = el("div", "tui-question-summary");
+  const icon = document.createElementNS(SVG_NS, "svg");
+  icon.setAttribute("class", "q-summary-icon");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("width", "14");
+  icon.setAttribute("height", "14");
+  icon.setAttribute("fill", "none");
+  icon.setAttribute("stroke", "currentColor");
+  icon.setAttribute("stroke-width", "1.9");
+  icon.setAttribute("stroke-linecap", "round");
+  icon.setAttribute("stroke-linejoin", "round");
+  icon.setAttribute("aria-hidden", "true");
+  const circle = document.createElementNS(SVG_NS, "circle");
+  circle.setAttribute("cx", "12");
+  circle.setAttribute("cy", "12");
+  circle.setAttribute("r", "10");
+  const p1 = document.createElementNS(SVG_NS, "path");
+  p1.setAttribute("d", "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3");
+  const p2 = document.createElementNS(SVG_NS, "path");
+  p2.setAttribute("d", "M12 17h.01");
+  icon.append(circle, p1, p2);
 
-    const head = el("button", "q-summary-toggle");
-    head.type = "button";
-    head.append(icon);
-    if (entry.status === "running") {
-      head.append(el("span", "", `正在等待回答 ${qCount} 个问题…`));
-      wrap.append(head);
-      return wrap;
-    }
-    const sec = entry.elapsedMs !== undefined ? ` · ${(entry.elapsedMs / 1000).toFixed(1)}s` : "";
-    head.append(el("span", "", `已提问 ${qCount} 个问题${sec}`));
-    const expandable = isToolExpandable(entry);
-    if (expandable) {
-      const chev = el("span", "q-summary-chev", entry.collapsed ? "›" : "⌄");
-      head.append(chev);
-      head.addEventListener("click", () => {
-        entry.collapsed = !entry.collapsed;
-        renderTranscript();
-      });
-    }
+  const head = el("button", "q-summary-toggle");
+  head.type = "button";
+  head.append(icon);
+  if (entry.status === "running") {
+    head.append(el("span", "", `正在等待回答 ${qCount} 个问题…`));
     wrap.append(head);
-    if (expandable && !entry.collapsed && entry.fullOutput) {
-      const detail = el("div", "q-detail", entry.fullOutput);
-      wrap.append(detail);
-    }
     return wrap;
   }
-
-  const resolved = resolveToolDisplay(entry);
-  const box = el("div", "tui-tool-box");
-  const top = el("div", "tui-tool-top");
-  top.append(el("span", "box-branch", "╭─"), el("span", "tool-gear", "⚙"), el("span", "tool-fn", entry.name));
-  if (resolved.headerArgs) {
-    top.append(el("span", "tool-args", `(${resolved.headerArgs})`));
-  }
-  box.append(top);
-  const dispatch = parseJsonObject(entry.rawArguments);
-  if (dispatch?.runId && Number.isInteger(dispatch.revision) && typeof dispatch.action === "string" &&
-      typeof dispatch.direction === "string") {
-    const decision = el("div", "ov-agent-run");
-    decision.append(el("strong", "", "主模型决策 · " + dispatch.action),
-      el("div", "", dispatch.direction));
-    box.append(decision);
-  }
-
-  if (entry.status === "running") {
-    const mid = el("div", "tui-tool-mid");
-    mid.append(el("span", "box-branch", "╰─"), el("span", "", "⟳"), el("span", "dim-text", "running..."));
-    box.append(mid);
-    return box;
-  }
-
+  const sec = entry.elapsedMs !== undefined ? ` · ${(entry.elapsedMs / 1000).toFixed(1)}s` : "";
+  head.append(el("span", "", `已提问 ${qCount} 个问题${sec}`));
   const expandable = isToolExpandable(entry);
-  const elapsed = entry.elapsedMs !== undefined ? ` (${entry.elapsedMs}ms)` : "";
-  const statusIcon = el("span", entry.status === "ok" ? "stat-add" : "stat-del", entry.status === "ok" ? "✓" : "✗");
-
-  if (expandable && !entry.collapsed && resolved.expandableText) {
-    const mid = el("div", "tui-tool-mid");
-    mid.append(el("span", "box-branch", "├─"), statusIcon);
-    if (resolved.collapsedSuffix) mid.append(el("span", "dim-text", resolved.collapsedSuffix));
-    if (elapsed) mid.append(el("span", "dim-text", elapsed));
-    const toggle = el("button", "tui-tool-toggle", "[Ctrl+O 收起]");
-    toggle.addEventListener("click", () => {
-      entry.collapsed = true;
+  if (expandable) {
+    const chev = createActionIconSvg("chevron", 12);
+    chev.classList.add("inline-chev");
+    if (!entry.collapsed) chev.classList.add("open");
+    head.append(chev);
+    head.addEventListener("click", () => {
+      entry.collapsed = !entry.collapsed;
       renderTranscript();
     });
-    mid.append(toggle);
-    box.append(mid);
+  }
+  wrap.append(head);
+  if (expandable && !entry.collapsed && entry.fullOutput) {
+    wrap.append(el("div", "q-detail", entry.fullOutput));
+  }
+  return wrap;
+}
 
-    const body = el("div", "tui-tool-expanded");
+function buildCompactToolItem(entry) {
+  const resolved = resolveToolDisplay(entry);
+  const action = formatToolActionLabel(entry.name, entry.rawArguments);
+  const iconKind = action.category === "command"
+    ? "terminal"
+    : action.category === "edit"
+      ? "edit"
+      : action.category === "agent"
+        ? "agent"
+        : action.category === "search"
+          ? "search"
+          : "tool";
+
+  const item = el("div", `activity-tool-item status-${entry.status || "ok"}`);
+  const expandable = isToolExpandable(entry);
+  const row = el(expandable ? "button" : "div", `activity-tool-row${expandable ? " clickable" : ""}`);
+  if (expandable) row.type = "button";
+
+  const left = el("span", "activity-tool-left");
+  left.append(createActionIconSvg(iconKind, 13));
+  left.append(el("span", "activity-tool-verb", action.verb));
+  if (action.target) {
+    const targetSpan = el("span", "activity-tool-target", action.target);
+    targetSpan.title = action.target;
+    left.append(targetSpan);
+  }
+  row.append(left);
+
+  const right = el("span", "activity-tool-right");
+  if (entry.status === "running") {
+    right.append(el("span", "activity-tool-spinner"));
+  } else {
+    if (entry.elapsedMs !== undefined && entry.elapsedMs >= 100) {
+      right.append(el("span", "activity-tool-time", `${(entry.elapsedMs / 1000).toFixed(1)}s`));
+    }
+    right.append(el("span", `activity-tool-status ${entry.status === "ok" ? "ok" : "err"}`, entry.status === "ok" ? "✓" : "✗"));
+    if (expandable) {
+      const chev = createActionIconSvg("chevron", 12);
+      chev.classList.add("inline-chev");
+      if (!entry.collapsed) chev.classList.add("open");
+      right.append(chev);
+    }
+  }
+  row.append(right);
+
+  if (expandable) {
+    row.addEventListener("click", () => {
+      entry.collapsed = !entry.collapsed;
+      renderTranscript();
+    });
+  }
+  item.append(row);
+
+  const dispatch = parseJsonObject(entry.rawArguments);
+  if (
+    dispatch?.runId &&
+    Number.isInteger(dispatch.revision) &&
+    typeof dispatch.action === "string" &&
+    typeof dispatch.direction === "string"
+  ) {
+    const decision = el("div", "ov-agent-run activity-dispatch-note");
+    decision.append(
+      el("strong", "", `主模型决策 · ${dispatch.action}`),
+      el("div", "", dispatch.direction)
+    );
+    item.append(decision);
+  }
+
+  if (expandable && !entry.collapsed && resolved.expandableText) {
+    const out = el("div", "activity-tool-output");
     const lines = resolved.expandableText.replace(/\r\n/g, "\n").split("\n").slice(0, 80);
     for (let i = 0; i < lines.length; i++) {
       const lineText = lines[i];
-      const row = el("div", "tui-tool-line");
-      if (entry.status !== "ok") row.classList.add("err");
+      const lRow = el("div", "tui-tool-line");
+      if (entry.status !== "ok") lRow.classList.add("err");
       else if (resolved.colorizeDiff) {
-        if (lineText.startsWith("+") && !lineText.startsWith("+++")) row.classList.add("add");
-        else if (lineText.startsWith("-") && !lineText.startsWith("---")) row.classList.add("del");
-        else if (lineText.startsWith("@@")) row.classList.add("hunk");
+        if (lineText.startsWith("+") && !lineText.startsWith("+++")) lRow.classList.add("add");
+        else if (lineText.startsWith("-") && !lineText.startsWith("---")) lRow.classList.add("del");
+        else if (lineText.startsWith("@@")) lRow.classList.add("hunk");
       }
       if (resolved.showLineNumbers) {
-        row.append(el("span", "ln", String(i + 1)));
+        lRow.append(el("span", "ln", String(i + 1)));
       }
-      row.append(el("span", "", lineText || " "));
-      body.append(row);
+      lRow.append(el("span", "", lineText || " "));
+      out.append(lRow);
     }
-    box.append(body);
-
-    const bot = el("div", "tui-tool-mid");
-    bot.append(el("span", "box-branch", "╰─"), el("span", "dim-text", "end"));
-    box.append(bot);
-    return box;
+    item.append(out);
   }
 
-  const bot = el("div", "tui-tool-mid");
-  bot.append(
-    el("span", "box-branch", "╰─"),
-    statusIcon,
-    el("span", entry.status === "ok" ? "dim-text" : "error-text", entry.resultPreview || "done")
-  );
-  if (resolved.collapsedSuffix) bot.append(el("span", "dim-text", resolved.collapsedSuffix));
-  if (elapsed) bot.append(el("span", "dim-text", elapsed));
-  if (expandable) {
-    const toggle = el("button", "tui-tool-toggle", "[Ctrl+O 展开]");
-    toggle.addEventListener("click", () => {
-      entry.collapsed = false;
-      renderTranscript();
-    });
-    bot.append(toggle);
-  }
-  box.append(bot);
-  return box;
-}
-
-function buildToolGroupNode(group) {
-  const groupId = group[0].callId;
-  const collapsed = isToolGroupCollapsed(group);
-  const runningTool = [...group].reverse().find((t) => t.status === "running");
-  const errorCount = group.filter((t) => t.status === "error").length;
-  const uniqueNames = [];
-  for (const t of group) {
-    if (!uniqueNames.includes(t.name)) uniqueNames.push(t.name);
-  }
-  const namesText = uniqueNames.length > 3
-    ? `${uniqueNames.slice(0, 3).join(", ")} 等`
-    : uniqueNames.join(", ");
-  const totalMs = group.reduce((acc, t) => acc + (t.elapsedMs ?? 0), 0);
-
-  const wrap = el("div", "tui-tool-group");
-  const head = el("button", "tui-tool-group-head");
-  head.type = "button";
-  head.append(el("span", "tool-gear", collapsed ? "▸" : "▾"));
-  head.append(
-    el(
-      "span",
-      runningTool ? "warn-text" : errorCount > 0 ? "warn-text" : "stat-add",
-      runningTool ? "⟳" : errorCount > 0 ? "⚠" : "✓"
-    )
-  );
-  const titleText = collapsed
-    ? runningTool
-      ? `正在执行第 ${group.length} 个工具 (${runningTool.name})`
-      : `已执行 ${group.length} 个工具`
-    : `执行流程 · ${group.length} 个工具`;
-  head.append(el("span", "", `${titleText} (${namesText})`));
-  if (!runningTool && errorCount > 0) head.append(el("span", "error-text", `· ${errorCount} 项异常`));
-  if (!runningTool && totalMs > 0) head.append(el("span", "dim-text", `(${totalMs}ms)`));
-  head.append(el("span", "dim-text", collapsed ? "[点击/Ctrl+E 展开]" : "[点击/Ctrl+E 收起]"));
-
-  head.addEventListener("click", () => {
-    if (collapsed) {
-      state.collapsedToolGroups.delete(groupId);
-      state.expandedToolGroups.add(groupId);
-    } else {
-      state.expandedToolGroups.delete(groupId);
-      state.collapsedToolGroups.add(groupId);
-    }
-    renderTranscript();
-  });
-  wrap.append(head);
-
-  if (!collapsed) {
-    const body = el("div", "tui-tool-group-body");
-    for (const item of group) {
-      body.append(buildToolBoxNode(item));
-    }
-    wrap.append(body);
-  }
-  return wrap;
+  return item;
 }
 
 function buildQuestionAnswerCard(rawText) {
@@ -235,7 +233,7 @@ function buildQuestionAnswerCard(rawText) {
 
   const card = el("div", "qa-answer-card");
   const head = el("div", "qa-answer-head");
-  head.append(el("span", "qa-answer-badge", "✓ 已回答"));
+  head.append(el("span", "qa-answer-badge", "已回答"));
   card.append(head);
 
   const list = el("div", "qa-answer-list");
@@ -271,6 +269,13 @@ export function scrollTimelineToBottom(timeline = $("timeline")) {
   });
 }
 
+function isProcessEntry(entry) {
+  if (!entry) return false;
+  if (entry.kind === "reasoning" || entry.kind === "thinking") return true;
+  if (entry.kind === "tool" && entry.name !== "question") return true;
+  return false;
+}
+
 function isThinkingOnlyEntry(entry) {
   return Boolean(entry && (entry.kind === "reasoning" || entry.kind === "thinking"));
 }
@@ -296,62 +301,54 @@ function buildThinkingChainGroup(group, isLive) {
     if (item.kind === "reasoning" && typeof item.text === "string") {
       totalChars += item.text.trim().length;
     }
-    if (typeof item.startedAt === "number" && item.startedAt < minStart) {
-      minStart = item.startedAt;
-    }
-    if (typeof item.endedAt === "number" && item.endedAt > maxEnd) {
-      maxEnd = item.endedAt;
-    }
+    if (typeof item.startedAt === "number" && item.startedAt < minStart) minStart = item.startedAt;
+    if (typeof item.endedAt === "number" && item.endedAt > maxEnd) maxEnd = item.endedAt;
   }
   const elapsedMs = running
-    ? Number.isFinite(minStart)
-      ? Math.max(0, Date.now() - minStart)
-      : 0
-    : Number.isFinite(minStart) && maxEnd >= minStart
-      ? maxEnd - minStart
-      : 0;
+    ? (Number.isFinite(minStart) ? Math.max(0, Date.now() - minStart) : 0)
+    : (Number.isFinite(minStart) && maxEnd >= minStart ? maxEnd - minStart : 0);
 
-  const statusMain = running ? "思考中…" : "已深度思考";
-  const metaParts = [];
-  if (totalChars > 0) metaParts.push(`${totalChars} 字`);
+  if (running && !expanded) {
+    const liveWrap = el("div", "thinking-only-group running thinking-live-wrap");
+    const liveBtn = el("button", "thinking-live-line");
+    liveBtn.type = "button";
+    liveBtn.append(el("span", "turn-process-label", "正在思考"));
+    if (totalChars > 0) {
+      liveBtn.append(el("span", "turn-process-meta", `· ${totalChars} 字`));
+    }
+    const elapsedSpan = el("span", "turn-process-elapsed", elapsedMs >= 1000 ? formatDurationZh(elapsedMs) : "");
+    if (Number.isFinite(minStart)) {
+      elapsedSpan.setAttribute("data-live-process-timer", "true");
+      elapsedSpan.setAttribute("data-turn-start", String(minStart));
+    }
+    liveBtn.append(elapsedSpan);
+    liveBtn.addEventListener("click", () => {
+      anchor._thinkingExpanded = true;
+      renderTranscript();
+    });
+    liveWrap.append(liveBtn);
+    return liveWrap;
+  }
 
-  const wrap = el("div", `turn-process-group thinking-only-group${expanded ? " expanded" : ""}${running ? " running" : ""}`);
-  const toggle = el("button", "turn-process-toggle");
+  const wrap = el("div", `thinking-only-group${expanded ? " expanded" : ""}${running ? " running" : ""}`);
+  const toggle = el("button", "thinking-inline-toggle");
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
 
-  const statusDot = el("span", `turn-process-dot${running ? " running" : " ok"}`, running ? "" : "✦");
-  toggle.append(statusDot);
-  toggle.append(el("span", "turn-process-label", statusMain));
-
-  if (metaParts.length > 0) {
-    toggle.append(el("span", "turn-process-meta", `· ${metaParts.join(" · ")}`));
+  const labelText = running
+    ? "正在思考"
+    : elapsedMs >= 500
+      ? `已思考 ${formatDurationZh(elapsedMs)}`
+      : "已思考";
+  toggle.append(el("span", "turn-process-label", labelText));
+  if (totalChars > 0 && expanded) {
+    toggle.append(el("span", "turn-process-meta", `· ${totalChars} 字`));
   }
-
-  const elapsedSpan = el("span", "turn-process-elapsed", elapsedMs >= 500 ? `用时 ${formatDurationZh(elapsedMs)}` : "");
-  if (running && Number.isFinite(minStart)) {
-    elapsedSpan.setAttribute("data-live-process-timer", "true");
-    elapsedSpan.setAttribute("data-turn-start", String(minStart));
-  }
-  toggle.append(elapsedSpan);
-
-  const ns = "http://www.w3.org/2000/svg";
-  const chev = document.createElementNS(ns, "svg");
-  chev.setAttribute("class", "turn-process-chev");
-  chev.setAttribute("viewBox", "0 0 24 24");
-  chev.setAttribute("width", "14");
-  chev.setAttribute("height", "14");
-  chev.setAttribute("fill", "none");
-  chev.setAttribute("stroke", "currentColor");
-  chev.setAttribute("stroke-width", "1.9");
-  chev.setAttribute("stroke-linecap", "round");
-  chev.setAttribute("stroke-linejoin", "round");
-  chev.setAttribute("aria-hidden", "true");
-  const p = document.createElementNS(ns, "path");
-  p.setAttribute("d", "m6 9 6 6 6-6");
-  chev.append(p);
-
+  const chev = createActionIconSvg("chevron", 12);
+  chev.classList.add("inline-chev");
+  if (expanded) chev.classList.add("open");
   toggle.append(chev);
+
   toggle.addEventListener("click", () => {
     anchor._thinkingExpanded = !expanded;
     renderTranscript();
@@ -363,11 +360,8 @@ function buildThinkingChainGroup(group, isLive) {
     const body = el("div", "thinking-scroll-body");
     if (typeof anchor._thinkingScrollTop === "number") {
       requestAnimationFrame(() => {
-        if (anchor._thinkingUserScrolled) {
-          body.scrollTop = anchor._thinkingScrollTop;
-        } else if (running) {
-          body.scrollTop = body.scrollHeight;
-        }
+        if (anchor._thinkingUserScrolled) body.scrollTop = anchor._thinkingScrollTop;
+        else if (running) body.scrollTop = body.scrollHeight;
       });
     }
     body.addEventListener("scroll", () => {
@@ -377,28 +371,147 @@ function buildThinkingChainGroup(group, isLive) {
     }, { passive: true });
 
     for (const item of group) {
-      if (item.kind === "reasoning") {
-        if (item.text && item.text.trim()) {
-          const rNode = el("div", "turn-process-reasoning", item.text);
-          if (item.step !== undefined) rNode.setAttribute("data-reasoning-step", String(item.step));
-          body.append(rNode);
-        }
+      if (item.kind === "reasoning" && item.text && item.text.trim()) {
+        const rNode = el("div", "turn-process-reasoning", item.text);
+        if (item.step !== undefined) rNode.setAttribute("data-reasoning-step", String(item.step));
+        body.append(rNode);
       } else if (item.kind === "thinking") {
-        body.append(el("div", "turn-process-thinking", item.text || "思考中…"));
+        body.append(el("div", "turn-process-thinking", "正在思考…"));
       }
     }
     scrollWrap.append(body);
-
-    const footerCollapse = el("button", "thinking-collapse-footer", "收起思考内容 ∧");
-    footerCollapse.type = "button";
-    footerCollapse.addEventListener("click", () => {
-      anchor._thinkingExpanded = false;
-      renderTranscript();
-    });
-    scrollWrap.append(footerCollapse);
     wrap.append(scrollWrap);
   }
   return wrap;
+}
+
+function buildActivityGroupNode(entries, isTailRunning) {
+  const tools = entries.filter((e) => e.kind === "tool");
+  const reasoningItems = entries.filter((e) => e.kind === "reasoning" && e.text && e.text.trim());
+  const firstTool = tools[0];
+  const groupId = firstTool?.callId || "";
+  const expanded = Boolean(groupId && state.expandedToolGroups.has(groupId));
+  const summary = summarizeToolGroup(tools);
+  const isRunning = Boolean(summary.runningLabel);
+
+  const wrap = el("div", `activity-group${expanded ? " expanded" : ""}${isRunning ? " running" : ""}`);
+  const head = el("button", "activity-summary-btn");
+  head.type = "button";
+  head.setAttribute("aria-expanded", expanded ? "true" : "false");
+
+  head.append(createActionIconSvg(summary.icon, 14));
+  head.append(el("span", "activity-summary-text", isRunning ? summary.runningLabel : summary.label));
+  if (!isRunning && summary.errorCount > 0) {
+    head.append(el("span", "activity-summary-err", `· ${summary.errorCount} 项异常`));
+  }
+  const chev = createActionIconSvg("chevron", 12);
+  chev.classList.add("inline-chev");
+  if (expanded) chev.classList.add("open");
+  head.append(chev);
+
+  head.addEventListener("click", () => {
+    if (!groupId) return;
+    if (expanded) {
+      state.expandedToolGroups.delete(groupId);
+      state.collapsedToolGroups.add(groupId);
+    } else {
+      state.collapsedToolGroups.delete(groupId);
+      state.expandedToolGroups.add(groupId);
+    }
+    renderTranscript();
+  });
+  wrap.append(head);
+
+  if (expanded) {
+    const detail = el("div", "activity-detail-list");
+    if (reasoningItems.length > 0) {
+      const anchor = reasoningItems[0];
+      const rExpanded = anchor._thinkingExpanded === true;
+      const totalChars = reasoningItems.reduce((acc, r) => acc + r.text.trim().length, 0);
+      const rToggle = el("button", "thinking-inline-toggle activity-sub-thinking");
+      rToggle.type = "button";
+      rToggle.append(el("span", "", `思考过程 · ${totalChars} 字`));
+      const rChev = createActionIconSvg("chevron", 11);
+      rChev.classList.add("inline-chev");
+      if (rExpanded) rChev.classList.add("open");
+      rToggle.append(rChev);
+      rToggle.addEventListener("click", () => {
+        anchor._thinkingExpanded = !rExpanded;
+        renderTranscript();
+      });
+      detail.append(rToggle);
+      if (rExpanded) {
+        const rBody = el("div", "activity-sub-reasoning");
+        for (const r of reasoningItems) {
+          rBody.append(el("div", "turn-process-reasoning", r.text));
+        }
+        detail.append(rBody);
+      }
+    }
+    for (const tool of tools) {
+      detail.append(buildCompactToolItem(tool));
+    }
+    wrap.append(detail);
+  }
+
+  // 若该段处于运行中且末尾是思考占位/推理（刚跑完工具进入下一步思考），底部补轻柔实时提示
+  const lastEntry = entries[entries.length - 1];
+  if (isTailRunning && !isRunning && lastEntry && isThinkingOnlyEntry(lastEntry)) {
+    const tail = el("div", "thinking-live-line activity-tail-thinking");
+    tail.append(el("span", "turn-process-label", "正在思考"));
+    wrap.append(tail);
+  }
+
+  return wrap;
+}
+
+export function renderTurnScrubber() {
+  const nav = $("turn-scrubber");
+  const timeline = $("timeline");
+  if (!nav || !timeline) return;
+  const userNodes = timeline.querySelectorAll(".tui-user-entry[data-turn-index]");
+  nav.replaceChildren();
+  if (userNodes.length < 2) {
+    nav.classList.add("hidden");
+    return;
+  }
+  nav.classList.remove("hidden");
+  userNodes.forEach((node, idx) => {
+    const preview = node.getAttribute("data-turn-preview") || `第 ${idx + 1} 轮`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "scrubber-tick";
+    btn.setAttribute("data-turn-index", String(idx));
+    btn.title = preview;
+    btn.setAttribute("aria-label", preview);
+    btn.append(el("span", "scrubber-bar"));
+    btn.addEventListener("click", () => {
+      state.userScrolledUp = true;
+      node.scrollIntoView({ behavior: "smooth", block: "start" });
+      updateJumpLatestPill();
+    });
+    nav.append(btn);
+  });
+  syncTurnScrubberActive();
+}
+
+export function syncTurnScrubberActive() {
+  const nav = $("turn-scrubber");
+  const timeline = $("timeline");
+  if (!nav || !timeline || nav.classList.contains("hidden")) return;
+  const ticks = nav.querySelectorAll(".scrubber-tick");
+  const userNodes = timeline.querySelectorAll(".tui-user-entry[data-turn-index]");
+  if (ticks.length === 0 || userNodes.length === 0) return;
+
+  const anchorY = timeline.scrollTop + 120;
+  let activeIdx = 0;
+  for (let i = 0; i < userNodes.length; i++) {
+    const n = userNodes[i];
+    if (n.offsetTop <= anchorY) activeIdx = i;
+  }
+  ticks.forEach((t, i) => {
+    t.classList.toggle("active", i === activeIdx);
+  });
 }
 
 export function renderTranscript() {
@@ -410,6 +523,7 @@ export function renderTranscript() {
   programmaticScroll = true;
   timeline.replaceChildren();
 
+  let userTurnIdx = 0;
   for (let i = 0; i < state.entries.length; i++) {
     const entry = state.entries[i];
     if (entry.kind === "user") {
@@ -421,21 +535,34 @@ export function renderTranscript() {
           continue;
         }
       }
-      timeline.append(el("div", "tui-user-entry", rawText));
+      const userNode = el("div", "tui-user-entry", rawText);
+      const compactPreview = rawText.replace(/\s+/g, " ").trim().slice(0, 42);
+      userNode.setAttribute("data-turn-index", String(userTurnIdx++));
+      userNode.setAttribute("data-turn-preview", compactPreview || "用户消息");
+      timeline.append(userNode);
       continue;
     }
 
-    // 仅折叠隐藏思考链（reasoning / thinking），展开时独立滚动；工具调用与模型正文直接显示
-    if (isThinkingOnlyEntry(entry)) {
+    if (isProcessEntry(entry)) {
       const group = [entry];
       let j = i + 1;
-      while (j < state.entries.length && isThinkingOnlyEntry(state.entries[j])) {
+      while (j < state.entries.length && isProcessEntry(state.entries[j])) {
         group.push(state.entries[j]);
         j++;
       }
       const isTail = j >= state.entries.length;
-      timeline.append(buildThinkingChainGroup(group, Boolean(state.isRunning && isTail)));
+      const hasTools = group.some((g) => g.kind === "tool");
+      if (hasTools) {
+        timeline.append(buildActivityGroupNode(group, Boolean(state.isRunning && isTail)));
+      } else {
+        timeline.append(buildThinkingChainGroup(group, Boolean(state.isRunning && isTail)));
+      }
       i = j - 1;
+      continue;
+    }
+
+    if (entry.kind === "tool" && entry.name === "question") {
+      timeline.append(buildQuestionSummaryNode(entry));
       continue;
     }
 
@@ -454,26 +581,46 @@ export function renderTranscript() {
 
     if (entry.kind === "turn_summary") {
       const s = entry.summary;
-      const row = el("div", "tui-turn-summary");
-      const modeCls = s.status === "completed" ? (s.mode === "plan" ? "plan" : "build") : "warn";
-      const modeLabel = s.status === "completed"
-        ? (s.mode === "plan" ? "Plan" : "Build")
-        : s.status === "cancelled"
-          ? "⚠ cancelled"
-          : `⚠ ${s.status}`;
-      row.append(el("span", `summary-status ${modeCls}`, modeLabel));
+      const wrap = el("div", "tui-turn-summary-wrap");
       const elapsedMs = typeof entry.elapsedMs === "number"
         ? entry.elapsedMs
         : Math.round((Number.parseFloat(String(entry.elapsedSec ?? "0")) || 0) * 1000);
-      const parts = [
-        `${s.steps} 步`,
-        `${s.toolCallsExecuted} 次工具调用`
-      ];
-      if (s.usage) parts.push(`${s.usage.totalTokens} tokens`);
-      parts.push(`总用时 ${elapsedMs > 0 ? formatDurationZh(elapsedMs) : `${entry.elapsedSec}s`}`);
-      if (s.endReason) parts.push(s.endReason);
-      row.append(document.createTextNode(`· ${parts.join(" · ")}`));
-      timeline.append(row);
+      const durText = elapsedMs > 0 ? formatDurationZh(elapsedMs) : `${entry.elapsedSec}s`;
+      const statusLabel = s.status === "completed"
+        ? ""
+        : s.status === "cancelled"
+          ? "已取消 · "
+          : s.status === "partial"
+            ? "部分完成 · "
+            : s.status === "blocked"
+              ? "已阻断 · "
+              : `${s.status} · `;
+
+      const expanded = entry._summaryExpanded === true;
+      const btn = el("button", `tui-turn-summary-btn${s.status !== "completed" ? " warn" : ""}`);
+      btn.type = "button";
+      btn.append(el("span", "", `${statusLabel}用时 ${durText}`));
+      const chev = createActionIconSvg("chevron", 12);
+      chev.classList.add("inline-chev");
+      if (expanded) chev.classList.add("open");
+      btn.append(chev);
+      btn.addEventListener("click", () => {
+        entry._summaryExpanded = !expanded;
+        renderTranscript();
+      });
+      wrap.append(btn);
+
+      if (expanded) {
+        const parts = [
+          s.mode === "plan" ? "Plan" : "Build",
+          `${s.steps} 步`,
+          `${s.toolCallsExecuted} 次工具`
+        ];
+        if (s.usage?.totalTokens) parts.push(`${s.usage.totalTokens.toLocaleString()} tokens`);
+        if (s.endReason) parts.push(s.endReason);
+        wrap.append(el("div", "tui-turn-summary-detail", parts.join(" · ")));
+      }
+      timeline.append(wrap);
       continue;
     }
 
@@ -481,7 +628,7 @@ export function renderTranscript() {
       const card = el("div", "artifact-card");
       const head = el("div", "artifact-head");
       head.append(
-        el("span", "artifact-badge", "ARTIFACT"),
+        el("span", "artifact-badge", "生成产物"),
         el("span", "artifact-tool", entry.toolName || "tool")
       );
       card.append(head);
@@ -496,7 +643,25 @@ export function renderTranscript() {
         if (art.path) {
           const pathRow = el("div", "artifact-path-row");
           pathRow.append(el("span", "artifact-path", art.path));
-          const dlBtn = el("button", "artifact-download-btn", "⬇ 下载");
+          const dlBtn = el("button", "artifact-download-btn");
+          const dlIcon = document.createElementNS(SVG_NS, "svg");
+          dlIcon.setAttribute("viewBox", "0 0 24 24");
+          dlIcon.setAttribute("width", "13");
+          dlIcon.setAttribute("height", "13");
+          dlIcon.setAttribute("fill", "none");
+          dlIcon.setAttribute("stroke", "currentColor");
+          dlIcon.setAttribute("stroke-width", "1.9");
+          dlIcon.setAttribute("stroke-linecap", "round");
+          dlIcon.setAttribute("stroke-linejoin", "round");
+          dlIcon.setAttribute("aria-hidden", "true");
+          const p1 = document.createElementNS(SVG_NS, "path");
+          p1.setAttribute("d", "M12 3v12");
+          const p2 = document.createElementNS(SVG_NS, "path");
+          p2.setAttribute("d", "m7 10 5 5 5-5");
+          const p3 = document.createElementNS(SVG_NS, "path");
+          p3.setAttribute("d", "M5 20h14");
+          dlIcon.append(p1, p2, p3);
+          dlBtn.append(dlIcon, el("span", "", "下载文件"));
           dlBtn.type = "button";
           dlBtn.title = `下载 ${art.path}`;
           dlBtn.addEventListener("click", () => {
@@ -534,11 +699,6 @@ export function renderTranscript() {
         card.append(item);
       }
       timeline.append(card);
-      continue;
-    }
-
-    if (entry.kind === "tool") {
-      timeline.append(buildToolBoxNode(entry));
     }
   }
 
@@ -550,6 +710,7 @@ export function renderTranscript() {
   }
   requestAnimationFrame(() => {
     programmaticScroll = false;
+    renderTurnScrubber();
   });
   updateJumpLatestPill();
 }
@@ -564,8 +725,7 @@ export function scheduleTranscriptRender() {
 
 /**
  * 流式 delta 增量补丁：仅重渲当前 step 的 assistant 文本节点，保持工具分组/弹层按钮
- * DOM 稳定。全量 replaceChildren 会在 mousedown/mouseup 之间销毁点击目标，导致
- * 流式输出期间鼠标无法展开工具链。返回 false 时调用方回退全量渲染。
+ * DOM 稳定。返回 false 时调用方回退全量渲染。
  */
 export function patchStreamingAssistantText(step, text) {
   if (typeof step !== "number" || !Number.isFinite(step)) return false;
@@ -583,8 +743,7 @@ export function patchStreamingAssistantText(step, text) {
 }
 
 /**
- * 流式思考增量补丁：思考卡片折叠时仅更新字数与状态；展开时在独立滚动容器内原地更新思考文本，
- * 既避免全量 replaceChildren 锁定主会话滚动，也让超长思考链在固定高度内平滑滚动。
+ * 流式思考增量补丁：思考行折叠时仅更新状态字数；展开时在独立滚动容器内原地更新思考文本。
  */
 export function patchStreamingReasoningText(step, text) {
   const timeline = $("timeline");
@@ -598,10 +757,6 @@ export function patchStreamingReasoningText(step, text) {
     meta.textContent = `· ${charLen} 字`;
   }
   if (!lastGroup.classList.contains("expanded")) {
-    const label = lastGroup.querySelector(".turn-process-label");
-    if (label && label.textContent !== "思考中…") {
-      label.textContent = "思考中…";
-    }
     return true;
   }
   const scrollBody = lastGroup.querySelector(".thinking-scroll-body");
@@ -627,7 +782,7 @@ export function updateLiveProcessTimers() {
     const start = Number(node.getAttribute("data-turn-start") || state.turnStartMs || 0);
     if (start > 0) {
       const elapsed = Math.max(0, now - start);
-      node.textContent = elapsed >= 500 ? `用时 ${formatDurationZh(elapsed)}` : "";
+      node.textContent = elapsed >= 1000 ? formatDurationZh(elapsed) : "";
     }
   }
 }
@@ -650,18 +805,37 @@ export function toggleAllToolOutputs() {
 }
 
 export function toggleAllToolGroups() {
-  const anchors = [];
+  const thinkingAnchors = [];
+  const toolGroupIds = [];
   for (let i = 0; i < state.entries.length; i++) {
-    if (!isThinkingOnlyEntry(state.entries[i])) continue;
-    anchors.push(state.entries[i]);
+    if (!isProcessEntry(state.entries[i])) continue;
+    const group = [state.entries[i]];
     let j = i + 1;
-    while (j < state.entries.length && isThinkingOnlyEntry(state.entries[j])) j++;
+    while (j < state.entries.length && isProcessEntry(state.entries[j])) {
+      group.push(state.entries[j]);
+      j++;
+    }
+    const firstTool = group.find((g) => g.kind === "tool");
+    if (firstTool?.callId) {
+      toolGroupIds.push(firstTool.callId);
+    } else {
+      thinkingAnchors.push(group[0]);
+    }
     i = j - 1;
   }
-  if (anchors.length === 0) return;
-  const shouldExpand = anchors.some((a) => a._thinkingExpanded !== true);
-  for (const a of anchors) {
-    a._thinkingExpanded = shouldExpand;
+  if (thinkingAnchors.length === 0 && toolGroupIds.length === 0) return;
+  const shouldExpand =
+    thinkingAnchors.some((a) => a._thinkingExpanded !== true) ||
+    toolGroupIds.some((id) => !state.expandedToolGroups.has(id));
+  for (const a of thinkingAnchors) a._thinkingExpanded = shouldExpand;
+  for (const id of toolGroupIds) {
+    if (shouldExpand) {
+      state.collapsedToolGroups.delete(id);
+      state.expandedToolGroups.add(id);
+    } else {
+      state.expandedToolGroups.delete(id);
+      state.collapsedToolGroups.add(id);
+    }
   }
   renderTranscript();
 }
@@ -715,7 +889,6 @@ export function loadHistoryIntoEntries(messages) {
         target.resultPreview = compact.length > 72 ? `${compact.slice(0, 69)}...` : (compact || "done");
         target.fullOutput = m.content;
         target.subagentReceipt = parseJsonObject(m.content)?.subagentReceipt;
-        // 优先使用已保存的状态与耗时，旧记录按结果前缀推断状态。
         if (m.toolStatus === "completed" || m.toolStatus === "error" || m.toolStatus === "cancelled") {
           target.status = m.toolStatus === "completed" ? "ok" : "error";
         } else if (m.content.startsWith("错误") || m.content.startsWith("策略拒绝") || m.content.startsWith("[恢复提示]")) {

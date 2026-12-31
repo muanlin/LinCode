@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
 import { AgentRunnerKey, CommandRegistryKey, DialogServiceKey, SessionServiceKey, SubagentServiceKey } from "../../src/contracts/services.ts";
-import { formatDoctorReportLines, runDoctorDiagnostics } from "../../src/diagnostics/doctor.ts";
+import { formatDoctorReportLines, runDoctorDiagnostics } from "../../src/maintenance/doctor.ts";
 
 test("P24 /doctor 诊断与 /cost Token 统计", async (t) => {
   await t.test("1. runDoctorDiagnostics 检查运行环境、密钥就绪度与工作区安全边界（不泄露明文密钥）", async () => {

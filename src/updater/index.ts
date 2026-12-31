@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { isSeaRuntime } from "../core/sea-assets.ts";
-import { compareSemver } from "../core/semver.ts";
+import { compareSemver, parseSemver } from "../core/semver.ts";
 import { APP_VERSION } from "../version.ts";
 import type {
   UpdaterCheckSummary,
@@ -141,6 +141,20 @@ async function fetchLatestRelease(
 
 function isNewer(candidate: string, current: string): boolean {
   try {
+    const pc = parseSemver(current);
+    const pr = parseSemver(candidate);
+    if (
+      pc &&
+      pr &&
+      pr.prerelease.length === 0 &&
+      pc.prerelease.length > 0 &&
+      (pc.prerelease[0] === "wip" || pc.prerelease[0] === "dev") &&
+      pr.major === pc.major &&
+      pr.minor === pc.minor &&
+      pr.patch === pc.patch
+    ) {
+      return false;
+    }
     return compareSemver(candidate, current) > 0;
   } catch {
     return candidate !== current;

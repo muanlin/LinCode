@@ -19,10 +19,6 @@ export interface AtomicMessageGroup {
  * 将非 system 消息划分为不可分割的原子组：
  * 带 toolCalls 的 assistant 消息与其紧随的 tool 结果消息必须同留同去。
  */
-export function groupAtomicMessages(messages: readonly ChatMessage[]): ChatMessage[][] {
-  return groupAtomicMessagesWithRanges(messages).map((g) => g.messages);
-}
-
 export function groupAtomicMessagesWithRanges(
   messages: readonly ChatMessage[]
 ): AtomicMessageGroup[] {

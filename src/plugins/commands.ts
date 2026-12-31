@@ -26,7 +26,7 @@ import {
   generateStarterLincodeMd,
   writeStarterLincodeMd
 } from "../context/project-init.ts";
-import { formatDoctorReportLines, runDoctorDiagnostics } from "../diagnostics/doctor.ts";
+import { formatDoctorReportLines, runDoctorDiagnostics } from "../maintenance/doctor.ts";
 
 export interface CommandsPluginConfig {
   workspaceDir?: string | undefined;

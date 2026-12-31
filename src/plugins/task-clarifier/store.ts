@@ -259,7 +259,3 @@ export function normalizeSessionId(raw: string | undefined): string {
   const trimmed = raw?.trim();
   return trimmed && trimmed.length > 0 ? trimmed : "default";
 }
-
-export function safeDirJoin(base: string, child: string): string {
-  return join(base, child);
-}
