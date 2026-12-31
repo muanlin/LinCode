@@ -473,7 +473,7 @@ function setRightSidebarCollapsed(collapsed) {
 }
 
 function initRightSidebar() {
-  setRightSidebarCollapsed(window.innerWidth < 1120);
+  setRightSidebarCollapsed(window.innerWidth < 1200);
   switchReviewTab("overview");
 }
 
@@ -1276,7 +1276,7 @@ async function refreshState() {
     if (typeof data.uiPrefs.leftSidebarWidth === "number" && data.uiPrefs.leftSidebarWidth >= 180 && data.uiPrefs.leftSidebarWidth <= 460) {
       root.style.setProperty("--sidebar-width", `${data.uiPrefs.leftSidebarWidth}px`);
     }
-    if (typeof data.uiPrefs.rightSidebarWidth === "number" && data.uiPrefs.rightSidebarWidth >= 280 && data.uiPrefs.rightSidebarWidth <= 640) {
+    if (typeof data.uiPrefs.rightSidebarWidth === "number" && data.uiPrefs.rightSidebarWidth >= 240 && data.uiPrefs.rightSidebarWidth <= 640) {
       root.style.setProperty("--review-width", `${data.uiPrefs.rightSidebarWidth}px`);
     }
   }
@@ -2780,7 +2780,6 @@ function toggleThemeQuick() {
 function switchReviewTab(tabName) {
   const sidebar = $("right-sidebar");
   if (sidebar) sidebar.setAttribute("data-active-tab", tabName);
-  document.body.classList.toggle("review-tab-overview", tabName === "overview");
   document.querySelectorAll(".review-tab").forEach((btn) => {
     const active = btn.getAttribute("data-review-tab") === tabName;
     btn.classList.toggle("active", active);
@@ -3154,7 +3153,7 @@ function initSidebarResizers() {
   const savedLeft = Number(localStorage.getItem("lincode.leftSidebarWidth") || "0");
   const savedRight = Number(localStorage.getItem("lincode.rightSidebarWidth") || "0");
   if (savedLeft >= 180 && savedLeft <= 460) root.style.setProperty("--sidebar-width", `${savedLeft}px`);
-  if (savedRight >= 280 && savedRight <= 640) root.style.setProperty("--review-width", `${savedRight}px`);
+  if (savedRight >= 240 && savedRight <= 640) root.style.setProperty("--review-width", `${savedRight}px`);
 
   const bindHandle = (handleId, cssVar, storageKey, prefKey, minW, maxW, isRight) => {
     const handle = $(handleId);
@@ -3166,7 +3165,11 @@ function initSidebarResizers() {
       document.body.classList.add("resizing-sidebar");
       const onMove = (e) => {
         const raw = isRight ? window.innerWidth - e.clientX : e.clientX;
-        const clamped = Math.max(minW, Math.min(maxW, Math.round(raw)));
+        const otherW = isRight
+          ? (document.body.classList.contains("collapse-left") ? 0 : (parseInt(getComputedStyle(root).getPropertyValue("--sidebar-width"), 10) || 248))
+          : (document.body.classList.contains("collapse-right") ? 0 : (parseInt(getComputedStyle(root).getPropertyValue("--review-width"), 10) || 300));
+        const effectiveMax = Math.max(minW, Math.min(maxW, window.innerWidth - otherW - 360));
+        const clamped = Math.max(minW, Math.min(effectiveMax, Math.round(raw)));
         root.style.setProperty(cssVar, `${clamped}px`);
       };
       const onUp = () => {
@@ -3185,7 +3188,7 @@ function initSidebarResizers() {
     });
   };
   bindHandle("left-resize-handle", "--sidebar-width", "lincode.leftSidebarWidth", "leftSidebarWidth", 180, 460, false);
-  bindHandle("right-resize-handle", "--review-width", "lincode.rightSidebarWidth", "rightSidebarWidth", 280, 640, true);
+  bindHandle("right-resize-handle", "--review-width", "lincode.rightSidebarWidth", "rightSidebarWidth", 240, 640, true);
 }
 
 function updateAgentClocks() {

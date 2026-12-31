@@ -214,23 +214,25 @@
               </div>
             </header>
 
-            <!-- 对称主内容容器：居中对话流 + 底部悬浮输入 + 右侧全高对称 Overview -->
+            <!-- 三栏工作区主体：居中对话列 + 右侧可独立拖拽与折叠的审查侧栏 -->
             <div class="chat-content-shell">
-              <div class="chat-body-stage">
-                <nav id="turn-scrubber" class="turn-scrubber hidden" aria-label="对话轮次导航"></nav>
-                <div id="timeline" class="timeline" tabindex="0"></div>
+              <div class="chat-conversation-column">
+                <div class="chat-body-stage">
+                  <nav id="turn-scrubber" class="turn-scrubber hidden" aria-label="对话轮次导航"></nav>
+                  <div id="timeline" class="timeline" tabindex="0"></div>
+                </div>
+
+                <!-- 底部固定区：极简圆形向下箭头 + 审批卡/提问卡 + 输入框 -->
+                <div class="dock-container">
+                  <button id="jump-latest-btn" class="jump-latest-pill hidden" type="button" title="跳到最新" aria-label="跳到最新">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+                  </button>
+                  <div id="prompt-dock" class="prompt-dock hidden"></div>
+                  <div id="chat-card-slot" class="card-slot"></div>
+                </div>
               </div>
 
-              <!-- 底部固定区：极简圆形向下箭头 + 审批卡/提问卡 + 输入框 -->
-              <div class="dock-container">
-                <button id="jump-latest-btn" class="jump-latest-pill hidden" type="button" title="跳到最新" aria-label="跳到最新">
-                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
-                </button>
-                <div id="prompt-dock" class="prompt-dock hidden"></div>
-                <div id="chat-card-slot" class="card-slot"></div>
-              </div>
-
-              <!-- 右侧可拖拽分隔条与统一侧栏（默认常驻 Overview，可一键折叠进右侧边缘） -->
+              <!-- 右侧可拖拽分隔条与统一侧栏（默认常驻 Overview，可独立调节宽度或折叠） -->
               <div id="right-resize-handle" class="sidebar-resize-handle right-handle" role="separator" aria-orientation="vertical" title="拖动调整右侧面板宽度"></div>
               <aside id="right-sidebar" class="right-sidebar" data-active-tab="overview" aria-label="概览与任务审查">
                 <div class="review-tabs" role="tablist">

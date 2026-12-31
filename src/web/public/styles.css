@@ -59,7 +59,7 @@ html[data-theme="dark"] {
   --font-sans: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
   --sidebar-width: 248px;
-  --review-width: 368px;
+  --review-width: 300px;
   --content-max-width: 760px;
 }
 
@@ -1681,13 +1681,23 @@ body.reduce-motion *::after {
   border-color: var(--brand);
 }
 
-/* ── 对称主内容容器：居中对话流 + 右侧全高对称 Overview（折叠零位移） ── */
+/* ── 三栏工作区主体：居中对话列 + 右侧独立可调审查栏 ── */
 .chat-content-shell {
   position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
+.chat-conversation-column {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
   flex-direction: column;
+  position: relative;
   overflow: hidden;
 }
 
@@ -1700,8 +1710,10 @@ body.reduce-motion *::after {
 
 .timeline {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
   overscroll-behavior: contain;
   padding: 24px 28px 36px;
   display: flex;
@@ -1713,18 +1725,6 @@ body.reduce-motion *::after {
   max-width: var(--content-max-width);
   margin-left: auto;
   margin-right: auto;
-}
-
-/* 宽屏对称留白：始终为右侧 Overview 预留与左栏等宽空间，折叠/展开绝不移动或放大对话区 */
-@media (min-width: 1120px) {
-  .timeline {
-    padding-left: 28px;
-    padding-right: calc(var(--sidebar-width) + 28px);
-  }
-  .dock-container {
-    padding-left: 28px;
-    padding-right: calc(var(--sidebar-width) + 28px);
-  }
 }
 
 .overview-widget {
@@ -3787,12 +3787,8 @@ html[data-theme="light"] .thinking-slider-dot {
   font-family: var(--font-mono);
 }
 
-/* ── 右侧统一侧栏（默认常驻 Overview，可一键折叠进右侧边缘，零位移不挤压对话区） ── */
+/* ── 右侧统一侧栏（与左栏独立宽度、可拖拽调节与折叠，窄屏自动切为右侧浮层） ── */
 .right-sidebar {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
   width: var(--review-width);
   flex-shrink: 0;
   border-left: 1px solid var(--border);
@@ -3800,28 +3796,12 @@ html[data-theme="light"] .thinking-slider-dot {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  z-index: 28;
-  box-shadow: var(--shadow-lg);
-  transition: transform 0.2s ease, opacity 0.18s ease, width 0.18s ease;
-}
-.right-sidebar[data-active-tab="overview"] {
-  width: var(--sidebar-width);
-  box-shadow: none;
-}
-.sidebar-resize-handle.right-handle {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: calc(var(--review-width) - 4px);
-  z-index: 32;
-}
-body.collapse-right .sidebar-resize-handle.right-handle,
-body.review-tab-overview .sidebar-resize-handle.right-handle {
-  display: none;
+  z-index: 20;
+  transition: margin-right 0.18s ease, opacity 0.16s ease;
 }
 
 body.collapse-right .right-sidebar {
-  transform: translateX(100%);
+  margin-right: calc(var(--review-width) * -1);
   opacity: 0;
   pointer-events: none;
 }
@@ -4356,17 +4336,31 @@ body.collapse-right .right-sidebar {
 
 /* ── 响应式断点（1440×900 基准，<1200 右栏覆盖，<900 左栏抽屉） ── */
 @media (max-width: 1199px) {
+  .sidebar-resize-handle.right-handle {
+    display: none;
+  }
   .right-sidebar {
     position: absolute;
     top: 0;
     right: 0;
     bottom: 0;
+    max-width: min(var(--review-width), calc(100vw - 24px));
     z-index: 28;
     box-shadow: var(--shadow-lg);
+    transition: transform 0.2s ease, opacity 0.18s ease;
+  }
+  body.collapse-right .right-sidebar {
+    margin-right: 0;
+    transform: translateX(100%);
+    opacity: 0;
+    pointer-events: none;
   }
 }
 
 @media (max-width: 899px) {
+  .sidebar-resize-handle.left-handle {
+    display: none;
+  }
   .left-sidebar {
     position: fixed;
     top: 0;

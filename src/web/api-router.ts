@@ -902,7 +902,7 @@ export function createWebApiHandler(
         patch.leftSidebarWidth = Math.max(180, Math.min(460, Math.round(body["leftSidebarWidth"])));
       }
       if (typeof body["rightSidebarWidth"] === "number" && Number.isFinite(body["rightSidebarWidth"])) {
-        patch.rightSidebarWidth = Math.max(280, Math.min(640, Math.round(body["rightSidebarWidth"])));
+        patch.rightSidebarWidth = Math.max(240, Math.min(640, Math.round(body["rightSidebarWidth"])));
       }
       saveClientPrefsPatch(patch);
       sendJson(res, 200, { ok: true, ...patch });
