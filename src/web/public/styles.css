@@ -2753,7 +2753,7 @@ html[data-theme="light"] .input-card:focus-within {
 .meta-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   height: 30px;
   flex-shrink: 0;
 }
