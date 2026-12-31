@@ -338,4 +338,3 @@ export async function renderMaintenanceTab(titleEl, subEl, body, ui) {
   resetSec.append(previewBox, resetToolbar);
   body.append(resetSec);
 }
-

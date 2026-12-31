@@ -201,7 +201,7 @@ export async function openPluginsPage(tab = "all") {
   pluginsViewOpen = true;
   pluginsActiveTab = tab === "local" ? "other" : tab;
   hooks.onClosePopups();
-  
+
   document.querySelectorAll(".plugins-tab").forEach((btn) => {
     btn.classList.toggle("active", btn.getAttribute("data-plugins-tab") === pluginsActiveTab);
   });
