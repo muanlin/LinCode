@@ -96,6 +96,7 @@ export function extractReleaseNotesFromCommits(commits, options = {}) {
   const cleanVersion = rawVersion.replace(/^v/i, "");
   const date = typeof options.date === "string" && options.date.trim() ? options.date.trim() : "";
   const includeCodeSigningFooter = Boolean(options.includeCodeSigningFooter);
+  const signingStatus = options.signingStatus;
 
   const aggregated = Object.fromEntries(USER_SECTIONS.map((name) => [name, []]));
   const seen = Object.fromEntries(USER_SECTIONS.map((name) => [name, new Set()]));
@@ -138,7 +139,11 @@ export function extractReleaseNotesFromCommits(commits, options = {}) {
   }
 
   let output = blocks.join("\n\n");
-  if (includeCodeSigningFooter) {
+  if (signingStatus === "signed" || signingStatus === "unsigned") {
+    output += "\n\n---\n" + RELEASE_FOOTER_MARKER + "\n### Windows installer signing\n" +
+      (signingStatus === "signed" ? "Authenticode signatures verified as valid." : "Installers are not Authenticode-signed.") +
+      "\nSee [code signing policy](https://github.com/muanlin/LinCode#code-signing-policy).";
+  } else if (includeCodeSigningFooter) {
     output += `\n\n${CODE_SIGNING_FOOTER}`;
   }
   return `${output}\n`;
@@ -150,7 +155,8 @@ function parseCliArgs(argv) {
     from: "",
     date: "",
     out: "",
-    withSigningFooter: false
+    withSigningFooter: false,
+    signingStatus: ""
   };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
@@ -162,6 +168,9 @@ function parseCliArgs(argv) {
       args.date = argv[++i];
     } else if (flag === "--out" && argv[i + 1]) {
       args.out = argv[++i];
+    } else if (flag === "--signing-status" && argv[i + 1]) {
+      args.signingStatus = argv[++i];
+      if (!["signed", "unsigned"].includes(args.signingStatus)) throw new Error("Invalid signing status");
     } else if (flag === "--with-signing-footer") {
       args.withSigningFooter = true;
     }
@@ -175,14 +184,8 @@ function gitRun(gitArgs) {
 
 function resolveTargetRef(tag) {
   if (!tag) return "HEAD";
-  try {
-    gitRun(["rev-parse", "--verify", "--quiet", `refs/tags/${tag}`]);
-    return tag;
-  } catch {
-    return "HEAD";
-  }
+  return gitRun(["rev-parse", "--verify", `refs/tags/${tag}^{commit}`]);
 }
-
 function resolveTagVersion(tag) {
   if (tag) return tag;
   if (process.env.GITHUB_REF_NAME) return process.env.GITHUB_REF_NAME;
@@ -198,26 +201,12 @@ function resolveTagVersion(tag) {
 function main() {
   const opts = parseCliArgs(process.argv.slice(2));
   const tag = resolveTagVersion(opts.tag);
-  const targetRef = resolveTargetRef(opts.tag || tag);
+  const targetRef = resolveTargetRef(opts.tag || (process.env.GITHUB_REF_TYPE === "tag" ? tag : ""));
 
-  let prevTag = opts.from;
-  if (!prevTag) {
-    try {
-      prevTag = gitRun(["describe", "--tags", "--abbrev=0", `${targetRef}^`]);
-    } catch {
-      prevTag = "";
-    }
-  }
-
-  let rawLog = "";
-  try {
-    rawLog = prevTag
-      ? gitRun(["log", `${prevTag}..${targetRef}`, "--format=%B%x1e"])
-      : gitRun(["log", "-1", "--format=%B%x1e", targetRef]);
-  } catch {
-    rawLog = "";
-  }
-
+  // A formal master release is one squash commit; never collect internal WIP commits.
+  const rawLog = opts.from
+    ? gitRun(["log", `${opts.from}..${targetRef}`, "--format=%B%x1e"])
+    : gitRun(["log", "-1", "--format=%B%x1e", targetRef]);
   const commits = rawLog
     .split("\x1e")
     .map((entry) => entry.trim())
@@ -235,7 +224,8 @@ function main() {
   const markdown = extractReleaseNotesFromCommits(commits, {
     version: tag,
     date,
-    includeCodeSigningFooter: opts.withSigningFooter
+    includeCodeSigningFooter: opts.withSigningFooter,
+    signingStatus: opts.signingStatus
   });
 
   if (opts.out) {

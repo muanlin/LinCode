@@ -158,14 +158,14 @@ docs(contributing): 统一开发与正式发布提交规范
 3. **验证候选**：使用 Node.js 24+ 与锁文件执行干净安装（`npm ci`），完成完整 typecheck、build、test、插件/打包和实际入口检查；需要的真实模型、桌面交互、领域实机验收由维护者确认。对正式候选做 Windows 与 Linux CI；若暂时无法在候选上执行跨平台 CI，必须在 master 的对应正式提交上通过后才打标签。任何必需检查失败、跳过或未证实，均阻断发布；不能用其他提交的绿色 CI 代替。
 4. **检查正式提交与日志**：核对正式提交格式、版本、锁文件、实际变更、包内容和面向用户的 Release Notes；不得泄露凭据、内部复盘、私密会话或无关工程文件。经明确授权推送 master，核验远端指向该正式提交且该 SHA 的必需 CI 全部成功。发现问题先停止，不擅自强推、改写已推送历史或发布修正版。
 5. **唯一正式标签**：只为已验证的 master 正式提交创建并推送 `vX.Y.Z` 标签（提交首行不带 v）；核对本地及远端不存在冲突标签/Release，标签解析后的 SHA、包版本与正式提交一致。WIP/Beta 不打正式标签、不触发正式发布。不要并行启动手动 Release 或重复上传；发布失败先查明失败点，原标签仅在确认同一 SHA、同一版本、未发布或可安全继续时重试。
-6. **发布验收**：等待 Release workflow 完成（不是只看整体绿色；构建、验证、上传、发布步骤必须实际执行并成功）。核对 GitHub Release 的正式标签、target SHA、非草稿/非预发布状态、资产清单、版本和 SHA256，以及更新日志、签名实际状态与安装/更新入口。缺少产物、版本不符、校验失败、自动更新兼容性未验证等均不得宣称发布完成；不要覆盖已公开的错误产物或修改历史，须由维护者决定处理方式。
+6. **发布验收**：等待 Release workflow 完成（不是只看整体绿色；构建、验证、上传、发布步骤必须实际执行并成功）。核对 GitHub Release 标题为 `LinCode vX.Y.Z`（如 `LinCode v1.9.2`），Git tag 仅为 `vX.Y.Z`；核对正式标签、target SHA、非草稿/非预发布状态、资产清单、版本和 SHA256，以及更新日志、签名实际状态与安装/更新入口。缺少产物、版本不符、校验失败、自动更新兼容性未验证等均不得宣称发布完成；不要覆盖已公开的错误产物或修改历史，须由维护者决定处理方式。
 7. **回同步开发线**：仅在正式发布验收后将 master 正式提交正常 merge 回 dev/cloud，保留既有 WIP/Beta 历史；核对 master 是 dev/cloud 祖先，若无后续开发改动，确认两者源码树一致；如已有后续开发，保留并验证这些改动，禁止整树覆盖。之后经授权推送 dev/cloud，新发布基线下 WIP/Beta 序号各从 `0.1` 开始。协作者使用快进拉取（`git pull --ff-only`），分叉时先核对再解决，不强制覆盖。
 
 #### LinCode 发布自动化边界
 
-- 正式发布使用 [.github/workflows/release.yml](.github/workflows/release.yml) 的正式标签触发路径，并核对 [.github/workflows/ci.yml](.github/workflows/ci.yml) 对应 SHA 的双平台结果；当前普通 dev/cloud push 不触发 CI，不能误称已通过云端 CI；建议增加开发候选的双平台只读 CI，不触发发布。
+- 正式发布使用 [.github/workflows/release.yml](.github/workflows/release.yml) 的正式标签或明确指定既有正式标签的手动重试路径，核对 [.github/workflows/ci.yml](.github/workflows/ci.yml) 对应 SHA 的双平台结果；dev/cloud 的 push 也运行只读 CI，不触发发布。
 - 发布前执行 `npm run pack:check`、`npm run plugin:check -- examples/lincode-plugin-hello examples/07-sample-npm-plugin`，验证 npm 包、CLI、桌面安装包及 `SHA256SUMS.txt`。按实际配置和签名结果说明，不将未签名包宣称为已签名。
-- 当前 Release workflow 触发模式为 `v*`，手动输入标签不会自动保证 checkout 是该标签的提交；在自动化增加严格正式标签、master 归属、包版本/标签一致及 CI 门禁之前，只允许按上述检查清单推送已核实的正式标签，不使用手动 dispatch 发布任意分支或旧标签。Release Notes 由 [scripts/extract-release-notes.mjs](scripts/extract-release-notes.mjs) 生成；当前找不到标签时会回退 HEAD 并且打包流程固定附加签名政策页脚，需进一步改为缺标签即失败、签名状态据实生成。发布前人工核对前四类、实际版本与资产，不纳入工程与维护。
+- Release workflow 只允许严格的正式标签、当前 master SHA、提交标题、包和锁文件版本一致，且该 SHA 的 Windows/Linux CI 必需步骤实际成功；不覆盖已存在的 Release 或草稿。先上传精确版本的三个产物和 SHA256 清单到草稿，再公开。Release Notes 由 [scripts/extract-release-notes.mjs](scripts/extract-release-notes.mjs) 提取唯一正式提交前四类；缺少指定标签时失败，不回退 HEAD；安装包签名按实际校验结果记录。
 
 ### 共同要求
 
