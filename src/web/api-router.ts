@@ -407,8 +407,9 @@ export function createWebApiHandler(
         model: currentModel
           ? {
               name: currentModel.name,
+              configured: Boolean(activeEntry?.configured),
               thinkingLevel: currentModel.thinkingLevel ?? null,
-              supportedThinkingLevels: activeEntry?.thinkingLevels ?? []
+              supportedThinkingLevels: activeEntry?.configured ? (activeEntry.thinkingLevels ?? []) : []
             }
           : null,
         toolNames: deps.toolRegistry ? deps.toolRegistry.list().map((t) => t.name) : [],

@@ -18,6 +18,7 @@ import {
   computeUpdateProgressPercent,
   getDefaultThinkingLevel,
   groupPluginTools,
+  resolveComposerModelDisplay,
   resolveEffectiveThinkingLevel,
   resolveUpdateProgressView,
   sanitizeAccentColor,
@@ -42,6 +43,7 @@ import {
   resolveProviderModels,
   resolveToolDisplay,
   resolveToolVisibility,
+  sortModelProviders,
   sortSessionsByTime,
   summarizeToolGroup,
   summarizeTurnProcess
@@ -552,9 +554,70 @@ test("模型适配器纯函数：providerKind 匹配、状态格式化与零折�
   assert.doesNotMatch(settingsModelsCode, /<details\b/i);
   assert.doesNotMatch(settingsModelsCode, /m\.provider\s*===/);
   assert.match(settingsModelsCode, /resolveProviderModels/);
+  assert.match(settingsModelsCode, /sortModelProviders/);
   assert.match(settingsModelsCode, /function renderModelsOverview[\s\S]*?body\.replaceChildren\(\)/);
+  assert.doesNotMatch(settingsModelsCode, /当前默认模型/);
+  assert.doesNotMatch(settingsModelsCode, /model-default-select/);
+  assert.doesNotMatch(settingsModelsCode, /默认模型/);
+  assert.doesNotMatch(settingsModelsCode, /保存连接配置/);
+  assert.doesNotMatch(settingsModelsCode, /保存密钥/);
   assert.doesNotMatch(settingsModelsCode, /← /);
   assert.doesNotMatch(settingsMaintenanceCode, /← /);
   assert.doesNotMatch(settingsModelsCode, /"\+ 添加提供商"/);
   assert.doesNotMatch(settingsModelsCode, /chip-check/);
+});
+
+test("模型提供商排序（已配置置顶）与输入框未配置态显示", () => {
+  const sorted = sortModelProviders([
+    { id: "a", hasApiKey: false },
+    { id: "b", hasApiKey: true },
+    { id: "c", hasApiKey: false },
+    { id: "d", hasApiKey: true }
+  ]);
+  assert.deepEqual(
+    sorted.map((p: { id: string }) => p.id),
+    ["b", "d", "a", "c"]
+  );
+  assert.deepEqual(sortModelProviders(null), []);
+
+  assert.deepEqual(resolveComposerModelDisplay(null), {
+    configured: false,
+    label: "未配置",
+    thinkingText: ""
+  });
+  assert.deepEqual(resolveComposerModelDisplay({ name: "未配置模型" }), {
+    configured: false,
+    label: "未配置",
+    thinkingText: ""
+  });
+  assert.deepEqual(resolveComposerModelDisplay({ name: "DeepSeek:deepseek-flash", configured: false }), {
+    configured: false,
+    label: "未配置",
+    thinkingText: ""
+  });
+  assert.deepEqual(
+    resolveComposerModelDisplay({
+      name: "DeepSeek:deepseek-flash",
+      configured: true,
+      thinkingLevel: "high",
+      supportedThinkingLevels: ["disabled", "low", "medium", "high"]
+    }),
+    {
+      configured: true,
+      label: "DeepSeek-V4.1-Flash-1017",
+      thinkingText: "高"
+    }
+  );
+  assert.deepEqual(
+    resolveComposerModelDisplay({
+      name: "openai:gpt-4o-mini",
+      configured: true,
+      supportedThinkingLevels: []
+    }),
+    {
+      configured: true,
+      label: "GPT 4o Mini",
+      thinkingText: ""
+    }
+  );
 });

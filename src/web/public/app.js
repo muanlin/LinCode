@@ -27,6 +27,7 @@ import {
   computeContextUsagePercent,
   formatModelDisplayName,
   formatThinkingLabel,
+  resolveComposerModelDisplay,
   resolveEffectiveThinkingLevel
 } from "./formatters.js";
 import {
@@ -320,15 +321,17 @@ function renderHeaderAndMeta() {
 
   const modelBtn = $("meta-model-btn");
   if (modelBtn) {
-    const label = state.currentModel?.name ? formatModelDisplayName(state.currentModel.name) : "选择模型";
-    const supported = state.currentModel?.supportedThinkingLevels ?? [];
-    const nodes = [el("span", "composer-model-name", label)];
-    if (supported.length > 0) {
-      const effective = resolveEffectiveThinkingLevel(state.currentModel?.thinkingLevel, supported);
-      const effortText = formatThinkingLabel(effective).text;
-      nodes.push(el("span", "composer-thinking-label", effortText));
+    const display = resolveComposerModelDisplay(state.currentModel);
+    modelBtn.classList.toggle("is-unconfigured", !display.configured);
+    const nodes = [el("span", "composer-model-name", display.label)];
+    if (display.configured && display.thinkingText) {
+      nodes.push(el("span", "composer-thinking-label", display.thinkingText));
     }
-    modelBtn.title = supported.length > 0 ? "点击调整思考强度，再次点击切换模型" : "点击切换模型";
+    modelBtn.title = !display.configured
+      ? "点击配置模型"
+      : display.thinkingText
+        ? "点击调整思考强度，再次点击切换模型"
+        : "点击切换模型";
     modelBtn.replaceChildren(...nodes);
   }
 

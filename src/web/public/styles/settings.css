@@ -476,10 +476,6 @@
 }
 
 /* ── 模型与提供商平铺配置页 ────────── */
-.model-default-select {
-  min-width: 220px;
-  max-width: 340px;
-}
 .provider-sec-head {
   display: flex;
   align-items: center;
@@ -489,13 +485,13 @@
 .provider-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 .provider-overview-card {
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--bg-surface);
-  padding: 13px 16px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -510,13 +506,20 @@
   justify-content: space-between;
   gap: 12px;
 }
-.provider-card-meta {
+.provider-key-hint {
   font-size: 12px;
   font-family: var(--font-mono);
   color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.provider-unconfigured-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+}
+.provider-unconfigured-row + .provider-unconfigured-row {
+  border-top: 1px solid var(--border);
 }
 .provider-head-left {
   display: flex;
@@ -546,12 +549,6 @@
   color: var(--accent);
   font-weight: 500;
 }
-.provider-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
 .provider-chip-list {
   display: flex;
   flex-wrap: wrap;
@@ -561,7 +558,6 @@
 .provider-model-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   padding: 5px 10px;
   border-radius: 8px;
   border: 1px solid var(--border);
@@ -580,11 +576,6 @@
   background: var(--accent-dim);
   color: var(--text);
   font-weight: 600;
-}
-.provider-model-chip .chip-cap {
-  font-size: 11px;
-  font-family: var(--font-mono);
-  color: var(--text-muted);
 }
 .provider-model-empty {
   font-size: 12.5px;

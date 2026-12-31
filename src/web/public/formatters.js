@@ -1180,3 +1180,33 @@ export function resolveProviderModels(provider, allPresets = [], activeSelection
 
   return out;
 }
+
+export function sortModelProviders(providers) {
+  if (!Array.isArray(providers)) return [];
+  const configured = [];
+  const unconfigured = [];
+  for (const p of providers) {
+    if (p?.hasApiKey) configured.push(p);
+    else unconfigured.push(p);
+  }
+  return [...configured, ...unconfigured];
+}
+
+export function resolveComposerModelDisplay(currentModel) {
+  const rawName = typeof currentModel?.name === "string" ? currentModel.name.trim() : "";
+  const configured = Boolean(rawName) && rawName !== "未配置模型" && currentModel?.configured !== false;
+  if (!configured) {
+    return { configured: false, label: "未配置", thinkingText: "" };
+  }
+  const supported = Array.isArray(currentModel?.supportedThinkingLevels)
+    ? currentModel.supportedThinkingLevels
+    : [];
+  const effective = supported.length > 0
+    ? resolveEffectiveThinkingLevel(currentModel?.thinkingLevel, supported)
+    : null;
+  return {
+    configured: true,
+    label: formatModelDisplayName(rawName),
+    thinkingText: effective ? formatThinkingLabel(effective).text : ""
+  };
+}

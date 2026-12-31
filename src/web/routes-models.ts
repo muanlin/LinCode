@@ -39,11 +39,12 @@ export async function handleModelsRoute(
       current: current
         ? {
             name: current.name,
+            configured: Boolean(activeEntry?.configured),
             presetId: activeEntry?.id ?? null,
             providerId: activeEntry?.providerKind ?? null,
             modelId: activeEntry?.model ?? null,
             thinkingLevel: current.thinkingLevel ?? null,
-            supportedThinkingLevels: activeEntry?.thinkingLevels ?? []
+            supportedThinkingLevels: activeEntry?.configured ? (activeEntry.thinkingLevels ?? []) : []
           }
         : null,
       presets
