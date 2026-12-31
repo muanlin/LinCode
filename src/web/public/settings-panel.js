@@ -166,27 +166,21 @@ function renderGeneralTab(titleEl, subEl, body) {
   subEl.textContent = "";
 
   const pref = localStorage.getItem(THEME_STORAGE_KEY) || "system";
-  const curFont = localStorage.getItem(FONT_SIZE_KEY) || "normal";
-  const reduceOn = localStorage.getItem(REDUCE_MOTION_KEY) === "1";
-  const uiBox = el("div", "settings-card-list");
-  uiBox.append(
-    makeRow("主题", "", makeSeg(
-      [{ id: "system", label: "跟随系统" }, { id: "dark", label: "深色" }, { id: "light", label: "浅色" }],
-      pref,
-      (id) => { localStorage.setItem(THEME_STORAGE_KEY, id); hooks.applyThemePreference(id); renderSettingsPanel("general"); }
-    )),
-    makeRow("字号", "", makeSeg(
-      [{ id: "compact", label: "紧凑" }, { id: "normal", label: "标准" }, { id: "comfortable", label: "舒适" }],
-      curFont,
-      (id) => { localStorage.setItem(FONT_SIZE_KEY, id); hooks.applyDisplayPreferences(); renderSettingsPanel("general"); }
-    )),
-    makeRow("减少动画", "", makeSwitch(reduceOn, () => {
-      localStorage.setItem(REDUCE_MOTION_KEY, reduceOn ? "0" : "1");
-      hooks.applyDisplayPreferences();
+  const cards = el("div", "settings-choice-grid");
+  for (const c of [
+    { id: "system", title: "跟随系统" },
+    { id: "dark", title: "深色" },
+    { id: "light", title: "浅色" }
+  ]) {
+    const card = makeBtn(`settings-choice-card${pref === c.id ? " active" : ""}`, "", () => {
+      localStorage.setItem(THEME_STORAGE_KEY, c.id);
+      hooks.applyThemePreference(c.id);
       renderSettingsPanel("general");
-    }))
-  );
-  body.append(makeSection("界面", uiBox));
+    });
+    card.append(el("div", `theme-swatch ${c.id}`), el("div", "choice-card-title", c.title));
+    cards.append(card);
+  }
+  body.append(makeSection("外观", cards));
 
   const permSel = document.createElement("select");
   permSel.className = "settings-select";
@@ -213,6 +207,23 @@ function renderGeneralTab(titleEl, subEl, body) {
   );
   body.append(makeSection("执行", execBox));
 
+  const curFont = localStorage.getItem(FONT_SIZE_KEY) || "normal";
+  const reduceOn = localStorage.getItem(REDUCE_MOTION_KEY) === "1";
+  const dispBox = el("div", "settings-card-list");
+  dispBox.append(
+    makeRow("字号", "", makeSeg(
+      [{ id: "compact", label: "紧凑" }, { id: "normal", label: "标准" }, { id: "comfortable", label: "舒适" }],
+      curFont,
+      (id) => { localStorage.setItem(FONT_SIZE_KEY, id); hooks.applyDisplayPreferences(); renderSettingsPanel("general"); }
+    )),
+    makeRow("减少动画", "", makeSwitch(reduceOn, () => {
+      localStorage.setItem(REDUCE_MOTION_KEY, reduceOn ? "0" : "1");
+      hooks.applyDisplayPreferences();
+      renderSettingsPanel("general");
+    }))
+  );
+  body.append(makeSection("显示", dispBox));
+
   const wsBox = el("div", "settings-card-list");
   const curWsRow = makeRow("当前工作区", state.cwd || "未设置", makeBtn("ui-btn small", "切换目录", () => {
     closeSettingsModal();
@@ -226,12 +237,12 @@ function renderGeneralTab(titleEl, subEl, body) {
     const acts = el("div", "settings-row-actions");
     acts.append(
       makeBtn("ui-btn small", "打开", () => { closeSettingsModal(); hooks.requestSwitchWorkspace(wsPath); }),
-      makeBtn("ui-btn small", "移除", () => {
+      makeBtn("ui-btn small", "移除记录", () => {
         const next = hooks.readSavedWorkspaces().filter((x) => x.toLowerCase() !== wsPath.toLowerCase());
         localStorage.setItem(SAVED_WORKSPACES_KEY, JSON.stringify(next));
         hooks.renderSavedWorkspacesList();
         renderSettingsPanel("general");
-      }, "从历史记录移除")
+      })
     );
     const wsRow = makeRow(hooks.workspaceBasename(wsPath), wsPath, acts);
     wsRow.title = wsPath;
@@ -679,7 +690,7 @@ export function renderSettingsPanel(tab) {
   if (tab === "general") { renderGeneralTab(titleEl, subEl, body); return; }
   if (tab === "models") { renderModelsTab(titleEl, subEl, body); return; }
   if (tab === "archived") { renderArchivedTab(titleEl, subEl, body); return; }
-  if (tab === "maintenance") { void renderMaintenanceTab(titleEl, subEl, body, { makeBtn, makeRow, makeSection, makeSwitch }); return; }
+  if (tab === "maintenance") { void renderMaintenanceTab(titleEl, subEl, body, { makeBtn, makeRow, makeSection, makeSeg, makeSwitch }); return; }
 
   if (tab === "help") {
     titleEl.textContent = "命令";
@@ -856,14 +867,8 @@ export async function renderPluginSettingsPanel(section, titleEl, subEl, body, p
   }
 
   if (Array.isArray(data.guide) && data.guide.length > 0) {
-    const guideDisc = document.createElement("details");
-    guideDisc.className = "settings-disclosure subtle";
-    const summary = document.createElement("summary");
-    summary.className = "settings-disclosure-summary";
-    summary.append(el("span", "settings-disclosure-left", "说明"));
-    const guideBody = el("div", "settings-disclosure-body");
-    for (const line of data.guide) guideBody.append(el("div", "settings-guide-line", String(line)));
-    guideDisc.append(summary, guideBody);
-    body.append(guideDisc);
+    const guideBox = el("div", "settings-guide");
+    for (const line of data.guide) guideBox.append(el("div", "settings-guide-line", String(line)));
+    body.append(guideBox);
   }
 }

@@ -698,9 +698,9 @@ export function createTaskClarifierPlugin(): PluginDefinition<TaskClarifierConfi
           statusText,
           detail,
           guide: [
-            "smart（默认推荐）：仅当目标、交付物、约束或验收标准确实缺失时提问，简单任务、问候与延续指令自动放行。",
-            "manual（手动）：平时不自动拦截，仅在输入 /clarify <需求> 或 /clarify once 时触发一次澄清。",
-            "off（关闭）：完全关闭提问引导，与原生对话行为一致。"
+            "smart：默认推荐，仅在关键条件缺失时提问。",
+            "manual：不自动拦截，仅在输入 /clarify 时触发。",
+            "off：关闭提问引导，与原生对话一致。"
           ],
           values: { mode: snap.mode }
         };
