@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import ts from "typescript";
 import {
   buildPluginCategories,
+  buildThinkingSliderStops,
   buildToolCatalogSections,
   classifyToolAction,
   computeContextUsagePercent,
@@ -224,6 +225,9 @@ test("工具语义归类、聚合摘要与上下文占用圆环计算", () => {
   assert.equal(computeContextUsagePercent({ contextTokens: 92000, maxContextTokens: 100000 }).level, "danger");
   assert.equal(computeContextUsagePercent({ contextTokens: 150000, maxContextTokens: 100000 }).percent, 100);
   assert.equal(computeContextUsagePercent({ contextTokens: 150000, maxContextTokens: 100000 }).remainingTokens, 0);
+
+  assert.deepEqual(buildThinkingSliderStops(["disabled", "enabled"]), ["disabled", null, "enabled"]);
+  assert.deepEqual(buildThinkingSliderStops(["high", "low", "max", "medium", "low"]), [null, "low", "medium", "high", "max"]);
 });
 
 test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失导出与零失效 DOM ID", () => {

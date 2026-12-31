@@ -266,6 +266,36 @@ export function formatThinkingLabel(level) {
   }
 }
 
+const THINKING_STOP_ORDER = {
+  disabled: 0,
+  null: 1,
+  enabled: 2,
+  low: 3,
+  medium: 4,
+  high: 5,
+  max: 6
+};
+
+export function buildThinkingSliderStops(supportedLevels) {
+  const seen = new Set();
+  const list = [null];
+  seen.add("null");
+  if (Array.isArray(supportedLevels)) {
+    for (const lv of supportedLevels) {
+      const key = lv === null || lv === undefined ? "null" : String(lv);
+      if (seen.has(key) || !(key in THINKING_STOP_ORDER)) continue;
+      seen.add(key);
+      list.push(key === "null" ? null : key);
+    }
+  }
+  list.sort((a, b) => {
+    const ka = a === null ? "null" : a;
+    const kb = b === null ? "null" : b;
+    return (THINKING_STOP_ORDER[ka] ?? 99) - (THINKING_STOP_ORDER[kb] ?? 99);
+  });
+  return list;
+}
+
 export function formatArgsPreview(raw) {
   if (!raw) return "";
   try {

@@ -2804,17 +2804,9 @@ body.reduce-motion *::after {
   color: var(--text);
 }
 .composer-shield-icon { color: currentColor; opacity: 0.85; flex-shrink: 0; }
-.composer-model-pair {
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
-  height: 30px;
-}
 .model-ghost-btn {
-  padding: 0 5px 0 8px;
-}
-.thinking-ghost-btn {
-  padding: 0 8px 0 3px;
+  padding: 0 8px;
+  gap: 6px;
 }
 .composer-model-name { color: var(--text); font-weight: 500; }
 .composer-thinking-label { color: var(--text-muted); font-size: 13px; }
@@ -3350,9 +3342,129 @@ html[data-theme="light"] .perm-option.is-danger .perm-opt-check {
   flex-direction: column;
   gap: 2px;
 }
-.model-popup-main { width: 292px; }
+.model-popup-main { width: 248px; }
 .model-popup-main.compact { width: 196px; }
 .model-submenu { width: 176px; }
+
+/* ── 思考强度滑动条卡片（Codex 风格） ── */
+.thinking-slider-card {
+  width: 248px;
+  padding: 12px 14px 14px;
+  border-radius: 14px;
+  background: var(--bg-modal);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.thinking-slider-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.thinking-slider-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.thinking-slider-value {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.2;
+}
+.thinking-reset-btn {
+  width: 24px;
+  height: 24px;
+  color: var(--text-secondary);
+}
+.thinking-reset-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.thinking-model-link {
+  border: none;
+  background: transparent;
+  padding: 1px 6px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  font: 12px/1.3 var(--font-sans);
+  cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+.thinking-model-link:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.thinking-slider-wrap {
+  --ratio: 0;
+  position: relative;
+  width: 100%;
+  height: 26px;
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+}
+.thinking-slider-track {
+  position: relative;
+  width: 100%;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+.thinking-slider-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: calc(20px + (100% - 20px) * var(--ratio));
+  border-radius: 999px;
+  background: #2b82f6;
+  transition: width 0.08s ease;
+}
+.thinking-slider-dots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.thinking-slider-dot {
+  position: absolute;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.48);
+  transform: translate(-50%, -50%);
+}
+html[data-theme="light"] .thinking-slider-dot {
+  background: rgba(15, 23, 42, 0.28);
+}
+.thinking-slider-thumb {
+  position: absolute;
+  top: 50%;
+  left: calc((100% - 20px) * var(--ratio));
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transform: translateY(-50%);
+  pointer-events: none;
+  transition: left 0.08s ease;
+}
+.thinking-slider-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
 .model-popup-head {
   display: flex;
   align-items: center;

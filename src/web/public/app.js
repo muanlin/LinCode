@@ -10,6 +10,7 @@ import { configureSettingsPanel, openSettingsModal, closeSettingsModal, renderSe
 import {
   PERMISSION_OPTIONS,
   buildPluginCategories,
+  buildThinkingSliderStops,
   buildToolCatalogSections,
   computeContextUsagePercent,
   sanitizeAccentColor,
@@ -244,14 +245,21 @@ function renderHeaderAndMeta() {
   const modelBtn = $("meta-model-btn");
   if (modelBtn) {
     const label = state.currentModel?.name ? formatModelDisplayName(state.currentModel.name) : "选择模型";
-    modelBtn.replaceChildren(el("span", "composer-model-name", label));
+    const supported = state.currentModel?.supportedThinkingLevels ?? [];
+    const tInfo = formatThinkingLabel(state.currentModel?.thinkingLevel);
+    const nodes = [el("span", "composer-model-name", label)];
+    if (supported.length > 0 || state.currentModel?.thinkingLevel) {
+      const effortText = tInfo.isDefault ? "默认" : tInfo.text.replace(/^思考:\s*/, "");
+      nodes.push(el("span", "composer-thinking-label", effortText));
+    }
+    modelBtn.title = supported.length > 0 ? "点击调整思考强度，再次点击切换模型" : "点击切换模型";
+    modelBtn.replaceChildren(...nodes);
   }
 
   const thinkingBtn = $("meta-thinking-btn");
   if (thinkingBtn) {
     const info = formatThinkingLabel(state.currentModel?.thinkingLevel);
-    const label = info.isDefault ? "默认" : info.text.replace(/^思考:\s*/, "");
-    thinkingBtn.replaceChildren(el("span", "composer-thinking-label", label));
+    thinkingBtn.textContent = info.isDefault ? "默认" : info.text;
   }
 
   const permBtn = $("meta-perm-btn");
@@ -2858,41 +2866,118 @@ function renderModelPopup() {
       showToast("当前模型不支持调整思考强度");
       return;
     }
+    const stops = buildThinkingSliderStops(supported);
     const cur = state.currentModel?.thinkingLevel ?? null;
-    const panel = el("div", "model-popup-main compact");
-    panel.append(el("div", "model-popup-head", "强度"));
-    for (const lv of [null, ...supported]) {
-      const active = lv === cur;
-      const row = el("button", `model-opt${active ? " active" : ""}`);
-      row.type = "button";
-      row.append(el("span", "model-opt-name", lv === null ? "默认" : formatThinkingLabel(lv).text));
-      if (active) row.append(el("span", "model-opt-check", "✓"));
-      row.addEventListener("click", async (ev) => {
-        ev.stopPropagation();
-        closeModelPopup();
-        try {
-          await post("/api/models/thinking", { level: lv });
-          await refreshModels();
-          await refreshState();
-          showToast(`已设置思考强度：${lv === null ? "默认" : formatThinkingLabel(lv).text}`);
-        } catch (err) {
-          showToast(`设置失败: ${err?.message || err}`, "error");
-        }
-      });
-      panel.append(row);
+    const defaultIdx = Math.max(0, stops.indexOf(null));
+    let curIdx = stops.indexOf(cur);
+    if (curIdx < 0) curIdx = defaultIdx;
+
+    const card = el("div", "thinking-slider-card");
+
+    const head = el("div", "thinking-slider-head");
+    const bolt = makeSvgPaths(["M13 2 3 14h9l-1 8 10-12h-9l1-8Z"], 14);
+    bolt.classList.add("thinking-slider-icon");
+    const valueText = el("span", "thinking-slider-value", cur === null ? "默认" : formatThinkingLabel(cur).text);
+    const resetBtn = el("button", "icon-btn small thinking-reset-btn");
+    resetBtn.type = "button";
+    resetBtn.title = "恢复默认强度";
+    resetBtn.setAttribute("aria-label", "恢复默认强度");
+    resetBtn.append(makeSvgPaths(["M3 12a9 9 0 1 0 3-6.7L3 8", "M3 3v5h5"], 13));
+    head.append(bolt, valueText, resetBtn);
+    card.append(head);
+
+    const modelName = state.currentModel?.name ? formatModelDisplayName(state.currentModel.name) : "选择模型";
+    const modelLink = el("button", "thinking-model-link", `${modelName} ›`);
+    modelLink.type = "button";
+    modelLink.title = "点击切换模型";
+    modelLink.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      modelPopupMode = "models";
+      renderModelPopup();
+    });
+    card.append(modelLink);
+
+    const sliderWrap = el("div", "thinking-slider-wrap");
+    const track = el("div", "thinking-slider-track");
+    const fill = el("div", "thinking-slider-fill");
+    const dotsLayer = el("div", "thinking-slider-dots");
+    for (let i = 0; i < stops.length; i++) {
+      const dot = el("span", "thinking-slider-dot");
+      const r = stops.length > 1 ? i / (stops.length - 1) : 0;
+      dot.style.left = `calc(10px + (100% - 20px) * ${r})`;
+      dotsLayer.append(dot);
     }
-    popup.append(panel);
+    const thumb = el("div", "thinking-slider-thumb");
+    track.append(fill, dotsLayer, thumb);
+
+    const range = document.createElement("input");
+    range.type = "range";
+    range.className = "thinking-slider-input";
+    range.min = "0";
+    range.max = String(Math.max(0, stops.length - 1));
+    range.step = "1";
+    range.value = String(curIdx);
+    range.setAttribute("aria-label", "思考强度");
+
+    const syncSliderVisual = (idx) => {
+      const ratio = stops.length > 1 ? idx / (stops.length - 1) : 0;
+      sliderWrap.style.setProperty("--ratio", String(ratio));
+      const lv = stops[idx] ?? null;
+      valueText.textContent = lv === null ? "默认" : formatThinkingLabel(lv).text;
+      resetBtn.disabled = lv === null;
+      range.value = String(idx);
+    };
+    syncSliderVisual(curIdx);
+
+    const applyThinkingLevel = async (nextLv, fallbackIdx) => {
+      const prevLv = state.currentModel?.thinkingLevel ?? null;
+      if (state.currentModel) state.currentModel.thinkingLevel = nextLv;
+      renderHeaderAndMeta();
+      try {
+        await post("/api/models/thinking", { level: nextLv });
+        await refreshModels();
+        await refreshState();
+      } catch (err) {
+        if (state.currentModel) state.currentModel.thinkingLevel = prevLv;
+        renderHeaderAndMeta();
+        syncSliderVisual(fallbackIdx);
+        showToast(`设置失败: ${err?.message || err}`, "error");
+      }
+    };
+
+    range.addEventListener("input", () => {
+      const nextIdx = Math.max(0, Math.min(stops.length - 1, Number(range.value) || 0));
+      syncSliderVisual(nextIdx);
+    });
+    range.addEventListener("change", () => {
+      const nextIdx = Math.max(0, Math.min(stops.length - 1, Number(range.value) || 0));
+      const nextLv = stops[nextIdx] ?? null;
+      const prevIdx = curIdx;
+      curIdx = nextIdx;
+      void applyThinkingLevel(nextLv, prevIdx);
+    });
+    resetBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (stops[curIdx] === null) return;
+      const prevIdx = curIdx;
+      curIdx = defaultIdx;
+      syncSliderVisual(defaultIdx);
+      void applyThinkingLevel(null, prevIdx);
+    });
+
+    sliderWrap.append(track, range);
+    card.append(sliderWrap);
+    popup.append(card);
     return;
   }
 
-  // 输入框仅展示已配置/就绪模型，右侧级联思考强度子菜单
+  // 纯点击单列模型列表（无悬停级联子菜单）
   popup.style.left = "";
   const configuredModels = (state.models ?? []).filter((m) => m.configured || m.active);
   const main = el("div", "model-popup-main");
-  const submenu = el("div", "model-submenu hidden");
 
   const head = el("div", "model-popup-head");
-  head.append(el("span", "", "模型"));
+  head.append(el("span", "", "选择模型"));
   const refreshBtn = el("button", "icon-btn small");
   refreshBtn.type = "button";
   refreshBtn.title = "刷新模型列表";
@@ -2905,37 +2990,10 @@ function renderModelPopup() {
   head.append(refreshBtn);
   main.append(head);
 
-  const showThinkingSubmenu = (entry) => {
-    const levels = Array.isArray(entry.thinkingLevels) ? entry.thinkingLevels : [];
-    if (levels.length === 0) {
-      submenu.classList.add("hidden");
-      return;
-    }
-    submenu.replaceChildren();
-    submenu.append(el("div", "model-popup-head", "强度"));
-    const activeLv = entry.active ? (state.currentModel?.thinkingLevel ?? null) : null;
-    for (const lv of [null, ...levels]) {
-      const isCur = entry.active && lv === activeLv;
-      const item = el("button", `model-opt${isCur ? " active" : ""}`);
-      item.type = "button";
-      item.append(el("span", "model-opt-name", lv === null ? "默认" : formatThinkingLabel(lv).text));
-      if (isCur) item.append(el("span", "model-opt-check", "✓"));
-      item.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        void selectModelAndThinking(entry, lv);
-      });
-      submenu.append(item);
-    }
-    submenu.classList.remove("hidden");
-  };
-
   if (configuredModels.length === 0) {
-    main.append(
-      el("div", "model-popup-empty", "暂无已配置模型")
-    );
+    main.append(el("div", "model-popup-empty", "暂无已配置模型"));
   } else {
     const list = el("div", "model-popup-list");
-    // 按提供商分组展示
     const groups = new Map();
     for (const entry of configuredModels) {
       const groupKey = entry.providerLabel || entry.provider || "其他提供商";
@@ -2952,24 +3010,16 @@ function renderModelPopup() {
       const groupEl = el("div", `model-group${groupIndex > 0 ? " has-divider" : ""}`);
       groupEl.append(el("div", "model-group-head", providerTitle));
       for (const entry of items) {
-        const hasLevels = Array.isArray(entry.thinkingLevels) && entry.thinkingLevels.length > 0;
         const row = el("button", `model-opt${entry.active ? " active" : ""}`);
         row.type = "button";
         const left = el("div", "model-opt-left");
         left.append(el("span", "model-opt-name", formatModelDisplayName(entry.model)));
-        if (entry.active && state.currentModel?.thinkingLevel) {
-          left.append(el("span", "model-opt-sub", formatThinkingLabel(state.currentModel.thinkingLevel).text));
-        }
         row.append(left);
-        const right = el("div", "model-opt-right");
-        if (entry.active) right.append(el("span", "model-opt-check", "✓"));
-        if (hasLevels) right.append(el("span", "model-opt-chev", "›"));
-        row.append(right);
-
-        row.addEventListener("mouseenter", () => {
-          if (hasLevels) showThinkingSubmenu(entry);
-          else submenu.classList.add("hidden");
-        });
+        if (entry.active) {
+          const right = el("div", "model-opt-right");
+          right.append(el("span", "model-opt-check", "✓"));
+          row.append(right);
+        }
         row.addEventListener("click", (ev) => {
           ev.stopPropagation();
           void selectModelAndThinking(entry, undefined);
@@ -2992,7 +3042,27 @@ function renderModelPopup() {
   });
   main.append(foot);
 
-  popup.append(main, submenu);
+  popup.append(main);
+}
+
+async function handleModelButtonClick() {
+  if (modelPopupMode === "models") {
+    closeModelPopup();
+    return;
+  }
+  if (modelPopupMode === "thinking") {
+    modelPopupMode = "models";
+    renderModelPopup();
+    return;
+  }
+  togglePermPopup(false);
+  closeSlashPopup();
+  closeContextMenu();
+  closeContextPopup();
+  await refreshModels();
+  const supported = state.currentModel?.supportedThinkingLevels ?? [];
+  modelPopupMode = supported.length > 0 ? "thinking" : "models";
+  renderModelPopup();
 }
 
 async function toggleModelPopup(mode) {
@@ -3978,7 +4048,7 @@ function bindEvents() {
   });
   $("meta-model-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    void toggleModelPopup("models");
+    void handleModelButtonClick();
   });
   $("meta-thinking-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
