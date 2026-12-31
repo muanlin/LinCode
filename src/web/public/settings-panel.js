@@ -3,7 +3,7 @@
  * 从 app.js 独立拆出，以共享构建原语消除重复 DOM 样板（严禁 .innerHTML =）。
  */
 
-import { formatModelDisplayName, resolveUpdateProgressView } from "./formatters.js";
+import { formatModelDisplayName, formatRelativeTime, resolveUpdateProgressView } from "./formatters.js";
 import { createLinCodeLogoSvg, createLinCodeWordmarkSvg, el, renderSafeMarkdown, showToast } from "./markdown.js";
 import { api, post, state } from "./state.js";
 import { renderMaintenanceTab } from "./settings-maintenance.js";
@@ -166,21 +166,27 @@ function renderGeneralTab(titleEl, subEl, body) {
   subEl.textContent = "";
 
   const pref = localStorage.getItem(THEME_STORAGE_KEY) || "system";
-  const cards = el("div", "settings-choice-grid");
-  for (const c of [
-    { id: "system", title: "跟随系统" },
-    { id: "dark", title: "深色" },
-    { id: "light", title: "浅色" }
-  ]) {
-    const card = makeBtn(`settings-choice-card${pref === c.id ? " active" : ""}`, "", () => {
-      localStorage.setItem(THEME_STORAGE_KEY, c.id);
-      hooks.applyThemePreference(c.id);
+  const curFont = localStorage.getItem(FONT_SIZE_KEY) || "normal";
+  const reduceOn = localStorage.getItem(REDUCE_MOTION_KEY) === "1";
+  const uiBox = el("div", "settings-card-list");
+  uiBox.append(
+    makeRow("主题", "", makeSeg(
+      [{ id: "system", label: "跟随系统" }, { id: "dark", label: "深色" }, { id: "light", label: "浅色" }],
+      pref,
+      (id) => { localStorage.setItem(THEME_STORAGE_KEY, id); hooks.applyThemePreference(id); renderSettingsPanel("general"); }
+    )),
+    makeRow("字号", "", makeSeg(
+      [{ id: "compact", label: "紧凑" }, { id: "normal", label: "标准" }, { id: "comfortable", label: "舒适" }],
+      curFont,
+      (id) => { localStorage.setItem(FONT_SIZE_KEY, id); hooks.applyDisplayPreferences(); renderSettingsPanel("general"); }
+    )),
+    makeRow("减少动画", "", makeSwitch(reduceOn, () => {
+      localStorage.setItem(REDUCE_MOTION_KEY, reduceOn ? "0" : "1");
+      hooks.applyDisplayPreferences();
       renderSettingsPanel("general");
-    });
-    card.append(el("div", `theme-swatch ${c.id}`), el("div", "choice-card-title", c.title));
-    cards.append(card);
-  }
-  body.append(makeSection("外观", cards));
+    }))
+  );
+  body.append(makeSection("界面", uiBox));
 
   const permSel = document.createElement("select");
   permSel.className = "settings-select";
@@ -207,42 +213,29 @@ function renderGeneralTab(titleEl, subEl, body) {
   );
   body.append(makeSection("执行", execBox));
 
-  const curFont = localStorage.getItem(FONT_SIZE_KEY) || "normal";
-  const reduceOn = localStorage.getItem(REDUCE_MOTION_KEY) === "1";
-  const dispBox = el("div", "settings-card-list");
-  dispBox.append(
-    makeRow("字号", "", makeSeg(
-      [{ id: "compact", label: "紧凑" }, { id: "normal", label: "标准" }, { id: "comfortable", label: "舒适" }],
-      curFont,
-      (id) => { localStorage.setItem(FONT_SIZE_KEY, id); hooks.applyDisplayPreferences(); renderSettingsPanel("general"); }
-    )),
-    makeRow("减少动画", "", makeSwitch(reduceOn, () => {
-      localStorage.setItem(REDUCE_MOTION_KEY, reduceOn ? "0" : "1");
-      hooks.applyDisplayPreferences();
-      renderSettingsPanel("general");
-    }))
-  );
-  body.append(makeSection("显示", dispBox));
-
   const wsBox = el("div", "settings-card-list");
-  wsBox.append(makeRow("当前工作区", state.cwd || "未设置", makeBtn("ui-btn small", "切换目录", () => {
+  const curWsRow = makeRow("当前工作区", state.cwd || "未设置", makeBtn("ui-btn small", "切换目录", () => {
     closeSettingsModal();
     hooks.requestSwitchWorkspace(null);
-  })));
+  }));
+  if (state.cwd) curWsRow.title = state.cwd;
+  wsBox.append(curWsRow);
   const curNorm = (state.cwd || "").trim().replace(/[\\/]+$/, "").toLowerCase();
   for (const wsPath of hooks.readSavedWorkspaces()) {
     if (wsPath.toLowerCase() === curNorm) continue;
     const acts = el("div", "settings-row-actions");
     acts.append(
       makeBtn("ui-btn small", "打开", () => { closeSettingsModal(); hooks.requestSwitchWorkspace(wsPath); }),
-      makeBtn("ui-btn small", "移除记录", () => {
+      makeBtn("ui-btn small", "移除", () => {
         const next = hooks.readSavedWorkspaces().filter((x) => x.toLowerCase() !== wsPath.toLowerCase());
         localStorage.setItem(SAVED_WORKSPACES_KEY, JSON.stringify(next));
         hooks.renderSavedWorkspacesList();
         renderSettingsPanel("general");
-      })
+      }, "从历史记录移除")
     );
-    wsBox.append(makeRow(hooks.workspaceBasename(wsPath), wsPath, acts));
+    const wsRow = makeRow(hooks.workspaceBasename(wsPath), wsPath, acts);
+    wsRow.title = wsPath;
+    wsBox.append(wsRow);
   }
   body.append(makeSection("工作区", wsBox));
 }
@@ -251,26 +244,41 @@ function renderModelsTab(titleEl, subEl, body) {
   titleEl.textContent = "模型";
   subEl.textContent = "";
   const providers = state.modelProviders ?? [];
+  const allModels = state.models ?? [];
+  if (expandedProviderId === null) {
+    const activeModel = allModels.find((m) => m.active);
+    if (activeModel?.provider && providers.some((p) => p.id === activeModel.provider)) {
+      expandedProviderId = activeModel.provider;
+    }
+  }
   const listWrap = el("div", "provider-accordion-list");
   if (providers.length === 0) {
     listWrap.append(el("div", "settings-empty", "暂无模型提供商"));
   }
   for (const p of providers) {
     const isExpanded = expandedProviderId === p.id;
+    const pModels = allModels.filter((m) => m.provider === p.id);
+    const activeInProvider = pModels.find((m) => m.active);
     const card = el("div", `provider-card${isExpanded ? " expanded" : ""}`);
     const headRow = el("div", "provider-card-head");
     const headLeft = el("div", "provider-head-left");
     headLeft.append(el("span", "provider-name", p.displayName));
     if (!p.builtin) headLeft.append(el("span", "provider-tag", "自定义"));
-    if (p.hasApiKey) {
-      const dot = el("span", "provider-status-dot ok");
-      dot.title = p.apiKeySource === "stored" ? "API 密钥已保存" : "环境变量";
-      headLeft.append(dot);
+    if (activeInProvider) {
+      headLeft.append(el("span", "provider-active-chip", formatModelDisplayName(activeInProvider.model)));
     }
+    const keyPill = el(
+      "span",
+      `settings-pill${p.hasApiKey ? " ok" : ""}`,
+      p.hasApiKey ? "已配置" : "未配置"
+    );
+    keyPill.title = p.hasApiKey ? (p.apiKeySource === "stored" ? "API 密钥已保存" : "环境变量") : "尚未配置 API 密钥";
+    headLeft.append(keyPill);
     const headRight = el("div", "provider-head-actions");
-    headRight.append(makeBtn("ui-btn small", isExpanded ? "收起" : "配置", (ev) => {
+    headRight.append(el("span", "settings-meta-text", `${pModels.length} 个模型`));
+    headRight.append(makeBtn("ui-btn small", isExpanded ? "收起" : "展开", (ev) => {
       ev.stopPropagation();
-      expandedProviderId = isExpanded ? null : p.id;
+      expandedProviderId = isExpanded ? "" : p.id;
       renderSettingsPanel("models");
     }));
     if (!p.builtin) {
@@ -286,7 +294,7 @@ function renderModelsTab(titleEl, subEl, body) {
       }));
     }
     headRow.append(headLeft, headRight);
-    headRow.addEventListener("click", () => { expandedProviderId = isExpanded ? null : p.id; renderSettingsPanel("models"); });
+    headRow.addEventListener("click", () => { expandedProviderId = isExpanded ? "" : p.id; renderSettingsPanel("models"); });
     card.append(headRow);
 
     if (isExpanded) {
@@ -335,14 +343,13 @@ function renderModelsTab(titleEl, subEl, body) {
         acts.append(tBtn);
       }
       acts.append(
-        makeBtn("ui-btn small", "获取模型", () => { closeSettingsModal(); void hooks.openDiscoverModal(p, false); }),
-        makeBtn("ui-btn small", "高级", () => { closeSettingsModal(); hooks.openProviderEditorModal(p, false); })
+        makeBtn("ui-btn small", "同步模型", () => { closeSettingsModal(); void hooks.openDiscoverModal(p, false); }),
+        makeBtn("ui-btn small", "编辑配置", () => { closeSettingsModal(); hooks.openProviderEditorModal(p, false); })
       );
-      modelsHead.append(el("div", "provider-field-label", `模型（${(p.models ?? []).length}）`), acts);
+      modelsHead.append(el("div", "provider-field-label", `模型列表（${pModels.length}）`), acts);
       modelsSec.append(modelsHead, testRes);
 
       const mList = el("div", "provider-model-list");
-      const pModels = (state.models ?? []).filter((m) => m.provider === p.id);
       if (pModels.length === 0) mList.append(el("div", "provider-model-empty", "暂无模型"));
       for (const m of pModels) {
         const mRow = makeBtn(`provider-model-row${m.active ? " active" : ""}`, "", async () => {
@@ -352,7 +359,7 @@ function renderModelsTab(titleEl, subEl, body) {
         });
         const mLeft = el("div", "provider-model-left");
         mLeft.append(el("span", "provider-model-name", formatModelDisplayName(m.model)), el("span", "provider-model-id", m.model));
-        mRow.append(mLeft, el("span", "provider-model-status", m.active ? "当前" : p.hasApiKey ? "" : "需密钥"));
+        mRow.append(mLeft, el("span", "provider-model-status", m.active ? "✓ 当前" : p.hasApiKey ? "" : "需密钥"));
         mList.append(mRow);
       }
       modelsSec.append(mList);
@@ -374,12 +381,15 @@ function renderArchivedTab(titleEl, subEl, body) {
   const archivedSet = hooks.getArchivedSessionSet();
   const archived = state.sessions.filter((s) => archivedSet.has(s.sessionId));
   if (archived.length > 0) {
-    const toolbar = el("div", "settings-toolbar");
+    const toolbar = el("div", "settings-toolbar-split");
+    const acts = el("div", "settings-row-actions");
     if (!archivedDeleteAllConfirming) {
-      toolbar.append(
+      toolbar.append(el("span", "settings-meta-text", `共 ${archived.length} 个已归档会话`));
+      acts.append(
         makeBtn("ui-btn small", "全部恢复", () => { hooks.saveArchivedSessionSet(new Set()); hooks.renderSessionDrawer(); renderSettingsPanel("archived"); showToast("已恢复全部归档会话"); }),
         makeBtn("ui-btn small danger", "全部删除", () => { archivedDeleteAllConfirming = true; renderSettingsPanel("archived"); })
       );
+      toolbar.append(acts);
     } else {
       const cancelBtn = makeBtn("ui-btn small", "取消", () => { archivedDeleteAllConfirming = false; renderSettingsPanel("archived"); });
       const confirmBtn = makeBtn("ui-btn small danger", `确认删除 (${archived.length})`, async () => {
@@ -396,7 +406,9 @@ function renderArchivedTab(titleEl, subEl, body) {
           showToast(`批量删除失败: ${err?.message || err}`, "error");
         }
       });
-      toolbar.append(el("span", "archived-confirm-hint", `确认彻底删除这 ${archived.length} 个会话？`), confirmBtn, cancelBtn);
+      toolbar.append(el("span", "archived-confirm-hint", `确认彻底删除这 ${archived.length} 个会话？`));
+      acts.append(confirmBtn, cancelBtn);
+      toolbar.append(acts);
     }
     body.append(toolbar);
   } else {
@@ -413,7 +425,11 @@ function renderArchivedTab(titleEl, subEl, body) {
         makeBtn("ui-btn small", "恢复", () => hooks.unarchiveSessionById(s.sessionId)),
         makeBtn("ui-btn small danger", "删除", () => void hooks.deleteSessionById(s.sessionId))
       );
-      listBox.append(makeRow((s.preview && s.preview.trim()) || `会话 ${s.sessionId.slice(0, 8)}`, `${s.sessionId} · ${s.messageCount} 条`, acts));
+      const relTime = s.updatedAt ? formatRelativeTime(s.updatedAt) : "";
+      const metaDesc = relTime ? `${s.messageCount} 条消息 · ${relTime}` : `${s.messageCount} 条消息`;
+      const row = makeRow((s.preview && s.preview.trim()) || `会话 ${s.sessionId.slice(0, 8)}`, metaDesc, acts);
+      row.title = s.sessionId;
+      listBox.append(row);
     }
   }
   body.append(listBox);
@@ -600,10 +616,13 @@ function renderAboutTab(titleEl, subEl, body) {
   const notesText = job?.releaseNotes || (hasProdUpdate ? prod?.releaseNotes : "") || (hasFwUpdate ? fw?.releaseNotes : "") || "";
   const releaseUrl = job?.releaseUrl || (hasProdUpdate ? prod?.releaseUrl : "") || (hasFwUpdate ? fw?.releaseUrl : "") || "";
   const publishedAt = (hasProdUpdate ? prod?.publishedAt : hasFwUpdate ? fw?.publishedAt : "") || avail?.publishedAt || "";
+  const showHeroReleaseLink = Boolean(
+    statusUrl && hasProdUpdate && !prod?.canInstall && prod?.releaseUrl && /^https:\/\/github\.com\//.test(prod.releaseUrl)
+  );
   if (notesText) {
     const notesHead = el("div", "update-notes-head");
     notesHead.append(el("span", "", "更新内容"));
-    if (releaseUrl && /^https:\/\/github\.com\//.test(releaseUrl)) {
+    if (!showHeroReleaseLink && releaseUrl && /^https:\/\/github\.com\//.test(releaseUrl)) {
       const link = document.createElement("a");
       link.className = "update-notes-link";
       link.href = releaseUrl;
@@ -631,10 +650,12 @@ function renderAboutTab(titleEl, subEl, body) {
     source: "源码目录"
   };
   const envBox = el("div", "settings-card-list");
+  const cwdVal = el("span", "settings-row-value", state.cwd || "未设置");
+  if (state.cwd) cwdVal.title = state.cwd;
   envBox.append(
-    makeRow("工作区", state.cwd || "未设置"),
+    makeRow("工作区", "", cwdVal),
     ...(data?.installMode
-      ? [makeRow("安装方式", installModeLabelMap[data.installMode] || String(data.installMode))]
+      ? [makeRow("安装方式", "", el("span", "settings-row-value", installModeLabelMap[data.installMode] || String(data.installMode)))]
       : []),
     makeRow("环境诊断", "", makeBtn("ui-btn small", "运行自检", () => {
       closeSettingsModal();
@@ -658,7 +679,7 @@ export function renderSettingsPanel(tab) {
   if (tab === "general") { renderGeneralTab(titleEl, subEl, body); return; }
   if (tab === "models") { renderModelsTab(titleEl, subEl, body); return; }
   if (tab === "archived") { renderArchivedTab(titleEl, subEl, body); return; }
-  if (tab === "maintenance") { void renderMaintenanceTab(titleEl, subEl, body, { makeBtn, makeRow, makeSection }); return; }
+  if (tab === "maintenance") { void renderMaintenanceTab(titleEl, subEl, body, { makeBtn, makeRow, makeSection, makeSwitch }); return; }
 
   if (tab === "help") {
     titleEl.textContent = "命令";
@@ -671,11 +692,15 @@ export function renderSettingsPanel(tab) {
       ["/fork", "分叉会话"],
       ["/diff", "文件变更"],
       ["/doctor", "环境自检"]
-    ]) cmdList.append(makeRow(cmd, desc));
+    ]) {
+      const row = el("div", "settings-cmd-row");
+      row.append(el("span", "settings-cmd-code", cmd), el("span", "settings-cmd-desc", desc));
+      cmdList.append(row);
+    }
     const more = el("div", "settings-toolbar");
     more.append(
-      makeBtn("ui-btn small", "插件与工具", () => { closeSettingsModal(); void hooks.openPluginsPage("tools"); }),
-      makeBtn("ui-btn small", "全部命令", () => { closeSettingsModal(); hooks.openHelpModal(); })
+      makeBtn("ui-btn small", "查看全部命令", () => { closeSettingsModal(); hooks.openHelpModal(); }),
+      makeBtn("ui-btn small", "插件与工具", () => { closeSettingsModal(); void hooks.openPluginsPage("tools"); })
     );
     body.append(cmdList, more);
     return;
@@ -685,8 +710,14 @@ export function renderSettingsPanel(tab) {
     titleEl.textContent = "插件";
     subEl.textContent = "";
     const box = el("div", "settings-card-list");
-    box.append(makeRow(`已加载 ${(state.plugins ?? []).length} 个插件`, "",
-      makeBtn("ui-btn primary small", "打开插件页", () => { closeSettingsModal(); void hooks.openPluginsPage(); })));
+    const acts = el("div", "settings-row-actions");
+    acts.append(
+      makeBtn("ui-btn small", "查看工具目录", () => { closeSettingsModal(); void hooks.openPluginsPage("tools"); }),
+      makeBtn("ui-btn primary small", "管理插件", () => { closeSettingsModal(); void hooks.openPluginsPage(); })
+    );
+    const pluginCount = (state.plugins ?? []).length;
+    const toolCount = (state.tools ?? []).length;
+    box.append(makeRow(`已加载 ${pluginCount} 个插件`, `${toolCount} 个工具`, acts));
     body.append(box);
     return;
   }
@@ -719,13 +750,7 @@ export async function renderPluginSettingsPanel(section, titleEl, subEl, body, p
   if (data.detail) statusInfo.append(el("div", "settings-row-desc settings-desc-wrap", data.detail));
   statusRow.append(statusInfo);
   statusCard.append(statusRow);
-  const statusSec = makeSection("当前状态", statusCard);
-  if (Array.isArray(data.guide) && data.guide.length > 0) {
-    const guideBox = el("div", "settings-guide");
-    for (const line of data.guide) guideBox.append(el("div", "settings-guide-line", String(line)));
-    statusSec.append(guideBox);
-  }
-  body.append(statusSec);
+  body.append(statusCard);
 
   const fields = section.fields ?? [];
   const actions = section.actions ?? [];
@@ -744,12 +769,8 @@ export async function renderPluginSettingsPanel(section, titleEl, subEl, body, p
   if (fields.length > 0) {
     const formCard = el("div", "settings-card-list");
     for (const field of fields) {
-      const stack = el("div", "settings-field-stack");
-      stack.append(el("div", "settings-row-title", field.label));
-      if (field.description) stack.append(el("div", "settings-row-desc settings-desc-wrap", field.description));
-      let input;
       if (field.type === "select" && Array.isArray(field.options) && field.options.length > 0) {
-        input = document.createElement("select");
+        const input = document.createElement("select");
         input.className = "settings-select";
         for (const opt of field.options) {
           const option = document.createElement("option");
@@ -759,15 +780,20 @@ export async function renderPluginSettingsPanel(section, titleEl, subEl, body, p
         }
         const initial = typeof initialValues[field.key] === "string" ? initialValues[field.key] : "";
         input.value = field.options.some((o) => String(o.value) === initial) ? initial : String(field.options[0].value ?? "");
+        fieldInputs.set(field.key, input);
+        formCard.append(makeRow(field.label, field.description || "", input));
       } else {
-        input = document.createElement("input");
+        const stack = el("div", "settings-field-stack");
+        stack.append(el("div", "settings-row-title", field.label));
+        if (field.description) stack.append(el("div", "settings-row-desc settings-desc-wrap", field.description));
+        const input = document.createElement("input");
         input.type = "text"; input.className = "ui-input"; input.autocomplete = "off";
         input.placeholder = field.placeholder || "";
         input.value = typeof initialValues[field.key] === "string" ? initialValues[field.key] : "";
+        fieldInputs.set(field.key, input);
+        stack.append(input);
+        formCard.append(stack);
       }
-      fieldInputs.set(field.key, input);
-      stack.append(input);
-      formCard.append(stack);
     }
     const toolbar = el("div", "settings-toolbar");
     const saveBtn = makeBtn("ui-btn primary small", section.saveLabel || "保存");
@@ -827,5 +853,17 @@ export async function renderPluginSettingsPanel(section, titleEl, subEl, body, p
       candBox.append(makeRow(c.path, c.source || "", useBtn));
     }
     body.append(makeSection(`候选路径 (${data.candidates.length})`, candBox));
+  }
+
+  if (Array.isArray(data.guide) && data.guide.length > 0) {
+    const guideDisc = document.createElement("details");
+    guideDisc.className = "settings-disclosure subtle";
+    const summary = document.createElement("summary");
+    summary.className = "settings-disclosure-summary";
+    summary.append(el("span", "settings-disclosure-left", "说明"));
+    const guideBody = el("div", "settings-disclosure-body");
+    for (const line of data.guide) guideBody.append(el("div", "settings-guide-line", String(line)));
+    guideDisc.append(summary, guideBody);
+    body.append(guideDisc);
   }
 }

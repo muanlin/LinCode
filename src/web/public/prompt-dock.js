@@ -221,6 +221,10 @@ function selectQuestionOption(idx) {
   draft.answers[draft.qIdx] = new Set([opt.label]);
   draft.customInputs[draft.qIdx] = "";
   draft.editingCustom = false;
+  if (!opt.skipValidation && draft.qIdx + 1 < draft.questions.length) {
+    moveToQuestion(draft.qIdx + 1);
+    return;
+  }
   renderPromptDock();
 }
 
