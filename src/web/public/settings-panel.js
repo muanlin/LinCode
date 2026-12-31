@@ -238,8 +238,8 @@ function renderGeneralTab(titleEl, subEl, body) {
     if (wsPath.toLowerCase() === curNorm) continue;
     const acts = el("div", "settings-row-actions");
     acts.append(
-      makeBtn("ui-btn small", "切换", () => { closeSettingsModal(); hooks.requestSwitchWorkspace(wsPath); }),
-      makeBtn("ui-btn small", "移除", () => {
+      makeBtn("ui-btn small", "打开", () => { closeSettingsModal(); hooks.requestSwitchWorkspace(wsPath); }),
+      makeBtn("ui-btn small", "移除记录", () => {
         const next = hooks.readSavedWorkspaces().filter((x) => x.toLowerCase() !== wsPath.toLowerCase());
         localStorage.setItem(SAVED_WORKSPACES_KEY, JSON.stringify(next));
         hooks.renderSavedWorkspacesList();
@@ -272,7 +272,7 @@ function renderModelsTab(titleEl, subEl, body) {
       headLeft.append(dot);
     }
     const headRight = el("div", "provider-head-actions");
-    headRight.append(makeBtn("ui-btn small", isExpanded ? "收起" : "编辑", (ev) => {
+    headRight.append(makeBtn("ui-btn small", isExpanded ? "收起" : "配置", (ev) => {
       ev.stopPropagation();
       expandedProviderId = isExpanded ? null : p.id;
       renderSettingsPanel("models");
@@ -303,7 +303,7 @@ function renderModelsTab(titleEl, subEl, body) {
         keyInput.className = "ui-input";
         keyInput.autocomplete = "off";
         keyInput.placeholder = p.hasApiKey ? (p.maskedApiKey || "••••••••") : `输入 ${p.apiKeyEnv}…`;
-        keyRow.append(keyInput, makeBtn("ui-btn primary small", "保存", async () => {
+        keyRow.append(keyInput, makeBtn("ui-btn primary small", "保存密钥", async () => {
           const val = keyInput.value.trim();
           if (!val) { showToast("请先输入 API 密钥", "error"); return; }
           try {

@@ -45,7 +45,7 @@ export async function openModelsModal(pushHistory = false) {
       lastProvider = entry.providerLabel;
     }
     const statusBadge = entry.active
-      ? "✓ 当前"
+      ? "当前"
       : entry.configured
         ? "就绪"
         : `需 ${entry.envNames[0] ?? "API_KEY"}`;
@@ -158,7 +158,7 @@ export async function openThinkingModal(pushHistory = false) {
       id: lv,
       label: formatThinkingLabel(lv).text,
       description: lv === defaultLevel ? "默认推荐" : undefined,
-      badge: lv === cur ? "✓ 当前" : undefined,
+      badge: lv === cur ? "当前" : undefined,
       level: lv
     })),
     onSelect: async (item) => {
@@ -219,7 +219,7 @@ export async function openProviderManagerModal(pushHistory = true) {
       description: `${p.api} · ${p.baseUrl} · ${p.models.length} 个模型 · Key ${
         p.hasApiKey ? (p.apiKeySource === "stored" ? "已保存" : "环境变量") : "未配置"
       }`,
-      badge: p.active ? "✓ 当前" : p.builtin ? "内置" : "自定义",
+      badge: p.active ? "当前" : p.builtin ? "内置" : "自定义",
       badgeWarn: !p.hasApiKey,
       provider: p
     })),
@@ -489,7 +489,7 @@ export async function openSessionsModal(pushHistory = false) {
       const badge = isRunning
         ? "执行中"
         : s.active
-          ? "✓ 当前"
+          ? "当前"
           : rel || `${s.messageCount} 条`;
       return {
         id: s.sessionId,
@@ -596,7 +596,7 @@ export function openDiffModal(initialIdx = 0, pushHistory = false) {
     preLines: target.diffLines ?? [],
     actions: ordered.length > 1
       ? ordered.map((f, idx) => ({
-          label: `${idx === initialIdx ? "▸ " : ""}${f.path.split(/[\\/]/).pop()}`,
+          label: `${f.path.split(/[\\/]/).pop()}`,
           onClick: () => openDiffModal(idx, false)
         }))
       : []

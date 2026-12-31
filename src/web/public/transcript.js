@@ -233,7 +233,7 @@ function buildQuestionAnswerCard(rawText) {
 
   const card = el("div", "qa-answer-card");
   const head = el("div", "qa-answer-head");
-  head.append(el("span", "qa-answer-badge", "✓ 已回答"));
+  head.append(el("span", "qa-answer-badge", "已回答"));
   card.append(head);
 
   const list = el("div", "qa-answer-list");
@@ -628,7 +628,7 @@ export function renderTranscript() {
       const card = el("div", "artifact-card");
       const head = el("div", "artifact-head");
       head.append(
-        el("span", "artifact-badge", "ARTIFACT"),
+        el("span", "artifact-badge", "生成产物"),
         el("span", "artifact-tool", entry.toolName || "tool")
       );
       card.append(head);
@@ -643,7 +643,25 @@ export function renderTranscript() {
         if (art.path) {
           const pathRow = el("div", "artifact-path-row");
           pathRow.append(el("span", "artifact-path", art.path));
-          const dlBtn = el("button", "artifact-download-btn", "⬇ 下载");
+          const dlBtn = el("button", "artifact-download-btn");
+          const dlIcon = document.createElementNS(SVG_NS, "svg");
+          dlIcon.setAttribute("viewBox", "0 0 24 24");
+          dlIcon.setAttribute("width", "13");
+          dlIcon.setAttribute("height", "13");
+          dlIcon.setAttribute("fill", "none");
+          dlIcon.setAttribute("stroke", "currentColor");
+          dlIcon.setAttribute("stroke-width", "1.9");
+          dlIcon.setAttribute("stroke-linecap", "round");
+          dlIcon.setAttribute("stroke-linejoin", "round");
+          dlIcon.setAttribute("aria-hidden", "true");
+          const p1 = document.createElementNS(SVG_NS, "path");
+          p1.setAttribute("d", "M12 3v12");
+          const p2 = document.createElementNS(SVG_NS, "path");
+          p2.setAttribute("d", "m7 10 5 5 5-5");
+          const p3 = document.createElementNS(SVG_NS, "path");
+          p3.setAttribute("d", "M5 20h14");
+          dlIcon.append(p1, p2, p3);
+          dlBtn.append(dlIcon, el("span", "", "下载文件"));
           dlBtn.type = "button";
           dlBtn.title = `下载 ${art.path}`;
           dlBtn.addEventListener("click", () => {

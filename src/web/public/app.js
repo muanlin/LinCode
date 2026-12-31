@@ -161,13 +161,14 @@ function updatePluginsBackButton() {
   btn.replaceChildren();
   btn.classList.toggle("is-running", Boolean(state.isRunning));
   const label = state.isRunning
-    ? "← 返回运行中会话"
+    ? "返回运行中会话"
     : state.entries.length > 0 || hasActiveDock()
-      ? "← 返回当前会话"
-      : "← 返回工作台";
+      ? "返回当前会话"
+      : "返回工作台";
   if (state.isRunning) {
     btn.append(el("span", "plugins-back-dot"));
   }
+  btn.append(makeSvgPaths(["M19 12H5", "m12 19-7-7 7-7"], 14));
   btn.append(el("span", "plugins-back-label", label));
   const titleText = (state.sessionTitle || "").trim();
   if (titleText && (state.isRunning || state.entries.length > 0 || hasActiveDock())) {
@@ -560,12 +561,11 @@ function renderSidebar() {
   if (stepsEl) {
     stepsEl.replaceChildren();
     if (steps.length === 0) {
-      stepsEl.append(el("div", "dim-text", "  暂无任务拆解"));
+      stepsEl.append(el("div", "sb-empty-hint", "暂无任务拆解"));
     } else {
       for (const st of steps) {
-        const icon = st.status === "done" ? "✓" : st.status === "in_progress" ? "▸" : st.status === "failed" ? "✗" : st.status === "skipped" ? "–" : "○";
         const row = el("div", `sb-step ${st.status}`);
-        row.append(el("span", "sb-step-icon", icon), el("span", "", st.title));
+        row.append(el("span", `status-dot ${st.status}`), el("span", "", st.title));
         stepsEl.append(row);
         if ((st.status === "in_progress" || st.status === "failed") && st.preview) {
           stepsEl.append(el("div", "sb-step-preview", st.preview));
@@ -594,11 +594,10 @@ function renderSidebar() {
       }
       subListEl.replaceChildren();
       for (const r of runs.slice(-4).reverse()) {
-        const icon = r.status === "running" || r.status === "queued" ? "▸" : r.status === "completed" ? "✓" : "✗";
         const cls = r.status === "running" || r.status === "queued" ? "in_progress" : r.status === "completed" ? "done" : "failed";
         const row = el("div", `sb-step ${cls}`);
         row.append(
-          el("span", "sb-step-icon", r.needsRevision ? "↻" : icon),
+          el("span", `status-dot ${r.needsRevision ? "in_progress" : r.status}`),
           el("span", "", `${r.role || r.runId.slice(0, 8)} [${r.needsRevision ? "待修改" : r.status}]`)
         );
         if (r.status === "running" || r.status === "queued") {
@@ -636,7 +635,7 @@ function renderSidebar() {
   listEl.replaceChildren();
 
   if (ordered.length === 0) {
-    listEl.append(el("div", "dim-text", "  暂无文件修改"));
+    listEl.append(el("div", "sb-empty-hint", "暂无文件修改"));
     diffBox.classList.add("hidden");
     return;
   }
@@ -645,7 +644,7 @@ function renderSidebar() {
   for (let i = 0; i < ordered.length; i++) {
     const ch = ordered[i];
     const row = el("div", `sb-file-row${i === state.selectedFileIndex ? " selected" : ""}`);
-    const nameWrap = el("span", "sb-file-name", `${i === state.selectedFileIndex ? "▸ " : "  "}${ch.path}`);
+    const nameWrap = el("span", "sb-file-name", ch.path);
     nameWrap.title = ch.path;
     const statWrap = el("span", "sb-file-stat");
     if ((ch.addedLines || 0) === 0 && (ch.removedLines || 0) === 0) {
@@ -2275,7 +2274,7 @@ function handleSseEvent(name, data) {
         }
       });
       if (data.status === "error" && data.error) {
-        state.entries.push({ kind: "note", level: "error", text: `✗ 回合异常: ${data.error}` });
+        state.entries.push({ kind: "note", level: "error", text: `回合异常: ${data.error}` });
       }
       const endStatusLabel =
         data.status === "completed" ? "已完成"
@@ -2297,7 +2296,7 @@ function handleSseEvent(name, data) {
       setRunning(false);
       setStatusMsg("回合执行异常");
       if (data.error) {
-        state.entries.push({ kind: "note", level: "error", text: `✗ 执行错误: ${data.error}` });
+        state.entries.push({ kind: "note", level: "error", text: `执行错误: ${data.error}` });
         renderTranscript();
       }
       break;
@@ -2316,7 +2315,7 @@ function handleSseEvent(name, data) {
 
     case "policy:decision":
       if (data.decision === "deny" && data.reason) {
-        state.entries.push({ kind: "note", level: "warn", text: `⚠ 策略拦截 [${data.toolName}]: ${data.reason}` });
+        state.entries.push({ kind: "note", level: "warn", text: `策略拦截 [${data.toolName}]: ${data.reason}` });
         renderTranscript();
       }
       break;
@@ -3257,12 +3256,11 @@ function renderOverviewWidget(steps, done, orderedFiles) {
       stepsEl.append(el("div", "ov-step-more", state.isRunning ? "正在执行任务…" : "等待模型提交规划"));
     }
     for (const s of steps.slice(0, 6)) {
-      const icon = s.status === "done" ? "✓" : s.status === "in_progress" ? "◉" : s.status === "failed" ? "✗" : "○";
       const cls = s.status === "done" ? "done" : s.status === "in_progress" ? "active" : s.status === "failed" ? "failed" : "";
       const row = el("div", `ov-step ${cls}`);
       const txt = el("span", "ov-step-text truncate", s.title || s.content || "");
       txt.title = s.title || s.content || "";
-      row.append(el("span", "ov-step-ic", icon), txt);
+      row.append(el("span", `status-dot ${s.status}`), txt);
       stepsEl.append(row);
     }
     if (steps.length > 6) {
