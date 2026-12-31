@@ -634,6 +634,7 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
         "/plugins-page.js",
         "/prompt-dock.js",
         "/sessions-drawer.js",
+        "/settings-maintenance.js",
         "/settings-panel.js",
         "/sidebar-review.js",
         "/sse-client.js",

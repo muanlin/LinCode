@@ -14,13 +14,13 @@
   - [sse-hub.ts](../../src/web/sse-hub.ts)（`SseHub` 连接池、递增事件 ID、心跳 unref、`closeAll` 强制销毁）
   - [approval-bridge.ts](../../src/web/approval-bridge.ts)（`WebApprovalBridge` 挂起队列、会话级审批记忆、超时/AbortSignal/dispose 结案）
   - [question-bridge.ts](../../src/web/question-bridge.ts)（`WebQuestionBridge` `ui:question:request` 挂起桥接与超时/取消/dispose 结案）
-  - [api-router.ts](../../src/web/api-router.ts)（`createWebApiHandler` 依赖注入路由、单实例 Turn 控制器、模型提供商/模型探测端点、Key 脱敏配置、压缩/导出/命令端点、受守卫保护的 `/api/files/download` 文件下载、插件扩展路由与面板端点、静态资源固定白名单）
+  - [api-router.ts](../../src/web/api-router.ts)（`createWebApiHandler` 依赖注入路由、单实例 Turn 控制器、压缩/导出/命令端点、受守卫保护的 `/api/files/download` 文件下载、插件扩展路由与面板端点、静态资源固定白名单）及子模块 [http-helpers.ts](../../src/web/http-helpers.ts) / [routes-maintenance.ts](../../src/web/routes-maintenance.ts) / [routes-models.ts](../../src/web/routes-models.ts)
 - **插件实现**：
   - [web-ui.ts](../../src/plugins/web-ui.ts)（`createWebUiPlugin`：配置校验、事件订阅广播、生命周期管理）
 - **前端 SPA（原生 ESM，零依赖）**：
   - [index.html](../../src/web/public/index.html)（TUI-Twin 双态视图、原地 `PromptDock`、居中模态弹窗与会话抽屉骨架）
   - `src/web/public/styles/`（`tokens.css` / `layout.css` / `plugins.css` / `chat.css` / `composer.css` / `settings.css` / `overlays.css`，按原级联顺序拆分并在 `index.html` 中并行引入）
-  - [app.js](../../src/web/public/app.js)（主编排与启动入口）及按职责拆分的原生 ESM 模块：`composer.js`、`formatters.js`、`markdown.js`、`modal-engine.js`、`modals.js`、`model-popup.js`、`plugins-page.js`、`prompt-dock.js`、`sessions-drawer.js`、`settings-panel.js`、`sidebar-review.js`、`sse-client.js`、`state.js`、`transcript.js`、`updater-client.js`（零 `innerHTML` 渲染）
+  - [app.js](../../src/web/public/app.js)（主编排与启动入口）及按职责拆分的原生 ESM 模块：`composer.js`、`formatters.js`、`markdown.js`、`modal-engine.js`、`modals.js`、`model-popup.js`、`plugins-page.js`、`prompt-dock.js`、`sessions-drawer.js`、`settings-maintenance.js`、`settings-panel.js`、`sidebar-review.js`、`sse-client.js`、`state.js`、`transcript.js`、`updater-client.js`（零 `innerHTML` 渲染）
 - **配置预设**：[default-web.yaml](../../configs/default-web.yaml)、[mock-web.yaml](../../configs/mock-web.yaml)
 - **测试文件**：
   - [web-security.test.ts](../../tests/unit/web-security.test.ts)
