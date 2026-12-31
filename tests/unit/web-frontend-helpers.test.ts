@@ -447,8 +447,13 @@ test("更新进度计算、步骤视图与统一弹窗防冲突契约", () => {
 
   assert.match(modalEngineCode, /\$\("settings-modal"\)\?\.classList\.add\("hidden"\)/);
   assert.match(settingsCode, /hooks\.closeModal\(false\)/);
-  assert.doesNotMatch(settingsCode, /update-progress-strip/);
+  assert.match(settingsCode, /resolveUpdateProgressView/);
+  assert.match(settingsCode, /update-steps-list/);
+  assert.match(settingsCode, /hooks\.startUpdaterFullUpdate/);
+  assert.match(settingsCode, /hooks\.startUpdaterFrameworkUpdate/);
   assert.doesNotMatch(settingsCode, /post\(urls\.fullUrl/);
   assert.doesNotMatch(settingsCode, /post\(urls\.relyUrl/);
+  assert.match(modalsCode, /hooks\.onOpenSettingsAbout\(\)/);
+  assert.doesNotMatch(modalsCode, /function renderUpdateModalBody/);
   assert.match(modalsCode, /settings-modal/);
 });

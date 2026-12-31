@@ -69,9 +69,14 @@ import {
   openTrajectoryModal,
   openUpdateModal,
   checkForUpdatesQuietOnStartup,
+  ensureUpdaterPollingIfRunning,
   handleUpdaterSseEvent,
   refreshUpdaterStatusQuiet,
-  refreshSubagentsQuiet
+  refreshSubagentsQuiet,
+  runUpdaterCheck,
+  skipCurrentUpdateVersion,
+  startUpdaterFrameworkUpdate,
+  startUpdaterFullUpdate
 } from "./modals.js";
 import {
   configurePromptDock,
@@ -115,7 +120,8 @@ configureModals({
   onSwitchSession: switchSession,
   onCreateSession: createNewTaskSession,
   onRenderSidebar: renderSidebar,
-  onUpdateIndicator: renderSidebarUpdateButton
+  onUpdateIndicator: renderSidebarUpdateButton,
+  onOpenSettingsAbout: () => openSettingsModal("about")
 });
 
 function renderSidebarUpdateButton() {
@@ -3182,6 +3188,11 @@ configureSettingsPanel({
   openHelpModal,
   openDoctorModal,
   openUpdateModal,
+  runUpdaterCheck,
+  startUpdaterFullUpdate,
+  startUpdaterFrameworkUpdate,
+  skipCurrentUpdateVersion,
+  ensureUpdaterPollingIfRunning,
   closeModal
 });
 

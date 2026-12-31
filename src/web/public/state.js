@@ -165,7 +165,8 @@ export const state = {
   inputHistoryIdx: -1,
   updaterStatus: null,
   updaterAvailable: null,
-  updaterPollTimer: null
+  updaterPollTimer: null,
+  updaterChecking: false
 };
 
 export function hasActiveDock() {

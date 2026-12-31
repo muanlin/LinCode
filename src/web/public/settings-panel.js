@@ -3,8 +3,8 @@
  * 从 app.js 独立拆出，以共享构建原语消除重复 DOM 样板（严禁 .innerHTML =）。
  */
 
-import { formatModelDisplayName } from "./formatters.js";
-import { createLinCodeLogoSvg, createLinCodeWordmarkSvg, el, showToast } from "./markdown.js";
+import { formatModelDisplayName, resolveUpdateProgressView } from "./formatters.js";
+import { createLinCodeLogoSvg, createLinCodeWordmarkSvg, el, renderSafeMarkdown, showToast } from "./markdown.js";
 import { api, post, state } from "./state.js";
 
 const THEME_STORAGE_KEY = "lincode-theme";
@@ -49,6 +49,11 @@ const hooks = {
   openHelpModal: () => {},
   openDoctorModal: async () => {},
   openUpdateModal: async () => {},
+  runUpdaterCheck: async () => {},
+  startUpdaterFullUpdate: async () => {},
+  startUpdaterFrameworkUpdate: async () => {},
+  skipCurrentUpdateVersion: () => {},
+  ensureUpdaterPollingIfRunning: () => {},
   closeModal: () => {}
 };
 
@@ -448,11 +453,24 @@ function renderAboutTab(titleEl, subEl, body) {
   const curVer = data?.currentVersion || state.version || "";
   const prod = data?.product && typeof data.product === "object" ? data.product : null;
   const fw = data?.framework && typeof data.framework === "object" ? data.framework : null;
+  const avail = data?.available && typeof data.available === "object" ? data.available : null;
   const job = data?.job && typeof data.job === "object" ? data.job : null;
   const running = job?.status === "running" || job?.restarting === true;
+  if (running) hooks.ensureUpdaterPollingIfRunning();
+  const checking = state.updaterChecking === true;
+  const hasJobActivity = Boolean(
+    job && (job.status === "running" || job.status === "done" || job.status === "error" || job.restarting)
+  );
   const hasProdUpdate = Boolean(prod?.hasUpdate);
   const hasFwUpdate = Boolean(fw?.hasUpdate);
   const hasAnyUpdate = hasProdUpdate || hasFwUpdate;
+  const targetVer = (hasProdUpdate && prod?.latestVersion)
+    ? String(prod.latestVersion)
+    : (hasFwUpdate && fw?.latestVersion)
+      ? String(fw.latestVersion)
+      : (avail?.hasUpdate && avail.latestVersion)
+        ? String(avail.latestVersion)
+        : "";
 
   const hero = el("div", "about-hero-card");
   const top = el("div", "about-hero-top");
@@ -465,6 +483,8 @@ function renderAboutTab(titleEl, subEl, body) {
   if (curVer) titleRow.append(el("span", "about-version-chip", `v${curVer}`));
   if (running) {
     titleRow.append(el("span", "settings-pill warn", "更新进行中"));
+  } else if (checking) {
+    titleRow.append(el("span", "settings-pill", "检查中…"));
   } else if (hasProdUpdate && prod?.latestVersion) {
     titleRow.append(el("span", "settings-pill warn", `新版本 v${prod.latestVersion}`));
   } else if (!hasProdUpdate && hasFwUpdate) {
@@ -479,30 +499,39 @@ function renderAboutTab(titleEl, subEl, body) {
 
   const actions = el("div", "about-hero-actions");
   if (urls) {
-    if (running) {
-      actions.append(makeBtn("ui-btn primary small", "查看更新进度", () => {
+    const checkBtn = makeBtn(
+      `ui-btn ${hasProdUpdate ? "" : "primary "}small`,
+      checking ? "检查中…" : (hasAnyUpdate ? "重新检查" : "检查更新"),
+      () => { void hooks.runUpdaterCheck(); }
+    );
+    checkBtn.disabled = checking || running;
+    actions.append(checkBtn);
+
+    if (hasAnyUpdate && !running && targetVer) {
+      actions.append(makeBtn("ui-btn small", "跳过此版本", () => {
+        hooks.skipCurrentUpdateVersion();
         closeSettingsModal();
-        void hooks.openUpdateModal("status");
       }));
-    } else if (hasAnyUpdate) {
-      const label = hasProdUpdate && prod?.latestVersion
-        ? `查看并更新 v${prod.latestVersion}`
-        : "查看并更新";
-      actions.append(
-        makeBtn("ui-btn small", "重新检查", () => {
-          closeSettingsModal();
-          void hooks.openUpdateModal("check");
-        }),
-        makeBtn("ui-btn primary small", label, () => {
-          closeSettingsModal();
-          void hooks.openUpdateModal("status");
-        })
-      );
-    } else {
-      actions.append(makeBtn("ui-btn primary small", "检查更新", () => {
-        closeSettingsModal();
-        void hooks.openUpdateModal("check");
-      }));
+    }
+
+    if (hasProdUpdate) {
+      if (prod?.canInstall) {
+        const updateBtn = makeBtn(
+          "ui-btn primary small",
+          running ? "更新中…" : `立即更新 v${prod.latestVersion}`,
+          () => { void hooks.startUpdaterFullUpdate(); }
+        );
+        updateBtn.disabled = running;
+        actions.append(updateBtn);
+      } else if (prod?.releaseUrl && /^https:\/\/github\.com\//.test(prod.releaseUrl)) {
+        const link = document.createElement("a");
+        link.className = "ui-btn primary small about-link-btn";
+        link.href = prod.releaseUrl;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = "发布页 ↗";
+        actions.append(link);
+      }
     }
   }
   top.append(brandWrap, actions);
@@ -519,13 +548,89 @@ function renderAboutTab(titleEl, subEl, body) {
     if (fw.hasUpdate) fwLeft.append(el("span", "settings-pill warn", "有新版本"));
     else if (data?.checked) fwLeft.append(el("span", "settings-pill ok", "最新"));
     fwRow.append(fwLeft);
-    if (urls && fw.hasUpdate) {
-      fwRow.append(makeBtn("ui-btn small", "查看更新", () => {
-        closeSettingsModal();
-        void hooks.openUpdateModal("status");
-      }));
+    if (urls && fw.hasUpdate && fw.canInstall !== false) {
+      const fwBtn = makeBtn(
+        `ui-btn ${hasProdUpdate ? "" : "primary "}small`,
+        running ? "更新中…" : "更新框架",
+        () => { void hooks.startUpdaterFrameworkUpdate(); }
+      );
+      fwBtn.disabled = running;
+      fwRow.append(fwBtn);
     }
     hero.append(fwRow);
+  }
+
+  if (checking && !hasJobActivity) {
+    const strip = el("div", "update-progress-strip");
+    const head = el("div", "update-progress-head");
+    head.append(el("span", "truncate", "正在检查最新版本…"));
+    strip.append(head);
+    hero.append(strip);
+  }
+
+  if (hasJobActivity) {
+    const progressView = resolveUpdateProgressView(job);
+    const strip = el("div", `update-progress-strip${job?.restarting ? " is-restarting" : ""}${job?.status === "error" ? " is-error" : ""}`);
+    const head = el("div", "update-progress-head");
+    const meta = el("div", "update-progress-meta");
+    if (progressView.stepCounter) {
+      meta.append(el("span", "update-step-counter", progressView.stepCounter));
+    }
+    meta.append(el("span", "about-version-chip", `${progressView.percent}%`));
+    head.append(el("span", "truncate", progressView.headline), meta);
+    const track = el("div", "update-progress-track");
+    const fill = el("div", "update-progress-fill");
+    fill.style.width = `${progressView.percent}%`;
+    track.append(fill);
+    strip.append(head, track);
+    if (progressView.steps.length > 0) {
+      const stepsList = el("div", "update-steps-list");
+      for (const step of progressView.steps) {
+        const iconText = step.status === "done"
+          ? "✓"
+          : step.status === "in_progress"
+            ? "⟳"
+            : step.status === "error"
+              ? "✗"
+              : "○";
+        const row = el("div", `update-step-row status-${step.status}`);
+        row.append(
+          el("span", "update-step-icon", iconText),
+          el("span", "update-step-label", step.label)
+        );
+        if (step.detail) {
+          row.append(el("span", "update-step-detail truncate", step.detail));
+        }
+        stepsList.append(row);
+      }
+      strip.append(stepsList);
+    }
+    hero.append(strip);
+  }
+
+  const notesText = job?.releaseNotes || (hasProdUpdate ? prod?.releaseNotes : "") || (hasFwUpdate ? fw?.releaseNotes : "") || "";
+  const releaseUrl = job?.releaseUrl || (hasProdUpdate ? prod?.releaseUrl : "") || (hasFwUpdate ? fw?.releaseUrl : "") || "";
+  const publishedAt = (hasProdUpdate ? prod?.publishedAt : hasFwUpdate ? fw?.publishedAt : "") || avail?.publishedAt || "";
+  if (notesText) {
+    const notesHead = el("div", "update-notes-head");
+    notesHead.append(el("span", "", "更新内容"));
+    if (releaseUrl && /^https:\/\/github\.com\//.test(releaseUrl)) {
+      const link = document.createElement("a");
+      link.className = "update-notes-link";
+      link.href = releaseUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "GitHub 发布页 ↗";
+      notesHead.append(link);
+    }
+    const notesWrap = el("div", "about-notes-wrap");
+    let displayNotes = String(notesText).trim();
+    if (!/^\[[^\]]+\]/.test(displayNotes) && targetVer) {
+      const datePart = typeof publishedAt === "string" && publishedAt.length >= 10 ? ` - ${publishedAt.slice(0, 10)}` : "";
+      displayNotes = `[${targetVer}]${datePart}\n\n${displayNotes}`;
+    }
+    renderSafeMarkdown(notesWrap, displayNotes, { repo: data?.repo });
+    hero.append(notesHead, notesWrap);
   }
 
   body.append(hero);

@@ -4,14 +4,12 @@
 
 import {
   buildThinkingSliderStops,
-  computeUpdateProgressPercent,
   formatAgentUsage,
   formatModelDisplayName,
   formatRelativeTime,
   formatThinkingLabel,
   getDefaultThinkingLevel,
   resolveEffectiveThinkingLevel,
-  resolveUpdateProgressView,
   sortSessionsByTime
 } from "./formatters.js";
 import { $, el, renderSafeMarkdown, showToast } from "./markdown.js";
@@ -26,7 +24,8 @@ const hooks = {
   onSwitchSession: async () => {},
   onCreateSession: async () => {},
   onRenderSidebar: () => {},
-  onUpdateIndicator: () => {}
+  onUpdateIndicator: () => {},
+  onOpenSettingsAbout: async () => {}
 };
 
 export function configureModals(config = {}) {
@@ -917,14 +916,18 @@ function startUpdaterPolling() {
   state.updaterPollTimer = setInterval(() => {
     void refreshUpdaterStatusQuiet().then(() => {
       const status = state.updaterStatus?.job?.status;
-      if (state.modal?.kind === "update") {
-        renderModal();
-      }
       if (status !== "running" && !state.updaterStatus?.job?.restarting) {
         stopUpdaterPolling();
       }
     });
   }, 600);
+}
+
+export function ensureUpdaterPollingIfRunning() {
+  const job = state.updaterStatus?.job;
+  if (job?.status === "running" || job?.restarting) {
+    startUpdaterPolling();
+  }
 }
 
 const SKIPPED_UPDATE_VERSION_KEY = "lincode-skipped-update-version";
@@ -979,7 +982,6 @@ export async function refreshUpdaterStatusQuiet() {
   try {
     const data = await api(urls.statusUrl);
     applyUpdaterState(data);
-    if (state.modal?.kind === "update") renderModal();
     return data;
   } catch {
     return null;
@@ -1038,10 +1040,6 @@ export function handleUpdaterSseEvent(eventName, payload) {
     };
     state.updaterStatus = { ...prev, job: nextJob };
     hooks.onUpdateIndicator();
-    if (state.modal?.kind === "update") {
-      syncUpdateModalActions();
-      renderModal();
-    }
     if (nextJob.status === "running" || nextJob.restarting) {
       startUpdaterPolling();
     } else {
@@ -1065,11 +1063,33 @@ export function handleUpdaterSseEvent(eventName, payload) {
       }
     };
     hooks.onUpdateIndicator();
-    if (state.modal?.kind === "update") {
-      syncUpdateModalActions();
-      renderModal();
-    }
   }
+}
+
+export async function runUpdaterCheck() {
+  const urls = resolveUpdaterApiBase();
+  if (!urls) return null;
+  state.updaterChecking = true;
+  hooks.onUpdateIndicator();
+  try {
+    const res = await post(urls.checkUrl, { forceCheck: true });
+    if (res?.state) applyUpdaterState(res.state);
+    if (res?.message) showToast(res.message, res.ok === false ? "error" : "info");
+    return res;
+  } catch (err) {
+    showToast(`检查更新失败: ${err?.message || err}`, "error");
+    return null;
+  } finally {
+    state.updaterChecking = false;
+    hooks.onUpdateIndicator();
+  }
+}
+
+export function skipCurrentUpdateVersion() {
+  const targetVer = resolvePrimaryUpdateVersion(state.updaterStatus);
+  if (!targetVer) return;
+  setSkippedUpdateVersion(targetVer);
+  showToast(`已跳过 v${targetVer} 的自动提醒`, "ok");
 }
 
 async function startUpdateAction(url, fallbackPhase) {
@@ -1087,13 +1107,16 @@ async function startUpdateAction(url, fallbackPhase) {
     };
     hooks.onUpdateIndicator();
     startUpdaterPolling();
-    syncUpdateModalActions();
-    renderModal();
   }
   try {
     const res = await post(url, {});
     if (res?.state) applyUpdaterState(res.state);
-    startUpdaterPolling();
+    const job = state.updaterStatus?.job;
+    if (job?.status === "running" || job?.restarting) {
+      startUpdaterPolling();
+    } else {
+      stopUpdaterPolling();
+    }
   } catch (err) {
     const cur = state.updaterStatus && typeof state.updaterStatus === "object" ? state.updaterStatus : {};
     const curJob = cur.job && typeof cur.job === "object" ? cur.job : {};
@@ -1110,281 +1133,18 @@ async function startUpdateAction(url, fallbackPhase) {
     hooks.onUpdateIndicator();
     showToast(`启动更新失败: ${err?.message || err}`, "error");
   }
-  syncUpdateModalActions();
-  renderModal();
 }
 
-function renderUpdateModalBody(body) {
-  const data = state.updaterStatus;
-  const wrap = el("div", "update-modal-view");
-  if (!data) {
-    wrap.append(el("div", "dialog-empty", "正在读取版本与更新状态…"));
-    body.append(wrap);
-    return;
-  }
-
-  if (state.modal?.checking) {
-    const checking = el("div", "update-progress-strip");
-    const head = el("div", "update-progress-head");
-    head.append(el("span", "truncate", "正在检查最新版本…"));
-    checking.append(head);
-    wrap.append(checking);
-  }
-
-  const job = data.job && typeof data.job === "object" ? data.job : null;
-  const fw = data.framework && typeof data.framework === "object" ? data.framework : null;
-  const prod = data.product && typeof data.product === "object" ? data.product : null;
-  const avail = data.available && typeof data.available === "object" ? data.available : null;
-  const hasJobActivity = Boolean(
-    job && (job.status === "running" || job.status === "done" || job.status === "error" || job.restarting)
-  );
-  const hasProdUpdate = Boolean(prod?.hasUpdate);
-  const hasFwUpdate = Boolean(fw?.hasUpdate);
-  const hasUpdate = Boolean(hasProdUpdate || hasFwUpdate || avail?.hasUpdate);
-
-  // 1. 顶部结论区（先结论后细节）
-  if (hasUpdate) {
-    const hero = el("div", "update-hero");
-    const targetLabel = hasProdUpdate && prod?.latestVersion
-      ? `v${prod.latestVersion}`
-      : hasFwUpdate && fw?.latestVersion
-        ? `${fw.name || "LinCode"} 框架 v${fw.latestVersion}`
-        : avail?.latestVersion
-          ? `v${avail.latestVersion}`
-          : "新版本";
-    const curVer = hasProdUpdate
-      ? (prod?.currentVersion || data.currentVersion || state.version || "unknown")
-      : (fw?.currentVersion || data.currentVersion || state.version || "unknown");
-    hero.append(
-      el("div", "update-hero-version", targetLabel),
-      el("div", "update-hero-desc", `当前版本 v${curVer}，新版本已可用。`)
-    );
-    if (fw && (hasProdUpdate || hasFwUpdate)) {
-      const fwVer = fw.hasUpdate && fw.latestVersion
-        ? `v${fw.currentVersion} → v${fw.latestVersion}`
-        : `v${fw.currentVersion || "unknown"}`;
-      const fwInline = el("div", "update-fw-inline");
-      fwInline.append(
-        el("span", "update-version-label", `${fw.name || "LinCode"} 框架`),
-        el("span", "update-version-value", fwVer),
-        el("span", `update-pill ${fw.hasUpdate ? "available" : "ok"}`, fw.hasUpdate ? "有新版本" : "最新")
-      );
-      hero.append(fwInline);
-    }
-    wrap.append(hero);
-  } else {
-    const card = el("div", "update-version-card");
-    if (prod) {
-      const row = el("div", "update-version-row");
-      row.append(el("span", "update-version-label", state.brand?.productName || "LinCode"));
-      const right = el("div", "update-version-row");
-      right.append(
-        el("span", "update-version-value", `v${prod.currentVersion || state.version || "unknown"}`),
-        el("span", "update-pill ok", "已是最新")
-      );
-      row.append(right);
-      card.append(row);
-    }
-    if (fw) {
-      const row = el("div", "update-version-row");
-      row.append(el("span", "update-version-label", `${fw.name || "LinCode"} 框架`));
-      const right = el("div", "update-version-row");
-      right.append(
-        el("span", "update-version-value", `v${fw.currentVersion || "unknown"}`),
-        el("span", "update-pill ok", "最新")
-      );
-      row.append(right);
-      card.append(row);
-    }
-    wrap.append(card);
-  }
-
-  if (!hasUpdate && !hasJobActivity) {
-    body.append(wrap);
-    return;
-  }
-
-  // 2. 更新进度条与步骤明细（仅在更新中 / 重启中 / 完成 / 失败时显示）
-  if (hasJobActivity) {
-    const progressView = resolveUpdateProgressView(job);
-    const stripCls = `update-progress-strip${job?.restarting ? " is-restarting" : ""}${job?.status === "error" ? " is-error" : ""}`;
-    const strip = el("div", stripCls);
-    const stripHead = el("div", "update-progress-head");
-    const stripMeta = el("div", "update-progress-meta");
-    if (progressView.stepCounter) {
-      stripMeta.append(el("span", "update-step-counter", progressView.stepCounter));
-    }
-    stripMeta.append(el("span", "update-version-value", `${progressView.percent}%`));
-    stripHead.append(el("span", "truncate", progressView.headline), stripMeta);
-    const track = el("div", "update-progress-track");
-    const fill = el("div", "update-progress-fill");
-    fill.style.width = `${progressView.percent}%`;
-    track.append(fill);
-    strip.append(stripHead, track);
-    if (progressView.steps.length > 0) {
-      const stepsList = el("div", "update-steps-list");
-      for (const step of progressView.steps) {
-        const iconText = step.status === "done"
-          ? "✓"
-          : step.status === "in_progress"
-            ? "⟳"
-            : step.status === "error"
-              ? "✗"
-              : "○";
-        const row = el("div", `update-step-row status-${step.status}`);
-        row.append(
-          el("span", "update-step-icon", iconText),
-          el("span", "update-step-label", step.label)
-        );
-        if (step.detail) {
-          row.append(el("span", "update-step-detail truncate", step.detail));
-        }
-        stepsList.append(row);
-      }
-      strip.append(stepsList);
-    }
-    wrap.append(strip);
-  }
-
-  // 3. 新版本更新内容（只展示 Release 说明，滚动显示）
-  const notesText = job?.releaseNotes || (prod?.hasUpdate ? prod.releaseNotes : "") || (fw?.hasUpdate ? fw.releaseNotes : "") || "";
-  const releaseUrl = job?.releaseUrl || (prod?.hasUpdate ? prod.releaseUrl : "") || (fw?.hasUpdate ? fw.releaseUrl : "") || "";
-  const targetVer = (prod?.hasUpdate ? prod.latestVersion : fw?.hasUpdate ? fw.latestVersion : "") || avail?.latestVersion || "";
-  const publishedAt = (prod?.hasUpdate ? prod.publishedAt : fw?.hasUpdate ? fw.publishedAt : "") || avail?.publishedAt || "";
-
-  if (hasUpdate || notesText) {
-    const detailPanel = el("div", "update-detail-panel");
-    const head = el("div", "update-notes-head");
-    head.append(el("span", "", "更新内容"));
-    if (releaseUrl && /^https:\/\/github\.com\//.test(releaseUrl)) {
-      const link = document.createElement("a");
-      link.className = "update-notes-link";
-      link.href = releaseUrl;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = "GitHub 发布页 ↗";
-      head.append(link);
-    }
-    detailPanel.append(head);
-
-    const scrollBox = el("div", "update-scroll-box");
-    if (notesText) {
-      let displayNotes = String(notesText).trim();
-      const hasHeader = /^\[[^\]]+\]/.test(displayNotes);
-      if (!hasHeader && targetVer) {
-        const datePart = typeof publishedAt === "string" && publishedAt.length >= 10 ? ` - ${publishedAt.slice(0, 10)}` : "";
-        displayNotes = `[${targetVer}]${datePart}\n\n${displayNotes}`;
-      }
-      renderSafeMarkdown(scrollBox, displayNotes, { repo: data.repo });
-    } else {
-      scrollBox.append(el("div", "update-scroll-empty", "暂无新版本发布说明。"));
-    }
-    detailPanel.append(scrollBox);
-    wrap.append(detailPanel);
-  }
-
-  body.append(wrap);
-}
-
-function syncUpdateModalActions() {
-  if (!state.modal || state.modal.kind !== "update") return;
+export async function startUpdaterFullUpdate() {
   const urls = resolveUpdaterApiBase();
   if (!urls) return;
-  const data = state.updaterStatus;
-  const job = data?.job;
-  const running = job?.status === "running" || job?.restarting === true;
-  const fw = data?.framework;
-  const prod = data?.product;
-  const hasProdUpdate = Boolean(prod?.hasUpdate);
-  const hasFwUpdate = Boolean(fw?.hasUpdate);
-  const hasUpdate = hasProdUpdate || hasFwUpdate || Boolean(data?.available?.hasUpdate);
-  const targetVer = resolvePrimaryUpdateVersion(data);
+  await startUpdateAction(urls.fullUrl, "正在启动更新任务…");
+}
 
-  if (hasUpdate) {
-    state.modal.title = "发现新版本";
-    state.modal.headerIcon = "sparkle";
-    state.modal.subtitle = "";
-  } else {
-    state.modal.title = "版本更新";
-    state.modal.headerIcon = undefined;
-    state.modal.subtitle = "";
-  }
-
-  const actions = [];
-  if (hasUpdate) {
-    actions.push({
-      label: "取消",
-      disabled: false,
-      onClick: () => closeModal(false)
-    });
-    if (targetVer && !running) {
-      actions.push({
-        label: "跳过此版本",
-        disabled: false,
-        onClick: () => {
-          setSkippedUpdateVersion(targetVer);
-          closeModal(false);
-          showToast(`已跳过 v${targetVer} 的自动提醒`, "ok");
-        }
-      });
-    }
-    if (hasFwUpdate && fw?.canInstall !== false) {
-      actions.push({
-        label: hasProdUpdate ? "更新框架" : `更新框架 v${fw.latestVersion}`,
-        icon: hasProdUpdate ? undefined : "download",
-        primary: !hasProdUpdate,
-        disabled: running,
-        onClick: async () => {
-          await startUpdateAction(urls.relyUrl, "正在启动框架更新…");
-        }
-      });
-    }
-    if (hasProdUpdate) {
-      if (prod?.canInstall) {
-        actions.push({
-          label: "立即更新",
-          icon: "download",
-          primary: true,
-          disabled: running,
-          onClick: async () => {
-            await startUpdateAction(urls.fullUrl, "正在启动更新任务…");
-          }
-        });
-      } else if (prod?.releaseUrl && /^https:\/\/github\.com\//.test(prod.releaseUrl)) {
-        actions.push({
-          label: "前往发布页 ↗",
-          primary: true,
-          disabled: false,
-          onClick: () => {
-            window.open(prod.releaseUrl, "_blank", "noopener,noreferrer");
-          }
-        });
-      }
-    }
-  } else {
-    actions.push({
-      label: "重新检查",
-      disabled: running,
-      onClick: async () => {
-        try {
-          const res = await post(urls.checkUrl, { forceCheck: true });
-          if (res?.state) applyUpdaterState(res.state);
-          else await refreshUpdaterStatusQuiet();
-          syncUpdateModalActions();
-          renderModal();
-        } catch (err) {
-          showToast(`检查更新失败: ${err.message}`, "error");
-        }
-      }
-    });
-    actions.push({
-      label: "关闭",
-      disabled: false,
-      onClick: () => closeModal(false)
-    });
-  }
-
-  state.modal.actions = actions;
+export async function startUpdaterFrameworkUpdate() {
+  const urls = resolveUpdaterApiBase();
+  if (!urls) return;
+  await startUpdateAction(urls.relyUrl, "正在启动框架更新…");
 }
 
 export async function openUpdateModal(subcommand = "check", pushHistory = false) {
@@ -1394,63 +1154,28 @@ export async function openUpdateModal(subcommand = "check", pushHistory = false)
     return openCommandLinesModal(line, `检查与框架更新 (${line})`, `当前版本: v${state.version || "unknown"}`, pushHistory);
   }
 
-  if (state.modal?.kind !== "update") {
-    openModal({
-      kind: "update",
-      title: "版本更新",
-      subtitle: "",
-      size: "medium",
-      customRender: renderUpdateModalBody,
-      actions: [],
-      onClose: () => {
-        stopUpdaterPolling();
-      }
-    }, pushHistory);
-  } else {
-    renderModal();
-  }
-
   const normalized = String(subcommand || "check").trim().toLowerCase();
+  await hooks.onOpenSettingsAbout();
+
   if (!state.updaterStatus || (normalized !== "prompt" && normalized !== "status")) {
     await refreshUpdaterStatusQuiet();
   }
-  if (state.updaterStatus?.job?.status === "running" || state.updaterStatus?.job?.restarting) {
-    startUpdaterPolling();
-  }
-  syncUpdateModalActions();
-  renderModal();
+  ensureUpdaterPollingIfRunning();
 
   if (normalized === "prompt" || normalized === "status") {
     return;
   }
-
   if (normalized === "rely") {
-    await startUpdateAction(urls.relyUrl, "正在启动框架更新…");
+    await startUpdaterFrameworkUpdate();
     return;
   }
   if (normalized === "apply") {
-    await startUpdateAction(urls.fullUrl, "正在启动更新任务…");
+    await startUpdaterFullUpdate();
     return;
   }
   if (normalized === "check") {
-    if (state.modal?.kind === "update") {
-      state.modal.checking = true;
-      syncUpdateModalActions();
-      renderModal();
-    }
-    try {
-      const res = await post(urls.checkUrl, { forceCheck: true });
-      if (res?.state) applyUpdaterState(res.state);
-    } catch (err) {
-      showToast(`检查更新失败: ${err.message}`, "error");
-    } finally {
-      if (state.modal?.kind === "update") {
-        state.modal.checking = false;
-      }
-    }
+    await runUpdaterCheck();
   }
-  syncUpdateModalActions();
-  renderModal();
 }
 
 export function openCommandsModal(pushHistory = false) {
