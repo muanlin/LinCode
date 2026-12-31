@@ -995,6 +995,13 @@ export function toggleAllToolOutputs() {
 export function toggleAllToolGroups() {
   const thinkingAnchors = [];
   const toolGroupIds = [];
+  const turnProcessKeys = [];
+  const turns = groupEntriesIntoTurns(state.entries, state.isRunning, state.toolMeta);
+  for (const t of turns) {
+    if (!t.isLive && t.hasFinalAnswer && t.processEntries.length > 0) {
+      turnProcessKeys.push(t.turnKey);
+    }
+  }
   for (let i = 0; i < state.entries.length; i++) {
     if (!isProcessEntry(state.entries[i])) continue;
     const group = [state.entries[i]];
@@ -1011,10 +1018,15 @@ export function toggleAllToolGroups() {
     }
     i = j - 1;
   }
-  if (thinkingAnchors.length === 0 && toolGroupIds.length === 0) return;
+  if (thinkingAnchors.length === 0 && toolGroupIds.length === 0 && turnProcessKeys.length === 0) return;
   const shouldExpand =
+    turnProcessKeys.some((k) => !state.expandedTurnProcesses.has(k)) ||
     thinkingAnchors.some((a) => a._thinkingExpanded !== true) ||
     toolGroupIds.some((id) => !state.expandedToolGroups.has(id));
+  for (const k of turnProcessKeys) {
+    if (shouldExpand) state.expandedTurnProcesses.add(k);
+    else state.expandedTurnProcesses.delete(k);
+  }
   for (const a of thinkingAnchors) a._thinkingExpanded = shouldExpand;
   for (const id of toolGroupIds) {
     if (shouldExpand) {

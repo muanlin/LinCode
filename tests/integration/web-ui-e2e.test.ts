@@ -906,4 +906,193 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("端到端验证 phase、ToolPresentation、agent:tool:progress 与重启后 TaskPlan 历史还原", async () => {
+    const { ToolRegistryKey } = await import("../../src/contracts/services.ts");
+    const { reportToolProgress } = await import("../../src/runtime/tool-progress.ts");
+    const dir = await mkdtemp(join(tmpdir(), "lincode-narrative-e2e-"));
+    const sessionsDir = join(dir, "sessions");
+    const sse = createSseCollector();
+    let runtime1: PluginRuntime | undefined;
+    let runtime2: PluginRuntime | undefined;
+
+    const makeConfig = () => ({
+      plugins: [
+        {
+          id: "model-mock",
+          config: {
+            replies: [
+              {
+                content: "开始执行工作流并更新计划。",
+                finishReason: "tool_calls",
+                toolCalls: [
+                  {
+                    id: "call-plan-1",
+                    name: "update_plan",
+                    rawArguments: JSON.stringify({
+                      goal: "验证叙事链路",
+                      steps: [
+                        { title: "运行工作流", status: "in_progress" },
+                        { title: "输出总结", status: "pending" }
+                      ]
+                    })
+                  },
+                  {
+                    id: "call-wf-1",
+                    name: "demo_workflow",
+                    rawArguments: JSON.stringify({ revision: 2 })
+                  }
+                ]
+              },
+              "全部完成，结论如下。"
+            ]
+          }
+        },
+        { id: "mode-manager", config: { defaultMode: "build", defaultPermission: "allow-all" } },
+        { id: "policy-mode", config: { rootDir: dir } },
+        { id: "tools" },
+        { id: "task-plan" },
+        { id: "storage-jsonl", config: { dir: sessionsDir, sessionId: "narrative-e2e" } },
+        { id: "session-manager" },
+        { id: "context-basic" },
+        { id: "agent-loop", config: { rootDir: dir } },
+        { id: "web-ui", config: { port: 0, rootDir: dir } }
+      ]
+    });
+
+    try {
+      runtime1 = await startFromAppConfig(makeConfig(), {
+        includeCli: false,
+        silentLogger: true,
+        rootDir: dir,
+        persistPluginState: false
+      });
+      const registry = runtime1.getService(ToolRegistryKey);
+      registry.register({
+        name: "demo_workflow",
+        description: "演示带进度与展示契约的工作流",
+        parameters: {
+          type: "object",
+          properties: { revision: { type: "number" } },
+          additionalProperties: true
+        },
+        metadata: {
+          readOnly: true,
+          presentation: {
+            visibility: "primary",
+            category: "workflow",
+            label: "演示工作流",
+            formatStart(args) {
+              return { title: "设计预检", subtitle: `Rev ${String(args["revision"] ?? 1)}` };
+            },
+            formatEnd() {
+              return { summary: "预检完成" };
+            }
+          }
+        },
+        async execute() {
+          reportToolProgress({ stage: "阶段一", message: "正在计算", percent: 50 });
+          await new Promise((r) => setTimeout(r, 15));
+          return "workflow ok";
+        }
+      });
+
+      const web1 = runtime1.getService(WebServerServiceKey);
+      const baseUrl1 = web1.getInfo().url.replace(/\/$/, "");
+      const headers1 = {
+        Authorization: `Bearer ${web1.getAuthToken()}`,
+        "Content-Type": "application/json"
+      };
+      const ticketRes = await fetch(`${baseUrl1}/api/auth/sse-ticket`, { method: "POST", headers: headers1 });
+      const { ticket } = (await ticketRes.json()) as { ticket: string };
+      void sse.start(`${baseUrl1}/api/events?ticket=${encodeURIComponent(ticket)}`);
+      const connectDeadline = Date.now() + 5000;
+      while (web1.getInfo().connectedClients === 0 && Date.now() < connectDeadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+
+      const turnRes = await fetch(`${baseUrl1}/api/chat/turn`, {
+        method: "POST",
+        headers: headers1,
+        body: JSON.stringify({ input: "运行演示工作流" })
+      });
+      assert.equal(turnRes.status, 202);
+
+      const stepCommentary = await sse.waitFor(
+        (e) => e.event === "agent:step:end" && (e.data as { step?: number }).step === 1
+      );
+      assert.equal((stepCommentary.data as { phase?: string }).phase, "commentary");
+
+      const wfStart = await sse.waitFor(
+        (e) => e.event === "agent:tool:start" && (e.data as { name?: string }).name === "demo_workflow"
+      );
+      assert.equal((wfStart.data as { display?: { title?: string } }).display?.title, "设计预检");
+
+      const planStart = await sse.waitFor(
+        (e) => e.event === "agent:tool:start" && (e.data as { name?: string }).name === "update_plan"
+      );
+      assert.equal((planStart.data as { visibility?: string }).visibility, "plumbing");
+
+      const wfProgress = await sse.waitFor(
+        (e) => e.event === "agent:tool:progress" && (e.data as { name?: string }).name === "demo_workflow",
+        3000,
+        "agent:tool:progress"
+      );
+      assert.equal((wfProgress.data as { stage?: string }).stage, "阶段一");
+      assert.equal((wfProgress.data as { percent?: number }).percent, 50);
+
+      const wfEnd = await sse.waitFor(
+        (e) => e.event === "agent:tool:end" && (e.data as { name?: string }).name === "demo_workflow"
+      );
+      assert.equal((wfEnd.data as { display?: { summary?: string } }).display?.summary, "预检完成");
+
+      const stepFinal = await sse.waitFor(
+        (e) => e.event === "agent:step:end" && (e.data as { step?: number }).step === 2
+      );
+      assert.equal((stepFinal.data as { phase?: string }).phase, "final_answer");
+
+      const stateRes1 = await fetch(`${baseUrl1}/api/state`, { headers: headers1 });
+      const state1 = (await stateRes1.json()) as {
+        toolMeta: Record<string, { visibility?: string }>;
+      };
+      assert.equal(state1.toolMeta["discover_tools"]?.visibility, "plumbing");
+      assert.equal(state1.toolMeta["read_tool_output"]?.visibility, "plumbing");
+      assert.equal(state1.toolMeta["update_plan"]?.visibility, "plumbing");
+      assert.equal(state1.toolMeta["demo_workflow"]?.visibility, "primary");
+
+      sse.stop();
+      await runtime1.shutdown();
+      runtime1 = undefined;
+
+      // 重启全新运行时，验证 taskPlan 自动重建与 message.phase 保留
+      runtime2 = await startFromAppConfig(makeConfig(), {
+        includeCli: false,
+        silentLogger: true,
+        rootDir: dir,
+        persistPluginState: false
+      });
+      const web2 = runtime2.getService(WebServerServiceKey);
+      const baseUrl2 = web2.getInfo().url.replace(/\/$/, "");
+      const headers2 = { Authorization: `Bearer ${web2.getAuthToken()}` };
+      const stateRes2 = await fetch(`${baseUrl2}/api/state`, { headers: headers2 });
+      const state2 = (await stateRes2.json()) as {
+        taskPlan: { goal?: string; steps: Array<{ title: string; status: string }> } | null;
+      };
+      assert.equal(state2.taskPlan?.goal, "验证叙事链路");
+      assert.equal(state2.taskPlan?.steps.length, 2);
+
+      const msgsRes2 = await fetch(`${baseUrl2}/api/sessions/narrative-e2e/messages`, { headers: headers2 });
+      const msgsBody = (await msgsRes2.json()) as {
+        messages: Array<{ role: string; phase?: string }>;
+      };
+      const assistants = msgsBody.messages.filter((m) => m.role === "assistant");
+      assert.equal(assistants[0]?.phase, "commentary");
+      assert.equal(assistants[1]?.phase, "final_answer");
+    } finally {
+      sse.stop();
+      if (runtime1) await runtime1.shutdown();
+      if (runtime2) await runtime2.shutdown();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -330,13 +330,16 @@ export type TranscriptEntry =
     }
   | { kind: "thinking"; step: number }
   | { kind: "reasoning"; step: number; text: string; collapsed?: boolean | undefined }
-  | { kind: "assistant"; text: string }
+  | { kind: "assistant"; text: string; phase?: "commentary" | "final_answer" | undefined }
   | {
       kind: "tool";
       callId: string;
       name: string;
       argsPreview: string;
       rawArguments?: string | undefined;
+      displayTitle?: string | undefined;
+      displaySubtitle?: string | undefined;
+      progressText?: string | undefined;
       status: "running" | "ok" | "error";
       resultPreview?: string | undefined;
       fullOutput?: string | undefined;

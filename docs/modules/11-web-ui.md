@@ -55,6 +55,7 @@
 8. **模型提供商与模型探测**。`GET /api/models/providers`、`POST /api/models/providers`、`DELETE /api/models/providers/:id` 与 `POST /api/models/discover` 统一管理 `~/.lincode/models.json` 中的提供商；探测由服务端代理请求并复用已保存凭证，响应只返回脱敏状态，绝不回传明文 Key。模型弹窗提供「提供商管理」入口与可用模型挑选器（实时搜索、全选当前可见项、显示计数与容量标签）；API Key 表单明确保存到 `~/.lincode/credentials.json`。
 
 9. **备份与恢复、原厂插件保障与系统维护**。设置弹窗内置「备份与恢复」页签，对应 `/api/maintenance/overview`、`/api/maintenance/diagnose`、`/api/maintenance/repair`、`/api/maintenance/factory-plugins`、`/api/maintenance/backups`（含 `/preview` 与 `/restore`）、`/api/maintenance/clean` 与 `/api/maintenance/reset/{preview,execute}`；全部端点受 Bearer 令牌与 Origin/Host 守卫保护，且独立于业务插件运行，并按 `productId` 与 `workspaceStateDir` 隔离下游产品数据。
+10. **三层叙事时间线与状态一致性**。对话流按 Turn 组织为「用户消息 → 工作过程区 → 永不折叠的 `final_answer` 正文与 `artifact` 卡片 → 尾标」：运行中展示里程碑播报（`commentary`）、底部活跃状态条与原地更新的 `agent:tool:progress` 进度条，失败工具折叠态亦内联单行错误摘要；已完成且含终态回答的回合默认将过程区折叠为一行摘要，`plumbing` 内部工具二级收纳。`/api/state` 下发 `toolMeta` 元数据字典，`task-plan` 与右侧 `Agents` 列表在历史会话切换/重启后分别从 `update_plan` 与子代理回执自动重建。
 
 ## 5. 局部验证命令
 

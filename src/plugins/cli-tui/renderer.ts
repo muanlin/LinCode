@@ -963,12 +963,24 @@ export class TuiRenderer {
     this.spinnerTimer.unref?.();
   }
 
-  /** 单步模型调用结束：累加本回合 token（回合结束时以汇总 usage 为准校正） */
-  onStepEnd(usage?: { totalTokens: number } | undefined): void {
-    if (!usage || !this.turnStats || this.turnStats.status !== "running") {
-      return;
+  /** 单步模型调用结束：累加本回合 token 并记录消息语义阶段 */
+  onStepEnd(
+    usage?: { totalTokens: number } | undefined,
+    phase?: "commentary" | "final_answer" | undefined
+  ): void {
+    if (usage && this.turnStats && this.turnStats.status === "running") {
+      this.turnStats.tokens += Math.max(0, usage.totalTokens);
     }
-    this.turnStats.tokens += Math.max(0, usage.totalTokens);
+    if (phase && this.out.isTTY) {
+      for (let i = this.entries.length - 1; i >= 0; i--) {
+        const entry = this.entries[i];
+        if (entry?.kind === "assistant") {
+          entry.phase = phase;
+          this.renderViewport(true);
+          break;
+        }
+      }
+    }
   }
 
   /**
@@ -1099,9 +1111,16 @@ export class TuiRenderer {
     this.renderViewport();
   }
 
-  onToolStart(callId: string, name: string, rawArguments?: string): void {
+  onToolStart(
+    callId: string,
+    name: string,
+    rawArguments?: string,
+    display?: { title?: string; subtitle?: string }
+  ): void {
     this.removeThinkingEntry();
-    this.busyLabel = `Running ${name}...`;
+    const displayTitle = display?.title?.trim() || undefined;
+    const displaySubtitle = display?.subtitle?.trim() || undefined;
+    this.busyLabel = `Running ${displayTitle ?? name}...`;
     if (
       !this.out.isTTY &&
       (this.hasStreamedTextInSegment || this.hasStreamedReasoningInSegment)
@@ -1114,9 +1133,11 @@ export class TuiRenderer {
     const argsPreview = formatArgsPreview(rawArguments);
 
     if (!this.out.isTTY) {
-      const header = argsPreview
-        ? `${this.style.cyan(name)}${this.style.dim(`(${argsPreview})`)}`
-        : this.style.cyan(name);
+      const label = displayTitle ?? name;
+      const tail = displaySubtitle ?? argsPreview;
+      const header = tail
+        ? `${this.style.cyan(label)}${this.style.dim(`(${tail})`)}`
+        : this.style.cyan(label);
       this.out.write(`  ${this.style.gray("╭─")} ${this.style.cyan("⚙")} ${header}\n`);
       return;
     }
@@ -1127,9 +1148,35 @@ export class TuiRenderer {
       name,
       argsPreview,
       rawArguments,
+      ...(displayTitle ? { displayTitle } : {}),
+      ...(displaySubtitle ? { displaySubtitle } : {}),
       status: "running"
     });
     this.renderViewport();
+  }
+
+  onToolProgress(
+    callId: string,
+    stage: string | undefined,
+    message: string,
+    percent?: number
+  ): void {
+    const cleanMsg = message.replace(/\s+/g, " ").trim();
+    if (!cleanMsg) return;
+    const pct = typeof percent === "number" && Number.isFinite(percent) ? ` (${Math.round(percent)}%)` : "";
+    const text = `${stage ? `[${stage}] ` : ""}${cleanMsg}${pct}`;
+    this.busyLabel = text;
+    if (!this.out.isTTY) {
+      return;
+    }
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      const entry = this.entries[i];
+      if (entry && entry.kind === "tool" && entry.callId === callId && entry.status === "running") {
+        entry.progressText = text;
+        this.renderViewport(true);
+        break;
+      }
+    }
   }
 
   onToolEnd(
@@ -1137,13 +1184,16 @@ export class TuiRenderer {
     name: string,
     ok: boolean,
     outputPreview?: string,
-    fullOutput?: string
+    fullOutput?: string,
+    errorSummary?: string,
+    display?: { summary?: string }
   ): void {
     const startMs = this.toolStarts.get(callId);
     this.toolStarts.delete(callId);
     const elapsedMs = startMs !== undefined ? Date.now() - startMs : undefined;
     const rawFull = fullOutput ?? outputPreview ?? "";
-    const compact = (outputPreview ?? rawFull).replace(/\r?\n/g, " ⏎ ").trim();
+    const preferredErr = !ok ? (errorSummary?.trim() || display?.summary?.trim()) : undefined;
+    const compact = (preferredErr ?? outputPreview ?? rawFull).replace(/\r?\n/g, " ⏎ ").trim();
     const preview =
       compact.length > 72 ? `${compact.slice(0, 69)}...` : compact || (ok ? "done" : "failed");
 
@@ -1162,6 +1212,7 @@ export class TuiRenderer {
         entry.status = ok ? "ok" : "error";
         entry.resultPreview = preview;
         entry.fullOutput = rawFull;
+        entry.progressText = undefined;
         entry.collapsed = true;
         if (elapsedMs !== undefined) {
           entry.elapsedMs = elapsedMs;

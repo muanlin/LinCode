@@ -60,6 +60,7 @@
 7. **任务投影与恢复**。`AgentTurnOptions.toolNames` 可限制模型可见工具，`discover_tools` 只检索已注册工具并允许按需加入投影。长输出通过 `read_tool_output` 分块回取；可用的任务计划以系统检查点在每轮模型请求中重注入。
 8. **评测指标**。Agent 评测报告记录首个成功工具动作耗时、完成阶段、累计 Token、实际进入处理器的次数及当前工具注册数，并与 65 个既有工具基线并列展示。
 9. **只读重复结果提示**。只读工具再次返回相同成功结果且未标记 `retryAdvice: safe` 时，循环向模型注入一次推进任务或调整查询的提示；结果变化和明确可重试结果不触发停机。
+10. **消息语义阶段（`phase`）**。`ChatMessage.phase` 与 `ModelResponse.phase` 支持 `"commentary"`（阶段性进度播报）与 `"final_answer"`（终态交付），由 `agent-loop` 优先透传原生字段或按步骤是否携带 `toolCalls` 自动标注，随 `agent:step:end` 广播并按 JSONL v1 兼容持久化；系统提示词同步引导模型在关键阶段输出 1～2 句简洁进度并在完成后给出自包含总结。
 
 应用插件可通过 `lincode/sdk` 导入 `AgentInstructionRegistryKey`。在 `requires` 声明依赖，并通过 `ctx.onDispose(registry.register({ id, contribute }))` 绑定贡献者生命周期。贡献者按注册顺序收到会话 ID、模式、当前输入和取消信号。贡献文本按模型上下文余量裁剪，每步重新读取，也可通过 `agent:prompt:built` 观察。已保存会话中只记录对话历史。
 

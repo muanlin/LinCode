@@ -1150,11 +1150,16 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         renderer.onReasoningDelta(ev.delta, ev.step);
       });
 
-      ctx.on<{ sessionId?: string; step: number; usage?: ModelUsage }>("agent:step:end", (ev) => {
+      ctx.on<{
+        sessionId?: string;
+        step: number;
+        phase?: "commentary" | "final_answer";
+        usage?: ModelUsage;
+      }>("agent:step:end", (ev) => {
         if (suppressTurnEndUi || (ev.sessionId && ev.sessionId !== viewedSessionId)) {
           return;
         }
-        renderer.onStepEnd(ev.usage);
+        renderer.onStepEnd(ev.usage, ev.phase);
       });
 
       ctx.on<{ sessionId?: string; delta: string; step: number }>("agent:text:delta", (ev) => {
@@ -1164,15 +1169,32 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         renderer.onTextDelta(ev.delta);
       });
 
-      ctx.on<{ sessionId?: string; callId: string; name: string; rawArguments?: string }>(
-        "agent:tool:start",
-        (ev) => {
-          if (suppressTurnEndUi || (ev.sessionId && ev.sessionId !== viewedSessionId)) {
-            return;
-          }
-          renderer.onToolStart(ev.callId, ev.name, ev.rawArguments);
+      ctx.on<{
+        sessionId?: string;
+        callId: string;
+        name: string;
+        rawArguments?: string;
+        display?: { title?: string; subtitle?: string };
+      }>("agent:tool:start", (ev) => {
+        if (suppressTurnEndUi || (ev.sessionId && ev.sessionId !== viewedSessionId)) {
+          return;
         }
-      );
+        renderer.onToolStart(ev.callId, ev.name, ev.rawArguments, ev.display);
+      });
+
+      ctx.on<{
+        sessionId?: string;
+        callId: string;
+        name: string;
+        stage?: string;
+        message: string;
+        percent?: number;
+      }>("agent:tool:progress", (ev) => {
+        if (suppressTurnEndUi || (ev.sessionId && ev.sessionId !== viewedSessionId)) {
+          return;
+        }
+        renderer.onToolProgress(ev.callId, ev.stage, ev.message, ev.percent);
+      });
 
       ctx.on<{
         sessionId?: string;
@@ -1181,11 +1203,21 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
         ok: boolean;
         outputPreview?: string;
         fullOutput?: string;
+        errorSummary?: string;
+        display?: { summary?: string };
       }>("agent:tool:end", (ev) => {
         if (suppressTurnEndUi || (ev.sessionId && ev.sessionId !== viewedSessionId)) {
           return;
         }
-        renderer.onToolEnd(ev.callId, ev.name, ev.ok, ev.outputPreview, ev.fullOutput);
+        renderer.onToolEnd(
+          ev.callId,
+          ev.name,
+          ev.ok,
+          ev.outputPreview,
+          ev.fullOutput,
+          ev.errorSummary,
+          ev.display
+        );
       });
 
       ctx.on<{ sessionId?: string; content: string }>("agent:question:answered", (ev) => {
