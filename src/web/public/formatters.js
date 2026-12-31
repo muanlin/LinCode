@@ -186,10 +186,10 @@ export function overviewTotals(state) {
 }
 
 export const PERMISSION_OPTIONS = [
-  { mode: "ask", icon: "⚑", label: "每次询问", description: "写入与命令需确认" },
-  { mode: "auto-safe", icon: "◈", label: "自动审批", description: "模型审查安全性后放行" },
-  { mode: "allow-all", icon: "⚡", label: "全部允许", description: "自动放行常规操作" },
-  { mode: "deny-all", icon: "✕", label: "严格拦截", description: "仅允许只读操作" }
+  { mode: "ask", icon: "⚑", label: "每次询问", shortLabel: "询问", description: "写入与命令需确认" },
+  { mode: "auto-safe", icon: "◈", label: "自动审批", shortLabel: "自动", description: "模型审查安全性后放行" },
+  { mode: "allow-all", icon: "⚡", label: "全部允许", shortLabel: "放行", description: "自动放行常规操作" },
+  { mode: "deny-all", icon: "✕", label: "严格拦截", shortLabel: "只读", description: "仅允许只读操作" }
 ];
 
 export const COMMAND_ORDER = [
@@ -655,7 +655,8 @@ export function computeContextUsagePercent(stateLike) {
     ? stateLike.contextTokens
     : (stateLike && stateLike.lastTokens > 0 ? stateLike.lastTokens : 0);
   const maxTokens = stateLike && stateLike.maxContextTokens > 0 ? stateLike.maxContextTokens : 128000;
+  const remainingTokens = Math.max(0, maxTokens - usedTokens);
   const percent = usedTokens > 0 ? Math.min(100, Math.max(1, Math.round((usedTokens / maxTokens) * 100))) : 0;
   const level = percent >= 88 ? "danger" : percent >= 70 ? "warn" : "normal";
-  return { percent, usedTokens, maxTokens, level };
+  return { percent, usedTokens, maxTokens, remainingTokens, level };
 }

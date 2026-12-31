@@ -217,11 +217,13 @@ test("工具语义归类、聚合摘要与上下文占用圆环计算", () => {
     percent: 0,
     usedTokens: 0,
     maxTokens: 100000,
+    remainingTokens: 100000,
     level: "normal"
   });
   assert.equal(computeContextUsagePercent({ contextTokens: 75000, maxContextTokens: 100000 }).level, "warn");
   assert.equal(computeContextUsagePercent({ contextTokens: 92000, maxContextTokens: 100000 }).level, "danger");
   assert.equal(computeContextUsagePercent({ contextTokens: 150000, maxContextTokens: 100000 }).percent, 100);
+  assert.equal(computeContextUsagePercent({ contextTokens: 150000, maxContextTokens: 100000 }).remainingTokens, 0);
 });
 
 test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失导出与零失效 DOM ID", () => {

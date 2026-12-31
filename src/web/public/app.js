@@ -245,19 +245,7 @@ function renderHeaderAndMeta() {
   if (modelBtn) {
     const label = state.currentModel?.name ? formatModelDisplayName(state.currentModel.name) : "选择模型";
     const tInfo = formatThinkingLabel(state.currentModel?.thinkingLevel);
-    const ns = "http://www.w3.org/2000/svg";
-    const spark = document.createElementNS(ns, "svg");
-    spark.setAttribute("class", "composer-spark-icon");
-    spark.setAttribute("viewBox", "0 0 24 24");
-    spark.setAttribute("width", "15");
-    spark.setAttribute("height", "15");
-    spark.setAttribute("fill", "currentColor");
-    spark.setAttribute("aria-hidden", "true");
-    const sp = document.createElementNS(ns, "path");
-    sp.setAttribute("d", "M12 2 14.6 9.4 22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6Z");
-    spark.append(sp);
-
-    const nodes = [spark, el("span", "composer-model-name", label)];
+    const nodes = [el("span", "composer-model-name", label)];
     if (!tInfo.isDefault) {
       nodes.push(el("span", "composer-model-effort", tInfo.text.replace(/^思考:\s*/, "")));
     }
@@ -275,12 +263,13 @@ function renderHeaderAndMeta() {
   if (permBtn) {
     const opt = PERMISSION_OPTIONS.find((o) => o.mode === state.permissionMode) ?? PERMISSION_OPTIONS[0];
     permBtn.className = `composer-ghost-btn perm-badge perm-${opt.mode}`;
+    permBtn.title = `权限档位：${opt.label}（${opt.description}）`;
     const ns = "http://www.w3.org/2000/svg";
     const shield = document.createElementNS(ns, "svg");
     shield.setAttribute("class", "composer-shield-icon");
     shield.setAttribute("viewBox", "0 0 24 24");
-    shield.setAttribute("width", "14");
-    shield.setAttribute("height", "14");
+    shield.setAttribute("width", "13");
+    shield.setAttribute("height", "13");
     shield.setAttribute("fill", "none");
     shield.setAttribute("stroke", "currentColor");
     shield.setAttribute("stroke-width", "1.9");
@@ -292,8 +281,7 @@ function renderHeaderAndMeta() {
     shield.append(shPath);
     permBtn.replaceChildren(
       shield,
-      el("span", "", opt.label),
-      createChevronSvg(Boolean(state.permOpen))
+      el("span", "composer-perm-label", opt.shortLabel || opt.label)
     );
   }
 
@@ -401,6 +389,96 @@ function setConnection(online) {
   pill.title = online ? "SSE 已连接" : "SSE 重连中…";
 }
 
+let contextPopupOpen = false;
+
+function closeContextPopup() {
+  contextPopupOpen = false;
+  const popup = $("context-popup");
+  if (!popup) return;
+  popup.classList.add("hidden");
+  popup.replaceChildren();
+}
+
+function renderContextPopup() {
+  const popup = $("context-popup");
+  if (!popup) return;
+  const info = computeContextUsagePercent(state);
+  const { mainTokens, mainTools, agentTokens, agentTools } = overviewTotals(state);
+  popup.replaceChildren();
+
+  popup.append(el("div", "ctx-pop-title", "上下文窗口"));
+
+  const headRow = el("div", "ctx-pop-head-row");
+  headRow.append(
+    el("span", "ctx-pop-pct", `已用 ${info.percent}%`),
+    el("span", "ctx-pop-tokens", `${formatOverviewTokens(info.usedTokens)} / ${formatOverviewTokens(info.maxTokens)} 个 token`)
+  );
+  popup.append(headRow);
+
+  const track = el("div", "ctx-pop-bar-track");
+  const fill = el("div", `ctx-pop-bar-fill ${info.level}`);
+  fill.style.width = `${info.usedTokens > 0 ? Math.max(2, info.percent) : 0}%`;
+  track.append(fill);
+  popup.append(track);
+
+  const list = el("div", "ctx-pop-list");
+  const addRow = (dotCls, label, valueText) => {
+    const row = el("div", "ctx-pop-row");
+    const left = el("span", "ctx-pop-left");
+    left.append(el("span", `ctx-pop-dot ${dotCls}`), el("span", "ctx-pop-label", label));
+    row.append(left, el("span", "ctx-pop-val", valueText));
+    list.append(row);
+  };
+  addRow("used", "当前对话", formatOverviewTokens(info.usedTokens));
+  addRow("free", "可用空间", formatOverviewTokens(info.remainingTokens));
+  popup.append(list);
+
+  popup.append(el("div", "ctx-pop-divider"));
+  popup.append(el("div", "ctx-pop-subtitle", "本会话消耗"));
+
+  const usageList = el("div", "ctx-pop-list");
+  const addPlainRow = (label, valueText) => {
+    const row = el("div", "ctx-pop-row");
+    row.append(el("span", "ctx-pop-label", label), el("span", "ctx-pop-val", valueText));
+    usageList.append(row);
+  };
+  addPlainRow("主模型", `${formatOverviewTokens(mainTokens)} tokens`);
+  if (agentTokens > 0 || agentTools > 0) {
+    addPlainRow("子代理", `${formatOverviewTokens(agentTokens)} tokens`);
+  }
+  addPlainRow("工具调用", `${mainTools + agentTools} 次`);
+  popup.append(usageList);
+
+  if (info.usedTokens > 0 && !state.isRunning) {
+    const compactBtn = el("button", "ctx-pop-action-btn", "压缩上下文");
+    compactBtn.type = "button";
+    compactBtn.addEventListener("click", () => {
+      closeContextPopup();
+      void runSlashCommand("/compact");
+    });
+    popup.append(compactBtn);
+  }
+}
+
+function toggleContextPopup(force) {
+  const next = force !== undefined ? Boolean(force) : !contextPopupOpen;
+  if (!next) {
+    closeContextPopup();
+    return;
+  }
+  closeModelPopup();
+  togglePermPopup(false);
+  closeSlashPopup();
+  closeContextMenu();
+  contextPopupOpen = true;
+  const popup = $("context-popup");
+  if (popup) popup.classList.remove("hidden");
+  renderContextPopup();
+  void refreshState().then(() => {
+    if (contextPopupOpen) renderContextPopup();
+  }).catch(() => {});
+}
+
 function renderContextRing() {
   const btn = $("meta-context-btn");
   const ring = $("ctx-ring-progress");
@@ -411,9 +489,8 @@ function renderContextRing() {
   ring.setAttribute("stroke-dashoffset", offset.toFixed(2));
   ring.classList.remove("normal", "warn", "danger");
   ring.classList.add(info.level);
-  btn.title = info.usedTokens > 0
-    ? `上下文用量约 ${info.percent}% (${formatOverviewTokens(info.usedTokens)} / ${formatOverviewTokens(info.maxTokens)}) · 点击查看详情`
-    : "当前上下文用量 · 点击查看详情";
+  btn.title = `上下文窗口 (${info.percent}%)`;
+  if (contextPopupOpen) renderContextPopup();
 }
 
 function setRightSidebarCollapsed(collapsed) {
@@ -918,6 +995,7 @@ function togglePermPopup(force) {
   state.permOpen = force !== undefined ? force : !state.permOpen;
   if (state.permOpen) {
     closeSlashPopup();
+    closeContextPopup();
     const curIdx = PERMISSION_OPTIONS.findIndex((o) => o.mode === state.permissionMode);
     state.permSelectedIdx = curIdx >= 0 ? curIdx : 0;
   }
@@ -2944,6 +3022,7 @@ async function toggleModelPopup(mode) {
   togglePermPopup(false);
   closeSlashPopup();
   closeContextMenu();
+  closeContextPopup();
   await refreshModels();
   modelPopupMode = mode;
   renderModelPopup();
@@ -3953,6 +4032,13 @@ function bindEvents() {
         closeModelPopup();
       }
     }
+    if (contextPopupOpen) {
+      const cPopup = $("context-popup");
+      const cBtn = $("meta-context-btn");
+      if (cPopup && !cPopup.contains(ev.target) && !cBtn?.contains(ev.target)) {
+        closeContextPopup();
+      }
+    }
     if (!state.permOpen) return;
     const popup = $("perm-popup");
     const btn = $("meta-perm-btn");
@@ -3964,6 +4050,7 @@ function bindEvents() {
     if (ev.key === "Escape") {
       closeContextMenu();
       closeModelPopup();
+      closeContextPopup();
       closeSettingsModal();
     }
   });
@@ -3998,7 +4085,10 @@ function bindEvents() {
     };
     if (cur.sessionId) openSessionContextMenu(ev.currentTarget, cur);
   });
-  $("meta-context-btn")?.addEventListener("click", () => void openCostModal());
+  $("meta-context-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    toggleContextPopup();
+  });
   $("toggle-groups-btn")?.addEventListener("click", toggleAllToolGroups);
   $("open-diff-modal-btn")?.addEventListener("click", () => {
     const activeTab = $("right-sidebar")?.getAttribute("data-active-tab");
