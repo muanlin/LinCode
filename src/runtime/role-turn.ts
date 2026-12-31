@@ -2,6 +2,7 @@ import type { ChatMessage, ModelProvider, ModelUsage } from "../contracts/model.
 import type { ToolCall, ToolDefinition, ToolResult } from "../contracts/tool.ts";
 import { addModelUsage } from "./model-usage.ts";
 import { tryStrictToolCallSignature } from "./tool-signature.ts";
+import { ToolRecovery } from "./tool-recovery.ts";
 
 export interface RoleTurnOptions {
   readonly model: ModelProvider;
@@ -16,8 +17,8 @@ export interface RoleTurnOptions {
   readonly maxSteps: number;
   readonly maxToolCalls: number;
   readonly history?: readonly ChatMessage[] | undefined;
-  /** 对动态查询可由调用方关闭历史复用，保留原有角色上下文。 */
-  readonly reuseToolResult?: (call: ToolCall, output: string, sourceCallId: string) => boolean | Promise<boolean>;
+  /** 动态查询返回 false。原回执已离开模型窗口时用 inline 恢复正文，无须重新执行。 */
+  readonly reuseToolResult?: (call: ToolCall, output: string, sourceCallId: string) => boolean | "inline" | Promise<boolean | "inline">;
   /** 每个进入处理的请求只报告一次。签名可能包含参数，仅用于调用方本地聚合。 */
   readonly onToolAttempt?: (call: ToolCall, event: {
     disposition: "executed" | "rejected" | "reused" | "unknown";
@@ -102,10 +103,14 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
   const specs = tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
   let requests = 0;
   let duplicateHits = 0;
+  const recovery = new ToolRecovery();
   let usage: ModelUsage | undefined;
   let unknownCached = false;
   for (let step = 0; step < maxSteps; step += 1) {
-    const response = await abortable(() => model.complete({ messages: [...prefix, ...history], tools: specs, restrictTools: true, signal,
+    const messages = [...prefix, ...history];
+    const hint = recovery.takeHint();
+    if (hint) messages.push({ role: "system", content: hint, ephemeral: true });
+    const response = await abortable(() => model.complete({ messages, tools: specs, restrictTools: true, signal,
       ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}) }), signal);
     signal.throwIfAborted();
     if (response.usage) {
@@ -124,11 +129,18 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
         ...(response.reasoningContent ? { reasoningContent: response.reasoningContent } : {}) });
       return { reply: response.content, history, timing: { durationMs: Date.now() - started, toolMs, reused: duplicateHits }, ...(usage ? { usage } : {}) };
     }
-    if (requests + calls.length > maxToolCalls || step + 1 >= maxSteps) throw new Error("角色回合预算耗尽");
+    const rejectBatch = (reason: string, from = 0) => {
+      for (const call of calls.slice(from)) options.onToolAttempt?.(call, { disposition: "rejected", failed: true, reason });
+    };
+    if (requests + calls.length > maxToolCalls || step + 1 >= maxSteps) {
+      rejectBatch("budget");
+      throw new Error("角色回合预算耗尽");
+    }
     // 整批预检白名单与调用标识，避免前面的工具已执行后才发现后续调用越权。
     const batchIds = new Set<string>();
     for (const call of calls) {
       if (batchIds.has(call.id) || !call.id.trim() || !names.has(call.name) || ids.has(call.id)) {
+        rejectBatch(!names.has(call.name) ? "not-allowed" : "invalid-call-id");
         throw new Error("工具不在白名单或调用标识重复: " + call.name);
       }
       batchIds.add(call.id);
@@ -136,7 +148,8 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
     for (const call of calls) ids.add(call.id);
     history.push({ role: "assistant", content: response.content, toolCalls: calls,
       ...(response.reasoningContent ? { reasoningContent: response.reasoningContent } : {}) });
-    for (const call of calls) {
+    for (const [index, call] of calls.entries()) {
+      if (signal.aborted) rejectBatch("cancelled", index);
       signal.throwIfAborted();
       const sig = tryStrictToolCallSignature(call);
       requests++;
@@ -148,22 +161,34 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
         continue;
       }
       const cached = signatureOutputs.get(sig.signature);
-      if (cached && (await options.reuseToolResult?.(call, cached.output, cached.id) ?? true)) {
+      let reuse: boolean | "inline" = true;
+      if (cached && options.reuseToolResult) {
+        try {
+          reuse = await options.reuseToolResult(call, cached.output, cached.id);
+        } catch (error) {
+          rejectBatch("reuse-check-failed", index);
+          throw error;
+        }
+      }
+      if (cached && reuse) {
+        if (signal.aborted) rejectBatch("cancelled", index);
         signal.throwIfAborted();
         duplicateHits += 1;
         options.onToolAttempt?.(call, { disposition: "reused", failed: false, signature: sig.signature });
         // 原结果仍在本轮历史内。长回执只指向原调用，不把同一份正文重复送进后续每一轮。
-        const content = JSON.stringify({
+        const content = reuse === "inline" ? cached.output : JSON.stringify({
           ok: true, reusedFromHistory: true, sourceCallId: cached.id,
           ...(cached.output.length <= 1000 ? { result: cached.output } :
             { note: "相同参数已执行，完整结果见 sourceCallId 对应的工具回执。无需重发。", preview: cached.output.slice(0, 240) })
         });
+        if (reuse === "inline") signatureOutputs.set(sig.signature, { id: call.id, output: cached.output });
         history.push({ role: "tool", content, toolCallId: call.id, toolName: call.name, toolExecuted: false, toolStatus: "completed" });
         continue;
       }
       const start = Date.now();
       const result = await abortable(() => execute(call, signal), signal).catch((error: unknown) => {
         options.onToolAttempt?.(call, { disposition: "unknown", failed: true, signature: sig.signature, reason: "executor-threw" });
+        rejectBatch("batch-stopped", index + 1);
         throw error;
       });
       const outcome = result.outcome;
@@ -180,8 +205,10 @@ export async function runRoleTurn(options: RoleTurnOptions): Promise<RoleTurnRes
         tools.some(tool => tool.name === call.name && tool.metadata?.readOnly === true);
       if (mismatch || outcome?.stopToolCalls ||
           (failed && !correctable && !queryError)) {
+        rejectBatch("batch-stopped", index + 1);
         throw new Error("角色工具执行失败或被策略阻止: " + call.name);
       }
+      recovery.observe(result);
       const end = Date.now();
       toolMs += end - start;
       if (outcome?.stateChanged || outcome?.status === "unknown") signatureOutputs.clear();

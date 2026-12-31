@@ -37,6 +37,7 @@ const READ_ONLY_TOOLS = new Set([
   "session_fork",
   "list_subagents",
   "cancel_subagent",
+  "team_status",
   "job_output",
   "wait_for_job",
   "list_jobs",
@@ -48,6 +49,21 @@ const READ_ONLY_TOOLS = new Set([
   "mcp_list_resources",
   "mcp_read_resource",
   "mcp_get_prompt"
+]);
+
+const TEAM_LOCAL_APPROVAL_TOOLS = new Set([
+  "team_create",
+  "team_add_member",
+  "team_remove_member",
+  "team_create_task",
+  "team_dispatch",
+  "team_reassign_task",
+  "team_accept_task",
+  "team_control",
+  "team_handle_scope_request",
+  "team_update_task",
+  "team_send_message",
+  "team_request_scope"
 ]);
 
 export function createLocalPolicyPlugin(rootDir = process.cwd()): PluginDefinition {
@@ -171,6 +187,32 @@ export function createLocalPolicyPlugin(rootDir = process.cwd()): PluginDefiniti
               };
             }
             return { decision: "allow" };
+          }
+
+          if (TEAM_LOCAL_APPROVAL_TOOLS.has(toolName)) {
+            const isScopeApprove = toolName === "team_handle_scope_request" && args["approve"] === true;
+            const targetScope =
+              typeof args["task_id"] === "string" && args["task_id"].trim() !== ""
+                ? args["task_id"].trim()
+                : typeof args["team_id"] === "string" && args["team_id"].trim() !== ""
+                  ? args["team_id"].trim()
+                  : typeof args["request_id"] === "string" && args["request_id"].trim() !== ""
+                    ? args["request_id"].trim()
+                    : toolName;
+            const approved = await approval.requestApproval(
+              {
+                toolName,
+                targetScope,
+                summary: `执行团队编排工具 '${toolName}'`,
+                argsHash: computeArgsHash(toolName, args),
+                kind: isScopeApprove ? "escalation" : "standard",
+                requireExplicitConfirm: isScopeApprove
+              },
+              signal
+            );
+            return approved && !signal?.aborted
+              ? { decision: "allow" }
+              : { decision: "deny", reason: `审批拒绝: 未批准执行 '${toolName}'` };
           }
 
           return {

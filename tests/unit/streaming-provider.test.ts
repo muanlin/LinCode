@@ -24,6 +24,67 @@ async function collectEvents(stream: AsyncIterable<ModelStreamEvent>): Promise<M
 }
 
 describe("Streaming ModelProvider", () => {
+  it("百炼工具续接遇空 400 或拒绝流式参数，仅切换一次传输方式，保留历史、预算和用量", async () => {
+    for (const body of ["", JSON.stringify({ error: { param: "stream_options", message: "not supported" } })]) {
+      const requests: Record<string, unknown>[] = [];
+      const model = new OpenAICompatibleProvider({
+        providerLabel: "DashScope", apiKey: "test", baseUrl: "https://dashscope.aliyuncs.com/v1", model: "test", maxCalls: 2,
+        fetchImpl: async (_, init) => {
+          requests.push(JSON.parse(String(init?.body)));
+          if (requests.length === 1) return new Response(body, { status: 400 });
+          return Response.json({ choices: [{ finish_reason: "stop", message: { content: "已接续" } }],
+            usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } });
+        }
+      });
+      const events = await collectEvents(model.completeStream({ messages: [
+        { role: "user", content: "核实" },
+        { role: "assistant", content: "", toolCalls: [{ id: "c", name: "lookup", rawArguments: "{}" }] },
+        { role: "tool", toolCallId: "c", content: "已查询" }
+      ] }));
+      assert.deepEqual(requests.map(r => r["stream"]), [true, false]);
+      const { stream_options, ...stream } = requests[0]!;
+      assert.deepEqual(requests[1], { ...stream, stream: false });
+      const done = events.at(-1);
+      assert.ok(done?.type === "done");
+      assert.equal(done.response.usage?.totalTokens, 12);
+      assert.equal(done.response.content, "已接续");
+      assert.equal(model.callsUsed, 2);
+      await assert.rejects(model.complete({ messages: [] }), /调用次数限制/);
+    }
+  });
+
+  it("百炼工具续接取消后不再发请求，连续空 400 最多尝试一次非流式", async () => {
+    for (const cancel of [true, false]) {
+      const controller = new AbortController();
+      const model = new OpenAICompatibleProvider({
+        providerLabel: "test", apiKey: "test", baseUrl: "https://dashscope.aliyuncs.com/v1", model: "test",
+        fetchImpl: async () => {
+          if (cancel) controller.abort();
+          return new Response(null, { status: 400 });
+        }
+      });
+      await assert.rejects(collectEvents(model.completeStream({
+        signal: controller.signal, messages: [{ role: "tool", toolCallId: "c", content: "ok" }]
+      })), /HTTP 400/);
+      assert.equal(model.callsUsed, cancel ? 1 : 2);
+    }
+  });
+
+  it("明确的内容、上下文、工具或未知拒绝不降级，错误正文和非标准请求编号不回显", async () => {
+    for (const [code, pattern] of [
+      ["DataInspectionFailed", /内容审核/], ["context_length_exceeded", /上下文超出/],
+      ["tool_call_id", /工具调用记录/], ["unknown", /HTTP 400/]
+    ] as const) {
+      const model = new OpenAICompatibleProvider({
+        providerLabel: "test", apiKey: "test", baseUrl: "https://dashscope.aliyuncs.com/v1", model: "test",
+        fetchImpl: async () => Response.json({ code, message: "private-prompt", request_id: "private-key" }, { status: 400 })
+      });
+      await assert.rejects(collectEvents(model.completeStream({ messages: [{ role: "tool", toolCallId: "c", content: "ok" }] })),
+        (error: Error) => pattern.test(error.message) && !error.message.includes("private"));
+      assert.equal(model.callsUsed, 1);
+    }
+  });
+
   it("百炼流式请求显式索取最终用量，空 choices 用量帧仍保留", async () => {
     const model = new OpenAICompatibleProvider({
       providerLabel: "DashScope", apiKey: "test", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "test",

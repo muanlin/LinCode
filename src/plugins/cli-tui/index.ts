@@ -676,7 +676,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               label: o.label,
               description: o.description,
               checked: draft.checkedIndices.has(idx),
-              isCustom: false
+              isCustom: false,
+              skipValidation: o.skipValidation === true
             }));
             if (q.allowCustom !== false) {
               opts.push({
@@ -684,31 +685,65 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 label: "Type your own answer",
                 description: undefined,
                 checked: false,
-                isCustom: true
+                isCustom: true,
+                skipValidation: false
               });
             }
             return opts;
+          };
+
+          const collectMultipleAnswers = (
+            q: (typeof questions)[number],
+            draft: QuestionDraft
+          ): string[] => {
+            const chosen = [...draft.checkedIndices]
+              .sort((a, b) => a - b)
+              .map((i) => q.options[i]?.label)
+              .filter((x): x is string => Boolean(x));
+            const trimmedCustom = draft.customText.trim();
+            if (trimmedCustom !== "" && !chosen.includes(trimmedCustom)) {
+              chosen.push(trimmedCustom);
+            }
+            return chosen;
+          };
+
+          const isDraftAnswered = (idx: number): boolean => {
+            const q = questions[idx];
+            const draft = drafts[idx];
+            if (!q || !draft) {
+              return false;
+            }
+            if (q.multiple) {
+              return draft.checkedIndices.size > 0 || draft.customText.trim() !== "";
+            }
+            return Boolean((draft.answer && draft.answer.length > 0) || draft.customText.trim() !== "");
+          };
+
+          const syncDraftAnswer = (idx: number): void => {
+            const q = questions[idx];
+            const draft = drafts[idx];
+            if (!q || !draft) {
+              return;
+            }
+            if (q.multiple) {
+              const merged = collectMultipleAnswers(q, draft);
+              draft.answer = merged.length > 0 ? merged : undefined;
+            }
           };
 
           const syncDock = (): void => {
             const q = questions[qIdx]!;
             const draft = drafts[qIdx]!;
             const opts = buildOptions();
-            const tabs =
+            const title = q.header || "问题确认";
+            const headerLabel =
               questions.length > 1
-                ? "  " +
-                  questions
-                    .map((item, idx) => {
-                      const title = item.header || `Q${idx + 1}`;
-                      const doneMark = drafts[idx]!.answer ? "✓" : "";
-                      return idx === qIdx
-                        ? `[${idx + 1}. ${title}${doneMark}]`
-                        : `${idx + 1}. ${title}${doneMark}`;
-                    })
-                    .join(" · ")
-                : "";
-            const headerLabel = `Questions${tabs}`;
-            const navHint = questions.length > 1 ? "←→/tab switch  " : "";
+                ? `${title} (${qIdx + 1}/${questions.length})`
+                : title;
+            const actionLabel = qIdx + 1 < questions.length ? "下一题" : "提交";
+            const backHint = qIdx > 0 ? "← 返回  " : "";
+            const nextHint =
+              qIdx + 1 < questions.length && isDraftAnswered(qIdx) ? "→ 下一题  " : "";
             renderer.setPromptDockState({
               kind: "question",
               header: headerLabel,
@@ -720,36 +755,27 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               customText: draft.customText,
               customCursor: draft.customCursor,
               footerHint: draft.isEditingCustom
-                ? "enter submit  esc back"
+                ? q.options.length === 0
+                  ? "enter 确认  esc 取消"
+                  : "enter 确认  esc 返回"
                 : q.multiple
-                  ? `${navHint}↑↓ select  space toggle  enter submit  esc dismiss`
-                  : `${navHint}↑↓ select  enter submit  esc dismiss`
+                  ? `${backHint}${nextHint}↑↓ 选择  space 勾选  enter ${actionLabel}  esc 取消`
+                  : `${backHint}${nextHint}↑↓ 选择  enter ${actionLabel}  esc 取消`
             });
           };
 
-          const collectMultipleAnswers = (
-            q: (typeof questions)[number],
-            draft: QuestionDraft,
-            fallbackLabel?: string
-          ): string[] => {
-            const chosen = [...draft.checkedIndices]
-              .sort((a, b) => a - b)
-              .map((i) => q.options[i]?.label)
-              .filter((x): x is string => Boolean(x));
-            const trimmedCustom = draft.customText.trim();
-            if (trimmedCustom !== "" && !chosen.includes(trimmedCustom)) {
-              chosen.push(trimmedCustom);
-            }
-            if (chosen.length === 0 && fallbackLabel) {
-              chosen.push(fallbackLabel);
-            }
-            return chosen;
-          };
-
-          const advanceWith = (answerList: string[]): void => {
+          const advanceWith = (answerList: string[], skipValidation = false): void => {
             const draft = drafts[qIdx]!;
             draft.answer = answerList;
             draft.isEditingCustom = false;
+            if (skipValidation) {
+              finish(drafts.map((d) => d.answer ?? []));
+              return;
+            }
+            if (answerList.length === 0) {
+              syncDock();
+              return;
+            }
             if (qIdx + 1 < questions.length) {
               qIdx += 1;
               syncDock();
@@ -795,10 +821,13 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               return;
             }
             if (q.multiple) {
-              advanceWith(collectMultipleAnswers(q, draft, opt.label));
+              const merged = collectMultipleAnswers(q, draft);
+              if (opt.skipValidation || merged.length > 0) {
+                advanceWith(merged, opt.skipValidation);
+              }
               return;
             }
-            advanceWith([opt.label]);
+            advanceWith([opt.label], opt.skipValidation);
           };
 
           activePromptDock = {
@@ -820,8 +849,12 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
 
               if (draft.isEditingCustom) {
                 if (key.name === "escape") {
-                  draft.isEditingCustom = false;
-                  syncDock();
+                  if (q.options.length === 0) {
+                    finish(null);
+                  } else {
+                    draft.isEditingCustom = false;
+                    syncDock();
+                  }
                   return;
                 }
                 if (key.name === "return" || key.name === "enter") {
@@ -851,6 +884,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 if (key.ctrl && key.name === "u") {
                   draft.customText = "";
                   draft.customCursor = 0;
+                  syncDraftAnswer(qIdx);
                   syncDock();
                   return;
                 }
@@ -861,6 +895,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                     const nextBefore = before.join("");
                     draft.customText = nextBefore + draft.customText.slice(draft.customCursor);
                     draft.customCursor = nextBefore.length;
+                    syncDraftAnswer(qIdx);
                     syncDock();
                   }
                   return;
@@ -870,6 +905,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                     const after = [...draft.customText.slice(draft.customCursor)];
                     after.shift();
                     draft.customText = draft.customText.slice(0, draft.customCursor) + after.join("");
+                    syncDraftAnswer(qIdx);
                     syncDock();
                   }
                   return;
@@ -882,23 +918,28 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                       clean +
                       draft.customText.slice(draft.customCursor);
                     draft.customCursor += clean.length;
+                    syncDraftAnswer(qIdx);
                     syncDock();
                   }
                 }
                 return;
               }
 
-              if (questions.length > 1) {
-                if (key.name === "left" || (key.name === "tab" && key.shift)) {
-                  qIdx = (qIdx - 1 + questions.length) % questions.length;
+              if (key.name === "left" || (key.name === "tab" && key.shift)) {
+                if (qIdx > 0) {
+                  syncDraftAnswer(qIdx);
+                  qIdx -= 1;
                   syncDock();
-                  return;
                 }
-                if (key.name === "right" || key.name === "tab") {
-                  qIdx = (qIdx + 1) % questions.length;
+                return;
+              }
+              if (key.name === "right" || key.name === "tab") {
+                if (qIdx + 1 < questions.length && isDraftAnswered(qIdx)) {
+                  syncDraftAnswer(qIdx);
+                  qIdx += 1;
                   syncDock();
-                  return;
                 }
+                return;
               }
 
               if (key.name === "up") {
@@ -917,6 +958,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 } else {
                   draft.checkedIndices.add(draft.selectedIndex);
                 }
+                syncDraftAnswer(qIdx);
                 syncDock();
                 return;
               }
@@ -938,6 +980,7 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                     } else {
                       draft.checkedIndices.add(numIdx);
                     }
+                    syncDraftAnswer(qIdx);
                     syncDock();
                   } else {
                     activateOption(numIdx);

@@ -48,6 +48,37 @@ export function getCurrentSelectedModalItem() {
   return selectable[state.modalSelectedIdx];
 }
 
+function createDialogSvgIcon(kind) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const addPath = (d) => {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  };
+  if (kind === "sparkle") {
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    svg.setAttribute("stroke-width", "1.9");
+    addPath("M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z");
+    addPath("M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z");
+  } else if (kind === "download") {
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("stroke-width", "2");
+    addPath("M12 3v12");
+    addPath("m7 10 5 5 5-5");
+    addPath("M5 20h14");
+  }
+  return svg;
+}
+
 export function renderModal() {
   const overlay = $("dialog-modal");
   const box = $("dialog-box");
@@ -59,7 +90,17 @@ export function renderModal() {
   overlay.classList.remove("hidden");
   box.className = `dialog-box size-${m.size || "medium"}`;
 
-  $("dialog-title").textContent = m.title || "";
+  const titleNode = $("dialog-title");
+  titleNode.textContent = m.title || "";
+  const titleWrap = titleNode.parentElement;
+  if (titleWrap) {
+    titleWrap.querySelectorAll(".dialog-title-icon").forEach((n) => n.remove());
+    if (m.headerIcon === "sparkle") {
+      const badge = el("span", "dialog-title-icon");
+      badge.append(createDialogSvgIcon("sparkle"));
+      titleWrap.insertBefore(badge, titleNode);
+    }
+  }
   const allItems = Array.isArray(m.items) ? m.items : [];
   const items = m.form ? [] : getFilteredModalItems();
   const selectableItems = items.filter((it) => !it.isHeader);
@@ -223,9 +264,11 @@ export function renderModal() {
   actions.replaceChildren();
   const hasActions = Array.isArray(m.actions) && m.actions.length > 0;
   for (const act of m.actions ?? []) {
-    const cls = `tui-btn small${act.primary ? " primary" : ""}${act.danger ? " danger" : ""}`;
-    const btn = el("button", cls, act.label);
+    const cls = `tui-btn small${act.primary ? " primary" : ""}${act.danger ? " danger" : ""}${act.icon ? " has-icon" : ""}`;
+    const btn = el("button", cls);
     btn.type = "button";
+    if (act.icon === "download") btn.append(createDialogSvgIcon("download"));
+    btn.append(document.createTextNode(act.label));
     if (act.disabled) btn.disabled = true;
     btn.addEventListener("click", () => act.onClick(getCurrentSelectedModalItem()));
     actions.append(btn);

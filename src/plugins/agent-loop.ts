@@ -6,7 +6,10 @@
  */
 
 import { normalizeToolCallSignature } from "../runtime/tool-signature.ts";
+import { ToolRecovery } from "../runtime/tool-recovery.ts";
+import { ModelRequestError } from "../model/request-error.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isDeepStrictEqual } from "node:util";
 import { readdir } from "node:fs/promises";
 import { estimateHistoryTokens } from "../context/compaction.ts";
 import { normalizeWorkspaceStateDir } from "../config/workspace-config.ts";
@@ -27,6 +30,7 @@ import {
   AgentGuardRegistryKey,
   AgentRunnerKey,
   AgentInstructionRegistryKey,
+  AgentTurnMiddlewareRegistryKey,
   CompactionServiceKey,
   ContextBuilderKey,
   ModeServiceKey,
@@ -50,6 +54,37 @@ import type { ToolCall, ToolResult } from "../contracts/tool.ts";
 import { toolSubagentUsage } from "../runtime/subagent-usage.ts";
 import { addModelUsage } from "../runtime/model-usage.ts";
 import { extractPartialWriteCall, saveInterruptedWriteDraft } from "../tools/atomic-write.ts";
+import { describeRuntimeShell } from "../tools/shell-exec.ts";
+
+// 仅在本次请求仍提供完全相同的定义时省去目录副本。原始会话保留完整结果。
+export function projectDiscovery(history: readonly ChatMessage[], discovery: ReadonlySet<string>, specs: NonNullable<ModelRequest["tools"]>) {
+  const active = new Map(specs.map(s => [s.name, s]));
+  return history.map(message => {
+    if (message.role !== "tool" || !message.toolName || !discovery.has(message.toolName) ||
+        message.toolStatus !== "completed" || message.parts?.length) return message;
+    try {
+      const data: unknown = JSON.parse(message.content);
+      const items = data && typeof data === "object" && "tools" in data ? data.tools : data;
+      if (!Array.isArray(items)) return message;
+      let changed = false;
+      for (const item of items as unknown[]) {
+        if (!item || typeof item !== "object" || !("name" in item) || typeof item.name !== "string") continue;
+        const spec = active.get(item.name);
+        if (!spec) continue;
+        if ("description" in item && item.description === spec.description) {
+          Reflect.deleteProperty(item, "description");
+          changed = true;
+        }
+        if ("parameters" in item && isDeepStrictEqual(item.parameters, spec.parameters)) {
+          Reflect.deleteProperty(item, "parameters");
+          changed = true;
+        }
+      }
+      if (changed) return { ...message, content: JSON.stringify(data) };
+    } catch { /* 非完整目录保留原文 */ }
+    return message;
+  });
+}
 
 export interface AgentLoopPluginConfig {
   initialTools?: readonly string[] | undefined;
@@ -158,6 +193,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
       CompactionServiceKey,
       AgentGuardRegistryKey,
       AgentInstructionRegistryKey,
+      AgentTurnMiddlewareRegistryKey,
       TaskPlanServiceKey
     ],
     provides: [AgentRunnerKey],
@@ -310,11 +346,44 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           const activeSessionId = turnOptions?.sessionId ?? session.getSessionId?.();
           const sessionKey = activeSessionId ?? "default";
           const sidField = activeSessionId ? { sessionId: activeSessionId } : {};
-          const trimmed = userInput.trim();
+          let trimmed = userInput.trim();
           const hasAttachments =
             turnOptions?.attachments !== undefined && turnOptions.attachments.length > 0;
           if (trimmed === "" && !hasAttachments) {
             throw new Error("用户输入不能为空");
+          }
+
+          // 判断本轮之前是否已有历史消息（恢复的会话），并对比工作区外部变动
+          const preHistory = session.getHistory();
+          const turnMiddlewareRegistry = ctx.getOptional(AgentTurnMiddlewareRegistryKey);
+          if (turnMiddlewareRegistry) {
+            const mwResult = await turnMiddlewareRegistry.runBeforeTurn({
+              sessionId: sessionKey,
+              mode: modeService?.getMode() ?? "build",
+              userInput: trimmed,
+              history: preHistory,
+              hasAttachments,
+              signal: signal ?? ctx.signal
+            });
+            if (signal?.aborted || ctx.signal.aborted || mwResult.cancel === true) {
+              const reason = mwResult.reason ?? "用户已取消";
+              await ctx.emit("agent:turn:end", {
+                ...sidField,
+                status: "cancelled",
+                steps: 0,
+                toolCallsExecuted: 0,
+                endReason: reason
+              });
+              return {
+                status: "cancelled",
+                reply: mwResult.reply ?? "",
+                steps: 0,
+                toolCallsExecuted: 0
+              };
+            }
+            if (typeof mwResult.userInput === "string" && mwResult.userInput.trim() !== "") {
+              trimmed = mwResult.userInput.trim();
+            }
           }
 
           const atAttachments =
@@ -342,8 +411,6 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 : trimmed
               : attachmentSummary || "(附件消息)";
 
-          // 判断本轮之前是否已有历史消息（恢复的会话），并对比工作区外部变动
-          const preHistory = session.getHistory();
           const hasRestoredHistory =
             !checkedInitialRestoreSessions.has(sessionKey) &&
             preHistory.some((m) => m.role !== "system");
@@ -403,6 +470,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
           let actualToolExecutions = 0;
           let progressRevision = 0;
           let lastFailure: { tool: string; message: string; count: number } | undefined;
+          // 只软提示，独立于连续写失败上限。查询、翻页及换参数不抹去前一次阻断。
+          const recovery = new ToolRecovery();
           let blockedSteps = 0;
           const initialTools = turnOptions?.toolNames ?? config.initialTools;
           const toolProjection = initialTools === undefined ? undefined : new Set(initialTools);
@@ -601,6 +670,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               });
             }
             lastFailure = undefined;
+            recovery.reset();
             blockedSteps = 0;
             return drained.length;
           };
@@ -614,7 +684,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             steps += 1;
             await ctx.emit("agent:step:start", { ...sidField, step: steps });
             await compactionService?.compactIfNeeded(activeSessionId, signal);
-            const baseMessages = contextBuilder.buildMessages(session.getHistory(), {
+            const modelToolSpecs = budgetWrapupDone ? [] : getModelToolSpecs();
+            const baseMessages = contextBuilder.buildMessages(projectDiscovery(session.getHistory(), discoveryTools, modelToolSpecs), {
               sessionId: activeSessionId
             });
             const mode = modeService?.getMode();
@@ -639,10 +710,12 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 "请优先收口当前关键文件修改与验证，停止探索性查阅；若仍有后续步骤，请清晰列出已完成项与下一步计划，方便用户直接回复「继续」无缝接力。";
             }
 
+            const runtimeShellHint = registry.get("run_command") ? describeRuntimeShell().promptHint : undefined;
             const staticSystems = [
               modePrompt,
+              runtimeShellHint,
               toolProjection
-                ? `当前任务工具投影：${getModelToolSpecs()
+                ? `当前任务工具投影：${modelToolSpecs
                     .flatMap((spec) => (spec.name ? [spec.name] : []))
                     .join(", ") || "无"}。只调用这些工具。${
                     registry.get("discover_tools")
@@ -650,7 +723,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                       : ""
                   }`
                 : registry.get("discover_tools")
-                  ? "仅调用本轮工具列表中实际提供的工具；如缺少目标能力，可使用 discover_tools 搜索已注册工具。"
+                  ? "当前已提供全部可用工具，请直接调用工具列表中的对应工具，无需重复调用 discover_tools。"
                   : undefined,
               workspaceInstructions
             ]
@@ -670,7 +743,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               restoredHint,
               workspaceDeltaHint,
               emptyReplyHint,
-              steeringHint,
+              recovery.takeHint() || steeringHint,
               budgetRunwayHint,
               budgetWrapupHint
             ]
@@ -728,7 +801,6 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               ...ephemeralInstructionMsgs
             ];
             pending = guards?.pending();
-            const modelToolSpecs = budgetWrapupDone ? [] : getModelToolSpecs();
             await ctx.emit("agent:prompt:built", {
               ...sidField,
               step: steps,
@@ -1266,7 +1338,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 }
               }
               return {
-                result: { ...result, outcome },
+                result: { ...result, outcome: isReadOnly && result.ok && outcome.stateChanged === undefined
+                  ? { ...outcome, stateChanged: false } : outcome },
                 subagentUsage,
                 normalizedOutput,
                 isQuestionAnswered,
@@ -1291,6 +1364,10 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               // 参数变化（如事务名）不能掩盖同一业务错误。按消息顺序统计，安全轮询不受限。
               const outcome = result.outcome;
               if (executed && outcome?.stateChanged === true) lastReminder = undefined;
+              if (executed) recovery.observe(result, discoveryTools.has(result.toolName) ||
+                ["read_file", "grep", "glob", "list_files"].includes(result.toolName));
+              if (executed && result.ok && outcome?.stateChanged === undefined &&
+                  registry.get(result.toolName)?.metadata?.readOnly !== true) recovery.reset();
               if (executed && outcome?.category === "business" && outcome.status !== "succeeded" && outcome.stopToolCalls) {
                 hitBudget = true;
                 stoppedByBusiness = true;
@@ -1524,7 +1601,8 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               return savePartialAndCancel(getAttachedPartialToolCalls(err));
             }
             const errMsg = err instanceof Error ? err.message : String(err);
-            const report = await handoff(toolBudgetEndReason ?? "本轮执行异常，无法继续自动处理");
+            const report = await handoff(toolBudgetEndReason ??
+              (err instanceof ModelRequestError ? err.summary : "本轮执行异常，无法继续自动处理"));
             if (report) return report;
             // 收尾总结这一步即使失败，终态仍是如实的服务上限，不升级为整轮报错
             if (toolBudgetEndReason !== undefined) {

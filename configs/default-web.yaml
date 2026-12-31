@@ -30,6 +30,15 @@ plugins:
   - id: context-nested-rules
   - id: compaction-basic
   - id: subagent
+  - id: task-clarifier
+    config:
+      mode: smart
+      confirmBrief: true
+      watchRevisions: true
+  - id: agent-teams
+    config:
+      maxMembers: 8
+      defaultMaxRetries: 2
   - id: loop-guard
   - id: agent-loop
   - id: trajectory

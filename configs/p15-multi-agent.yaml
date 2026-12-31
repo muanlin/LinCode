@@ -18,6 +18,7 @@ plugins:
     config:
       maxConcurrency: 3
       maxDepth: 2
+  - id: agent-teams
   - id: subagent-external
     config:
       agents:

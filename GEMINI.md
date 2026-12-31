@@ -4,6 +4,8 @@
 
 ## 非标准命令与项目约束
 
+- **开发迭代与提交**：一轮集中解决当前确认的已知问题（允许多项及必要关联改动），禁止叠加无关新功能或无实证优化；完成后按 [CONTRIBUTING.md](CONTRIBUTING.md) 验证，必需检查通过后自动生成并执行一次本地 WIP 提交，交由维护者实测，新增问题在下一轮处理。不自动推送、改写历史或正式发布；只要求提交信息时不执行 Git 操作。
+
 - **命令与入口差异**：Windows PowerShell 下使用 `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run dev:tui`（`configs/default-tui.json`）与 `npm.cmd run dev:web`（`configs/default-web.yaml`）。全局入口 `bin/lincode.ts`（`lincode` / `lin`）默认加载 `configs/default-tui.json`，而 `npm.cmd start`（`src/bootstrap.ts`）默认加载 `configs/mock-readonly.json`；离线 Mock 入口为 `npm.cmd run dev:mock:tui` / `dev:mock:web`。
 - **版本号单一来源**：[src/version.ts](src/version.ts) 运行时直接读取 [package.json](package.json) 的 `version`，更新版本时只同步受本次改动影响的文档。
 - **插件隔离边界**：业务协作仅通过 [src/contracts/services.ts](src/contracts/services.ts) 的 `ServiceKey` 与 [src/sdk.ts](src/sdk.ts) 完成，禁止插件之间互相导入实现，并由 [tests/contracts/architecture-boundaries.test.ts](tests/contracts/architecture-boundaries.test.ts) 自动化强制守卫。

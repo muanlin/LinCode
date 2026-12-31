@@ -50,6 +50,8 @@ import { createTrajectoryPlugin } from "./plugins/trajectory.ts";
 import { createSubagentPlugin } from "./plugins/subagent.ts";
 import { createExternalSubagentPlugin } from "./plugins/subagent-external.ts";
 import { createUpdaterPlugin } from "./plugins/updater.ts";
+import { createTaskClarifierPlugin } from "./plugins/task-clarifier/index.ts";
+import { createAgentTeamsPlugin } from "./plugins/agent-teams/index.ts";
 
 /**
  * 构建内置插件 ID -> 工厂函数映射表。
@@ -103,6 +105,8 @@ export function createBuiltinCatalog(
   catalog.set("trajectory", () => createTrajectoryPlugin() as PluginDefinition<unknown>);
   catalog.set("subagent", () => createSubagentPlugin() as PluginDefinition<unknown>);
   catalog.set("subagent-external", () => createExternalSubagentPlugin() as PluginDefinition<unknown>);
+  catalog.set("task-clarifier", () => createTaskClarifierPlugin() as PluginDefinition<unknown>);
+  catalog.set("agent-teams", () => createAgentTeamsPlugin() as PluginDefinition<unknown>);
   catalog.set("updater", () => createUpdaterPlugin() as PluginDefinition<unknown>);
   catalog.set("cli-tui", () => createCliTuiPlugin({ onExit: onCliExit, ...workspace }));
   // Web UI 仅在配置显式装配时启动；includeCli === false 只过滤 cli/cli-tui，

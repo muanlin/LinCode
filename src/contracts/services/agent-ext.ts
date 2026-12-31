@@ -394,3 +394,129 @@ export interface LspDiagnosticsService {
 
 export const LspDiagnosticsServiceKey =
   defineServiceKey<LspDiagnosticsService>("lsp.diagnostics");
+
+export type ClarifierMode = "off" | "manual" | "smart";
+
+export interface TaskBrief {
+  readonly sessionId: string;
+  readonly version: number;
+  readonly originalRequest: string;
+  readonly goal: string;
+  readonly deliverable: string;
+  readonly scope: readonly string[];
+  readonly constraints: readonly string[];
+  readonly acceptance: readonly string[];
+  readonly outOfScope: readonly string[];
+  readonly assumptions: readonly string[];
+  readonly answers: readonly { readonly question: string; readonly answer: string }[];
+  readonly source: "answers" | "assumptions" | "drift";
+  readonly confirmedByUser: boolean;
+  readonly lastDiffSummary?: string | undefined;
+  readonly updatedAt: string;
+}
+
+export interface ClarifierSessionPrefs {
+  readonly skipClarify: boolean;
+  readonly onceArmed: boolean;
+  readonly intentHandled: boolean;
+}
+
+export interface ClarifierStateSnapshot {
+  readonly mode: ClarifierMode;
+  readonly sessionId: string;
+  readonly skipClarify: boolean;
+  readonly onceArmed: boolean;
+  readonly intentHandled: boolean;
+  readonly brief?: TaskBrief | undefined;
+}
+
+export interface TaskClarifierService {
+  getMode(): ClarifierMode;
+  setMode(mode: ClarifierMode): ClarifierMode;
+  getBrief(sessionId?: string): TaskBrief | undefined;
+  clearBrief(sessionId?: string): void;
+  getSessionPrefs(sessionId?: string): ClarifierSessionPrefs;
+  setSessionPrefs(
+    sessionId: string,
+    patch: Partial<Pick<ClarifierSessionPrefs, "skipClarify" | "onceArmed">>
+  ): ClarifierSessionPrefs;
+  getStateSnapshot(sessionId?: string): ClarifierStateSnapshot;
+}
+
+export const TaskClarifierServiceKey =
+  defineServiceKey<TaskClarifierService>("agent.task-clarifier");
+
+export type TeamStatus = "active" | "paused" | "completed" | "cancelled";
+
+export type TeamTaskStatus =
+  | "pending"
+  | "claimed"
+  | "in_progress"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "needs_verification";
+
+export interface TeamTaskView {
+  readonly id: string;
+  readonly subject: string;
+  readonly description?: string | undefined;
+  readonly status: TeamTaskStatus;
+  readonly assignee?: string | undefined;
+  readonly dependencies: readonly string[];
+  readonly depth: number;
+  readonly writeScope: readonly string[];
+  readonly acceptanceCriteria?: readonly string[] | undefined;
+  readonly attempt: number;
+  readonly maxRetries: number;
+  readonly attemptId?: string | undefined;
+  readonly runId?: string | undefined;
+  readonly backend?: string | undefined;
+  readonly output?: string | undefined;
+  readonly evidence?: string | undefined;
+  readonly error?: string | undefined;
+  readonly updatedAt: string;
+}
+
+export interface TeamMemberView {
+  readonly name: string;
+  readonly role: string;
+  readonly backend: string;
+  readonly status: "idle" | "working" | "removed";
+  readonly activeTaskId?: string | undefined;
+  readonly activeRunId?: string | undefined;
+}
+
+export interface TeamMessageView {
+  readonly id: string;
+  readonly from: string;
+  readonly to: string;
+  readonly kind: "report" | "message" | "scope_request" | "system";
+  readonly content: string;
+  readonly status: "queued" | "delivered" | "read" | "rejected";
+  readonly createdAt: string;
+}
+
+export interface TeamSnapshotView {
+  readonly id: string;
+  readonly name: string;
+  readonly goal?: string | undefined;
+  readonly sessionId: string;
+  readonly status: TeamStatus;
+  readonly members: readonly TeamMemberView[];
+  readonly tasks: readonly TeamTaskView[];
+  readonly messages: readonly TeamMessageView[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface AgentTeamService {
+  listTeams(sessionId?: string): readonly TeamSnapshotView[];
+  getTeam(teamId: string, sessionId?: string): TeamSnapshotView | undefined;
+  pauseTeam(teamId: string, sessionId?: string): Promise<TeamSnapshotView | undefined>;
+  resumeTeam(teamId: string, sessionId?: string): Promise<TeamSnapshotView | undefined>;
+  cancelTeam(teamId: string, sessionId?: string): Promise<TeamSnapshotView | undefined>;
+}
+
+export const AgentTeamServiceKey =
+  defineServiceKey<AgentTeamService>("agent.teams");

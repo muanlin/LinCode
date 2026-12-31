@@ -130,8 +130,11 @@ export function createLinCodeWordmarkSvg(className, brandName = "LinCode") {
   return wrap;
 }
 
-function appendInlineFormatted(parent, text) {
-  const tokenRe = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
+function appendInlineFormatted(parent, text, options = {}) {
+  const repo = typeof options?.repo === "string" && /^[^/\s]+\/[^/\s]+$/.test(options.repo)
+    ? options.repo
+    : "";
+  const tokenRe = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\((https?:\/\/[^\s)]+)\)|(?<![\w/])#\d+)/g;
   let lastIndex = 0;
   let match;
   while ((match = tokenRe.exec(text)) !== null) {
@@ -143,6 +146,31 @@ function appendInlineFormatted(parent, text) {
       parent.append(el("code", "md-code-inline", raw.slice(1, -1)));
     } else if (raw.startsWith("**")) {
       parent.append(el("strong", "", raw.slice(2, -2)));
+    } else if (raw.startsWith("[")) {
+      const linkMatch = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(raw);
+      if (linkMatch && /^https?:\/\//i.test(linkMatch[2])) {
+        const a = document.createElement("a");
+        a.className = "md-link";
+        a.href = linkMatch[2];
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = linkMatch[1];
+        parent.append(a);
+      } else {
+        parent.append(document.createTextNode(raw));
+      }
+    } else if (raw.startsWith("#") && /^#\d+$/.test(raw)) {
+      if (repo) {
+        const a = document.createElement("a");
+        a.className = "md-link md-issue-link";
+        a.href = `https://github.com/${repo}/issues/${raw.slice(1)}`;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = raw;
+        parent.append(a);
+      } else {
+        parent.append(document.createTextNode(raw));
+      }
     } else {
       parent.append(el("em", "", raw.slice(1, -1)));
     }
@@ -163,7 +191,7 @@ function isTableSeparatorLine(line) {
   return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c));
 }
 
-function appendTextBlock(container, text) {
+function appendTextBlock(container, text, options = {}) {
   const lines = text.split("\n");
   let listEl = null;
   let listTag = "";
@@ -173,7 +201,7 @@ function appendTextBlock(container, text) {
   const flushPara = () => {
     if (paraLines.length === 0) return;
     const p = el("p", "md-p");
-    appendInlineFormatted(p, paraLines.join("\n"));
+    appendInlineFormatted(p, paraLines.join("\n"), options);
     container.append(p);
     paraLines = [];
   };
@@ -187,7 +215,7 @@ function appendTextBlock(container, text) {
   const flushQuote = () => {
     if (quoteLines.length === 0) return;
     const q = el("blockquote", "md-quote");
-    appendInlineFormatted(q, quoteLines.join("\n"));
+    appendInlineFormatted(q, quoteLines.join("\n"), options);
     container.append(q);
     quoteLines = [];
   };
@@ -206,7 +234,7 @@ function appendTextBlock(container, text) {
       const hr = el("tr");
       for (const h of headers) {
         const th = el("th");
-        appendInlineFormatted(th, h);
+        appendInlineFormatted(th, h, options);
         hr.append(th);
       }
       thead.append(hr);
@@ -218,7 +246,7 @@ function appendTextBlock(container, text) {
         const tr = el("tr");
         for (let c = 0; c < headers.length; c++) {
           const td = el("td");
-          appendInlineFormatted(td, rowCells[c] ?? "");
+          appendInlineFormatted(td, rowCells[c] ?? "", options);
           tr.append(td);
         }
         tbody.append(tr);
@@ -238,7 +266,7 @@ function appendTextBlock(container, text) {
       flushQuote();
       const level = Math.min(3, headingMatch[1].length);
       const h = el("div", `md-h md-h${level}`);
-      appendInlineFormatted(h, headingMatch[2]);
+      appendInlineFormatted(h, headingMatch[2], options);
       container.append(h);
       continue;
     }
@@ -263,7 +291,7 @@ function appendTextBlock(container, text) {
         listEl = el(nextTag, nextTag === "ol" ? "md-ol" : "md-ul");
       }
       const li = el("li");
-      appendInlineFormatted(li, (ulMatch ?? olMatch)[1]);
+      appendInlineFormatted(li, (ulMatch ?? olMatch)[1], options);
       listEl.append(li);
       continue;
     }
@@ -282,7 +310,7 @@ function appendTextBlock(container, text) {
   flushQuote();
 }
 
-export function renderSafeMarkdown(container, text) {
+export function renderSafeMarkdown(container, text, options = {}) {
   container.replaceChildren();
   container.classList.add("md-body");
   if (!text) return;
@@ -292,7 +320,7 @@ export function renderSafeMarkdown(container, text) {
   let match;
   while ((match = fenceRe.exec(text)) !== null) {
     if (match.index > lastIndex) {
-      appendTextBlock(container, text.slice(lastIndex, match.index));
+      appendTextBlock(container, text.slice(lastIndex, match.index), options);
     }
     const lang = match[1].trim() || "text";
     const codeText = match[2].replace(/\n$/, "");
@@ -308,6 +336,6 @@ export function renderSafeMarkdown(container, text) {
     lastIndex = fenceRe.lastIndex;
   }
   if (lastIndex < text.length) {
-    appendTextBlock(container, text.slice(lastIndex));
+    appendTextBlock(container, text.slice(lastIndex), options);
   }
 }

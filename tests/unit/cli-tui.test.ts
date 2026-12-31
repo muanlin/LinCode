@@ -2729,6 +2729,114 @@ describe("cli-tui 插件与渲染器", () => {
     await runtime.shutdown();
   });
 
+  it("TUI 问卷逐题必答：禁止未答跳题、禁止首末循环，返回保留草稿并支持取消", async () => {
+    const { EventEmitter } = await import("node:events");
+    const fakeStdin = new EventEmitter() as unknown as NodeJS.ReadStream;
+    Object.assign(fakeStdin, {
+      isTTY: true,
+      setRawMode() {},
+      resume() {},
+      pause() {}
+    });
+    let buf = "";
+    const ttyOut: TuiOutput = {
+      isTTY: true,
+      columns: 90,
+      rows: 26,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    let emitEvent:
+      | (<T>(event: string, payload: T) => Promise<void>)
+      | undefined;
+    const captureEmit: PluginDefinition = {
+      id: "test-emit-capture-2",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      activate(ctx) {
+        emitEvent = ctx.emit.bind(ctx);
+      }
+    };
+    await runtime.startAll([
+      { plugin: createMockModelPlugin() },
+      { plugin: createReadOnlyPolicyPlugin() },
+      { plugin: createToolsPlugin() },
+      { plugin: createMemorySessionPlugin() },
+      { plugin: createBasicContextPlugin() },
+      { plugin: createAgentLoopPlugin() },
+      { plugin: captureEmit },
+      {
+        plugin: createCliTuiPlugin({
+          input: fakeStdin,
+          output: ttyOut,
+          useColor: false
+        })
+      }
+    ]);
+    await runtime.startDeferred();
+
+    let resolvedAnswers: string[][] | null | undefined;
+    const reqPromise = emitEvent!<import("../../src/contracts/services.ts").QuestionUiEvent>(
+      "ui:question:request",
+      {
+        request: {
+          questions: [
+            {
+              header: "偏好",
+              question: "选择语言（多选）",
+              multiple: true,
+              options: [{ label: "TypeScript" }, { label: "Rust" }]
+            },
+            {
+              header: "确认",
+              question: "确认方案？",
+              options: [{ label: "确认" }, { label: "取消" }]
+            }
+          ]
+        },
+        respond: (ans) => {
+          resolvedAnswers = ans;
+        }
+      }
+    );
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 简洁进度：显示 "偏好 (1/2)"，不显示多题页签
+    assert.ok(buf.includes("偏好 (1/2)"));
+    assert.ok(!buf.includes("2. 确认"));
+
+    // 未作答时 ← / Shift+Tab / → / Tab / 空 Enter 均不得跳题或循环
+    fakeStdin.emit("data", "\x1b[D"); // ←
+    fakeStdin.emit("data", "\x1b[Z"); // Shift+Tab
+    fakeStdin.emit("data", "\x1b[C"); // →
+    fakeStdin.emit("data", "\t"); // Tab
+    fakeStdin.emit("data", "\r"); // 空多选 Enter
+    assert.ok(!buf.includes("确认方案？"), "未作答时不得跳到第 2 题");
+
+    // 勾选后取消勾选，仍不得前进
+    fakeStdin.emit("data", "1");
+    fakeStdin.emit("data", "1");
+    fakeStdin.emit("data", "\x1b[C");
+    assert.ok(!buf.includes("确认方案？"), "取消全部勾选后不得前进");
+
+    // 勾选第 1 项并前进到第 2 题；末题 → / Tab 不得循环回第 1 题
+    fakeStdin.emit("data", "1");
+    fakeStdin.emit("data", "\r");
+    assert.ok(buf.includes("确认方案？"));
+    buf = "";
+    fakeStdin.emit("data", "\x1b[C");
+    fakeStdin.emit("data", "\t");
+    assert.ok(!buf.includes("选择语言（多选）"), "末题按 → / Tab 不得循环回第 1 题");
+
+    // Esc 取消返回 null
+    fakeStdin.emit("data", "\x1b");
+    await reqPromise;
+    assert.equal(resolvedAnswers, null);
+    await runtime.shutdown();
+  });
+
   it("P28 TuiAutocompleteController 支持 / 命令、@file 行内补全与防抖竞态丢弃", async () => {
     const { TuiAutocompleteController } = await import(
       "../../src/plugins/cli-tui/autocomplete.ts"

@@ -40,6 +40,7 @@ import {
   type WebSettingsSectionSpec
 } from "../contracts/services.ts";
 import { createWebApiHandler } from "../web/api-router.ts";
+import { createMaintenanceProductProfile, type MaintenanceProductProfile } from "../maintenance/index.ts";
 import { WebApprovalBridge } from "../web/approval-bridge.ts";
 import { WebQuestionBridge } from "../web/question-bridge.ts";
 import { generateAuthToken, SseTicketStore } from "../web/security.ts";
@@ -68,6 +69,10 @@ export interface WebUiPluginConfig {
   maxBodyBytes: number;
   heartbeatIntervalMs: number;
   cwd?: string | undefined;
+  workspaceStateDir?: string | undefined;
+  homeDir?: string | undefined;
+  productId?: string | undefined;
+  factoryPluginIds?: readonly string[] | undefined;
   brand?: WebUiBrandConfig | undefined;
   pluginCatalog?: WebPluginCatalogConfig | undefined;
 }
@@ -107,7 +112,12 @@ const FORWARDED_EVENTS: readonly string[] = [
   "subagent:cancelled",
   "updater:available",
   "updater:progress",
-  "updater:updated"
+  "updater:updated",
+  "clarifier:state:changed",
+  "clarifier:brief:updated",
+  "team:updated",
+  "team:task:updated",
+  "team:message:sent"
 ];
 
 function readPositiveInt(raw: unknown, fallback: number, min: number, max: number, name: string): number {
@@ -282,6 +292,22 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
         maxBodyBytes: readPositiveInt(r["maxBodyBytes"], 262_144, 1024, 64 * 1024 * 1024, "maxBodyBytes"),
         heartbeatIntervalMs: readPositiveInt(r["heartbeatIntervalMs"], 15_000, 1000, 300_000, "heartbeatIntervalMs"),
         ...(rawCwd ? { cwd: resolve(rawCwd) } : {}),
+        ...(typeof r["workspaceStateDir"] === "string" && r["workspaceStateDir"].trim() !== ""
+          ? { workspaceStateDir: r["workspaceStateDir"].trim() }
+          : {}),
+        ...(typeof r["homeDir"] === "string" && r["homeDir"].trim() !== ""
+          ? { homeDir: resolve(r["homeDir"].trim()) }
+          : {}),
+        ...(typeof r["productId"] === "string" && r["productId"].trim() !== ""
+          ? { productId: r["productId"].trim() }
+          : {}),
+        ...(Array.isArray(r["factoryPluginIds"])
+          ? {
+              factoryPluginIds: r["factoryPluginIds"].filter(
+                (x): x is string => typeof x === "string" && x.trim() !== ""
+              )
+            }
+          : {}),
         ...(brand ? { brand } : {}),
         ...(pluginCatalog ? { pluginCatalog } : {})
       };
@@ -329,10 +355,22 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
       const normalizeSubpath = (raw: string): string =>
         raw.trim().replace(/^\/+/, "").replace(/\/+$/, "");
 
+      const maintenanceProfile: MaintenanceProductProfile = createMaintenanceProductProfile({
+        productId: config.productId ?? (config.brand?.productName ? config.brand.productName.toLowerCase().replace(/[^a-z0-9_-]+/g, "-") : undefined),
+        productName: config.brand?.productName,
+        productVersion: config.brand?.productVersion,
+        workspaceDir: config.cwd ?? process.cwd(),
+        workspaceStateDir: config.workspaceStateDir ?? config.brand?.stateDir,
+        homeDir: config.homeDir,
+        sessionsDir: sessionService.getStorageDir?.(),
+        factoryPluginIds: config.factoryPluginIds
+      });
+
       const handler = createWebApiHandler({
         agentRunner: ctx.get(AgentRunnerKey),
         sessionService,
         sessionManager: ctx.getOptional(SessionManagerKey),
+        maintenanceProfile,
         modeService: ctx.getOptional(ModeServiceKey),
         permissionService: ctx.getOptional(PermissionServiceKey),
         taskPlanService: ctx.getOptional(TaskPlanServiceKey),

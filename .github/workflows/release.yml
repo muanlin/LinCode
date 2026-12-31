@@ -22,6 +22,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -101,14 +103,18 @@ jobs:
           } | Set-Content -Encoding utf8 dist-release\SHA256SUMS.txt
           Get-ChildItem dist-release | Format-Table Name, Length
 
+      - name: Generate release notes from commits
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag || github.ref_name }}"
+          node scripts/extract-release-notes.mjs --tag $tag --with-signing-footer --out dist-release/RELEASE_NOTES.md
+          Get-Content dist-release/RELEASE_NOTES.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
-          generate_release_notes: true
-          body: |
-            ### Code signing policy
-            Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). See [Code signing policy](https://github.com/muanlin/LinCode#code-signing-policy) for details.
+          body_path: dist-release/RELEASE_NOTES.md
           files: |
             dist-release/*.tgz
             dist-release/*.exe

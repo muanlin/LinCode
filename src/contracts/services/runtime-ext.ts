@@ -206,12 +206,16 @@ export interface UpdaterCheckSummary {
   readonly targetTag?: string | undefined;
   readonly releaseUrl?: string | undefined;
   readonly releaseNotes?: string | undefined;
+  readonly publishedAt?: string | undefined;
   readonly hasUpdate: boolean;
   readonly fromCache: boolean;
   readonly frameworkName?: string | undefined;
   readonly frameworkRepo?: string | undefined;
   readonly frameworkCurrentVersion?: string | undefined;
   readonly frameworkLatestVersion?: string | undefined;
+  readonly frameworkReleaseUrl?: string | undefined;
+  readonly frameworkReleaseNotes?: string | undefined;
+  readonly frameworkPublishedAt?: string | undefined;
   readonly hasFrameworkUpdate?: boolean | undefined;
   readonly error?: string | undefined;
 }
@@ -235,6 +239,8 @@ export interface UpdaterStatusView {
     readonly hasUpdate: boolean;
     readonly primaryKind: "full" | "rely" | null;
     readonly summary: string;
+    readonly latestVersion?: string | undefined;
+    readonly publishedAt?: string | undefined;
   } | undefined;
 }
 

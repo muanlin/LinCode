@@ -41,6 +41,11 @@ import { createPathAttachments } from "./context/attachments.ts";
 import { formatDoctorReportLines, runDoctorDiagnostics } from "./diagnostics/doctor.ts";
 import { assertSupportedNodeVersion } from "./diagnostics/node-version.ts";
 import { findLatestSessionId } from "./storage/jsonl-store.ts";
+import {
+  createMaintenanceProductProfile,
+  isMaintenanceCliCommand,
+  runMaintenanceCli
+} from "./maintenance/index.ts";
 import { APP_VERSION } from "./version.ts";
 import type { PluginDefinition } from "./contracts/plugin.ts";
 import { ToolRegistryKey } from "./contracts/services.ts";
@@ -101,6 +106,13 @@ export interface ApplicationHostOptions {
   workspaceTrust?: WorkspaceTrustMode | undefined;
   /** 下游应用宿主静态注入的额外插件工厂表 */
   extraBuiltinPlugins?: StartAppOptions["extraBuiltinPlugins"];
+  /** 下游产品标识与原厂维护基线（用于维护工具、备份与出厂重置隔离） */
+  productId?: string | undefined;
+  productName?: string | undefined;
+  productVersion?: string | undefined;
+  homeDir?: string | undefined;
+  factoryPluginIds?: readonly string[] | undefined;
+  factoryConfig?: AppConfig | undefined;
 }
 
 export interface ResolveBootstrapAppConfigOptions extends Pick<ApplicationHostOptions, "workspaceDir" | "workspaceStateDir"> {
@@ -566,6 +578,36 @@ export async function runBootstrap(input: string | ApplicationHostOptions = {}):
       ? host.defaultConfigPath
       : resolve(applicationRootDir ?? process.cwd(), host.defaultConfigPath);
   const workspaceStateDir = normalizeWorkspaceStateDir(host.workspaceStateDir);
+
+  // 独立系统维护与故障恢复入口：在加载任何工作区配置、信任流程或业务插件之前直接运行，
+  // 即使工作区配置损坏、用户插件报错或 UI 无法启动，依然可独立诊断与恢复。
+  if (isMaintenanceCliCommand(argv)) {
+    let factoryConfig = host.factoryConfig;
+    if (!factoryConfig && defaultConfigPath) {
+      try {
+        factoryConfig = await loadAppConfigFile(defaultConfigPath);
+      } catch {
+        // 原厂配置无法加载时仍继续运行诊断（诊断会如实报告安装完整性）
+      }
+    }
+    const profile = createMaintenanceProductProfile({
+      productId: host.productId,
+      productName: host.productName,
+      productVersion: host.productVersion,
+      workspaceDir,
+      applicationRootDir,
+      workspaceStateDir,
+      homeDir: host.homeDir,
+      factoryPluginIds: host.factoryPluginIds,
+      factoryConfig
+    });
+    const code = await runMaintenanceCli(argv, profile);
+    if (code !== 0) {
+      process.exitCode = code;
+    }
+    return;
+  }
+
   const hostStart = {
     rootDir: workspaceDir,
     applicationRootDir,

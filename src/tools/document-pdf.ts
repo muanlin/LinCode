@@ -273,19 +273,15 @@ ${bodyParts.join("\n")}
 </html>`;
 }
 
-/**
- * 探测本机可用的无头浏览器（Windows 优先自带 Microsoft Edge，其次 Chrome/Chromium）。
- */
-export function detectHeadlessBrowser(customPath?: string): {
-  kind: "edge-headless" | "chrome-headless";
-  path: string;
-} | undefined {
+type Browser = { kind: "edge-headless" | "chrome-headless"; path: string };
+
+function availableBrowsers(customPath?: string): Browser[] {
   if (customPath && existsSync(customPath)) {
     const kind = customPath.toLowerCase().includes("edge") ? "edge-headless" : "chrome-headless";
-    return { kind, path: customPath };
+    return [{ kind, path: customPath }];
   }
 
-  const candidates: Array<{ kind: "edge-headless" | "chrome-headless"; path: string }> = [];
+  const candidates: Browser[] = [];
   if (process.platform === "win32") {
     const localAppData = process.env["LOCALAPPDATA"] ?? "";
     const programFiles = process.env["ProgramFiles"] ?? "C:\\Program Files";
@@ -316,12 +312,12 @@ export function detectHeadlessBrowser(customPath?: string): {
     );
   }
 
-  for (const c of candidates) {
-    if (existsSync(c.path)) {
-      return c;
-    }
-  }
-  return undefined;
+  return candidates.filter(c => existsSync(c.path));
+}
+
+/** Windows 优先自带 Microsoft Edge，其次 Chrome。 */
+export function detectHeadlessBrowser(customPath?: string): Browser | undefined {
+  return availableBrowsers(customPath)[0];
 }
 
 export function detectLibreOffice(): string | undefined {
@@ -417,14 +413,15 @@ export async function renderHtmlToPdf(
   outputPdfAbsPath: string,
   options: PdfRenderOptions = {}
 ): Promise<PdfRenderResult> {
-  const browser = detectHeadlessBrowser(options.browserPath);
+  const browsers = availableBrowsers(options.browserPath);
+  let browser = browsers[0];
   if (!browser) {
     throw new Error("未检测到 Microsoft Edge / Chrome 无头浏览器，无法通过浏览器引擎导出 PDF");
   }
 
   const tempDir = await mkdtemp(join(tmpdir(), "lincode-pdf-"));
   const htmlPath = join(tempDir, "document.html");
-  const profileDir = join(tempDir, "profile");
+  const generated = join(tempDir, "document.pdf");
   const absOut = resolve(outputPdfAbsPath);
   try {
     await writeFile(htmlPath, html, "utf8");
@@ -440,25 +437,37 @@ export async function renderHtmlToPdf(
       "--no-first-run",
       "--no-default-browser-check",
       "--no-pdf-header-footer",
-      `--user-data-dir=${profileDir}`,
       ...(process.platform === "linux" ? ["--no-sandbox"] : []),
-      `--print-to-pdf=${absOut}`,
+      `--print-to-pdf=${generated}`,
       fileUrl
     ];
 
-    const res = await runSubprocessWithTimeout(browser.path, args, {
-      timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const print = (engine: Browser) => runSubprocessWithTimeout(engine.path, [
+      `--user-data-dir=${join(tempDir, engine.kind)}`, ...args
+    ], {
+      timeoutMs: Math.max(1, deadline - Date.now()),
       signal: options.signal
     });
-    if (res.code !== 0 || !existsSync(absOut)) {
+    let res = await print(browser);
+    // 部分 Edge 实例退出码为零却没有打印。仅自动探测时换引擎，共用超时预算。
+    const alternate = browsers.find(b => b.kind !== browser?.kind);
+    if (alternate && !options.browserPath && res.code === 0 && !existsSync(generated) && Date.now() < deadline) {
+      browser = alternate;
+      res = await print(browser);
+    }
+    if (res.code !== 0 || !existsSync(generated)) {
       throw new Error(
         `无头浏览器导出 PDF 失败 (exit=${res.code}): ${res.stderr.trim().slice(0, 300)}`
       );
     }
-    const header = (await readFile(absOut)).subarray(0, 5).toString("ascii");
+    const pdf = await readFile(generated);
+    const header = pdf.subarray(0, 5).toString("ascii");
     if (!header.startsWith("%PDF-")) {
       throw new Error("导出的目标文件不是合法 PDF（缺少 %PDF- 文件头）");
     }
+    options.signal?.throwIfAborted();
+    await writeFile(absOut, pdf);
     return { engine: browser.kind, executablePath: browser.path };
   } finally {
     await rm(tempDir, { recursive: true, force: true }).catch(() => {});

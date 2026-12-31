@@ -43,6 +43,7 @@ import {
   downloadExport,
   openAgentsModal,
   openApiKeyModal,
+  openClarifierModal,
   openCommandsModal,
   openCostModal,
   openDiffModal,
@@ -57,10 +58,12 @@ import {
   openProviderEditorModal,
   openSessionsModal,
   openTasksModal,
+  openTeamModal,
   openThinkingModal,
   openToolsModal,
   openTrajectoryModal,
   openUpdateModal,
+  checkForUpdatesQuietOnStartup,
   handleUpdaterSseEvent,
   refreshUpdaterStatusQuiet,
   refreshSubagentsQuiet
@@ -109,14 +112,31 @@ configureModals({
 });
 
 function renderSidebarUpdateButton() {
+  const wrap = $("sidebar-update-wrap");
   const btn = $("sidebar-update-btn");
+  const label = $("sidebar-update-label");
+  const ver = $("sidebar-update-version");
   if (!btn) return;
   const avail = state.updaterAvailable;
   const job = state.updaterStatus?.job;
+  const prod = state.updaterStatus?.product;
+  const fw = state.updaterStatus?.framework;
   const isRunning = job?.status === "running" || job?.restarting === true;
-  const hasUpdate = Boolean(avail?.hasUpdate);
-  btn.classList.toggle("hidden", !hasUpdate && !isRunning);
+  const hasUpdate = Boolean(avail?.hasUpdate || prod?.hasUpdate || fw?.hasUpdate);
+  const latestVer =
+    (prod?.hasUpdate && prod.latestVersion) ||
+    (fw?.hasUpdate && fw.latestVersion) ||
+    avail?.latestVersion ||
+    "";
+  wrap?.classList.toggle("hidden", !hasUpdate && !isRunning);
   btn.classList.toggle("is-updating", isRunning);
+  if (label) {
+    label.textContent = isRunning ? (job?.restarting ? "正在重启…" : "正在更新…") : "有新版本";
+  }
+  if (ver) {
+    ver.textContent = latestVer ? `v${String(latestVer).replace(/^v/i, "")}` : "";
+    ver.classList.toggle("hidden", !latestVer);
+  }
   if (isRunning) {
     btn.title = job?.restarting ? "更新已完成，正在重启…" : `正在更新：${job?.phase || "处理中…"}`;
   } else if (hasUpdate) {
@@ -995,6 +1015,8 @@ async function runSlashCommand(rawLine) {
   if (cmd === "/hooks") { await openHooksModal(); return; }
   if (cmd === "/commands" && !arg) { await openCommandsModal(); return; }
   if (cmd === "/agents") { await openAgentsModal(); return; }
+  if (cmd === "/clarify" && !arg) { await openClarifierModal(); return; }
+  if ((cmd === "/team" || cmd === "/teams") && !arg) { await openTeamModal(); return; }
   if (cmd === "/perm") { togglePermPopup(true); return; }
   if (cmd === "/clear") {
     state.entries = [];
@@ -1777,7 +1799,9 @@ const SSE_EVENTS = [
   "session:active-deleted", "models:updated", "plugins:changed",
   "subagent:spawned", "subagent:progress", "subagent:completed",
   "subagent:failed", "subagent:cancelled",
-  "updater:available", "updater:progress", "updater:updated"
+  "updater:available", "updater:progress", "updater:updated",
+  "clarifier:state:changed", "clarifier:brief:updated",
+  "team:updated", "team:task:updated", "team:message:sent"
 ];
 
 function getOrCreateBgSnapshot(sid) {
@@ -2350,6 +2374,20 @@ function handleSseEvent(name, data) {
     case "subagent:failed":
     case "subagent:cancelled":
       void refreshSubagentsQuiet();
+      break;
+
+    case "team:updated":
+    case "team:task:updated":
+      if (state.modal?.kind === "team") {
+        void openTeamModal(false);
+      }
+      break;
+
+    case "clarifier:state:changed":
+    case "clarifier:brief:updated":
+      if (state.modal?.kind === "clarifier") {
+        void openClarifierModal(false);
+      }
       break;
 
     case "updater:available":
@@ -3201,6 +3239,8 @@ const PLUGIN_FRIENDLY_META = {
   "tool-question": { title: "交互式提问", desc: "需求不明确时向用户发起结构化选项确认", color: "#ec4899", cat: "tools" },
   "subagent": { title: "子智能体", desc: "派发独立上下文子代理并发执行调研或审核任务", color: "#3b82f6", cat: "tools" },
   "subagent-external": { title: "外部子智能体适配", desc: "桥接外部 CLI 智能体后端协同执行子任务", color: "#3b82f6", cat: "tools" },
+  "task-clarifier": { title: "提问引导", desc: "在高价值关键条件缺失时进行一次集中澄清并生成任务简报", color: "#ec4899", cat: "other" },
+  "agent-teams": { title: "团队编排", desc: "基于 SubagentService 的轻量 DAG 团队编排与并行调度", color: "#3b82f6", cat: "tools" },
   "mcp-client": { title: "MCP 协议客户端", desc: "连接外部 MCP 工具服务器、资源与提示模板", color: "#0ea5e9", cat: "tools" },
   // 其他分类
   "commands": { title: "斜杠命令注册中心", desc: "统一管理 /help、/models、/plugins 等交互命令", color: "#64748b", cat: "other" },
@@ -4053,7 +4093,7 @@ function bindEvents() {
 async function bootstrap() {
   await Promise.all([refreshState(), refreshSessions(), refreshModels(), refreshCommands()]);
   void refreshUpdaterStatusQuiet();
-  setTimeout(() => { void refreshUpdaterStatusQuiet(); }, 2500);
+  setTimeout(() => { void checkForUpdatesQuietOnStartup(); }, 1200);
   await reloadCurrentMessages();
   await connectSse();
 }

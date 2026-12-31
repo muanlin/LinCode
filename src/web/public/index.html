@@ -78,15 +78,20 @@
         <div id="saved-workspaces-list" class="saved-ws-list"></div>
       </div>
 
-      <!-- 底部固定：设置 + 更新提醒图标 + 主题切换 -->
+      <!-- 底部固定：有新版本轻量入口 + 设置 + 主题切换 -->
+      <div id="sidebar-update-wrap" class="sidebar-update-wrap hidden">
+        <button id="sidebar-update-btn" class="sidebar-update-btn" type="button" title="发现新版本，点击查看更新说明" aria-label="发现新版本">
+          <span class="sidebar-update-left">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+            <span id="sidebar-update-label" class="sidebar-update-label">有新版本</span>
+          </span>
+          <span id="sidebar-update-version" class="sidebar-update-ver"></span>
+        </button>
+      </div>
       <div class="sidebar-footer">
         <button id="nav-settings-btn" class="sidebar-nav-item" type="button" title="设置与偏好">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
           <span>设置</span>
-        </button>
-        <button id="sidebar-update-btn" class="icon-btn sidebar-update-btn hidden" type="button" title="发现新版本，点击查看更新说明" aria-label="发现新版本">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16V8"/><path d="m8.5 11.5 3.5-3.5 3.5 3.5"/></svg>
-          <span class="update-indicator-dot" aria-hidden="true"></span>
         </button>
         <button id="theme-toggle-btn" class="icon-btn" type="button" title="切换深色 / 浅色主题" aria-label="切换主题">
           <svg id="theme-icon-sun" class="hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
@@ -421,6 +426,7 @@
         <button class="settings-nav-item" type="button" data-settings-tab="models">模型</button>
         <button class="settings-nav-item" type="button" data-settings-tab="archived">已归档</button>
         <button class="settings-nav-item" type="button" data-settings-tab="plugins">插件</button>
+        <button class="settings-nav-item" type="button" data-settings-tab="maintenance">备份与恢复</button>
         <button class="settings-nav-item" type="button" data-settings-tab="help">命令</button>
         <button class="settings-nav-item" type="button" data-settings-tab="about">关于与更新</button>
       </aside>

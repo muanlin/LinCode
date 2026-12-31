@@ -43,6 +43,7 @@ interface ReleaseMeta {
   readonly version: string;
   readonly url?: string | undefined;
   readonly notes?: string | undefined;
+  readonly publishedAt?: string | undefined;
 }
 
 interface CachePayload {
@@ -54,6 +55,25 @@ interface CachePayload {
 
 const DEFAULT_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 10_000;
+const DEFAULT_MAX_RELEASE_NOTES_CHARS = 8_000;
+const RELEASE_FOOTER_MARKER = "<!-- lincode-release-footer -->";
+
+export function sanitizeReleaseNotes(
+  rawBody: string,
+  maxChars = DEFAULT_MAX_RELEASE_NOTES_CHARS
+): string {
+  let text = rawBody.replace(/\r\n?/g, "\n");
+  const markerIdx = text.indexOf(RELEASE_FOOTER_MARKER);
+  if (markerIdx !== -1) {
+    text = text.slice(0, markerIdx).replace(/(?:\n|^)---\s*$/, "");
+  }
+  text = text.replace(/(?:^|\n)(?:---\s*\n+)?###\s+Code signing policy[\s\S]*$/i, "");
+  text = text.trim();
+  if (text.length > maxChars) {
+    return `${text.slice(0, maxChars).trimEnd()}\n…`;
+  }
+  return text;
+}
 
 export function resolveSeaAssetName(
   platform: NodeJS.Platform = process.platform,
@@ -102,11 +122,17 @@ async function fetchLatestRelease(
     const data = (await res.json()) as Record<string, unknown>;
     const tag = typeof data["tag_name"] === "string" ? data["tag_name"].trim() : "";
     if (!tag) throw new Error("Release 响应缺少 tag_name");
+    const notes = typeof data["body"] === "string" ? sanitizeReleaseNotes(data["body"]) : "";
+    const publishedAt =
+      typeof data["published_at"] === "string" && data["published_at"].trim()
+        ? data["published_at"].trim()
+        : undefined;
     return {
       tag,
       version: normalizeTagVersion(tag),
       ...(typeof data["html_url"] === "string" ? { url: data["html_url"] } : {}),
-      ...(typeof data["body"] === "string" ? { notes: data["body"].slice(0, 1200) } : {})
+      ...(notes ? { notes } : {}),
+      ...(publishedAt ? { publishedAt } : {})
     };
   } finally {
     clearTimeout(timer);
@@ -149,6 +175,7 @@ export async function checkForUpdates(
           targetTag: cached.release.tag,
           releaseUrl: cached.release.url,
           releaseNotes: cached.release.notes,
+          ...(cached.release.publishedAt ? { publishedAt: cached.release.publishedAt } : {}),
           hasUpdate: isNewer(cached.release.version, currentVersion),
           fromCache: true,
           ...(options.frameworkName ? { frameworkName: options.frameworkName } : {}),
@@ -157,6 +184,9 @@ export async function checkForUpdates(
           ...(fw && options.frameworkVersion
             ? {
                 frameworkLatestVersion: fw.version,
+                ...(fw.url ? { frameworkReleaseUrl: fw.url } : {}),
+                ...(fw.notes ? { frameworkReleaseNotes: fw.notes } : {}),
+                ...(fw.publishedAt ? { frameworkPublishedAt: fw.publishedAt } : {}),
                 hasFrameworkUpdate: isNewer(fw.version, options.frameworkVersion)
               }
             : {})
@@ -191,6 +221,7 @@ export async function checkForUpdates(
       targetTag: release.tag,
       releaseUrl: release.url,
       releaseNotes: release.notes,
+      ...(release.publishedAt ? { publishedAt: release.publishedAt } : {}),
       hasUpdate: isNewer(release.version, currentVersion),
       fromCache: false,
       ...(options.frameworkName ? { frameworkName: options.frameworkName } : {}),
@@ -199,6 +230,9 @@ export async function checkForUpdates(
       ...(frameworkRelease && options.frameworkVersion
         ? {
             frameworkLatestVersion: frameworkRelease.version,
+            ...(frameworkRelease.url ? { frameworkReleaseUrl: frameworkRelease.url } : {}),
+            ...(frameworkRelease.notes ? { frameworkReleaseNotes: frameworkRelease.notes } : {}),
+            ...(frameworkRelease.publishedAt ? { frameworkPublishedAt: frameworkRelease.publishedAt } : {}),
             hasFrameworkUpdate: isNewer(frameworkRelease.version, options.frameworkVersion)
           }
         : {})

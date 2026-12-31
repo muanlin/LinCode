@@ -237,8 +237,9 @@ export interface WebSettingsFieldSpec {
   readonly key: string;
   readonly label: string;
   readonly description?: string | undefined;
-  readonly type: "text" | "path";
+  readonly type: "text" | "path" | "select";
   readonly placeholder?: string | undefined;
+  readonly options?: readonly { readonly value: string; readonly label: string }[] | undefined;
 }
 
 /** 业务插件向 Web 设置弹窗声明的快捷操作按钮 */

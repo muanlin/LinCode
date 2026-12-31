@@ -19,6 +19,9 @@ import type { ToolCall } from "../contracts/tool.ts";
 import { isTextLikeMimeType } from "../context/attachments.ts";
 import { isRecord, readSseLines, sendJsonPost, type SendJsonPostResult } from "./http-transport.ts";
 import { resolveModelContextSpecs } from "./model-specs.ts";
+import { ModelRequestError } from "./request-error.ts";
+
+const dashScopeUrl = /^https:\/\/dashscope(?:-intl|-us)?\.aliyuncs\.com\//i;
 
 export interface OpenAICompatibleOptions {
   providerLabel: string;
@@ -325,7 +328,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       payload["reasoning_effort"] = request.reasoningEffort;
       delete payload["temperature"];
     }
-    if (stream && /^https:\/\/dashscope(?:-intl|-us)?\.aliyuncs\.com\//i.test(url) && payload["stream_options"] === undefined) {
+    if (stream && dashScopeUrl.test(url) && payload["stream_options"] === undefined) {
       payload["stream_options"] = { include_usage: true };
     }
 
@@ -417,7 +420,21 @@ export class OpenAICompatibleProvider implements ModelProvider {
   }
 
   async *completeStream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
-    const { response, timeoutSignal, streamTimeout } = await this.sendRequest(request, true);
+    let sent: SendJsonPostResult;
+    try {
+      sent = await this.sendRequest(request, true);
+    } catch (error) {
+      // 只在收到首帧之前降级一次，复用已确认的工具结果，仍受调用预算和取消信号约束。
+      if (!(error instanceof ModelRequestError) || request.signal?.aborted ||
+          !(error.streamRejected || (error.emptyResponse && dashScopeUrl.test(this.baseUrl + "/") &&
+            request.messages.at(-1)?.role === "tool"))) throw error;
+      const response = await this.complete(request);
+      if (response.reasoningContent) yield { type: "reasoning_delta", delta: response.reasoningContent };
+      if (response.content) yield { type: "text_delta", delta: response.content };
+      yield { type: "done", response };
+      return;
+    }
+    const { response, timeoutSignal, streamTimeout } = sent;
     if (!response.body) {
       streamTimeout?.dispose();
       throw new Error(`${this.providerLabel} 流式响应缺少 body`);
