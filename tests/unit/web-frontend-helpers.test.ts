@@ -283,3 +283,15 @@ test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失�
   }
   assert.deepEqual(missingIds, [], `Web 前端引用了 index.html 中不存在的 DOM ID:\n${missingIds.join("\n")}`);
 });
+
+test("Web 前端三栏布局契约：左右侧栏解耦且对话流与输入框共处居中列", () => {
+  const publicDir = resolve(process.cwd(), "src/web/public");
+  const html = readFileSync(join(publicDir, "index.html"), "utf8");
+  const css = readFileSync(join(publicDir, "styles.css"), "utf8");
+
+  assert.match(html, /class="chat-content-shell"[\s\S]*class="chat-conversation-column"[\s\S]*class="chat-body-stage"[\s\S]*class="dock-container"[\s\S]*id="right-resize-handle"[\s\S]*id="right-sidebar"/);
+  assert.doesNotMatch(css, /\.right-sidebar\[data-active-tab="overview"\]/);
+  assert.doesNotMatch(css, /body\.review-tab-overview\s+\.sidebar-resize-handle\.right-handle/);
+  assert.doesNotMatch(css, /padding-right:\s*calc\(var\(--sidebar-width\)\s*\+/);
+  assert.match(css, /\.timeline\s*\{[^}]*scrollbar-gutter:\s*stable both-edges;/);
+});
