@@ -103,6 +103,7 @@ export interface LinCodeEventMap {
     installMode: string;
     releaseUrl?: string | undefined;
     releaseNotes?: string | undefined;
+    publishedAt?: string | undefined;
     targetKind?: string | undefined;
   };
   "updater:progress": {
@@ -126,6 +127,45 @@ export interface LinCodeEventMap {
     toVersion: string;
     installMode: string;
     restartRequired: boolean;
+  };
+
+  // 提问引导与团队编排事件
+  "clarifier:state:changed": {
+    sessionId: string;
+    mode: string;
+    hasBrief: boolean;
+    briefVersion?: number | undefined;
+    skipClarify: boolean;
+    onceArmed: boolean;
+  };
+  "clarifier:brief:updated": {
+    sessionId: string;
+    briefVersion?: number | undefined;
+    goal?: string | undefined;
+    cleared?: boolean | undefined;
+  };
+  "team:updated": {
+    sessionId: string;
+    teamId: string;
+    status: string;
+    taskCount: number;
+    completedCount: number;
+  };
+  "team:task:updated": {
+    sessionId: string;
+    teamId: string;
+    taskId: string;
+    status: string;
+    assignee?: string | undefined;
+    attempt: number;
+  };
+  "team:message:sent": {
+    sessionId: string;
+    teamId: string;
+    messageId: string;
+    from: string;
+    to: string;
+    kind: string;
   };
 }
 

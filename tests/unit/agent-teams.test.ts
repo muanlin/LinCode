@@ -1,0 +1,489 @@
+/**
+ * 团队编排插件 (agent-teams) 确定性单元测试
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
+import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
+import { createReadOnlyPolicyPlugin } from "../../src/plugins/policy-readonly.ts";
+import { createToolsPlugin } from "../../src/plugins/tools.ts";
+import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
+import { createCommandsPlugin } from "../../src/plugins/commands.ts";
+import { createSubagentPlugin } from "../../src/plugins/subagent.ts";
+import { createAgentTeamsPlugin } from "../../src/plugins/agent-teams/index.ts";
+import {
+  AgentGuardRegistryKey,
+  AgentTeamServiceKey,
+  ApprovalPortKey,
+  CommandRegistryKey,
+  ModelProviderKey,
+  SubagentServiceKey,
+  ToolExecutorKey,
+  ToolRegistryKey,
+  type SubagentBackend
+} from "../../src/contracts/services.ts";
+import type { ModelProvider } from "../../src/contracts/model.ts";
+import { PLUGIN_API_VERSION } from "../../src/contracts/plugin.ts";
+import { TeamStore } from "../../src/plugins/agent-teams/state.ts";
+
+async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), "lincode-teams-"));
+  try {
+    await fn(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function execTool(runtime: PluginRuntime, name: string, args: Record<string, unknown>) {
+  const executor = runtime.getService(ToolExecutorKey);
+  return executor.execute({ id: `call-${Math.random().toString(36).slice(2)}`, name, rawArguments: JSON.stringify(args) });
+}
+
+async function setupRuntime(
+  rootDir: string,
+  options: {
+    allowWrite?: boolean;
+    maxConcurrency?: number;
+    maxSharedSteps?: number;
+    approvalDecision?: boolean;
+  } = {}
+): Promise<PluginRuntime> {
+  const model: ModelProvider = {
+    name: "team-mock-model",
+    async complete() {
+      return { content: "mock-done", finishReason: "stop" };
+    }
+  };
+  const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+  await runtime.startAll([
+    {
+      plugin: {
+        id: "test-model",
+        version: "1.0.0",
+        apiVersion: PLUGIN_API_VERSION,
+        provides: [ModelProviderKey, ...(options.approvalDecision !== undefined ? [ApprovalPortKey] : [])],
+        activate(ctx) {
+          ctx.provide(ModelProviderKey, model);
+          if (options.approvalDecision !== undefined) {
+            ctx.provide(ApprovalPortKey, {
+              async requestApproval() {
+                return options.approvalDecision!;
+              }
+            });
+          }
+        }
+      }
+    },
+    { plugin: createMemorySessionPlugin() },
+    {
+      plugin: options.allowWrite
+        ? {
+            id: "policy-allow-test",
+            version: "1.0.0",
+            apiVersion: PLUGIN_API_VERSION,
+            provides: [createReadOnlyPolicyPlugin().provides![0]!],
+            activate(ctx) {
+              ctx.provide(createReadOnlyPolicyPlugin().provides![0]!, {
+                async evaluate() {
+                  return { decision: "allow" as const };
+                }
+              });
+            }
+          }
+        : createReadOnlyPolicyPlugin()
+    },
+    { plugin: createToolsPlugin() },
+    { plugin: createBasicContextPlugin() },
+    { plugin: createCommandsPlugin() },
+    {
+      plugin: createSubagentPlugin(),
+      config: {
+        maxConcurrency: options.maxConcurrency ?? 3,
+        maxSharedStepsPerTurn: options.maxSharedSteps ?? 20,
+        maxSharedToolCallsPerTurn: 40
+      }
+    },
+    {
+      plugin: createAgentTeamsPlugin(),
+      config: { rootDir, workspaceStateDir: ".lincode", defaultMaxRetries: 1 }
+    }
+  ]);
+  return runtime;
+}
+
+test("agent-teams: DAG 循环依赖与无效引用校验", async () => {
+  await withTempDir(async (dir) => {
+    const runtime = await setupRuntime(dir, { allowWrite: true });
+    try {
+      await execTool(runtime, "team_create", { name: "dag-test" });
+      await execTool(runtime, "team_create_task", { subject: "任务1" });
+      const badRef = await execTool(runtime, "team_create_task", { subject: "任务2", dependencies: ["t999"] });
+      assert.equal(badRef.ok, false);
+      assert.match(badRef.output, /不存在的依赖/);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+});
+
+test("agent-teams: 并行依赖调度、仅传直接依赖摘要与外部后端复用", async () => {
+  await withTempDir(async (dir) => {
+    const runtime = await setupRuntime(dir, { allowWrite: true, maxConcurrency: 3 });
+    try {
+      const seenPrompts = new Map<string, string>();
+      const startOrder: string[] = [];
+      let concurrentNow = 0;
+      let maxObservedConcurrency = 0;
+
+      const externalBackend: SubagentBackend = {
+        info: { id: "ext-worker", displayName: "Mock External", kind: "external", readOnly: false, description: "test" },
+        async execute(req) {
+          const match = /任务 ID: (t\d+)/.exec(req.task);
+          const taskId = match?.[1] ?? "unknown";
+          seenPrompts.set(taskId, req.task);
+          startOrder.push(taskId);
+          concurrentNow += 1;
+          maxObservedConcurrency = Math.max(maxObservedConcurrency, concurrentNow);
+          await new Promise((r) => setTimeout(r, 30));
+          concurrentNow -= 1;
+          return { status: "completed", reply: `OUTPUT_OF_${taskId}`, steps: 1, toolCallsExecuted: 0 };
+        }
+      };
+      runtime.getService(SubagentServiceKey).registerBackend(externalBackend);
+
+      await execTool(runtime, "team_create", { name: "parallel-demo", goal: "并行测试" });
+      await execTool(runtime, "team_add_member", { name: "m1", role: "eng", backend: "ext-worker" });
+      await execTool(runtime, "team_add_member", { name: "m2", role: "eng", backend: "ext-worker" });
+
+      await execTool(runtime, "team_create_task", { subject: "独立任务A", write_scope: ["src/a.ts"] });
+      await execTool(runtime, "team_create_task", { subject: "独立任务B", write_scope: ["src/b.ts"] });
+      await execTool(runtime, "team_create_task", { subject: "汇总任务C", dependencies: ["t1", "t2"] });
+
+      const dispatchRes = await execTool(runtime, "team_dispatch", { run_until_blocked: true });
+      assert.equal(dispatchRes.ok, true);
+      assert.equal(maxObservedConcurrency, 2);
+      assert.equal(startOrder[2], "t3");
+
+      const t3Prompt = seenPrompts.get("t3") ?? "";
+      assert.match(t3Prompt, /OUTPUT_OF_t1/);
+      assert.match(t3Prompt, /OUTPUT_OF_t2/);
+
+      const status = JSON.parse((await execTool(runtime, "team_status", {})).output);
+      assert.equal(status.status, "completed");
+      assert.equal(status.tasks.every((t: { status: string }) => t.status === "completed"), true);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+});
+
+test("agent-teams: 写入范围冲突串行化、运行时守卫与权限审批", async () => {
+  await withTempDir(async (dir) => {
+    const runtime = await setupRuntime(dir, { allowWrite: true, approvalDecision: true });
+    try {
+      // 注册一个模拟写文件工具
+      runtime.getService(ToolRegistryKey).register({
+        name: "write_file",
+        description: "mock write",
+        parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+        async execute(args) {
+          return `wrote ${String(args["path"])}`;
+        }
+      });
+
+      let overlap = false;
+      let active = 0;
+      const scopeBackend: SubagentBackend = {
+        info: { id: "scope-worker", displayName: "Scope", kind: "external", readOnly: false, description: "test" },
+        async execute(req) {
+          active += 1;
+          if (active > 1) overlap = true;
+          // 成员尝试越权调用队长工具与越界写文件，必须被 AgentGuard 拦截
+          const captainCall = await execTool(runtime, "team_create_task", { subject: "越权任务" });
+          assert.equal(captainCall.ok, false);
+          assert.match(captainCall.output, /权限拒绝/);
+
+          if (req.task.includes("t1")) {
+            const badWrite = await execTool(runtime, "write_file", { path: "src/other/secret.ts" });
+            assert.equal(badWrite.ok, false);
+            assert.match(badWrite.output, /写入范围拒绝/);
+            const okWrite = await execTool(runtime, "write_file", { path: "src/shared/a.ts" });
+            assert.equal(okWrite.ok, true);
+          }
+          await new Promise((r) => setTimeout(r, 20));
+          active -= 1;
+          return { status: "completed", reply: "ok", steps: 1, toolCallsExecuted: 0 };
+        }
+      };
+      runtime.getService(SubagentServiceKey).registerBackend(scopeBackend);
+
+      await execTool(runtime, "team_create", { name: "scope-team" });
+      await execTool(runtime, "team_add_member", { name: "w1", backend: "scope-worker" });
+      await execTool(runtime, "team_add_member", { name: "w2", backend: "scope-worker" });
+      await execTool(runtime, "team_create_task", { subject: "改共享目录1", write_scope: ["src/shared"] });
+      await execTool(runtime, "team_create_task", { subject: "改共享目录2", write_scope: ["src/shared/sub.ts"] });
+
+      await execTool(runtime, "team_dispatch", { run_until_blocked: true });
+      assert.equal(overlap, false, "写入范围冲突的任务不应并行执行");
+
+      // 范围变更申请经队长审批（ApprovalPort 允许）
+      const reqRes = await execTool(runtime, "team_request_scope", {
+        task_id: "t1",
+        paths: ["docs/note.md"],
+        reason: "补充说明"
+      });
+      const reqObj = JSON.parse(reqRes.output);
+      const approveRes = await execTool(runtime, "team_handle_scope_request", {
+        request_id: reqObj.id,
+        approve: true
+      });
+      assert.equal(JSON.parse(approveRes.output).status, "approved");
+
+      // 验证单代理调用时守卫透明放行
+      assert.equal(runtime.getService(AgentGuardRegistryKey).pending(), undefined);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+});
+
+test("agent-teams: 过期 attempt_id 拒绝与失败不自动无上限重派", async () => {
+  await withTempDir(async (dir) => {
+    const runtime = await setupRuntime(dir, { allowWrite: true });
+    try {
+      let attemptSeen = 0;
+      const failBackend: SubagentBackend = {
+        info: { id: "fail-worker", displayName: "Fail", kind: "external", readOnly: false, description: "test" },
+        async execute() {
+          attemptSeen += 1;
+          return { status: "failed", reply: "", error: "模拟失败", steps: 1, toolCallsExecuted: 0 };
+        }
+      };
+      runtime.getService(SubagentServiceKey).registerBackend(failBackend);
+
+      await execTool(runtime, "team_create", { name: "retry-team" });
+      await execTool(runtime, "team_add_member", { name: "w1", backend: "fail-worker" });
+      await execTool(runtime, "team_create_task", { subject: "易失败任务", max_retries: 1 });
+
+      await execTool(runtime, "team_dispatch", { run_until_blocked: true });
+      assert.equal(attemptSeen, 1);
+
+      const statusAfterFail = JSON.parse((await execTool(runtime, "team_status", {})).output);
+      const oldAttemptId = statusAfterFail.tasks[0].attemptId;
+      assert.equal(statusAfterFail.tasks[0].status, "failed");
+
+      // 显式重派 1 次（attempt 变为 2）
+      const reassignRes = await execTool(runtime, "team_reassign_task", { task_id: "t1", reason: "重试一次" });
+      assert.equal(reassignRes.ok, true);
+
+      // 携带过期 attempt_id 更新必须被拒绝
+      const staleRes = await execTool(runtime, "team_update_task", {
+        task_id: "t1",
+        attempt_id: oldAttemptId,
+        status: "completed",
+        output: "stale"
+      });
+      assert.equal(staleRes.ok, false);
+      assert.match(staleRes.output, /过期/);
+
+      // 再次派发并失败，已达 max_retries=1 上限，禁止继续重派
+      await execTool(runtime, "team_dispatch", {});
+      assert.equal(attemptSeen, 2);
+      const overLimit = await execTool(runtime, "team_reassign_task", { task_id: "t1" });
+      assert.equal(overLimit.ok, false);
+      assert.match(overLimit.output, /重试上限/);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+});
+
+test("agent-teams: 重启恢复标记未知执行为 needs_verification、消息去重与会话隔离", async () => {
+  await withTempDir(async (dir) => {
+    const store = new TeamStore({ rootDir: dir, workspaceStateDir: ".lincode", maxMessagesPerInbox: 5 });
+    await store.saveTeam({
+      id: "recover-team",
+      name: "Recover Team",
+      sessionId: "default",
+      status: "active",
+      taskSeq: 2,
+      members: [{ name: "w1", role: "eng", backend: "builtin", status: "working", joinedAt: Date.now() }],
+      tasks: [
+        {
+          id: "t1",
+          subject: "已完成任务",
+          status: "completed",
+          dependencies: [],
+          writeScope: [],
+          attempt: 1,
+          maxRetries: 1,
+          output: "verified-result",
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        },
+        {
+          id: "t2",
+          subject: "中断的写任务",
+          status: "in_progress",
+          assignee: "w1",
+          dependencies: ["t1"],
+          writeScope: ["src/x.ts"],
+          attempt: 1,
+          maxRetries: 1,
+          attemptId: "old-att",
+          runId: "dead-run",
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        }
+      ],
+      scopeRequests: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    });
+
+    const runtime = await setupRuntime(dir, { allowWrite: true });
+    try {
+      const teams = runtime.getService(AgentTeamServiceKey).listTeams("default");
+      assert.equal(teams.length, 1);
+      assert.equal(teams[0]!.tasks[0]!.status, "completed");
+      assert.equal(teams[0]!.tasks[0]!.output, "verified-result");
+      assert.equal(teams[0]!.tasks[1]!.status, "needs_verification");
+      assert.equal(teams[0]!.tasks[1]!.attemptId, undefined);
+
+      // 会话隔离
+      assert.equal(runtime.getService(AgentTeamServiceKey).listTeams("other-session").length, 0);
+
+      // 消息去重
+      const m1 = JSON.parse(
+        (await execTool(runtime, "team_send_message", { to: "w1", content: "hello", dedupe_key: "k1" })).output
+      );
+      const m2 = JSON.parse(
+        (await execTool(runtime, "team_send_message", { to: "w1", content: "hello", dedupe_key: "k1" })).output
+      );
+      assert.equal(m1.deduplicated, false);
+      assert.equal(m2.deduplicated, true);
+      assert.equal(m1.message.id, m2.message.id);
+
+      // /team 命令与暂停控制
+      const io = { info: () => {}, warn: () => {}, error: () => {}, raw: () => {} };
+      await runtime.getService(CommandRegistryKey).execute("/team pause recover-team", dir, io);
+      assert.equal(runtime.getService(AgentTeamServiceKey).getTeam("recover-team")?.status, "paused");
+
+      // 卸载清理
+      await runtime.unmount("agent-teams");
+      assert.equal(runtime.hasService(AgentTeamServiceKey), false);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+});
+
+test("agent-teams: DAG 自依赖与循环依赖检测", () => {
+  const mk = (id: string, deps: string[]) => ({
+    id,
+    subject: id,
+    status: "pending" as const,
+    dependencies: deps,
+    writeScope: [],
+    attempt: 0,
+    maxRetries: 1,
+    createdAt: 0,
+    updatedAt: 0
+  });
+  return import("../../src/plugins/agent-teams/graph.ts").then(({ validateTaskDependencies }) => {
+    assert.throws(() => validateTaskDependencies([mk("t1", [])], "t1", ["t1"]), /不能依赖自身/);
+    assert.throws(
+      () => validateTaskDependencies([mk("t1", ["t2"]), mk("t2", [])], "t2", ["t1"]),
+      /循环依赖/
+    );
+  });
+});
+
+test("agent-teams: 并发重复认领保护与共享预算耗尽处理", async () => {
+  await withTempDir(async (dir) => {
+    const runtime = await setupRuntime(dir, { allowWrite: true, maxConcurrency: 3 });
+    try {
+      let executions = 0;
+      const slowBackend: SubagentBackend = {
+        info: { id: "slow-worker", displayName: "Slow", kind: "external", readOnly: false, description: "test" },
+        async execute() {
+          executions += 1;
+          await new Promise((r) => setTimeout(r, 40));
+          return { status: "completed", reply: "once", steps: 1, toolCallsExecuted: 0 };
+        }
+      };
+      runtime.getService(SubagentServiceKey).registerBackend(slowBackend);
+
+      await execTool(runtime, "team_create", { name: "dedupe-claim" });
+      await execTool(runtime, "team_add_member", { name: "m1", backend: "slow-worker" });
+      await execTool(runtime, "team_add_member", { name: "m2", backend: "slow-worker" });
+      await execTool(runtime, "team_create_task", { subject: "唯一任务" });
+
+      await Promise.all([
+        execTool(runtime, "team_dispatch", {}),
+        execTool(runtime, "team_dispatch", {})
+      ]);
+      assert.equal(executions, 1);
+    } finally {
+      await runtime.shutdown();
+    }
+
+    // 共享预算耗尽场景
+    const budgetRt = await setupRuntime(dir, { allowWrite: true, maxSharedSteps: 1 });
+    try {
+      const budgetBackend: SubagentBackend = {
+        info: { id: "budget-worker", displayName: "Budget", kind: "external", readOnly: false, description: "test" },
+        async execute() {
+          return { status: "budget_exhausted", reply: "步数耗尽", steps: 1, toolCallsExecuted: 0 };
+        }
+      };
+      budgetRt.getService(SubagentServiceKey).registerBackend(budgetBackend);
+      await execTool(budgetRt, "team_create", { name: "budget-team" });
+      await execTool(budgetRt, "team_add_member", { name: "b1", backend: "budget-worker" });
+      await execTool(budgetRt, "team_create_task", { subject: "超预算任务" });
+      await execTool(budgetRt, "team_dispatch", { run_until_blocked: true });
+      const st = JSON.parse((await execTool(budgetRt, "team_status", {})).output);
+      assert.equal(st.tasks[0].status, "failed");
+      assert.match(st.tasks[0].error, /步数耗尽/);
+    } finally {
+      await budgetRt.shutdown();
+    }
+  });
+});
+
+test("agent-teams: 权限审批拒绝时写入范围保持不变", async () => {
+  await withTempDir(async (dir) => {
+    const runtime = await setupRuntime(dir, { allowWrite: true, approvalDecision: false });
+    try {
+      await execTool(runtime, "team_create", { name: "deny-scope" });
+      await execTool(runtime, "team_create_task", { subject: "只读分析" });
+      const reqObj = JSON.parse(
+        (
+          await execTool(runtime, "team_request_scope", {
+            task_id: "t1",
+            paths: ["src/secret.ts"],
+            reason: "尝试修改"
+          })
+        ).output
+      );
+      const handled = JSON.parse(
+        (
+          await execTool(runtime, "team_handle_scope_request", {
+            request_id: reqObj.id,
+            approve: true
+          })
+        ).output
+      );
+      assert.equal(handled.status, "denied");
+      const st = JSON.parse((await execTool(runtime, "team_status", {})).output);
+      assert.deepEqual(st.tasks[0].writeScope, []);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+});

@@ -15,12 +15,12 @@ import {
   type ServiceKey
 } from "../contracts/plugin.ts";
 import {
-  AgentGuardRegistryKey, AgentInstructionRegistryKey, AgentRunnerKey, ApprovalPortKey,
+  AgentGuardRegistryKey, AgentInstructionRegistryKey, AgentRunnerKey, AgentTeamServiceKey, AgentTurnMiddlewareRegistryKey, ApprovalPortKey,
   CommandRegistryKey, CompactionServiceKey, ContextBuilderKey, DialogServiceKey,
   HookServiceKey, LspDiagnosticsServiceKey, ModeServiceKey, ModelProviderKey,
   ModelSwitcherKey, PermissionServiceKey, PluginManagerKey, PolicyServiceKey,
   SandboxServiceKey, SessionManagerKey, SessionServiceKey, SubagentServiceKey,
-  TaskPlanServiceKey, ToolExecutorKey, ToolRegistryKey, TrajectoryServiceKey,
+  TaskClarifierServiceKey, TaskPlanServiceKey, ToolExecutorKey, ToolRegistryKey, TrajectoryServiceKey,
   TuiLogoKey, UpdaterServiceKey, WebServerServiceKey,
   type AgentRunner, type ApprovalPort, type CommandRegistry, type ContextBuilder,
   type DialogService, type PolicyService, type SessionManager, type SessionService,
@@ -69,6 +69,9 @@ export interface DshPluginSpec<TConfig = unknown> {
 const SERVICE_TABLE: readonly [string, ServiceKey<unknown>][] = [
   ["agent.guards", AgentGuardRegistryKey], ["guards", AgentGuardRegistryKey],
   ["agent.instructions", AgentInstructionRegistryKey], ["instructions", AgentInstructionRegistryKey],
+  ["agent.turn.middleware", AgentTurnMiddlewareRegistryKey], ["turnMiddleware", AgentTurnMiddlewareRegistryKey],
+  ["agent.task-clarifier", TaskClarifierServiceKey], ["taskClarifier", TaskClarifierServiceKey],
+  ["agent.teams", AgentTeamServiceKey], ["teams", AgentTeamServiceKey],
   ["agent.runner", AgentRunnerKey], ["agent", AgentRunnerKey],
   ["approval.port", ApprovalPortKey], ["approval", ApprovalPortKey],
   ["command.registry", CommandRegistryKey], ["commands", CommandRegistryKey],

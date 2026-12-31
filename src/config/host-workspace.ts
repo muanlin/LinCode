@@ -5,8 +5,8 @@ import { resolveDesktopSessionsDir } from "./client-prefs.ts";
 import { normalizeWorkspaceStateDir } from "./workspace-config.ts";
 
 const ROOT_PLUGINS = new Set([
-  "agent-loop", "policy-mode",
-  "sandbox-local", "subagent-external",
+  "agent-loop", "agent-teams", "policy-mode",
+  "sandbox-local", "subagent-external", "task-clarifier",
   "tool-code-search", "tool-document", "tool-files-delete", "tool-files-edit",
   "tool-files-read", "tool-files-write", "tool-shell"
 ]);

@@ -112,7 +112,8 @@ export function createUpdaterPlugin(
             hasUpdate: prodHasUpdate,
             canInstall,
             ...(lastCheckResult?.releaseNotes ? { releaseNotes: lastCheckResult.releaseNotes } : {}),
-            ...(lastCheckResult?.releaseUrl ? { releaseUrl: lastCheckResult.releaseUrl } : {})
+            ...(lastCheckResult?.releaseUrl ? { releaseUrl: lastCheckResult.releaseUrl } : {}),
+            ...(lastCheckResult?.publishedAt ? { publishedAt: lastCheckResult.publishedAt } : {})
           },
           ...(hasFramework
             ? {
@@ -125,6 +126,15 @@ export function createUpdaterPlugin(
                   currentVersion: config.frameworkVersion ?? APP_VERSION,
                   ...(lastCheckResult?.frameworkLatestVersion
                     ? { latestVersion: lastCheckResult.frameworkLatestVersion }
+                    : {}),
+                  ...(lastCheckResult?.frameworkReleaseNotes
+                    ? { releaseNotes: lastCheckResult.frameworkReleaseNotes }
+                    : {}),
+                  ...(lastCheckResult?.frameworkReleaseUrl
+                    ? { releaseUrl: lastCheckResult.frameworkReleaseUrl }
+                    : {}),
+                  ...(lastCheckResult?.frameworkPublishedAt
+                    ? { publishedAt: lastCheckResult.frameworkPublishedAt }
                     : {}),
                   hasUpdate: fwHasUpdate,
                   canInstall: true
@@ -142,17 +152,26 @@ export function createUpdaterPlugin(
           lastCheckResult = res;
           if (res.ok && (res.hasUpdate || (hasFramework && res.hasFrameworkUpdate))) {
             const primaryKind: "full" | "rely" = res.hasUpdate ? "full" : "rely";
+            const latestVersion = (res.hasUpdate ? res.latestVersion : res.frameworkLatestVersion) ?? "";
+            const publishedAt = res.hasUpdate ? res.publishedAt : res.frameworkPublishedAt;
             const summary = res.hasUpdate
               ? `发现 ${res.productName} v${res.latestVersion}`
               : `发现 ${res.frameworkName ?? "LinCode"} v${res.frameworkLatestVersion}`;
-            lastCheck = { hasUpdate: true, primaryKind, summary };
+            lastCheck = {
+              hasUpdate: true,
+              primaryKind,
+              summary,
+              ...(latestVersion ? { latestVersion } : {}),
+              ...(publishedAt ? { publishedAt } : {})
+            };
             void ctx.emit("updater:available", {
               currentVersion: res.hasUpdate ? res.currentVersion : (res.frameworkCurrentVersion ?? res.currentVersion),
-              latestVersion: (res.hasUpdate ? res.latestVersion : res.frameworkLatestVersion) ?? "",
+              latestVersion,
               targetTag: res.targetTag,
               installMode: res.hasUpdate ? res.installMode : "framework",
-              releaseUrl: res.releaseUrl,
-              releaseNotes: res.releaseNotes,
+              releaseUrl: res.hasUpdate ? res.releaseUrl : res.frameworkReleaseUrl,
+              releaseNotes: res.hasUpdate ? res.releaseNotes : res.frameworkReleaseNotes,
+              ...(publishedAt ? { publishedAt } : {}),
               targetKind: primaryKind
             }).catch(() => {});
           } else if (res.ok) {
@@ -259,8 +278,10 @@ export function createUpdaterPlugin(
           pluginId: routePrefix,
           method: "POST",
           subpath: "check",
-          async handler() {
-            const res = await service.check({ forceCheck: true });
+          async handler(req) {
+            const body = req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {};
+            const forceCheck = typeof body["forceCheck"] === "boolean" ? body["forceCheck"] : true;
+            const res = await service.check({ forceCheck });
             const message = res.ok
               ? (res.hasUpdate || (hasFramework && res.hasFrameworkUpdate)
                   ? (lastCheck?.summary ?? "发现新版本")

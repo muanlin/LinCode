@@ -17,6 +17,7 @@ import {
   ToolRegistryKey
 } from "../../src/contracts/services.ts";
 import { MockModelProvider } from "../../src/model/mock-provider.ts";
+import { OpenAICompatibleProvider } from "../../src/model/openai-compatible-provider.ts";
 import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
 import { createAgentLoopPlugin } from "../../src/plugins/agent-loop.ts";
 import { createBasicContextPlugin } from "../../src/plugins/context-basic.ts";
@@ -793,6 +794,43 @@ test("插件化 Agent 循环与计算工具测试", async (t) => {
     });
   }
 
+  await t.test("只读预检阻断后跨查询和参数变化提示切换，保留查阅、修正和完整历史", async () => {
+    const plan: ToolDefinition = {
+      name: "preflight", description: "预检", metadata: { readOnly: true },
+      parameters: { type: "object", properties: { n: { type: "number" } } },
+      async execute() { throw new Error("unexpected"); },
+      async executeRich({ n }) {
+        return n === 5 ? { output: "通过" } : { output: "冲突" + String(n),
+          outcome: { version: 1, status: "failed", stateChanged: false, retryAdvice: "correct-input", message: "冲突" + String(n) } };
+      }
+    };
+    const lookup: ToolDefinition = {
+      name: "lookup", description: "查找", metadata: { readOnly: true }, parameters: plan.parameters,
+      async execute({ n }) { return JSON.stringify({ tools: [{ name: plan.name, description: plan.description,
+        parameters: plan.parameters, required: ["n"] }, { name: "missing", description: "未加载" }], nextOffset: n }); }
+    };
+    const provider = new MockModelProvider([
+      ...[plan, lookup, lookup, lookup, plan, plan].map(({ name }, n) => ({
+        content: "", finishReason: "tool_calls" as const,
+        toolCalls: [{ id: String(n), name, rawArguments: JSON.stringify({ n }) }]
+      })), "已完成"
+    ]);
+    const runtime = await startAgentRuntime({ provider, tools: [plan, lookup], initialTools: [plan.name], discoveryTool: "lookup" });
+    try {
+      const result = await runtime.getService(AgentRunnerKey).runTurn("评估");
+      assert.equal(result.status, "completed");
+      const prompts = provider.recordedRequests.map(r => r.messages.filter(m => m.role === "system").map(m => m.content).join(""));
+      assert.match(prompts[4]!, /预检|preflight/);
+      assert.match(prompts[4]!, /查阅文件或工具目录 3 次/);
+      assert.match(prompts[5]!, /又遇阻/);
+      assert.doesNotMatch(prompts[6]!, /策略检查/);
+      const receipt = provider.recordedRequests[2]!.messages.find(m => m.role === "tool" && m.toolName === "lookup")!.content;
+      assert.doesNotMatch(receipt, /parameters|预检/);
+      assert.match(receipt, /required.*未加载.*nextOffset/);
+      assert.match(runtime.getService(SessionServiceKey).getHistory().find(m => m.toolName === "lookup")!.content, /parameters/);
+    } finally { await runtime.shutdown(); }
+  });
+
   await t.test("任务检查点在工具续跑后的后续模型请求中重新注入", async () => {
     const provider = new MockModelProvider([
       {
@@ -826,6 +864,29 @@ test("插件化 Agent 循环与计算工具测试", async (t) => {
       await runtime.shutdown();
     }
   });
+});
+
+test("有待验收任务时交接保留脱敏的模型失败原因和请求编号", async () => {
+  const id = "12345678-1234-1234-1234-123456789abc";
+  const provider = new OpenAICompatibleProvider({
+    providerLabel: "test", apiKey: "test", baseUrl: "https://test.invalid/v1", model: "test",
+    fetchImpl: async () => Response.json({ error: { code: "InvalidParameter", message: "private-prompt" },
+      request_id: id }, { status: 400 })
+  });
+  const runtime = await startAgentRuntime({ provider });
+  try {
+    runtime.getService(AgentGuardRegistryKey).register({
+      async beforeTool() { return undefined; },
+      pending() { return "待验收"; },
+      async handoff(reason) { return "未完成。" + reason; }
+    });
+    const result = await runtime.getService(AgentRunnerKey).runTurn("继续");
+    assert.equal(result.status, "partial");
+    assert.match(result.reply, /HTTP 400.*请求参数/);
+    assert.ok(result.reply.includes(id));
+    assert.doesNotMatch(JSON.stringify(runtime.getService(SessionServiceKey).getHistory()), /private-prompt/);
+    assert.equal(provider.callsUsed, 1);
+  } finally { await runtime.shutdown(); }
 });
 
 test("插件可用已知事实收尾，不把部分结论写成验收成功", async () => {

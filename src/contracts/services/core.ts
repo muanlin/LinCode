@@ -29,6 +29,38 @@ export interface AgentInstructionRegistry {
 export const AgentInstructionRegistryKey =
   defineServiceKey<AgentInstructionRegistry>("agent.instructions");
 
+export interface AgentTurnMiddlewareInput {
+  readonly sessionId: string;
+  readonly mode: RuntimeMode;
+  readonly userInput: string;
+  readonly history: readonly ChatMessage[];
+  readonly hasAttachments: boolean;
+  readonly signal: AbortSignal;
+}
+
+export interface AgentTurnMiddlewareResult {
+  readonly cancel?: boolean | undefined;
+  readonly reply?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly userInput?: string | undefined;
+}
+
+export interface AgentTurnMiddleware {
+  readonly id: string;
+  readonly priority?: number | undefined;
+  beforeTurn(
+    input: AgentTurnMiddlewareInput
+  ): Promise<AgentTurnMiddlewareResult | void> | AgentTurnMiddlewareResult | void;
+}
+
+export interface AgentTurnMiddlewareRegistry {
+  register(middleware: AgentTurnMiddleware): Disposer;
+  runBeforeTurn(input: AgentTurnMiddlewareInput): Promise<AgentTurnMiddlewareResult>;
+}
+
+export const AgentTurnMiddlewareRegistryKey =
+  defineServiceKey<AgentTurnMiddlewareRegistry>("agent.turn.middleware");
+
 /** 业务插件可否决越序操作和过早结束，不能替代宿主权限策略。 */
 export interface AgentGuard {
   beforeTool(name: string, args: Readonly<Record<string, unknown>>): Promise<string | undefined>;

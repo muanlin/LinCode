@@ -26,6 +26,22 @@ function options(model: ModelProvider) {
   };
 }
 
+test("不同参数连续遇阻仅提示角色换策略，不污染历史或阻止修正", async () => {
+  const requests: ModelRequest[] = [];
+  const result = await runRoleTurn({
+    ...options(scripted([...[1, 2, 3].map(i => ({
+      content: "", finishReason: "tool_calls" as const,
+      toolCalls: [{ id: String(i), name: "read", rawArguments: JSON.stringify({ i }) }]
+    })), { content: "done", finishReason: "stop" }], requests)),
+    execute: async call => call.id === "3" ? { callId: call.id, toolName: call.name, ok: true, output: "ok" }
+      : { callId: call.id, toolName: call.name, ok: false, output: "阻断" + call.id,
+          outcome: { version: 1, category: "business", status: "failed", retryAdvice: "correct-input", stateChanged: false } }
+  });
+  assert.match(requests[2]!.messages.at(-1)!.content, /策略检查/);
+  assert.equal(requests[3]!.messages.at(-1)!.content, "ok");
+  assert.ok(!result.history.some(m => m.role === "system"));
+});
+
 test("角色隔离前缀稳定且历史不含系统前缀", async () => {
   const requests: ModelRequest[] = [];
   const model = scripted([
@@ -263,4 +279,38 @@ test("角色请求逐项计数，拒绝不缓存，动态复用校验来源，�
   assert.equal(result.history.find(m => m.toolCallId === "1")?.toolStatus, "error");
   await assert.rejects(runRoleTurn({ ...options(scripted(calls.map(c => ({
     content: "", finishReason: "tool_calls", toolCalls: [c] })), [])), maxSteps: 6 }), /预算耗尽/);
+});
+
+test("角色压缩后按需恢复一次原回执，后续只指向可见副本", async () => {
+  const query = (id: string) => ({ id, name: "read", rawArguments: "{}" });
+  const body = "verified".repeat(800);
+  let executed = 0;
+  const result = await runRoleTurn({
+    ...options(scripted([{ content: "", finishReason: "tool_calls", toolCalls: ["a", "b", "c"].map(query) },
+      { content: "done", finishReason: "stop" }], [])),
+    reuseToolResult: (_, __, source) => source === "a" ? "inline" : true,
+    execute: async c => ({ callId: c.id, toolName: c.name, ok: true, output: body, executed: ++executed === 1 })
+  });
+  assert.equal(executed, 1);
+  assert.equal(result.timing?.reused, 2);
+  const receipts = result.history.filter(m => m.role === "tool");
+  assert.equal(receipts[1]?.content, body);
+  assert.equal(receipts[1]?.toolExecuted, false);
+  assert.equal(JSON.parse(receipts[2]!.content).sourceCallId, "b");
+});
+
+test("角色批次越权或执行中断时，逐项对账且尾部不执行", async () => {
+  for (const denied of [true, false]) {
+    const events: string[] = [];
+    const calls = ["read", denied ? "write" : "read"].map((name, i) => ({ id: String(i), name, rawArguments: "{}" }));
+    let count = 0;
+    await assert.rejects(runRoleTurn({
+      ...options(scripted([{ content: "", finishReason: "tool_calls", toolCalls: calls }], [])),
+      onToolAttempt: (c, e) => events.push(c.id + "/" + e.disposition + "/" + e.reason),
+      async execute() { count++; throw new Error("interrupt"); }
+    }), denied ? /白名单/ : /interrupt/);
+    assert.equal(count, denied ? 0 : 1);
+    assert.deepEqual(events, denied ? ["0/rejected/not-allowed", "1/rejected/not-allowed"]
+      : ["0/unknown/executor-threw", "1/rejected/batch-stopped"]);
+  }
 });

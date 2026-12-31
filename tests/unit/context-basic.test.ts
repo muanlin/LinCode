@@ -370,3 +370,20 @@ test("历史试算保留整批参数和回执尾部的版本，近期组与原�
     assert.equal(messages[1]?.content, content);
   } finally { await runtime.shutdown(); }
 });
+
+test("同参只读回执忽略参数键顺序，数组次序仍有意义", async () => {
+  const runtime = await startFromAppConfig({ plugins: [{ id: "context-basic", config: {
+    historicalToolChars: 640, recentToolGroups: 1, maxToolOutputChars: 700
+  } }] }, { includeCli: false, silentLogger: true });
+  try {
+    const messages: ChatMessage[] = [{ role: "user", content: "test" }];
+    for (const [i, args] of [{ key: [1, 2], n: 1 }, { n: 1, key: [2, 1] }, { n: 1, key: [1, 2] }].entries()) {
+      messages.push({ role: "assistant", content: "", toolCalls: [{ id: String(i), name: "query", rawArguments: JSON.stringify(args) }] },
+        { role: "tool", content: "q".repeat(620), toolCallId: String(i), toolStatus: "completed",
+          toolOutcome: { version: 1, category: "execution", status: "succeeded", stateChanged: false, retryAdvice: "do-not-replay" } });
+    }
+    const results = runtime.getService(ContextBuilderKey).buildMessages(messages).filter(m => m.role === "tool");
+    assert.deepEqual(results.map(m => m.content.length === 620), [false, true, true]);
+    assert.equal(messages[2]?.content.length, 620);
+  } finally { await runtime.shutdown(); }
+});

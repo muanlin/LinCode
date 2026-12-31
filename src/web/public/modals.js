@@ -921,6 +921,36 @@ function startUpdaterPolling() {
   }, 600);
 }
 
+const SKIPPED_UPDATE_VERSION_KEY = "lincode-skipped-update-version";
+let autoPromptedVersion = "";
+
+function getSkippedUpdateVersion() {
+  try {
+    return localStorage.getItem(SKIPPED_UPDATE_VERSION_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function setSkippedUpdateVersion(ver) {
+  try {
+    if (ver) localStorage.setItem(SKIPPED_UPDATE_VERSION_KEY, ver);
+    else localStorage.removeItem(SKIPPED_UPDATE_VERSION_KEY);
+  } catch {
+    /* ignore storage error */
+  }
+}
+
+function resolvePrimaryUpdateVersion(data) {
+  const prod = data?.product && typeof data.product === "object" ? data.product : null;
+  const fw = data?.framework && typeof data.framework === "object" ? data.framework : null;
+  const avail = data?.available && typeof data.available === "object" ? data.available : null;
+  if (prod?.hasUpdate && prod.latestVersion) return String(prod.latestVersion);
+  if (fw?.hasUpdate && fw.latestVersion) return String(fw.latestVersion);
+  if (avail?.hasUpdate && avail.latestVersion) return String(avail.latestVersion);
+  return "";
+}
+
 function applyUpdaterState(data) {
   if (!data || typeof data !== "object") return;
   state.updaterStatus = data;
@@ -929,7 +959,9 @@ function applyUpdaterState(data) {
     state.updaterAvailable = {
       hasUpdate: Boolean(avail.hasUpdate),
       primaryKind: avail.primaryKind ?? null,
-      summary: typeof avail.summary === "string" ? avail.summary : ""
+      summary: typeof avail.summary === "string" ? avail.summary : "",
+      ...(typeof avail.latestVersion === "string" ? { latestVersion: avail.latestVersion } : {}),
+      ...(typeof avail.publishedAt === "string" ? { publishedAt: avail.publishedAt } : {})
     };
   }
   hooks.onUpdateIndicator();
@@ -943,6 +975,29 @@ export async function refreshUpdaterStatusQuiet() {
     applyUpdaterState(data);
     if (state.modal?.kind === "update") renderModal();
     return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function checkForUpdatesQuietOnStartup() {
+  const urls = resolveUpdaterApiBase();
+  if (!urls) return null;
+  try {
+    const res = await post(urls.checkUrl, { forceCheck: false });
+    if (res?.state) applyUpdaterState(res.state);
+    const targetVer = resolvePrimaryUpdateVersion(state.updaterStatus);
+    if (
+      targetVer &&
+      targetVer !== getSkippedUpdateVersion() &&
+      targetVer !== autoPromptedVersion &&
+      !state.modal &&
+      !state.isRunning
+    ) {
+      autoPromptedVersion = targetVer;
+      void openUpdateModal("prompt");
+    }
+    return res;
   } catch {
     return null;
   }
@@ -1042,35 +1097,66 @@ function renderUpdateModalBody(body) {
   const hasJobActivity = Boolean(
     job && (job.status === "running" || job.status === "done" || job.status === "error" || job.restarting)
   );
-  const hasUpdate = Boolean(avail?.hasUpdate);
+  const hasProdUpdate = Boolean(prod?.hasUpdate);
+  const hasFwUpdate = Boolean(fw?.hasUpdate);
+  const hasUpdate = Boolean(hasProdUpdate || hasFwUpdate || avail?.hasUpdate);
 
-  // 1. 版本概览卡片（仅在存在独立框架时展示框架行）
-  const card = el("div", "update-version-card");
-  if (prod) {
-    const row = el("div", "update-version-row");
-    row.append(el("span", "update-version-label", state.brand?.productName || "LinCode"));
-    const right = el("div", "update-version-row");
-    const verText = prod.hasUpdate && prod.latestVersion
-      ? `v${prod.currentVersion} → v${prod.latestVersion}`
-      : `v${prod.currentVersion || state.version || "unknown"}`;
-    right.append(el("span", "update-version-value", verText));
-    right.append(el("span", `update-pill ${prod.hasUpdate ? "available" : "ok"}`, prod.hasUpdate ? "有新版本" : "最新"));
-    row.append(right);
-    card.append(row);
+  // 1. 顶部结论区（先结论后细节）
+  if (hasUpdate) {
+    const hero = el("div", "update-hero");
+    const targetLabel = hasProdUpdate && prod?.latestVersion
+      ? `v${prod.latestVersion}`
+      : hasFwUpdate && fw?.latestVersion
+        ? `${fw.name || "LinCode"} 框架 v${fw.latestVersion}`
+        : avail?.latestVersion
+          ? `v${avail.latestVersion}`
+          : "新版本";
+    const curVer = hasProdUpdate
+      ? (prod?.currentVersion || data.currentVersion || state.version || "unknown")
+      : (fw?.currentVersion || data.currentVersion || state.version || "unknown");
+    hero.append(
+      el("div", "update-hero-version", targetLabel),
+      el("div", "update-hero-desc", `当前版本 v${curVer}，新版本已可用。`)
+    );
+    if (fw && (hasProdUpdate || hasFwUpdate)) {
+      const fwVer = fw.hasUpdate && fw.latestVersion
+        ? `v${fw.currentVersion} → v${fw.latestVersion}`
+        : `v${fw.currentVersion || "unknown"}`;
+      const fwInline = el("div", "update-fw-inline");
+      fwInline.append(
+        el("span", "update-version-label", `${fw.name || "LinCode"} 框架`),
+        el("span", "update-version-value", fwVer),
+        el("span", `update-pill ${fw.hasUpdate ? "available" : "ok"}`, fw.hasUpdate ? "有新版本" : "最新")
+      );
+      hero.append(fwInline);
+    }
+    wrap.append(hero);
+  } else {
+    const card = el("div", "update-version-card");
+    if (prod) {
+      const row = el("div", "update-version-row");
+      row.append(el("span", "update-version-label", state.brand?.productName || "LinCode"));
+      const right = el("div", "update-version-row");
+      right.append(
+        el("span", "update-version-value", `v${prod.currentVersion || state.version || "unknown"}`),
+        el("span", "update-pill ok", "已是最新")
+      );
+      row.append(right);
+      card.append(row);
+    }
+    if (fw) {
+      const row = el("div", "update-version-row");
+      row.append(el("span", "update-version-label", `${fw.name || "LinCode"} 框架`));
+      const right = el("div", "update-version-row");
+      right.append(
+        el("span", "update-version-value", `v${fw.currentVersion || "unknown"}`),
+        el("span", "update-pill ok", "最新")
+      );
+      row.append(right);
+      card.append(row);
+    }
+    wrap.append(card);
   }
-  if (fw) {
-    const row = el("div", "update-version-row");
-    row.append(el("span", "update-version-label", `${fw.name || "LinCode"} 框架`));
-    const right = el("div", "update-version-row");
-    const verText = fw.hasUpdate && fw.latestVersion
-      ? `v${fw.currentVersion} → v${fw.latestVersion}`
-      : `v${fw.currentVersion || "unknown"}`;
-    right.append(el("span", "update-version-value", verText));
-    right.append(el("span", `update-pill ${fw.hasUpdate ? "available" : "ok"}`, fw.hasUpdate ? "有新版本" : "最新"));
-    row.append(right);
-    card.append(row);
-  }
-  wrap.append(card);
 
   if (!hasUpdate && !hasJobActivity) {
     body.append(wrap);
@@ -1102,6 +1188,9 @@ function renderUpdateModalBody(body) {
   // 3. 新版本更新内容（只展示 Release 说明，滚动显示）
   const notesText = job?.releaseNotes || (prod?.hasUpdate ? prod.releaseNotes : "") || (fw?.hasUpdate ? fw.releaseNotes : "") || "";
   const releaseUrl = job?.releaseUrl || (prod?.hasUpdate ? prod.releaseUrl : "") || (fw?.hasUpdate ? fw.releaseUrl : "") || "";
+  const targetVer = (prod?.hasUpdate ? prod.latestVersion : fw?.hasUpdate ? fw.latestVersion : "") || avail?.latestVersion || "";
+  const publishedAt = (prod?.hasUpdate ? prod.publishedAt : fw?.hasUpdate ? fw.publishedAt : "") || avail?.publishedAt || "";
+
   if (hasUpdate || notesText) {
     const detailPanel = el("div", "update-detail-panel");
     const head = el("div", "update-notes-head");
@@ -1119,7 +1208,13 @@ function renderUpdateModalBody(body) {
 
     const scrollBox = el("div", "update-scroll-box");
     if (notesText) {
-      renderSafeMarkdown(scrollBox, notesText);
+      let displayNotes = String(notesText).trim();
+      const hasHeader = /^\[[^\]]+\]/.test(displayNotes);
+      if (!hasHeader && targetVer) {
+        const datePart = typeof publishedAt === "string" && publishedAt.length >= 10 ? ` - ${publishedAt.slice(0, 10)}` : "";
+        displayNotes = `[${targetVer}]${datePart}\n\n${displayNotes}`;
+      }
+      renderSafeMarkdown(scrollBox, displayNotes, { repo: data.repo });
     } else {
       scrollBox.append(el("div", "update-scroll-empty", "暂无新版本发布说明。"));
     }
@@ -1139,14 +1234,95 @@ function syncUpdateModalActions() {
   const running = job?.status === "running" || job?.restarting === true;
   const fw = data?.framework;
   const prod = data?.product;
+  const hasProdUpdate = Boolean(prod?.hasUpdate);
+  const hasFwUpdate = Boolean(fw?.hasUpdate);
+  const hasUpdate = hasProdUpdate || hasFwUpdate || Boolean(data?.available?.hasUpdate);
+  const targetVer = resolvePrimaryUpdateVersion(data);
 
-  const actions = [
-    {
+  if (hasUpdate) {
+    state.modal.title = "发现新版本";
+    state.modal.headerIcon = "sparkle";
+    state.modal.subtitle = "";
+  } else {
+    state.modal.title = "版本更新";
+    state.modal.headerIcon = undefined;
+    state.modal.subtitle = "";
+  }
+
+  const actions = [];
+  if (hasUpdate) {
+    actions.push({
+      label: "取消",
+      disabled: false,
+      onClick: () => closeModal(false)
+    });
+    if (targetVer && !running) {
+      actions.push({
+        label: "跳过此版本",
+        disabled: false,
+        onClick: () => {
+          setSkippedUpdateVersion(targetVer);
+          closeModal(false);
+          showToast(`已跳过 v${targetVer} 的自动提醒`, "ok");
+        }
+      });
+    }
+    if (hasFwUpdate && fw?.canInstall !== false) {
+      actions.push({
+        label: hasProdUpdate ? "更新框架" : `更新框架 v${fw.latestVersion}`,
+        icon: hasProdUpdate ? undefined : "download",
+        primary: !hasProdUpdate,
+        disabled: running,
+        onClick: async () => {
+          try {
+            const res = await post(urls.relyUrl, {});
+            if (res?.state) applyUpdaterState(res.state);
+            startUpdaterPolling();
+            syncUpdateModalActions();
+            renderModal();
+          } catch (err) {
+            showToast(`启动框架更新失败: ${err.message}`, "error");
+          }
+        }
+      });
+    }
+    if (hasProdUpdate) {
+      if (prod?.canInstall) {
+        actions.push({
+          label: "立即更新",
+          icon: "download",
+          primary: true,
+          disabled: running,
+          onClick: async () => {
+            try {
+              const res = await post(urls.fullUrl, {});
+              if (res?.state) applyUpdaterState(res.state);
+              startUpdaterPolling();
+              syncUpdateModalActions();
+              renderModal();
+            } catch (err) {
+              showToast(`启动整包更新失败: ${err.message}`, "error");
+            }
+          }
+        });
+      } else if (prod?.releaseUrl && /^https:\/\/github\.com\//.test(prod.releaseUrl)) {
+        actions.push({
+          label: "前往发布页 ↗",
+          primary: true,
+          disabled: false,
+          onClick: () => {
+            window.open(prod.releaseUrl, "_blank", "noopener,noreferrer");
+          }
+        });
+      }
+    }
+  } else {
+    actions.push({
       label: "重新检查",
       disabled: running,
       onClick: async () => {
         try {
-          const res = await post(urls.checkUrl, {});
+          const res = await post(urls.checkUrl, { forceCheck: true });
           if (res?.state) applyUpdaterState(res.state);
           else await refreshUpdaterStatusQuiet();
           syncUpdateModalActions();
@@ -1155,49 +1331,15 @@ function syncUpdateModalActions() {
           showToast(`检查更新失败: ${err.message}`, "error");
         }
       }
-    }
-  ];
-
-  if (fw?.hasUpdate && fw?.canInstall !== false) {
-    actions.push({
-      label: `更新框架至 v${fw.latestVersion}`,
-      primary: Boolean(!prod?.hasUpdate),
-      disabled: running,
-      onClick: async () => {
-        try {
-          const res = await post(urls.relyUrl, {});
-          if (res?.state) applyUpdaterState(res.state);
-          startUpdaterPolling();
-          syncUpdateModalActions();
-          renderModal();
-        } catch (err) {
-          showToast(`启动框架更新失败: ${err.message}`, "error");
-        }
-      }
     });
-  }
-
-  if (prod?.hasUpdate && prod?.canInstall) {
     actions.push({
-      label: fw ? `全量更新至 v${prod.latestVersion}` : `立即更新 v${prod.latestVersion}`,
-      primary: true,
-      disabled: running,
-      onClick: async () => {
-        try {
-          const res = await post(urls.fullUrl, {});
-          if (res?.state) applyUpdaterState(res.state);
-          startUpdaterPolling();
-          syncUpdateModalActions();
-          renderModal();
-        } catch (err) {
-          showToast(`启动整包更新失败: ${err.message}`, "error");
-        }
-      }
+      label: "关闭",
+      disabled: false,
+      onClick: () => closeModal(false)
     });
   }
 
   state.modal.actions = actions;
-  state.modal.subtitle = data?.statusBadge || `当前版本: v${state.version || "unknown"}`;
 }
 
 export async function openUpdateModal(subcommand = "check", pushHistory = false) {
@@ -1210,7 +1352,7 @@ export async function openUpdateModal(subcommand = "check", pushHistory = false)
   openModal({
     kind: "update",
     title: "版本更新",
-    subtitle: `v${state.version || "unknown"}`,
+    subtitle: "",
     size: "medium",
     customRender: renderUpdateModalBody,
     actions: [],
@@ -1219,11 +1361,17 @@ export async function openUpdateModal(subcommand = "check", pushHistory = false)
     }
   }, pushHistory);
 
-  await refreshUpdaterStatusQuiet();
+  const normalized = String(subcommand || "check").trim().toLowerCase();
+  if (!state.updaterStatus || (normalized !== "prompt" && normalized !== "status")) {
+    await refreshUpdaterStatusQuiet();
+  }
   syncUpdateModalActions();
   renderModal();
 
-  const normalized = String(subcommand || "check").trim().toLowerCase();
+  if (normalized === "prompt" || normalized === "status") {
+    return;
+  }
+
   try {
     if (normalized === "rely") {
       const res = await post(urls.relyUrl, {});
@@ -1234,7 +1382,7 @@ export async function openUpdateModal(subcommand = "check", pushHistory = false)
       if (res?.state) applyUpdaterState(res.state);
       startUpdaterPolling();
     } else if (normalized === "check") {
-      const res = await post(urls.checkUrl, {});
+      const res = await post(urls.checkUrl, { forceCheck: true });
       if (res?.state) applyUpdaterState(res.state);
     }
   } catch (err) {
@@ -1305,4 +1453,121 @@ export function openHelpModal() {
       else if (item.id === "keys") openKeysModal(true);
     }
   });
+}
+
+export async function openClarifierModal(pushHistory = false) {
+  try {
+    const sidQuery = state.sessionId ? `?sessionId=${encodeURIComponent(state.sessionId)}` : "";
+    const data = await api(`/api/plugins/task-clarifier/state${sidQuery}`);
+    const briefText = data.brief
+      ? `v${data.brief.version} · ${data.brief.goal}`
+      : "无";
+    openModal({
+      kind: "clarifier",
+      title: "提问引导 (/clarify)",
+      subtitle: `模式: ${data.mode} · 本会话跳过: ${data.skipClarify ? "是" : "否"} · 简报: ${briefText}`,
+      size: "medium",
+      items: [
+        { id: "mode:smart", label: "智能模式 (smart)", description: "仅在高价值关键条件缺失时触发一次澄清", badge: data.mode === "smart" ? "当前" : "" },
+        { id: "mode:manual", label: "手动模式 (manual)", description: "仅在主动输入 /clarify 时触发", badge: data.mode === "manual" ? "当前" : "" },
+        { id: "mode:off", label: "关闭 (off)", description: "不拦截任何请求", badge: data.mode === "off" ? "当前" : "" },
+        { id: "once", label: "预约下一次澄清", description: "下一条发送的需求将强制进入一次澄清分析" },
+        { id: "toggle-skip", label: data.skipClarify ? "恢复本会话引导" : "本会话跳过引导" },
+        ...(data.brief ? [{ id: "clear", label: `清除任务简报 (v${data.brief.version})`, description: data.brief.goal }] : [])
+      ],
+      onSelect: async (item) => {
+        const body = { sessionId: state.sessionId };
+        if (item.id.startsWith("mode:")) body.mode = item.id.slice(5);
+        else if (item.id === "once") { body.onceArmed = true; body.skipClarify = false; }
+        else if (item.id === "toggle-skip") body.skipClarify = !data.skipClarify;
+        else if (item.id === "clear") body.clearBrief = true;
+        await post("/api/plugins/task-clarifier/config", body);
+        await openClarifierModal(false);
+      }
+    }, pushHistory);
+  } catch (err) {
+    showToast(`读取提问引导状态失败: ${err.message}`, "error");
+  }
+}
+
+export async function openTeamModal(pushHistory = false) {
+  try {
+    const sidQuery = state.sessionId ? `?sessionId=${encodeURIComponent(state.sessionId)}` : "";
+    const data = await api(`/api/plugins/agent-teams/state${sidQuery}`);
+    const teams = data.teams ?? [];
+    const b = data.budget;
+    const budgetText = b ? ` · 共享步数 ${b.usedSteps}/${b.maxTotalSteps} · 工具 ${b.usedToolCalls}/${b.maxTotalToolCalls}` : "";
+    if (teams.length === 0) {
+      openModal({
+        kind: "team",
+        title: "团队编排 (/team)",
+        subtitle: `当前会话暂无活跃团队${budgetText}`,
+        size: "medium",
+        preLines: ["默认不自动启动团队。可使用 /team start <任务目标> 发起团队协作。"]
+      }, pushHistory);
+      return;
+    }
+    const team = teams[teams.length - 1];
+    openModal({
+      kind: "team",
+      title: `团队编排: ${team.name} (/team)`,
+      subtitle: `状态: ${team.status} · 成员 ${team.members.length} · 任务 ${team.tasks.length}${budgetText}`,
+      size: "large",
+      items: team.tasks.map((t) => ({
+        id: t.id,
+        label: `[L${t.depth ?? 0}] ${t.id} ${t.subject}`,
+        description: `${t.assignee || "未分配"} · attempt=${t.attempt}${t.dependencies?.length ? ` · deps=${t.dependencies.join(",")}` : ""}${t.writeScope?.length ? ` · write=${t.writeScope.join(",")}` : " · 只读"}`,
+        badge: t.status,
+        badgeWarn: t.status === "failed" || t.status === "cancelled" || t.status === "needs_verification",
+        task: t
+      })),
+      emptyText: "暂无任务",
+      onSelect: (item) => {
+        if (!item?.task) return;
+        const t = item.task;
+        openModal({
+          kind: "team-task",
+          title: `任务详情: ${t.id} ${t.subject}`,
+          subtitle: `${t.status} · attempt=${t.attempt}/${t.maxRetries + 1}`,
+          size: "medium",
+          preLines: [
+            `负责人: ${t.assignee || "未分配"}`,
+            `依赖: ${t.dependencies?.join(", ") || "无"}`,
+            `写入范围: ${t.writeScope?.join(", ") || "只读"}`,
+            ...(t.description ? ["", "说明:", t.description] : []),
+            ...(t.output ? ["", "输出:", t.output] : []),
+            ...(t.evidence ? ["", "验收证据:", t.evidence] : []),
+            ...(t.error ? ["", "错误:", t.error] : [])
+          ]
+        }, true);
+      },
+      actions: [
+        {
+          label: team.status === "paused" ? "恢复团队" : "暂停团队",
+          onClick: async () => {
+            await post("/api/plugins/agent-teams/control", {
+              sessionId: state.sessionId,
+              teamId: team.id,
+              action: team.status === "paused" ? "resume" : "pause"
+            });
+            await openTeamModal(false);
+          }
+        },
+        {
+          label: "取消团队",
+          danger: true,
+          onClick: async () => {
+            await post("/api/plugins/agent-teams/control", {
+              sessionId: state.sessionId,
+              teamId: team.id,
+              action: "cancel"
+            });
+            await openTeamModal(false);
+          }
+        }
+      ]
+    }, pushHistory);
+  } catch (err) {
+    showToast(`读取团队编排状态失败: ${err.message}`, "error");
+  }
 }

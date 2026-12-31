@@ -1,16 +1,26 @@
 import { addAbortListener } from "node:events";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
-import { AgentInstructionRegistryKey, type AgentInstructionContributor } from "../contracts/services.ts";
+import {
+  AgentInstructionRegistryKey,
+  AgentTurnMiddlewareRegistryKey,
+  type AgentInstructionContributor,
+  type AgentTurnMiddleware,
+  type AgentTurnMiddlewareResult
+} from "../contracts/services.ts";
 
 export function createAgentInstructionRegistryPlugin(): PluginDefinition {
   return {
     id: "agent-instructions",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
-    provides: [AgentInstructionRegistryKey],
+    provides: [AgentInstructionRegistryKey, AgentTurnMiddlewareRegistryKey],
     activate(ctx) {
       const contributors = new Map<string, AgentInstructionContributor>();
-      ctx.onDispose(() => contributors.clear());
+      const middlewares = new Map<string, AgentTurnMiddleware>();
+      ctx.onDispose(() => {
+        contributors.clear();
+        middlewares.clear();
+      });
       ctx.provide(AgentInstructionRegistryKey, {
         register(contributor) {
           if (!contributor.id.trim() || contributors.has(contributor.id)) {
@@ -53,6 +63,58 @@ export function createAgentInstructionRegistryPlugin(): PluginDefinition {
               }
             }
             return texts;
+          } finally {
+            listener?.[Symbol.dispose]();
+          }
+        }
+      });
+      ctx.provide(AgentTurnMiddlewareRegistryKey, {
+        register(middleware) {
+          if (!middleware.id.trim() || middlewares.has(middleware.id)) {
+            throw new Error(`无效或重复的回合输入中间件 ID '${middleware.id}'`);
+          }
+          middlewares.set(middleware.id, middleware);
+          return () => {
+            if (middlewares.get(middleware.id) === middleware) middlewares.delete(middleware.id);
+          };
+        },
+        async runBeforeTurn(input): Promise<AgentTurnMiddlewareResult> {
+          const signal = AbortSignal.any([input.signal, ctx.signal]);
+          if (middlewares.size === 0) return {};
+          if (signal.aborted) return { cancel: true, reason: "用户已取消" };
+          const ordered = [...middlewares.values()].sort(
+            (a, b) => (a.priority ?? 100) - (b.priority ?? 100)
+          );
+          let currentInput = input.userInput;
+          let listener: ReturnType<typeof addAbortListener> | undefined;
+          const cancelled = new Promise<AgentTurnMiddlewareResult>((settle) => {
+            listener = addAbortListener(signal, () => settle({ cancel: true, reason: "用户已取消" }));
+          });
+          try {
+            for (const mw of ordered) {
+              if (signal.aborted) return { cancel: true, reason: "用户已取消" };
+              if (middlewares.get(mw.id) !== mw) continue;
+              try {
+                const outcome = await Promise.race([
+                  mw.beforeTurn({ ...input, userInput: currentInput, signal }),
+                  cancelled
+                ]);
+                if (signal.aborted || outcome?.cancel === true) {
+                  return {
+                    cancel: true,
+                    ...(outcome?.reply !== undefined ? { reply: outcome.reply } : {}),
+                    reason: outcome?.reason ?? "用户已取消"
+                  };
+                }
+                if (typeof outcome?.userInput === "string" && outcome.userInput.trim() !== "") {
+                  currentInput = outcome.userInput;
+                }
+              } catch (err: unknown) {
+                if (signal.aborted) return { cancel: true, reason: "用户已取消" };
+                ctx.logger.warn(`回合输入中间件 '${mw.id}' 失败: ${err instanceof Error ? err.message : String(err)}`);
+              }
+            }
+            return currentInput !== input.userInput ? { userInput: currentInput } : {};
           } finally {
             listener?.[Symbol.dispose]();
           }

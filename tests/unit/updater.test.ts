@@ -11,7 +11,8 @@ import { join } from "node:path";
 import {
   applySeaBinaryUpdate,
   checkForUpdates,
-  resolveSeaAssetName
+  resolveSeaAssetName,
+  sanitizeReleaseNotes
 } from "../../src/updater/index.ts";
 import { createUpdaterPlugin } from "../../src/plugins/updater.ts";
 import { createCommandsPlugin } from "../../src/plugins/commands.ts";
@@ -220,5 +221,58 @@ test("通用参数化更新器", async (t) => {
     assert.equal(chkBody.state?.product?.hasUpdate, true);
     assert.equal(chkBody.state?.framework?.hasUpdate, true);
     await rt2.shutdown();
+  });
+
+  await t.test("sanitizeReleaseNotes 剥离签名页脚且保留超过 1200 字的更新说明", () => {
+    const longLine = "长更新说明内容。".repeat(200);
+    const raw = `[1.7.4] - 2026-12-30\n\n### 新增\n- ${longLine}\n\n---\n<!-- lincode-release-footer -->\n### Code signing policy\nFree code signing provided by SignPath.io`;
+    const cleaned = sanitizeReleaseNotes(raw);
+    assert.ok(cleaned.length > 1200);
+    assert.doesNotMatch(cleaned, /Code signing policy/);
+    assert.doesNotMatch(cleaned, /lincode-release-footer/);
+    assert.ok(cleaned.startsWith("[1.7.4] - 2026-12-30"));
+  });
+
+  await t.test("checkForUpdates 与 /check 路由透传 publishedAt 并支持 forceCheck=false", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-upd-pub-"));
+    const cacheFile = join(dir, "cache.json");
+    let calls = 0;
+    const mockFetch = (async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({
+          tag_name: "v1.7.4",
+          published_at: "2026-12-30T10:00:00Z",
+          body: "[1.7.4] - 2026-12-30\n\n### 新增\n- 提醒功能"
+        }),
+        { status: 200 }
+      );
+    }) as typeof fetch;
+    try {
+      const res1 = await checkForUpdates({
+        productName: "LinCode",
+        currentVersion: "1.7.3",
+        repo: "muanlin/LinCode",
+        cacheFile,
+        forceCheck: true,
+        fetchImpl: mockFetch
+      });
+      assert.equal(res1.publishedAt, "2026-12-30T10:00:00Z");
+      assert.equal(calls, 1);
+
+      const res2 = await checkForUpdates({
+        productName: "LinCode",
+        currentVersion: "1.7.3",
+        repo: "muanlin/LinCode",
+        cacheFile,
+        forceCheck: false,
+        fetchImpl: mockFetch
+      });
+      assert.equal(res2.fromCache, true);
+      assert.equal(res2.publishedAt, "2026-12-30T10:00:00Z");
+      assert.equal(calls, 1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

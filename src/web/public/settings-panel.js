@@ -572,7 +572,7 @@ function renderAboutTab(titleEl, subEl, body) {
   const notes = (hasProdUpdate && prod?.releaseNotes) ? prod.releaseNotes : "";
   if (notes) {
     const notesWrap = el("div", "about-notes-wrap");
-    renderSafeMarkdown(notesWrap, notes);
+    renderSafeMarkdown(notesWrap, notes, { repo: data?.repo });
     hero.append(notesWrap);
   }
 
@@ -691,10 +691,24 @@ export async function renderPluginSettingsPanel(section, titleEl, subEl, body, p
       const stack = el("div", "settings-field-stack");
       stack.append(el("div", "settings-row-title", field.label));
       if (field.description) stack.append(el("div", "settings-row-desc settings-desc-wrap", field.description));
-      const input = document.createElement("input");
-      input.type = "text"; input.className = "ui-input"; input.autocomplete = "off";
-      input.placeholder = field.placeholder || "";
-      input.value = typeof initialValues[field.key] === "string" ? initialValues[field.key] : "";
+      let input;
+      if (field.type === "select" && Array.isArray(field.options) && field.options.length > 0) {
+        input = document.createElement("select");
+        input.className = "settings-select";
+        for (const opt of field.options) {
+          const option = document.createElement("option");
+          option.value = String(opt.value ?? "");
+          option.textContent = String(opt.label ?? opt.value ?? "");
+          input.append(option);
+        }
+        const initial = typeof initialValues[field.key] === "string" ? initialValues[field.key] : "";
+        input.value = field.options.some((o) => String(o.value) === initial) ? initial : String(field.options[0].value ?? "");
+      } else {
+        input = document.createElement("input");
+        input.type = "text"; input.className = "ui-input"; input.autocomplete = "off";
+        input.placeholder = field.placeholder || "";
+        input.value = typeof initialValues[field.key] === "string" ? initialValues[field.key] : "";
+      }
       fieldInputs.set(field.key, input);
       stack.append(input);
       formCard.append(stack);

@@ -6,6 +6,7 @@
  */
 
 import { addAbortListener } from "node:events";
+import { ModelRequestError } from "./request-error.ts";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -232,7 +233,24 @@ export async function sendJsonPost(options: SendJsonPostOptions): Promise<SendJs
         continue;
       }
 
-      throw new Error(mapHttpError(response.status, options.providerLabel, options.apiKeyEnvName));
+      const message = mapHttpError(response.status, options.providerLabel, options.apiKeyEnvName);
+      let requestId = response.headers.get("x-request-id") ?? response.headers.get("x-dashscope-request-id") ?? undefined;
+      let detail = "";
+      if (response.status === 400) {
+        const body = await response.text().catch(() => "unreadable");
+        try {
+          const data: unknown = JSON.parse(body);
+          const error = isRecord(data) && isRecord(data["error"]) ? data["error"] : data;
+          if (isRecord(data) && typeof data["request_id"] === "string") requestId ??= data["request_id"];
+          detail = isRecord(error) ? [error["code"], error["type"], error["param"], error["message"]]
+            .filter(value => typeof value === "string").join(" ") || "unknown" : "unknown";
+        } catch {
+          detail = body.trim();
+        }
+      } else {
+        await response.body?.cancel().catch(() => {});
+      }
+      throw new ModelRequestError(response.status, message, detail, requestId);
     }
 
     throw new Error(`${options.providerLabel} 请求失败: 已耗尽重试次数`);

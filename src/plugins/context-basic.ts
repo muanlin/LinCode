@@ -20,6 +20,7 @@ import {
 import type { ChatMessage, ModelProvider } from "../contracts/model.ts";
 import { computeDynamicContextBudget, resolveModelContextSpecs } from "../model/model-specs.ts";
 import { formatCompactionSummaryMessage, microPruneOldToolOutputs } from "../context/compaction.ts";
+import { normalizeToolCallSignature } from "../runtime/tool-signature.ts";
 
 export interface BasicContextConfig {
   /** 显式固定最大消息数（省略时随当前模型上下文窗口动态放大，避免长任务提前失忆） */
@@ -189,10 +190,29 @@ function projectHistoricalTool(msg: ChatMessage, maxChars: number): ChatMessage 
   const tail = Math.floor(maxChars / 2);
   const failure = recoveryNote(msg);
   // 保留已核验快照的版本和翻页位置，不能把截断的结构当成可复制的写入参数。
-  if (maxChars >= 160 && msg.toolStatus === "completed" && msg.content.startsWith("{")) {
+  if (maxChars >= 160 && msg.content.startsWith("{")) {
     try {
       const value: unknown = JSON.parse(msg.content);
-      if (value && typeof value === "object" && "baseVersion" in value && typeof value.baseVersion === "string") {
+      if (value && typeof value === "object" && "runId" in value && typeof value.runId === "string" && "stage" in value) {
+        // 历史派工摘要只描述当时状态，下一次操作仍须以最新回执为准。
+        const state: Record<string, unknown> = { historical: true };
+        for (const [key, field] of Object.entries(value)) {
+          if (/^(runId|revision|stage|status|ok|nextRole|projectDir)$/.test(key) &&
+              ["string", "number", "boolean"].includes(typeof field)) state[key] = field;
+          if (/^(openIssues|advisories|blockers)$/.test(key) && Array.isArray(field)) state[key + "Count"] = field.length;
+        }
+        if (JSON.stringify(state).length <= maxChars) {
+          const outcome = "outcome" in value ? value.outcome : undefined;
+          if (outcome && typeof outcome === "object" && "summary" in outcome && typeof outcome.summary === "string") {
+            const room = maxChars - JSON.stringify(state).length - 16;
+            if (room > 8) state.summary = outcome.summary.length > room ? outcome.summary.slice(0, room - 1) + "…" : outcome.summary;
+          }
+          if ("actions" in value && Array.isArray(value.actions) &&
+              JSON.stringify({ ...state, actions: value.actions }).length <= maxChars) state.actions = value.actions;
+          if (JSON.stringify(state).length <= maxChars) return { ...msg, content: failure + JSON.stringify(state) };
+        }
+      }
+      if (msg.toolStatus === "completed" && value && typeof value === "object" && "baseVersion" in value && typeof value.baseVersion === "string") {
         const metadata = Object.fromEntries(Object.entries(value).filter(([k, v]) =>
           /^(baseVersion|ok|dryRun|saved|committed|unit|partial|nextOffset)$/.test(k) &&
           (typeof v === "boolean" || typeof v === "number" || typeof v === "string")));
@@ -443,7 +463,7 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
                   message.content.length >= 512 && message.content.length <= config.maxToolOutputChars) {
                 const call = calls?.find(c => c.id === message.toolCallId);
                 if (call) {
-                  const key = JSON.stringify([call.name, call.rawArguments]);
+                  const key = normalizeToolCallSignature(call);
                   const seen = visibleResults.get(key) ?? new Set<string>();
                   if (historical && enableHistorical && seen.has(message.content)) {
                     return { ...message, content: "[与后续同参数 " + call.name + " 完整回执逐字相同，省略此历史副本]" };

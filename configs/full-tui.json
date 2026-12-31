@@ -36,6 +36,8 @@
     },
     { "id": "hooks", "config": { "hooks": [] } },
     { "id": "subagent" },
+    { "id": "task-clarifier", "config": { "mode": "smart", "confirmBrief": true, "watchRevisions": true } },
+    { "id": "agent-teams", "config": { "maxMembers": 8, "defaultMaxRetries": 2 } },
     { "id": "storage-jsonl" },
     { "id": "session-manager" },
     { "id": "context-basic" },
