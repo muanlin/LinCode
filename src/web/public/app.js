@@ -221,26 +221,7 @@ function renderHeaderAndMeta() {
   document.body.classList.toggle("mode-build", state.mode !== "plan");
 
   const modeBtn = $("meta-mode-btn");
-  if (modeBtn) modeBtn.textContent = `${state.mode === "plan" ? "Plan" : "Build"} ⌄`;
-
-  const createChevronSvg = (flipped = false) => {
-    const ns = "http://www.w3.org/2000/svg";
-    const c = document.createElementNS(ns, "svg");
-    c.setAttribute("class", `ui-chevron-svg${flipped ? " flipped" : ""}`);
-    c.setAttribute("viewBox", "0 0 24 24");
-    c.setAttribute("width", "13");
-    c.setAttribute("height", "13");
-    c.setAttribute("fill", "none");
-    c.setAttribute("stroke", "currentColor");
-    c.setAttribute("stroke-width", "1.85");
-    c.setAttribute("stroke-linecap", "round");
-    c.setAttribute("stroke-linejoin", "round");
-    c.setAttribute("aria-hidden", "true");
-    const cp = document.createElementNS(ns, "path");
-    cp.setAttribute("d", "m6 9 6 6 6-6");
-    c.append(cp);
-    return c;
-  };
+  if (modeBtn) modeBtn.textContent = state.mode === "plan" ? "Plan" : "Build";
 
   const modelBtn = $("meta-model-btn");
   if (modelBtn) {
@@ -2888,7 +2869,7 @@ function renderModelPopup() {
     card.append(head);
 
     const modelName = state.currentModel?.name ? formatModelDisplayName(state.currentModel.name) : "选择模型";
-    const modelLink = el("button", "thinking-model-link", `${modelName} ›`);
+    const modelLink = el("button", "thinking-model-link", modelName);
     modelLink.type = "button";
     modelLink.title = "点击切换模型";
     modelLink.addEventListener("click", (ev) => {
@@ -3037,7 +3018,7 @@ function renderModelPopup() {
 
   const foot = el("button", "model-popup-footer");
   foot.type = "button";
-  foot.textContent = "管理模型与提供商 →";
+  foot.textContent = "管理模型与提供商";
   foot.addEventListener("click", (ev) => {
     ev.stopPropagation();
     closeModelPopup();
