@@ -2805,6 +2805,7 @@ body.reduce-motion *::after {
 }
 .composer-shield-icon { color: currentColor; opacity: 0.85; flex-shrink: 0; }
 .composer-model-name { color: var(--text); font-weight: 500; }
+.composer-thinking-label { color: var(--text-secondary); font-size: 13px; }
 .composer-model-effort { color: var(--text-muted); font-size: 12.5px; }
 .composer-perm-label { font-size: 12.5px; }
 
@@ -2833,6 +2834,9 @@ body.reduce-motion *::after {
   transform: rotate(-90deg);
 }
 .ctx-ring-track {
+  stroke: rgba(255, 255, 255, 0.22);
+}
+html[data-theme="light"] .ctx-ring-track {
   stroke: var(--border-strong);
 }
 .ctx-ring-fill {

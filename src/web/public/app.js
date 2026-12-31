@@ -244,25 +244,26 @@ function renderHeaderAndMeta() {
   const modelBtn = $("meta-model-btn");
   if (modelBtn) {
     const label = state.currentModel?.name ? formatModelDisplayName(state.currentModel.name) : "选择模型";
-    const tInfo = formatThinkingLabel(state.currentModel?.thinkingLevel);
-    const nodes = [el("span", "composer-model-name", label)];
-    if (!tInfo.isDefault) {
-      nodes.push(el("span", "composer-model-effort", tInfo.text.replace(/^思考:\s*/, "")));
-    }
-    nodes.push(createChevronSvg(false));
-    modelBtn.replaceChildren(...nodes);
+    modelBtn.replaceChildren(
+      el("span", "composer-model-name", label),
+      createChevronSvg(false)
+    );
   }
 
   const thinkingBtn = $("meta-thinking-btn");
   if (thinkingBtn) {
     const info = formatThinkingLabel(state.currentModel?.thinkingLevel);
-    thinkingBtn.textContent = info.isDefault ? "强度" : info.text;
+    const label = info.isDefault ? "默认" : info.text.replace(/^思考:\s*/, "");
+    thinkingBtn.replaceChildren(
+      el("span", "composer-thinking-label", label),
+      createChevronSvg(false)
+    );
   }
 
   const permBtn = $("meta-perm-btn");
   if (permBtn) {
     const opt = PERMISSION_OPTIONS.find((o) => o.mode === state.permissionMode) ?? PERMISSION_OPTIONS[0];
-    permBtn.className = `composer-ghost-btn perm-badge perm-${opt.mode}`;
+    permBtn.className = `composer-ghost-btn perm-badge perm-${opt.mode} hidden`;
     permBtn.title = `权限档位：${opt.label}（${opt.description}）`;
     const ns = "http://www.w3.org/2000/svg";
     const shield = document.createElementNS(ns, "svg");
@@ -484,7 +485,7 @@ function renderContextRing() {
   const ring = $("ctx-ring-progress");
   if (!btn || !ring) return;
   const info = computeContextUsagePercent(state);
-  const circumference = 40.84;
+  const circumference = 50.27;
   const offset = circumference - (circumference * info.percent) / 100;
   ring.setAttribute("stroke-dashoffset", offset.toFixed(2));
   ring.classList.remove("normal", "warn", "danger");
@@ -2840,6 +2841,7 @@ function closeModelPopup() {
   const popup = $("model-popup");
   if (!popup) return;
   popup.classList.add("hidden");
+  popup.style.left = "";
   popup.replaceChildren();
 }
 
@@ -2878,6 +2880,10 @@ function renderModelPopup() {
       showToast("当前模型不支持调整思考强度");
       return;
     }
+    const thinkingBtn = $("meta-thinking-btn");
+    if (thinkingBtn) {
+      popup.style.left = `${Math.max(14, thinkingBtn.offsetLeft)}px`;
+    }
     const cur = state.currentModel?.thinkingLevel ?? null;
     const panel = el("div", "model-popup-main compact");
     panel.append(el("div", "model-popup-head", "强度"));
@@ -2906,6 +2912,7 @@ function renderModelPopup() {
   }
 
   // 输入框仅展示已配置/就绪模型，右侧级联思考强度子菜单
+  popup.style.left = "";
   const configuredModels = (state.models ?? []).filter((m) => m.configured || m.active);
   const main = el("div", "model-popup-main");
   const submenu = el("div", "model-submenu hidden");
