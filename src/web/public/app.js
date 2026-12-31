@@ -244,46 +244,22 @@ function renderHeaderAndMeta() {
   const modelBtn = $("meta-model-btn");
   if (modelBtn) {
     const label = state.currentModel?.name ? formatModelDisplayName(state.currentModel.name) : "选择模型";
-    modelBtn.replaceChildren(
-      el("span", "composer-model-name", label),
-      createChevronSvg(false)
-    );
+    modelBtn.replaceChildren(el("span", "composer-model-name", label));
   }
 
   const thinkingBtn = $("meta-thinking-btn");
   if (thinkingBtn) {
     const info = formatThinkingLabel(state.currentModel?.thinkingLevel);
     const label = info.isDefault ? "默认" : info.text.replace(/^思考:\s*/, "");
-    thinkingBtn.replaceChildren(
-      el("span", "composer-thinking-label", label),
-      createChevronSvg(false)
-    );
+    thinkingBtn.replaceChildren(el("span", "composer-thinking-label", label));
   }
 
   const permBtn = $("meta-perm-btn");
   if (permBtn) {
     const opt = PERMISSION_OPTIONS.find((o) => o.mode === state.permissionMode) ?? PERMISSION_OPTIONS[0];
-    permBtn.className = `composer-ghost-btn perm-badge perm-${opt.mode} hidden`;
-    permBtn.title = `权限档位：${opt.label}（${opt.description}）`;
-    const ns = "http://www.w3.org/2000/svg";
-    const shield = document.createElementNS(ns, "svg");
-    shield.setAttribute("class", "composer-shield-icon");
-    shield.setAttribute("viewBox", "0 0 24 24");
-    shield.setAttribute("width", "13");
-    shield.setAttribute("height", "13");
-    shield.setAttribute("fill", "none");
-    shield.setAttribute("stroke", "currentColor");
-    shield.setAttribute("stroke-width", "1.9");
-    shield.setAttribute("stroke-linecap", "round");
-    shield.setAttribute("stroke-linejoin", "round");
-    shield.setAttribute("aria-hidden", "true");
-    const shPath = document.createElementNS(ns, "path");
-    shPath.setAttribute("d", "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z");
-    shield.append(shPath);
-    permBtn.replaceChildren(
-      shield,
-      el("span", "composer-perm-label", opt.shortLabel || opt.label)
-    );
+    permBtn.className = `composer-ghost-btn perm-badge perm-${opt.mode}`;
+    permBtn.title = `${opt.label}：${opt.description}`;
+    permBtn.replaceChildren(el("span", "composer-perm-label", opt.shortLabel || opt.label));
   }
 
   const welcomeVer = $("welcome-version");
@@ -995,6 +971,7 @@ function renderSlashPopup() {
 function togglePermPopup(force) {
   state.permOpen = force !== undefined ? force : !state.permOpen;
   if (state.permOpen) {
+    closeModelPopup();
     closeSlashPopup();
     closeContextPopup();
     const curIdx = PERMISSION_OPTIONS.findIndex((o) => o.mode === state.permissionMode);
@@ -1012,10 +989,11 @@ function renderPermPopup() {
     return;
   }
   popup.classList.remove("hidden");
-  popup.replaceChildren(el("div", "perm-popup-title", "权限档位"));
+  popup.replaceChildren(el("div", "perm-popup-title", "应如何批准操作？"));
   PERMISSION_OPTIONS.forEach((opt, idx) => {
     const active = opt.mode === state.permissionMode;
-    const row = el("button", `perm-option${active ? " active" : ""}${idx === state.permSelectedIdx ? " selected" : ""}`);
+    const dangerCls = opt.danger ? " is-danger" : "";
+    const row = el("button", `perm-option${active ? " active" : ""}${dangerCls}${idx === state.permSelectedIdx ? " selected" : ""}`);
     row.type = "button";
     const left = el("div", "perm-opt-body");
     const top = el("div", "perm-opt-top");
@@ -2879,10 +2857,6 @@ function renderModelPopup() {
       closeModelPopup();
       showToast("当前模型不支持调整思考强度");
       return;
-    }
-    const thinkingBtn = $("meta-thinking-btn");
-    if (thinkingBtn) {
-      popup.style.left = `${Math.max(14, thinkingBtn.offsetLeft)}px`;
     }
     const cur = state.currentModel?.thinkingLevel ?? null;
     const panel = el("div", "model-popup-main compact");

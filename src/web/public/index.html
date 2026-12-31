@@ -363,18 +363,20 @@
         <button id="attach-btn" class="composer-icon-btn" type="button" title="添加附件或图片" aria-label="添加附件">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
         </button>
-        <button id="meta-model-btn" class="composer-ghost-btn model-ghost-btn" type="button" title="选择模型">选择模型</button>
-        <button id="meta-thinking-btn" class="composer-ghost-btn thinking-ghost-btn" type="button" title="调整思考强度">默认</button>
+        <button id="meta-perm-btn" class="composer-ghost-btn perm-badge" type="button" title="调整权限档位">请求批准</button>
         <button id="meta-mode-btn" class="composer-ghost-btn hidden" type="button" title="Build / Plan 模式">Build</button>
       </div>
       <div class="meta-right">
-        <button id="meta-perm-btn" class="composer-ghost-btn perm-badge hidden" type="button" title="调整权限档位">询问</button>
         <button id="meta-context-btn" class="composer-ctx-btn" type="button" title="上下文窗口">
           <svg class="ctx-ring-svg" viewBox="0 0 22 22" width="20" height="20" aria-hidden="true">
             <circle class="ctx-ring-track" cx="11" cy="11" r="8" fill="none" stroke-width="2.2" />
             <circle id="ctx-ring-progress" class="ctx-ring-fill normal" cx="11" cy="11" r="8" fill="none" stroke-width="2.2" stroke-dasharray="50.27" stroke-dashoffset="50.27" />
           </svg>
         </button>
+        <div class="composer-model-pair">
+          <button id="meta-model-btn" class="composer-ghost-btn model-ghost-btn" type="button" title="选择模型">选择模型</button>
+          <button id="meta-thinking-btn" class="composer-ghost-btn thinking-ghost-btn" type="button" title="调整思考强度">默认</button>
+        </div>
         <button id="send-btn" class="send-btn" type="button" title="发送 / 停止" aria-label="发送或停止">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
         </button>

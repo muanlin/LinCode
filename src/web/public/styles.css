@@ -2804,12 +2804,27 @@ body.reduce-motion *::after {
   color: var(--text);
 }
 .composer-shield-icon { color: currentColor; opacity: 0.85; flex-shrink: 0; }
+.composer-model-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  height: 30px;
+}
+.model-ghost-btn {
+  padding: 0 5px 0 8px;
+}
+.thinking-ghost-btn {
+  padding: 0 8px 0 3px;
+}
 .composer-model-name { color: var(--text); font-weight: 500; }
-.composer-thinking-label { color: var(--text-secondary); font-size: 13px; }
+.composer-thinking-label { color: var(--text-muted); font-size: 13px; }
 .composer-model-effort { color: var(--text-muted); font-size: 12.5px; }
-.composer-perm-label { font-size: 12.5px; }
+.composer-perm-label { font-size: 13px; font-weight: 500; }
 
-.perm-badge.perm-allow-all { color: var(--amber); }
+.perm-badge.perm-allow-all { color: #e0784e; }
+html[data-theme="light"] .perm-badge.perm-allow-all { color: #c2410c; }
+.perm-badge.perm-allow-all:hover { color: #f08f67; }
+html[data-theme="light"] .perm-badge.perm-allow-all:hover { color: #9a3412; }
 .perm-badge.perm-auto-safe { color: var(--cyan); }
 .perm-badge.perm-deny-all { color: var(--plan-blue); }
 
@@ -2885,9 +2900,9 @@ html[data-theme="light"] .ctx-ring-track {
   z-index: 40;
 }
 .perm-popup {
-  right: 14px;
-  left: auto;
-  width: 310px;
+  left: 14px;
+  right: auto;
+  width: 336px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -3299,13 +3314,27 @@ html[data-theme="light"] .ctx-ring-track {
 .dock-footer-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 
 /* ── 模型与级联思考强度浮层 ───────────── */
+.perm-option.is-danger .perm-opt-label,
+.perm-option.is-danger .perm-opt-desc,
+.perm-option.is-danger .perm-opt-check {
+  color: #e0784e;
+}
+html[data-theme="light"] .perm-option.is-danger .perm-opt-label,
+html[data-theme="light"] .perm-option.is-danger .perm-opt-desc,
+html[data-theme="light"] .perm-option.is-danger .perm-opt-check {
+  color: #c2410c;
+}
+.perm-option.is-danger.active {
+  background: rgba(224, 120, 78, 0.12);
+}
+
 .model-popup {
   position: absolute;
   bottom: calc(100% + 10px);
-  left: 14px;
-  right: auto;
+  right: 14px;
+  left: auto;
   display: flex;
-  flex-direction: row;
+  flex-direction: row-reverse;
   align-items: flex-end;
   gap: 8px;
   z-index: 45;

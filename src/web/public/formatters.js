@@ -186,10 +186,10 @@ export function overviewTotals(state) {
 }
 
 export const PERMISSION_OPTIONS = [
-  { mode: "ask", icon: "⚑", label: "每次询问", shortLabel: "询问", description: "写入与命令需确认" },
-  { mode: "auto-safe", icon: "◈", label: "自动审批", shortLabel: "自动", description: "模型审查安全性后放行" },
-  { mode: "allow-all", icon: "⚡", label: "全部允许", shortLabel: "放行", description: "自动放行常规操作" },
-  { mode: "deny-all", icon: "✕", label: "严格拦截", shortLabel: "只读", description: "仅允许只读操作" }
+  { mode: "ask", icon: "⚑", label: "请求批准", shortLabel: "请求批准", description: "编辑文件、执行命令或高风险操作时始终询问" },
+  { mode: "auto-safe", icon: "◈", label: "帮我批准", shortLabel: "帮我批准", description: "仅对检测到的风险操作请求批准" },
+  { mode: "allow-all", icon: "⚡", label: "完全访问权限", shortLabel: "完全访问", description: "可不受限制地执行命令与读写文件", danger: true },
+  { mode: "deny-all", icon: "✕", label: "仅只读访问", shortLabel: "仅只读", description: "拦截所有文件修改与命令执行，仅允许只读操作" }
 ];
 
 export const COMMAND_ORDER = [
