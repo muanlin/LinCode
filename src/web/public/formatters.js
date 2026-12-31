@@ -282,6 +282,21 @@ export function buildThinkingSliderStops(supportedLevels) {
   return stops.length > 0 ? stops : ["disabled", "low", "medium", "high", "max"];
 }
 
+export function getDefaultThinkingLevel(supportedLevels) {
+  if (!Array.isArray(supportedLevels) || supportedLevels.length === 0) return undefined;
+  const stops = buildThinkingSliderStops(supportedLevels);
+  if (stops.includes("medium")) return "medium";
+  if (stops.includes("enabled")) return "enabled";
+  return stops[Math.floor((stops.length - 1) / 2)];
+}
+
+export function resolveEffectiveThinkingLevel(level, supportedLevels) {
+  if (!Array.isArray(supportedLevels) || supportedLevels.length === 0) return null;
+  const stops = buildThinkingSliderStops(supportedLevels);
+  if (typeof level === "string" && stops.includes(level)) return level;
+  return getDefaultThinkingLevel(supportedLevels) ?? null;
+}
+
 export function formatArgsPreview(raw) {
   if (!raw) return "";
   try {

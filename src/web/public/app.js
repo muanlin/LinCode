@@ -13,6 +13,8 @@ import {
   buildThinkingSliderStops,
   buildToolCatalogSections,
   computeContextUsagePercent,
+  getDefaultThinkingLevel,
+  resolveEffectiveThinkingLevel,
   sanitizeAccentColor,
   formatAgentUsage,
   overviewTotals,
@@ -227,10 +229,10 @@ function renderHeaderAndMeta() {
   if (modelBtn) {
     const label = state.currentModel?.name ? formatModelDisplayName(state.currentModel.name) : "选择模型";
     const supported = state.currentModel?.supportedThinkingLevels ?? [];
-    const tInfo = formatThinkingLabel(state.currentModel?.thinkingLevel);
     const nodes = [el("span", "composer-model-name", label)];
-    if (supported.length > 0 || state.currentModel?.thinkingLevel) {
-      const effortText = tInfo.isDefault ? "默认" : tInfo.text.replace(/^思考:\s*/, "");
+    if (supported.length > 0) {
+      const effective = resolveEffectiveThinkingLevel(state.currentModel?.thinkingLevel, supported);
+      const effortText = formatThinkingLabel(effective).text;
       nodes.push(el("span", "composer-thinking-label", effortText));
     }
     modelBtn.title = supported.length > 0 ? "点击调整思考强度，再次点击切换模型" : "点击切换模型";
@@ -239,8 +241,9 @@ function renderHeaderAndMeta() {
 
   const thinkingBtn = $("meta-thinking-btn");
   if (thinkingBtn) {
-    const info = formatThinkingLabel(state.currentModel?.thinkingLevel);
-    thinkingBtn.textContent = info.isDefault ? "默认" : info.text;
+    const supported = state.currentModel?.supportedThinkingLevels ?? [];
+    const effective = resolveEffectiveThinkingLevel(state.currentModel?.thinkingLevel, supported);
+    thinkingBtn.textContent = effective ? formatThinkingLabel(effective).text : "中";
   }
 
   const permBtn = $("meta-perm-btn");
@@ -2848,22 +2851,21 @@ function renderModelPopup() {
       return;
     }
     const stops = buildThinkingSliderStops(supported);
-    const cur = state.currentModel?.thinkingLevel ?? null;
-    const mediumIdx = stops.indexOf("medium");
-    const defaultVisualIdx = mediumIdx >= 0 ? mediumIdx : Math.floor((stops.length - 1) / 2);
-    let curIdx = cur === null ? defaultVisualIdx : stops.indexOf(cur);
-    if (curIdx < 0) curIdx = defaultVisualIdx;
+    const defaultLevel = getDefaultThinkingLevel(supported);
+    const defaultIdx = Math.max(0, defaultLevel ? stops.indexOf(defaultLevel) : 0);
+    const effectiveLevel = resolveEffectiveThinkingLevel(state.currentModel?.thinkingLevel, supported);
+    let curIdx = Math.max(0, effectiveLevel ? stops.indexOf(effectiveLevel) : defaultIdx);
 
     const card = el("div", "thinking-slider-card");
 
     const head = el("div", "thinking-slider-head");
     const spacer = el("span", "thinking-head-spacer");
     spacer.setAttribute("aria-hidden", "true");
-    const valueText = el("span", "thinking-slider-value", cur === null ? "默认" : formatThinkingLabel(cur).text);
+    const valueText = el("span", "thinking-slider-value", formatThinkingLabel(stops[curIdx]).text);
     const resetBtn = el("button", "icon-btn small thinking-reset-btn");
     resetBtn.type = "button";
-    resetBtn.title = "恢复默认强度";
-    resetBtn.setAttribute("aria-label", "恢复默认强度");
+    resetBtn.title = `恢复默认 (${formatThinkingLabel(defaultLevel).text})`;
+    resetBtn.setAttribute("aria-label", resetBtn.title);
     resetBtn.append(makeSvgPaths(["M3 12a9 9 0 1 0 3-6.7L3 8", "M3 3v5h5"], 13));
     head.append(spacer, valueText, resetBtn);
     card.append(head);
@@ -2901,18 +2903,18 @@ function renderModelPopup() {
     range.value = String(curIdx);
     range.setAttribute("aria-label", "思考强度");
 
-    const syncSliderVisual = (idx, isDefault = false) => {
+    const syncSliderVisual = (idx) => {
       const ratio = stops.length > 1 ? idx / (stops.length - 1) : 0;
       sliderWrap.style.setProperty("--ratio", String(ratio));
-      sliderWrap.dataset.atZero = idx === 0 && !isDefault ? "1" : "0";
+      sliderWrap.dataset.atZero = idx === 0 ? "1" : "0";
       const lv = stops[idx];
-      valueText.textContent = isDefault ? "默认" : formatThinkingLabel(lv).text;
-      resetBtn.disabled = isDefault;
+      valueText.textContent = formatThinkingLabel(lv).text;
+      resetBtn.disabled = lv === defaultLevel;
       range.value = String(idx);
     };
-    syncSliderVisual(curIdx, cur === null);
+    syncSliderVisual(curIdx);
 
-    const applyThinkingLevel = async (nextLv, fallbackIdx, fallbackIsDefault) => {
+    const applyThinkingLevel = async (nextLv, fallbackIdx) => {
       const prevLv = state.currentModel?.thinkingLevel ?? null;
       if (state.currentModel) state.currentModel.thinkingLevel = nextLv;
       renderHeaderAndMeta();
@@ -2923,30 +2925,29 @@ function renderModelPopup() {
       } catch (err) {
         if (state.currentModel) state.currentModel.thinkingLevel = prevLv;
         renderHeaderAndMeta();
-        syncSliderVisual(fallbackIdx, fallbackIsDefault);
+        syncSliderVisual(fallbackIdx);
         showToast(`设置失败: ${err?.message || err}`, "error");
       }
     };
 
     range.addEventListener("input", () => {
       const nextIdx = Math.max(0, Math.min(stops.length - 1, Number(range.value) || 0));
-      syncSliderVisual(nextIdx, false);
+      syncSliderVisual(nextIdx);
     });
     range.addEventListener("change", () => {
       const nextIdx = Math.max(0, Math.min(stops.length - 1, Number(range.value) || 0));
       const nextLv = stops[nextIdx];
       const prevIdx = curIdx;
-      const prevDefault = (state.currentModel?.thinkingLevel ?? null) === null;
       curIdx = nextIdx;
-      void applyThinkingLevel(nextLv, prevIdx, prevDefault);
+      void applyThinkingLevel(nextLv, prevIdx);
     });
     resetBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      if ((state.currentModel?.thinkingLevel ?? null) === null) return;
+      if (!defaultLevel || stops[curIdx] === defaultLevel) return;
       const prevIdx = curIdx;
-      curIdx = defaultVisualIdx;
-      syncSliderVisual(defaultVisualIdx, true);
-      void applyThinkingLevel(null, prevIdx, false);
+      curIdx = defaultIdx;
+      syncSliderVisual(defaultIdx);
+      void applyThinkingLevel(defaultLevel, prevIdx);
     });
 
     sliderWrap.append(track, range);
@@ -3006,7 +3007,10 @@ function renderModelPopup() {
         }
         row.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          void selectModelAndThinking(entry, undefined);
+          const defaultLv = Array.isArray(entry.thinkingLevels) && entry.thinkingLevels.length > 0
+            ? getDefaultThinkingLevel(entry.thinkingLevels)
+            : undefined;
+          void selectModelAndThinking(entry, defaultLv);
         });
         groupEl.append(row);
       }

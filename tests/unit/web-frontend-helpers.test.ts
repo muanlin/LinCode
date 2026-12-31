@@ -13,7 +13,9 @@ import {
   buildToolCatalogSections,
   classifyToolAction,
   computeContextUsagePercent,
+  getDefaultThinkingLevel,
   groupPluginTools,
+  resolveEffectiveThinkingLevel,
   sanitizeAccentColor,
   filterModalItems,
   formatAgentUsage,
@@ -229,6 +231,12 @@ test("工具语义归类、聚合摘要与上下文占用圆环计算", () => {
   assert.deepEqual(formatThinkingLabel("max"), { text: "超高", isDefault: false });
   assert.deepEqual(buildThinkingSliderStops(["disabled", "enabled"]), ["disabled", "enabled"]);
   assert.deepEqual(buildThinkingSliderStops(["disabled", "enabled", "high", "low", "max", "medium", "low"]), ["disabled", "low", "medium", "high", "max"]);
+  assert.equal(getDefaultThinkingLevel(["disabled", "enabled", "low", "medium", "high", "max"]), "medium");
+  assert.equal(getDefaultThinkingLevel(["disabled", "enabled"]), "enabled");
+  assert.equal(resolveEffectiveThinkingLevel(null, ["disabled", "enabled", "low", "medium", "high", "max"]), "medium");
+  assert.equal(resolveEffectiveThinkingLevel("enabled", ["disabled", "enabled", "low", "medium", "high", "max"]), "medium");
+  assert.equal(resolveEffectiveThinkingLevel("high", ["disabled", "enabled", "low", "medium", "high", "max"]), "high");
+  assert.equal(resolveEffectiveThinkingLevel("disabled", ["disabled", "enabled", "low", "medium", "high", "max"]), "disabled");
 });
 
 test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失导出与零失效 DOM ID", () => {

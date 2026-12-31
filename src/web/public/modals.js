@@ -3,10 +3,13 @@
  */
 
 import {
+  buildThinkingSliderStops,
   formatAgentUsage,
   formatModelDisplayName,
   formatRelativeTime,
   formatThinkingLabel,
+  getDefaultThinkingLevel,
+  resolveEffectiveThinkingLevel,
   sortSessionsByTime
 } from "./formatters.js";
 import { el, renderSafeMarkdown, showToast } from "./markdown.js";
@@ -144,16 +147,17 @@ export async function openThinkingModal(pushHistory = false) {
     showToast("当前模型不支持调整思考强度");
     return;
   }
-  const choices = [null, ...supported];
-  const cur = state.currentModel?.thinkingLevel ?? null;
+  const choices = buildThinkingSliderStops(supported);
+  const defaultLevel = getDefaultThinkingLevel(supported);
+  const cur = resolveEffectiveThinkingLevel(state.currentModel?.thinkingLevel, supported);
   openModal({
     title: "思考强度",
     subtitle: formatModelDisplayName(state.currentModel?.name ?? ""),
     size: "compact",
     items: choices.map((lv) => ({
-      id: lv ?? "__default__",
+      id: lv,
       label: formatThinkingLabel(lv).text,
-      description: lv === null ? "使用模型默认配置" : undefined,
+      description: lv === defaultLevel ? "默认推荐" : undefined,
       badge: lv === cur ? "✓ 当前" : undefined,
       level: lv
     })),
