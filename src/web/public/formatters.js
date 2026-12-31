@@ -261,39 +261,25 @@ export function formatThinkingLabel(level) {
     case "low": return { text: "低", isDefault: false };
     case "medium": return { text: "中", isDefault: false };
     case "high": return { text: "高", isDefault: false };
-    case "max": return { text: "最高", isDefault: false };
+    case "max": return { text: "超高", isDefault: false };
     default: return { text: "默认", isDefault: true };
   }
 }
 
-const THINKING_STOP_ORDER = {
-  disabled: 0,
-  null: 1,
-  enabled: 2,
-  low: 3,
-  medium: 4,
-  high: 5,
-  max: 6
-};
+const EFFORT_STOP_SEQUENCE = ["disabled", "low", "medium", "high", "max"];
+const TOGGLE_STOP_SEQUENCE = ["disabled", "enabled"];
 
 export function buildThinkingSliderStops(supportedLevels) {
-  const seen = new Set();
-  const list = [null];
-  seen.add("null");
+  const present = new Set();
   if (Array.isArray(supportedLevels)) {
     for (const lv of supportedLevels) {
-      const key = lv === null || lv === undefined ? "null" : String(lv);
-      if (seen.has(key) || !(key in THINKING_STOP_ORDER)) continue;
-      seen.add(key);
-      list.push(key === "null" ? null : key);
+      if (typeof lv === "string") present.add(lv);
     }
   }
-  list.sort((a, b) => {
-    const ka = a === null ? "null" : a;
-    const kb = b === null ? "null" : b;
-    return (THINKING_STOP_ORDER[ka] ?? 99) - (THINKING_STOP_ORDER[kb] ?? 99);
-  });
-  return list;
+  const hasEffort = present.has("low") || present.has("medium") || present.has("high") || present.has("max");
+  const seq = hasEffort ? EFFORT_STOP_SEQUENCE : TOGGLE_STOP_SEQUENCE;
+  const stops = seq.filter((lv) => present.has(lv));
+  return stops.length > 0 ? stops : ["disabled", "low", "medium", "high", "max"];
 }
 
 export function formatArgsPreview(raw) {

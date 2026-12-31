@@ -2682,7 +2682,10 @@ body.reduce-motion *::after {
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 .input-card:focus-within {
-  border-color: var(--accent);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+html[data-theme="light"] .input-card:focus-within {
+  border-color: rgba(15, 23, 42, 0.22);
 }
 
 .attachment-bar {
@@ -3322,8 +3325,8 @@ html[data-theme="light"] .perm-option.is-danger .perm-opt-check {
 
 .model-popup {
   position: absolute;
-  bottom: calc(100% + 10px);
-  right: 14px;
+  bottom: 48px;
+  right: 44px;
   left: auto;
   display: flex;
   flex-direction: row-reverse;
@@ -3346,18 +3349,18 @@ html[data-theme="light"] .perm-option.is-danger .perm-opt-check {
 .model-popup-main.compact { width: 196px; }
 .model-submenu { width: 176px; }
 
-/* ── 思考强度滑动条卡片（Codex 风格） ── */
+/* ── 思考强度滑动条卡片（Codex 比例，无快速模式闪电） ── */
 .thinking-slider-card {
-  width: 248px;
-  padding: 12px 14px 14px;
-  border-radius: 14px;
+  width: 280px;
+  padding: 12px 16px 14px;
+  border-radius: 16px;
   background: var(--bg-modal);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
 }
 .thinking-slider-head {
   width: 100%;
@@ -3366,8 +3369,9 @@ html[data-theme="light"] .perm-option.is-danger .perm-opt-check {
   justify-content: space-between;
   gap: 8px;
 }
-.thinking-slider-icon {
-  color: var(--text-muted);
+.thinking-head-spacer {
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
 }
 .thinking-slider-value {
@@ -3403,28 +3407,30 @@ html[data-theme="light"] .perm-option.is-danger .perm-opt-check {
   --ratio: 0;
   position: relative;
   width: 100%;
-  height: 26px;
-  margin-top: 6px;
+  height: 28px;
+  margin-top: 12px;
   display: flex;
   align-items: center;
 }
 .thinking-slider-track {
   position: relative;
   width: 100%;
-  height: 20px;
+  height: 22px;
   border-radius: 999px;
   background: var(--bg-hover);
-  overflow: hidden;
 }
 .thinking-slider-fill {
   position: absolute;
   left: 0;
   top: 0;
   bottom: 0;
-  width: calc(20px + (100% - 20px) * var(--ratio));
+  width: calc(14px + (100% - 28px) * var(--ratio) + 11px);
   border-radius: 999px;
   background: #2b82f6;
   transition: width 0.08s ease;
+}
+.thinking-slider-wrap[data-at-zero="1"] .thinking-slider-fill {
+  width: 0;
 }
 .thinking-slider-dots {
   position: absolute;
@@ -3434,25 +3440,25 @@ html[data-theme="light"] .perm-option.is-danger .perm-opt-check {
 .thinking-slider-dot {
   position: absolute;
   top: 50%;
-  width: 4px;
-  height: 4px;
+  width: 3px;
+  height: 3px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.48);
+  background: rgba(255, 255, 255, 0.42);
   transform: translate(-50%, -50%);
 }
 html[data-theme="light"] .thinking-slider-dot {
-  background: rgba(15, 23, 42, 0.28);
+  background: rgba(15, 23, 42, 0.26);
 }
 .thinking-slider-thumb {
   position: absolute;
   top: 50%;
-  left: calc((100% - 20px) * var(--ratio));
-  width: 20px;
-  height: 20px;
+  left: calc(14px + (100% - 28px) * var(--ratio));
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-  transform: translateY(-50%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.38);
+  transform: translate(-50%, -50%);
   pointer-events: none;
   transition: left 0.08s ease;
 }
