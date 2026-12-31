@@ -1074,3 +1074,109 @@ export function resolveUpdateProgressView(job) {
         : (job?.phase || "更新已完成");
   return { percent, headline, stepCounter, steps };
 }
+
+export function formatTokenCapacity(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "";
+  if (value >= 1000000) return `${Math.round(value / 1000000)}M`;
+  if (value >= 1000) return `${Math.round(value / 1000)}K`;
+  return String(Math.floor(value));
+}
+
+export function formatModelCapacity(contextWindow, maxOutputTokens) {
+  return [formatTokenCapacity(contextWindow), formatTokenCapacity(maxOutputTokens)]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+export function formatProtocolLabel(api) {
+  switch (api) {
+    case "openai-completions":
+      return "OpenAI 兼容";
+    case "anthropic-messages":
+      return "Anthropic Messages";
+    case "google-generative-ai":
+      return "Gemini API";
+    default:
+      return String(api || "");
+  }
+}
+
+export function formatApiKeyStatus(provider) {
+  if (!provider?.hasApiKey) {
+    return { text: "未配置", configured: false, tone: "" };
+  }
+  if (provider.apiKeySource === "stored") {
+    return { text: "已保存", configured: true, tone: "ok" };
+  }
+  if (provider.apiKeySource === "env") {
+    return { text: "环境变量", configured: true, tone: "ok" };
+  }
+  return { text: "已配置", configured: true, tone: "ok" };
+}
+
+export function resolveProviderModels(provider, allPresets = [], activeSelection = null) {
+  if (!provider || typeof provider.id !== "string") return [];
+  const pid = provider.id;
+  const presetByModelId = new Map();
+  for (const m of Array.isArray(allPresets) ? allPresets : []) {
+    if (!m) continue;
+    const owner = m.providerKind || m.providerId || m.provider;
+    if (owner === pid && typeof m.model === "string" && !presetByModelId.has(m.model)) {
+      presetByModelId.set(m.model, m);
+    }
+  }
+
+  const out = [];
+  const seen = new Set();
+  const rawModels = Array.isArray(provider.models) ? provider.models : [];
+
+  const isModelActive = (modelId, preset) => {
+    if (preset?.active) return true;
+    if (activeSelection && activeSelection.providerId === pid && activeSelection.modelId === modelId) return true;
+    return Boolean(provider.active && provider.activeModelId === modelId);
+  };
+
+  for (const rawModel of rawModels) {
+    if (!rawModel || typeof rawModel.id !== "string") continue;
+    const modelId = rawModel.id;
+    seen.add(modelId);
+    const preset = presetByModelId.get(modelId) ?? null;
+    const displayName =
+      (typeof rawModel.displayName === "string" && rawModel.displayName.trim()) ||
+      formatModelDisplayName(modelId);
+    out.push({
+      presetId: preset?.id || `${pid}/${modelId}`,
+      providerId: pid,
+      modelId,
+      displayName,
+      description: rawModel.description || preset?.description || "",
+      contextWindow: rawModel.contextWindow ?? preset?.contextWindow,
+      maxOutputTokens: rawModel.maxOutputTokens ?? preset?.maxOutputTokens,
+      thinkingLevels: rawModel.thinkingLevels ?? preset?.thinkingLevels ?? [],
+      configured: Boolean(provider.hasApiKey || preset?.configured),
+      active: isModelActive(modelId, preset),
+      presetEntry: preset,
+      rawModel
+    });
+  }
+
+  for (const [modelId, preset] of presetByModelId) {
+    if (seen.has(modelId)) continue;
+    out.push({
+      presetId: preset.id || `${pid}/${modelId}`,
+      providerId: pid,
+      modelId,
+      displayName: formatModelDisplayName(modelId),
+      description: preset.description || "",
+      contextWindow: preset.contextWindow,
+      maxOutputTokens: preset.maxOutputTokens,
+      thinkingLevels: preset.thinkingLevels ?? [],
+      configured: Boolean(provider.hasApiKey || preset.configured),
+      active: isModelActive(modelId, preset),
+      presetEntry: preset,
+      rawModel: null
+    });
+  }
+
+  return out;
+}

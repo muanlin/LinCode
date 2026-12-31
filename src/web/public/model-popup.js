@@ -208,7 +208,7 @@ export function renderModelPopup() {
     const list = el("div", "model-popup-list");
     const groups = new Map();
     for (const entry of configuredModels) {
-      const groupKey = entry.providerLabel || entry.provider || "其他提供商";
+      const groupKey = entry.providerLabel || entry.providerKind || "其他提供商";
       let bucket = groups.get(groupKey);
       if (!bucket) {
         bucket = [];

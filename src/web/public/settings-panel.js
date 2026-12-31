@@ -7,8 +7,16 @@ import { formatModelDisplayName, formatRelativeTime, resolveUpdateProgressView }
 import { createLinCodeLogoSvg, createLinCodeWordmarkSvg, el, renderSafeMarkdown, showToast } from "./markdown.js";
 import { api, post, state } from "./state.js";
 import { renderMaintenanceTab } from "./settings-maintenance.js";
+import {
+  isModelsSubviewOpen,
+  openProviderSubview,
+  renderModelsTab,
+  resetModelsSubview
+} from "./settings-models.js";
 import { resolveUpdaterStatusUrl } from "./updater-client.js";
 const UPDATER_STATUS_RE = /\/api\/plugins\/[^/]+-updater\/status$/;
+
+export { isModelsSubviewOpen };
 
 const THEME_STORAGE_KEY = "lincode-theme";
 const FONT_SIZE_KEY = "lincode-font-size";
@@ -16,7 +24,6 @@ const REDUCE_MOTION_KEY = "lincode-reduce-motion";
 const SAVED_WORKSPACES_KEY = "lincode-saved-workspaces";
 
 let activeTab = "general";
-let expandedProviderId = null;
 let archivedDeleteAllConfirming = false;
 let aboutLoading = false;
 
@@ -113,6 +120,7 @@ function makeSwitch(on, onToggle) {
 }
 
 export function closeSettingsModal() {
+  resetModelsSubview();
   hooks.$("settings-modal")?.classList.add("hidden");
 }
 
@@ -142,7 +150,11 @@ export async function openSettingsModal(initialTab = "general", opts = {}) {
   hooks.togglePermPopup(false);
   hooks.closeModal(false);
   syncPluginSettingsNav();
-  if (opts?.expandProvider) expandedProviderId = opts.expandProvider;
+  if (opts?.expandProvider) {
+    openProviderSubview(opts.expandProvider);
+  } else if (initialTab === "models") {
+    resetModelsSubview();
+  }
   let targetTab = initialTab;
   if (targetTab.startsWith("plugin:")) {
     const sec = (state.settingsSections ?? []).find((s) => s.id === targetTab.slice(7));
@@ -249,141 +261,6 @@ function renderGeneralTab(titleEl, subEl, body) {
     wsBox.append(wsRow);
   }
   body.append(makeSection("工作区", wsBox));
-}
-
-function renderModelsTab(titleEl, subEl, body) {
-  titleEl.textContent = "模型";
-  subEl.textContent = "";
-  const providers = state.modelProviders ?? [];
-  const allModels = state.models ?? [];
-  if (expandedProviderId === null) {
-    const activeModel = allModels.find((m) => m.active);
-    if (activeModel?.provider && providers.some((p) => p.id === activeModel.provider)) {
-      expandedProviderId = activeModel.provider;
-    }
-  }
-  const listWrap = el("div", "provider-accordion-list");
-  if (providers.length === 0) {
-    listWrap.append(el("div", "settings-empty", "暂无模型提供商"));
-  }
-  for (const p of providers) {
-    const isExpanded = expandedProviderId === p.id;
-    const pModels = allModels.filter((m) => m.provider === p.id);
-    const activeInProvider = pModels.find((m) => m.active);
-    const card = el("div", `provider-card${isExpanded ? " expanded" : ""}`);
-    const headRow = el("div", "provider-card-head");
-    const headLeft = el("div", "provider-head-left");
-    headLeft.append(el("span", "provider-name", p.displayName));
-    if (!p.builtin) headLeft.append(el("span", "provider-tag", "自定义"));
-    if (activeInProvider) {
-      headLeft.append(el("span", "provider-active-chip", formatModelDisplayName(activeInProvider.model)));
-    }
-    const keyPill = el(
-      "span",
-      `settings-pill${p.hasApiKey ? " ok" : ""}`,
-      p.hasApiKey ? "已配置" : "未配置"
-    );
-    keyPill.title = p.hasApiKey ? (p.apiKeySource === "stored" ? "API 密钥已保存" : "环境变量") : "尚未配置 API 密钥";
-    headLeft.append(keyPill);
-    const headRight = el("div", "provider-head-actions");
-    headRight.append(el("span", "settings-meta-text", `${pModels.length} 个模型`));
-    headRight.append(makeBtn("ui-btn small", isExpanded ? "收起" : "展开", (ev) => {
-      ev.stopPropagation();
-      expandedProviderId = isExpanded ? "" : p.id;
-      renderSettingsPanel("models");
-    }));
-    if (!p.builtin) {
-      headRight.append(makeBtn("ui-btn small danger", "删除", async (ev) => {
-        ev.stopPropagation();
-        try {
-          await api(`/api/models/providers/${encodeURIComponent(p.id)}`, { method: "DELETE" });
-          showToast(`已删除 ${p.displayName}`);
-          if (expandedProviderId === p.id) expandedProviderId = null;
-          await hooks.refreshModels();
-          renderSettingsPanel("models");
-        } catch (err) { showToast(`删除失败: ${err?.message || err}`, "error"); }
-      }));
-    }
-    headRow.append(headLeft, headRight);
-    headRow.addEventListener("click", () => { expandedProviderId = isExpanded ? "" : p.id; renderSettingsPanel("models"); });
-    card.append(headRow);
-
-    if (isExpanded) {
-      const detail = el("div", "provider-card-body");
-      if (p.apiKeyEnv) {
-        const keySec = el("div", "provider-field");
-        const keyRow = el("div", "provider-key-row");
-        const keyInput = document.createElement("input");
-        keyInput.type = "password";
-        keyInput.className = "ui-input";
-        keyInput.autocomplete = "off";
-        keyInput.placeholder = p.hasApiKey ? (p.maskedApiKey || "••••••••") : `输入 ${p.apiKeyEnv}…`;
-        keyRow.append(keyInput, makeBtn("ui-btn primary small", "保存密钥", async () => {
-          const val = keyInput.value.trim();
-          if (!val) { showToast("请先输入 API 密钥", "error"); return; }
-          try {
-            await post("/api/models/key", { envName: p.apiKeyEnv, apiKey: val });
-            showToast(`已保存 ${p.displayName} API 密钥`);
-            await hooks.refreshModels();
-            await hooks.refreshState();
-            renderSettingsPanel("models");
-          } catch (err) { showToast(`保存失败: ${err?.message || err}`, "error"); }
-        }));
-        keySec.append(el("div", "provider-field-label", "API Key"), keyRow);
-        detail.append(keySec);
-      }
-
-      const modelsSec = el("div", "provider-field");
-      const modelsHead = el("div", "provider-models-head");
-      const acts = el("div", "provider-head-actions");
-      const testRes = el("div", "provider-test-result hidden");
-      if (p.hasApiKey) {
-        const tBtn = makeBtn("ui-btn small", "测试连接", async () => {
-          tBtn.disabled = true; tBtn.textContent = "测试中…";
-          testRes.className = "provider-test-result"; testRes.textContent = "正在验证…";
-          const t0 = performance.now();
-          try {
-            const res = await post("/api/models/discover", { providerId: p.id });
-            testRes.className = "provider-test-result ok";
-            testRes.textContent = `✓ ${Math.round(performance.now() - t0)} ms · ${Array.isArray(res.models) ? res.models.length : 0} 个模型`;
-          } catch (err) {
-            testRes.className = "provider-test-result err";
-            testRes.textContent = `✗ ${err?.message || err}`;
-          } finally { tBtn.disabled = false; tBtn.textContent = "测试连接"; }
-        });
-        acts.append(tBtn);
-      }
-      acts.append(
-        makeBtn("ui-btn small", "同步模型", () => { closeSettingsModal(); void hooks.openDiscoverModal(p, false); }),
-        makeBtn("ui-btn small", "编辑配置", () => { closeSettingsModal(); hooks.openProviderEditorModal(p, false); })
-      );
-      modelsHead.append(el("div", "provider-field-label", `模型列表（${pModels.length}）`), acts);
-      modelsSec.append(modelsHead, testRes);
-
-      const mList = el("div", "provider-model-list");
-      if (pModels.length === 0) mList.append(el("div", "provider-model-empty", "暂无模型"));
-      for (const m of pModels) {
-        const mRow = makeBtn(`provider-model-row${m.active ? " active" : ""}`, "", async () => {
-          if (!p.hasApiKey) { showToast(`请先配置 ${p.displayName} API Key`, "error"); return; }
-          await hooks.selectModelAndThinking(m, undefined);
-          renderSettingsPanel("models");
-        });
-        const mLeft = el("div", "provider-model-left");
-        mLeft.append(el("span", "provider-model-name", formatModelDisplayName(m.model)), el("span", "provider-model-id", m.model));
-        mRow.append(mLeft, el("span", "provider-model-status", m.active ? "✓ 当前" : p.hasApiKey ? "" : "需密钥"));
-        mList.append(mRow);
-      }
-      modelsSec.append(mList);
-      detail.append(modelsSec);
-      card.append(detail);
-    }
-    listWrap.append(card);
-  }
-  body.append(listWrap);
-
-  const footer = el("div", "settings-models-footer");
-  footer.append(makeBtn("ui-btn small", "+ 添加提供商", () => { closeSettingsModal(); hooks.openProviderEditorModal(undefined, false); }));
-  body.append(footer);
 }
 
 function renderArchivedTab(titleEl, subEl, body) {
@@ -688,7 +565,18 @@ export function renderSettingsPanel(tab) {
     if (section) { void renderPluginSettingsPanel(section, titleEl, subEl, body); return; }
   }
   if (tab === "general") { renderGeneralTab(titleEl, subEl, body); return; }
-  if (tab === "models") { renderModelsTab(titleEl, subEl, body); return; }
+  if (tab === "models") {
+    renderModelsTab(titleEl, subEl, body, {
+      makeBtn,
+      makeRow,
+      makeSection,
+      makeSeg,
+      refreshModels: hooks.refreshModels,
+      refreshState: hooks.refreshState,
+      selectModelAndThinking: hooks.selectModelAndThinking
+    });
+    return;
+  }
   if (tab === "archived") { renderArchivedTab(titleEl, subEl, body); return; }
   if (tab === "maintenance") { void renderMaintenanceTab(titleEl, subEl, body, { makeBtn, makeRow, makeSection, makeSeg, makeSwitch }); return; }
 

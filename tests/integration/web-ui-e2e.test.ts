@@ -773,10 +773,27 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
       const createText = await createRes.text();
       assert.equal(createText.includes("sk-local-e2e-secret"), false);
       const created = JSON.parse(createText) as {
-        provider: { id: string; displayName: string; api: string; baseUrl: string; hasApiKey: boolean };
+        provider: { id: string; displayName: string; api: string; baseUrl: string; hasApiKey: boolean; apiKeyEnv?: string };
       };
       assert.equal(created.provider.id, "local-gw");
       assert.equal(created.provider.hasApiKey, true);
+
+      // 0 模型自定义提供商也应支持通过 /api/models/key 保存密钥
+      if (created.provider.apiKeyEnv) {
+        const keyRes = await api("/api/models/key", {
+          method: "POST",
+          body: JSON.stringify({ envName: created.provider.apiKeyEnv, apiKey: "sk-local-e2e-secret" })
+        });
+        assert.equal(keyRes.status, 200);
+      }
+
+      const modelsRes = await api("/api/models");
+      assert.equal(modelsRes.status, 200);
+      const modelsBody = (await modelsRes.json()) as {
+        presets: Array<{ id: string; providerKind: string; model: string }>;
+      };
+      assert.ok(modelsBody.presets.some((p) => p.providerKind === "deepseek"));
+      assert.ok(modelsBody.presets.every((p) => typeof p.providerKind === "string" && p.providerKind.length > 0));
 
       const discoverRes = await api("/api/models/discover", {
         method: "POST",

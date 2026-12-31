@@ -39,6 +39,9 @@ export async function handleModelsRoute(
       current: current
         ? {
             name: current.name,
+            presetId: activeEntry?.id ?? null,
+            providerId: activeEntry?.providerKind ?? null,
+            modelId: activeEntry?.model ?? null,
             thinkingLevel: current.thinkingLevel ?? null,
             supportedThinkingLevels: activeEntry?.thinkingLevels ?? []
           }
@@ -187,7 +190,13 @@ export async function handleModelsRoute(
       throw new HttpError(400, "apiKey 必须是非空字符串");
     }
     const switcher = requireService(deps.modelSwitcher, "模型切换");
-    const allowedEnvNames = new Set(switcher.listEntries().flatMap((e) => e.envNames));
+    const allowedEnvNames = new Set<string>([
+      ...switcher.listEntries().flatMap((e) => e.envNames),
+      ...switcher
+        .listProviders()
+        .flatMap((p) => [p.apiKeyEnv, ...(p.fallbackApiKeyEnvs ?? [])])
+        .filter((name): name is string => typeof name === "string" && name.trim() !== "")
+    ]);
     if (!allowedEnvNames.has(envName)) {
       throw new HttpError(400, `未知或不允许配置的环境变量 '${envName}'`);
     }

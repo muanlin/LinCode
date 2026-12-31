@@ -26,6 +26,9 @@ import {
   extractToolErrorSummary,
   filterModalItems,
   formatAgentUsage,
+  formatApiKeyStatus,
+  formatModelCapacity,
+  formatProtocolLabel,
   overviewTotals,
   formatArgsPreview,
   formatExactTimestamp,
@@ -36,6 +39,7 @@ import {
   isToolExpandable,
   isToolGroupCollapsed,
   mergeSlashCommandLists,
+  resolveProviderModels,
   resolveToolDisplay,
   resolveToolVisibility,
   sortSessionsByTime,
@@ -493,4 +497,58 @@ test("更新进度计算、步骤视图与统一弹窗防冲突契约", () => {
   assert.match(updaterClientCode, /settings-modal/);
   assert.doesNotMatch(updaterClientCode, /function renderUpdateModalBody/);
   assert.doesNotMatch(modalsCode, /function renderUpdateModalBody/);
+});
+
+test("模型适配器纯函数：providerKind 匹配、状态格式化与零折叠静态契约", () => {
+  assert.equal(formatProtocolLabel("openai-completions"), "OpenAI 兼容");
+  assert.equal(formatProtocolLabel("anthropic-messages"), "Anthropic Messages");
+  assert.equal(formatProtocolLabel("google-generative-ai"), "Gemini API");
+  assert.equal(formatProtocolLabel("custom-proto"), "custom-proto");
+
+  assert.deepEqual(formatApiKeyStatus({ hasApiKey: false }), { text: "未配置", configured: false, tone: "" });
+  assert.deepEqual(formatApiKeyStatus({ hasApiKey: true, apiKeySource: "stored" }), { text: "已保存", configured: true, tone: "ok" });
+  assert.deepEqual(formatApiKeyStatus({ hasApiKey: true, apiKeySource: "env" }), { text: "环境变量", configured: true, tone: "ok" });
+
+  assert.equal(formatModelCapacity(1000000, 64000), "1M · 64K");
+  assert.equal(formatModelCapacity(128000, undefined), "128K");
+
+  const provider = {
+    id: "bailian",
+    displayName: "阿里云百炼",
+    hasApiKey: true,
+    apiKeySource: "stored",
+    active: true,
+    activeModelId: "qwen-max",
+    models: [
+      { id: "qwen-plus", displayName: "Qwen Plus", contextWindow: 128000 },
+      { id: "qwen-max", contextWindow: 1000000 }
+    ]
+  };
+  const presets = [
+    { id: "bailian/qwen-max", providerKind: "bailian", model: "qwen-max", configured: true, active: true, description: "旗舰" },
+    { id: "bailian/qwen-plus", providerKind: "bailian", model: "qwen-plus", configured: true, active: false },
+    { id: "bailian/qwen-extra", providerKind: "bailian", model: "qwen-extra", configured: true, active: false },
+    { id: "deepseek/deepseek-flash", providerKind: "deepseek", model: "deepseek-flash", configured: true, active: false }
+  ];
+  const resolved = resolveProviderModels(provider, presets, { providerId: "bailian", modelId: "qwen-max" });
+  assert.deepEqual(
+    resolved.map((m: { modelId: string }) => m.modelId),
+    ["qwen-plus", "qwen-max", "qwen-extra"]
+  );
+  assert.equal(resolved[0].displayName, "Qwen Plus");
+  assert.equal(resolved[0].active, false);
+  assert.equal(resolved[1].active, true);
+  assert.equal(resolved[1].description, "旗舰");
+
+  // 即使 presets 为空，仍应回退展示 provider.models
+  const fallback = resolveProviderModels(provider, [], { providerId: "bailian", modelId: "qwen-max" });
+  assert.equal(fallback.length, 2);
+  assert.equal(fallback[1].active, true);
+
+  const publicDir = resolve(process.cwd(), "src/web/public");
+  const settingsModelsCode = readFileSync(join(publicDir, "settings-models.js"), "utf8");
+  assert.doesNotMatch(settingsModelsCode, /\.innerHTML\s*=/);
+  assert.doesNotMatch(settingsModelsCode, /<details\b/i);
+  assert.doesNotMatch(settingsModelsCode, /m\.provider\s*===/);
+  assert.match(settingsModelsCode, /resolveProviderModels/);
 });
