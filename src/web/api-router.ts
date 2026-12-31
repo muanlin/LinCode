@@ -469,6 +469,26 @@ export function createWebApiHandler(
             }
           : null,
         toolNames: deps.toolRegistry ? deps.toolRegistry.list().map((t) => t.name) : [],
+        toolMeta: deps.toolRegistry
+          ? Object.fromEntries(
+              deps.toolRegistry
+                .list()
+                .filter((t) => t.metadata?.presentation || t.metadata?.readOnly === true)
+                .map((t) => {
+                  const p = t.metadata?.presentation;
+                  return [
+                    t.name,
+                    {
+                      ...(p?.visibility ? { visibility: p.visibility } : {}),
+                      ...(p?.category ? { category: p.category } : {}),
+                      ...(p?.label ? { label: p.label } : {}),
+                      ...(p?.targetKeys ? { targetKeys: p.targetKeys } : {}),
+                      ...(t.metadata?.readOnly === true ? { readOnly: true } : {})
+                    }
+                  ];
+                })
+            )
+          : {},
         contextPressure,
         taskPlan: deps.taskPlanService?.getPlan() ?? null,
         fileDiffs: deps.taskPlanService?.getFileChanges() ?? [],

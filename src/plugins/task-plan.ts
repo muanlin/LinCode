@@ -25,6 +25,7 @@ import {
   extractMutatedPathsFromToolArgs,
   TurnSnapshotManager
 } from "../storage/turn-snapshot.ts";
+import { reconstructTaskPlanFromMessages } from "../storage/task-plan-reconstruct.ts";
 
 const VALID_STEP_STATUSES = new Set<TaskStepStatus>([
   "pending",
@@ -118,7 +119,20 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
           .replace(/^\.\//, "")
           .replace(/\/+$/, "");
 
+      const ensurePlanHydrated = (sid = resolveSid()): void => {
+        const st = getTaskState(sid);
+        if (st.plan.steps.length > 0) return;
+        const session = getSession();
+        if (!session) return;
+        if (session.getSessionId && session.getSessionId() !== sid) return;
+        const rebuilt = reconstructTaskPlanFromMessages(session.getHistory());
+        if (rebuilt) {
+          st.plan = rebuilt;
+        }
+      };
+
       const emitPlan = (sid = resolveSid()): void => {
+        ensurePlanHydrated(sid);
         const snapshot = clonePlan(getTaskState(sid).plan);
         for (const listener of [...planListeners]) {
           try {
@@ -148,7 +162,9 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
 
       const service: TaskPlanService = {
         getPlan(): TaskPlanSnapshot {
-          return clonePlan(getTaskState().plan);
+          const sid = resolveSid();
+          ensurePlanHydrated(sid);
+          return clonePlan(getTaskState(sid).plan);
         },
 
         setPlan(goal: string | undefined, steps: readonly TaskStepItem[]): TaskPlanSnapshot {
@@ -384,6 +400,14 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
         ctx.onDispose(
           tools.register({
             name: "update_plan",
+            metadata: {
+              readOnly: true,
+              presentation: {
+                visibility: "plumbing",
+                category: "plan",
+                label: "更新任务规划"
+              }
+            },
             description:
               "每次更新都必传完整 steps=[{title,status}]，goal 可选。status 使用 pending、in_progress、done、skipped 或 failed。同步侧边栏任务计划。",
             parameters: {

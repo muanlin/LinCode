@@ -13,6 +13,7 @@ import {
   buildThinkingSliderStops,
   buildToolCatalogSections,
   computeContextUsagePercent,
+  deriveHistoricalSubagents,
   getDefaultThinkingLevel,
   resolveEffectiveThinkingLevel,
   sanitizeAccentColor,
@@ -91,6 +92,7 @@ import {
   configureTranscript,
   isProgrammaticScroll,
   loadHistoryIntoEntries,
+  patchLiveToolProgress,
   patchStreamingAssistantText,
   patchStreamingReasoningText,
   renderTranscript,
@@ -580,7 +582,7 @@ function renderSidebar() {
   const subBudgetEl = $("sb-subagents-budget");
   const subListEl = $("sb-subagents-list");
   if (subBlock && subRatio && subBudgetEl && subListEl) {
-    const runs = state.subagents ?? [];
+    const runs = deriveHistoricalSubagents(state.entries, state.subagents, state.sessionId);
     subBlock.classList.toggle("hidden", runs.length === 0);
     if (runs.length > 0) {
       const activeCount = runs.filter((r) => r.status === "running" || r.status === "queued").length;
@@ -1154,6 +1156,9 @@ function saveCurrentSessionSnapshot() {
     fileDiffs: state.fileDiffs ?? [],
     collapsedToolGroups: new Set(state.collapsedToolGroups),
     expandedToolGroups: new Set(state.expandedToolGroups),
+    expandedTurnProcesses: new Set(state.expandedTurnProcesses),
+    expandedPlumbingGroups: new Set(state.expandedPlumbingGroups),
+    expandedDetailBlocks: new Set(state.expandedDetailBlocks),
     draftText
   });
   trimSessionCache();
@@ -1182,6 +1187,9 @@ function restoreSessionSnapshot(sid) {
   state.fileDiffs = snap.fileDiffs ?? [];
   state.collapsedToolGroups = snap.collapsedToolGroups instanceof Set ? new Set(snap.collapsedToolGroups) : new Set();
   state.expandedToolGroups = snap.expandedToolGroups instanceof Set ? new Set(snap.expandedToolGroups) : new Set();
+  state.expandedTurnProcesses = snap.expandedTurnProcesses instanceof Set ? new Set(snap.expandedTurnProcesses) : new Set();
+  state.expandedPlumbingGroups = snap.expandedPlumbingGroups instanceof Set ? new Set(snap.expandedPlumbingGroups) : new Set();
+  state.expandedDetailBlocks = snap.expandedDetailBlocks instanceof Set ? new Set(snap.expandedDetailBlocks) : new Set();
   return true;
 }
 
@@ -1226,6 +1234,7 @@ async function refreshState() {
   state.mode = data.mode || "build";
   state.permissionMode = data.permissionMode || "ask";
   state.toolNames = data.toolNames ?? [];
+  state.toolMeta = data.toolMeta ?? {};
   state.currentModel = data.model;
   state.taskPlan = data.taskPlan ?? { steps: [], updatedAt: "" };
   state.fileDiffs = data.fileDiffs ?? [];
@@ -1854,7 +1863,7 @@ async function setPermissionMode(mode) {
 
 const SSE_EVENTS = [
   "agent:turn:start", "agent:step:start", "agent:reasoning:delta", "agent:text:delta", "agent:step:end",
-  "agent:tool:start", "agent:tool:end", "agent:artifact:created", "agent:question:answered", "agent:turn:steered", "agent:turn:end",
+  "agent:tool:start", "agent:tool:progress", "agent:tool:end", "agent:artifact:created", "agent:question:answered", "agent:turn:steered", "agent:turn:end",
   "web:turn:error", "context:compacted",
   "approval:pending", "approval:resolved",
   "question:pending", "question:resolved",
@@ -1884,7 +1893,10 @@ function getOrCreateBgSnapshot(sid) {
       taskPlan: { steps: [], updatedAt: "" },
       fileDiffs: [],
       collapsedToolGroups: new Set(),
-      expandedToolGroups: new Set()
+      expandedToolGroups: new Set(),
+      expandedTurnProcesses: new Set(),
+      expandedPlumbingGroups: new Set(),
+      expandedDetailBlocks: new Set()
     };
     state.sessionCache.set(sid, snap);
   }
@@ -1951,6 +1963,12 @@ function handleBackgroundSseEvent(name, data, evSid) {
       if (data.usage?.totalTokens) {
         snap.turnStepTokens = (snap.turnStepTokens || 0) + data.usage.totalTokens;
       }
+      if (data.phase) {
+        const target = [...snap.entries].reverse().find(
+          (e) => e.kind === "assistant" && e.step === data.step
+        );
+        if (target) target.phase = data.phase;
+      }
       break;
     case "agent:tool:start": {
       snap.entries = snap.entries.filter((e) => e.kind !== "thinking");
@@ -1962,10 +1980,28 @@ function handleBackgroundSseEvent(name, data, evSid) {
         name: data.name,
         rawArguments: data.rawArguments ?? "",
         argsPreview: formatArgsPreview(data.rawArguments ?? ""),
+        visibility: data.visibility,
+        category: data.category,
+        display: data.display,
+        progress: null,
         status: "running",
         startedAt: Date.now(),
         collapsed: true
       });
+      break;
+    }
+    case "agent:tool:progress": {
+      const target = [...snap.entries].reverse().find((e) => e.kind === "tool" && e.callId === data.callId);
+      if (target) {
+        target.progress = {
+          stage: data.stage,
+          message: data.message,
+          current: data.current,
+          total: data.total,
+          percent: data.percent,
+          elapsedMs: data.elapsedMs
+        };
+      }
       break;
     }
     case "agent:tool:end": {
@@ -1974,6 +2010,14 @@ function handleBackgroundSseEvent(name, data, evSid) {
         target.status = data.ok ? "ok" : "error";
         target.elapsedMs = target.startedAt ? Date.now() - target.startedAt : undefined;
         target.fullOutput = data.fullOutput ?? data.outputPreview ?? "";
+        target.visibility = data.visibility ?? target.visibility;
+        target.category = data.category ?? target.category;
+        target.outcome = data.outcome;
+        target.errorSummary = data.errorSummary;
+        target.progress = null;
+        if (data.display) {
+          target.display = { ...(target.display ?? {}), ...data.display };
+        }
         target.subagentReceipt = parseJsonObject(target.fullOutput)?.subagentReceipt;
         const compact = target.fullOutput.replace(/\r?\n/g, " ⏎ ").trim();
         target.resultPreview = compact.length > 72 ? `${compact.slice(0, 69)}...` : (compact || "done");
@@ -2183,6 +2227,15 @@ function handleSseEvent(name, data) {
         state.turnStepTokens = (state.turnStepTokens || 0) + data.usage.totalTokens;
         renderOverviewTelemetry();
       }
+      if (data.phase) {
+        const target = [...state.entries].reverse().find(
+          (e) => e.kind === "assistant" && e.step === data.step
+        );
+        if (target && target.phase !== data.phase) {
+          target.phase = data.phase;
+          scheduleTranscriptRender();
+        }
+      }
       break;
     }
 
@@ -2196,11 +2249,33 @@ function handleSseEvent(name, data) {
         name: data.name,
         rawArguments: data.rawArguments ?? "",
         argsPreview: formatArgsPreview(data.rawArguments ?? ""),
+        visibility: data.visibility,
+        category: data.category,
+        display: data.display,
+        progress: null,
         status: "running",
         startedAt: Date.now(),
         collapsed: true
       });
       renderTranscript();
+      break;
+    }
+
+    case "agent:tool:progress": {
+      const target = [...state.entries].reverse().find((e) => e.kind === "tool" && e.callId === data.callId);
+      if (target) {
+        target.progress = {
+          stage: data.stage,
+          message: data.message,
+          current: data.current,
+          total: data.total,
+          percent: data.percent,
+          elapsedMs: data.elapsedMs
+        };
+        if (!patchLiveToolProgress(data.callId, target.progress)) {
+          scheduleTranscriptRender();
+        }
+      }
       break;
     }
 
@@ -2210,6 +2285,14 @@ function handleSseEvent(name, data) {
         target.status = data.ok ? "ok" : "error";
         target.elapsedMs = target.startedAt ? Date.now() - target.startedAt : undefined;
         target.fullOutput = data.fullOutput ?? data.outputPreview ?? "";
+        target.visibility = data.visibility ?? target.visibility;
+        target.category = data.category ?? target.category;
+        target.outcome = data.outcome;
+        target.errorSummary = data.errorSummary;
+        target.progress = null;
+        if (data.display) {
+          target.display = { ...(target.display ?? {}), ...data.display };
+        }
         target.subagentReceipt = parseJsonObject(target.fullOutput)?.subagentReceipt;
         const compact = target.fullOutput.replace(/\r?\n/g, " ⏎ ").trim();
         target.resultPreview = compact.length > 72 ? `${compact.slice(0, 69)}...` : (compact || "done");
@@ -3200,7 +3283,7 @@ function updateAgentClocks() {
 function renderAgentRuns() {
   const list = $("ov-agent-runs");
   if (!list) return;
-  const runs = state.subagents ?? [];
+  const runs = deriveHistoricalSubagents(state.entries, state.subagents, state.sessionId);
   const scroll = list.scrollTop;
   list.hidden = !runs.length;
   list.replaceChildren();
@@ -3273,7 +3356,8 @@ function renderOverviewWidget(steps, done, orderedFiles) {
 
   renderAgentRuns();
   const agentsEl = $("ov-agents-count");
-  if (agentsEl) agentsEl.textContent = String((state.subagents ?? []).length);
+  const runs = deriveHistoricalSubagents(state.entries, state.subagents, state.sessionId);
+  if (agentsEl) agentsEl.textContent = String(runs.length);
   renderOverviewTelemetry();
 }
 

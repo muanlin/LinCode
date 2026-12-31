@@ -100,6 +100,49 @@ export interface ToolResult {
   contentParts?: readonly ContentPart[] | undefined;
 }
 
+export type ToolVisibility = "primary" | "secondary" | "plumbing";
+export type ToolActionCategory =
+  | "edit"
+  | "command"
+  | "search"
+  | "agent"
+  | "workflow"
+  | "plan"
+  | "other";
+
+export interface ToolDisplayDetailBlock {
+  readonly label: string;
+  readonly content: string;
+  readonly defaultCollapsed?: boolean | undefined;
+}
+
+export interface ToolDisplaySnapshot {
+  readonly title: string;
+  readonly subtitle?: string | undefined;
+  readonly summary?: string | undefined;
+  readonly detailBlocks?: readonly ToolDisplayDetailBlock[] | undefined;
+}
+
+export interface ToolPresentation {
+  readonly visibility?: ToolVisibility | undefined;
+  readonly category?: ToolActionCategory | undefined;
+  readonly label?: string | undefined;
+  readonly targetKeys?: readonly string[] | undefined;
+  formatStart?(args: Readonly<Record<string, unknown>>): ToolDisplaySnapshot | undefined;
+  formatEnd?(
+    args: Readonly<Record<string, unknown>>,
+    result: ToolResult
+  ): Partial<ToolDisplaySnapshot> | undefined;
+}
+
+export interface ToolProgressUpdate {
+  readonly stage?: string | undefined;
+  readonly message: string;
+  readonly current?: number | undefined;
+  readonly total?: number | undefined;
+  readonly percent?: number | undefined;
+}
+
 export interface ToolMetadata {
   /** 是否纯只读无副作用（供策略与只读子代理参考，无需在多处硬编码工具名白名单） */
   readonly readOnly?: boolean | undefined;
@@ -111,6 +154,8 @@ export interface ToolMetadata {
   readonly group?: { readonly id: string; readonly label: string };
   /** 用于 UI 紧凑面板显示的简短中文/英文摘要 */
   readonly shortDescription?: string | undefined;
+  /** 声明式会话展示契约（标题、副标题、可见性与折叠详情块） */
+  readonly presentation?: ToolPresentation | undefined;
 }
 
 export interface ToolDefinition {

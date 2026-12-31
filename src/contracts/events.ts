@@ -5,8 +5,14 @@
  * 第三方插件可通过 TypeScript 模块扩充（`declare module "lincode/sdk"`）追加自定义事件类型。
  */
 
-import type { ModelProvider, ModelUsage } from "./model.ts";
-import type { ToolArtifact } from "./tool.ts";
+import type { AssistantMessagePhase, ModelProvider, ModelUsage } from "./model.ts";
+import type {
+  ToolActionCategory,
+  ToolArtifact,
+  ToolDisplaySnapshot,
+  ToolOutcome,
+  ToolVisibility
+} from "./tool.ts";
 import type {
   ApprovalUiEvent,
   PermissionPolicyMode,
@@ -38,7 +44,52 @@ export interface LinCodeEventMap {
     error?: string | undefined;
   };
   "agent:step:start": { step: number; sessionId?: string | undefined };
-  "agent:step:end": { step: number; sessionId?: string | undefined; usage?: ModelUsage | undefined };
+  "agent:step:end": {
+    step: number;
+    sessionId?: string | undefined;
+    modelMs?: number | undefined;
+    replyPreview?: string | undefined;
+    toolCallCount?: number | undefined;
+    phase?: AssistantMessagePhase | undefined;
+    usage?: ModelUsage | undefined;
+  };
+  "agent:tool:start": {
+    sessionId?: string | undefined;
+    callId: string;
+    name: string;
+    rawArguments: string;
+    visibility?: ToolVisibility | undefined;
+    category?: ToolActionCategory | undefined;
+    display?: ToolDisplaySnapshot | undefined;
+  };
+  "agent:tool:progress": {
+    sessionId?: string | undefined;
+    callId: string;
+    name: string;
+    stage?: string | undefined;
+    message: string;
+    current?: number | undefined;
+    total?: number | undefined;
+    percent?: number | undefined;
+    elapsedMs: number;
+  };
+  "agent:tool:end": {
+    sessionId?: string | undefined;
+    callId: string;
+    name: string;
+    ok: boolean;
+    executed: boolean;
+    readOnly?: boolean | undefined;
+    durationMs: number;
+    outcome?: ToolOutcome | undefined;
+    outputPreview: string;
+    fullOutput: string;
+    artifactCount?: number | undefined;
+    visibility?: ToolVisibility | undefined;
+    category?: ToolActionCategory | undefined;
+    display?: Partial<ToolDisplaySnapshot> | undefined;
+    errorSummary?: string | undefined;
+  };
   "agent:prompt:built": {
     sessionId?: string | undefined;
     step: number;

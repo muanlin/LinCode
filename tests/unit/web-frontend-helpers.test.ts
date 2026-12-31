@@ -17,6 +17,9 @@ import {
   groupPluginTools,
   resolveEffectiveThinkingLevel,
   sanitizeAccentColor,
+  deriveHistoricalSubagents,
+  extractLegacyDispatchInfo,
+  extractToolErrorSummary,
   filterModalItems,
   formatAgentUsage,
   overviewTotals,
@@ -25,12 +28,15 @@ import {
   formatModelDisplayName,
   formatRelativeTime,
   formatThinkingLabel,
+  groupEntriesIntoTurns,
   isToolExpandable,
   isToolGroupCollapsed,
   mergeSlashCommandLists,
   resolveToolDisplay,
+  resolveToolVisibility,
   sortSessionsByTime,
-  summarizeToolGroup
+  summarizeToolGroup,
+  summarizeTurnProcess
   // @ts-expect-error 纯浏览器 ESM JS 模块，无 .d.ts 声明文件
 } from "../../src/web/public/formatters.js";
 
@@ -294,4 +300,70 @@ test("Web 前端三栏布局契约：左右侧栏解耦且对话流与输入框�
   assert.doesNotMatch(css, /body\.review-tab-overview\s+\.sidebar-resize-handle\.right-handle/);
   assert.doesNotMatch(css, /padding-right:\s*calc\(var\(--sidebar-width\)\s*\+/);
   assert.match(css, /\.timeline\s*\{[^}]*scrollbar-gutter:\s*stable both-edges;/);
+});
+
+test("Turn 三层叙事：commentary/final_answer 分层、plumbing 识别、旧 dispatch 默认折叠与历史 Agents 合并", () => {
+  assert.equal(resolveToolVisibility({ name: "discover_tools" }), "plumbing");
+  assert.equal(resolveToolVisibility({ name: "update_plan" }), "plumbing");
+  assert.equal(resolveToolVisibility({ name: "eda_decision_log" }), "plumbing");
+  assert.equal(resolveToolVisibility({ name: "read_file" }), "secondary");
+  assert.equal(resolveToolVisibility({ name: "edit_file" }), "primary");
+  assert.equal(resolveToolVisibility({ name: "custom_x", visibility: "plumbing" }), "plumbing");
+
+  const legacy = extractLegacyDispatchInfo({
+    name: "eda_design_workflow",
+    rawArguments: JSON.stringify({
+      runId: "6d25e8d8-48b3-4bb2-8be0-54ca516d4b1d",
+      revision: 3,
+      action: "layout-designer",
+      direction: "执行紧凑双层板布局预检"
+    })
+  });
+  assert.ok(legacy);
+  assert.equal(legacy.title, "工作流 · layout-designer");
+  assert.equal(legacy.subtitle, "Rev 3");
+  assert.equal(legacy.detailBlock.defaultCollapsed, true);
+
+  assert.equal(
+    extractToolErrorSummary({ status: "error", fullOutput: "PRE009 间距不足\n详细堆栈..." }),
+    "PRE009 间距不足"
+  );
+
+  const turns = groupEntriesIntoTurns([
+    { kind: "user", text: "做板子" },
+    { kind: "assistant", text: "先检查网表", phase: "commentary" },
+    { kind: "tool", callId: "t1", name: "discover_tools", status: "ok", elapsedMs: 100 },
+    { kind: "tool", callId: "t2", name: "eda_design_workflow", status: "error", elapsedMs: 2000 },
+    { kind: "assistant", text: "最终结论如下", phase: "final_answer" },
+    { kind: "artifact", toolName: "export", artifacts: [{ id: "a1", title: "gerber.zip" }] },
+    { kind: "turn_summary", elapsedMs: 5000, summary: { status: "completed" } }
+  ], false);
+
+  assert.equal(turns.length, 1);
+  assert.equal(turns[0].hasFinalAnswer, true);
+  assert.equal(turns[0].processEntries.length, 3);
+  assert.equal(turns[0].finalEntries.length, 1);
+  assert.equal(turns[0].artifacts.length, 1);
+  assert.equal(turns[0].stats.toolCount, 2);
+  assert.equal(turns[0].stats.plumbingCount, 1);
+  assert.equal(turns[0].stats.errorCount, 1);
+  assert.match(summarizeTurnProcess(turns[0]), /已完成工作过程/);
+  assert.match(summarizeTurnProcess(turns[0]), /2 项操作/);
+  assert.match(summarizeTurnProcess(turns[0]), /1 项异常/);
+
+  const mergedRuns = deriveHistoricalSubagents(
+    [
+      {
+        kind: "tool",
+        subagentUsage: [
+          { runId: "sub-11111111", role: "researcher", backend: "builtin", status: "completed", steps: 2, toolCallsExecuted: 3 },
+          { runId: "sub-22222222", role: "old-run", backend: "builtin", status: "completed", steps: 1, toolCallsExecuted: 1 }
+        ]
+      }
+    ],
+    [{ runId: "sub-22222222", role: "live-run", backend: "builtin", status: "running", steps: 2, toolCallsExecuted: 2, ownerSessionId: "s1" }],
+    "s1"
+  );
+  assert.equal(mergedRuns.length, 2);
+  assert.equal(mergedRuns.find((r: { runId: string }) => r.runId === "sub-22222222").role, "live-run");
 });

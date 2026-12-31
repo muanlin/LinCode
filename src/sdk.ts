@@ -32,8 +32,10 @@ export type {
 } from "./contracts/events.ts";
 
 export { runRoleTurn, type RoleTurnOptions, type RoleTurnResult } from "./runtime/role-turn.ts";
+export { reportToolProgress } from "./runtime/tool-progress.ts";
 
 export type {
+  AssistantMessagePhase,
   ChatMessage,
   ChatRole,
   ContentPart,
@@ -63,19 +65,25 @@ export type {
 export {
   defineRichTool,
   type JsonSchemaObject,
+  type ToolActionCategory,
   type ToolBusinessOutcome,
   type ToolArtifact,
   type ToolArtifactKind,
   type ToolCall,
   type ToolDefinition,
+  type ToolDisplayDetailBlock,
+  type ToolDisplaySnapshot,
   type ToolMetadata,
   ToolOutcomeError,
   type ToolOutcome,
   type ToolOutcomeCategory,
   type ToolOutcomeStatus,
+  type ToolPresentation,
+  type ToolProgressUpdate,
   type ToolResult,
   type ToolRichOutput,
-  type ToolRetryAdvice
+  type ToolRetryAdvice,
+  type ToolVisibility
 } from "./contracts/tool.ts";
 
 export {
