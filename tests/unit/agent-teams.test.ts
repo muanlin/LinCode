@@ -700,3 +700,195 @@ test("agent-teams: 真实 policy-mode 权限分类、Plan/deny-all 拦截与只�
     }
   });
 });
+
+test("agent-teams: 成员业务白名单保留协作基础工具，严格禁止队长越权/他人任务/过期attempt/提示词不一致", async () => {
+  const { resolveMemberToolPolicy } = await import("../../src/plugins/agent-teams/scheduler.ts");
+  const { createModeManagerPlugin } = await import("../../src/plugins/mode-manager.ts");
+  const { createModePolicyPlugin } = await import("../../src/plugins/policy-mode.ts");
+  const { createFilesReadToolPlugin, createFilesWriteToolPlugin, createShellToolPlugin } = await import("../../src/plugins/builtin-tools.ts");
+  const { readFile } = await import("node:fs/promises");
+
+  // 1. 纯策略矩阵校验：业务白名单 + 协作工具并存，但黑名单/队长工具/只读约束始终优先
+  const writerPolicy = resolveMemberToolPolicy({
+    allowedTools: ["write_file", "read_file", "team_create", "team_handle_scope_request"],
+    deniedTools: undefined,
+    writeScope: ["team/a.txt"]
+  });
+  assert.ok(writerPolicy.allowedTools?.includes("write_file"));
+  assert.ok(writerPolicy.allowedTools?.includes("read_file"));
+  assert.ok(writerPolicy.allowedTools?.includes("team_update_task"));
+  assert.ok(writerPolicy.allowedTools?.includes("team_send_message"));
+  assert.ok(writerPolicy.allowedTools?.includes("team_request_scope"));
+  assert.ok(writerPolicy.allowedTools?.includes("team_status"));
+  assert.equal(writerPolicy.allowedTools?.includes("team_create"), false);
+  assert.equal(writerPolicy.allowedTools?.includes("team_handle_scope_request"), false);
+  assert.equal(writerPolicy.canUpdateTask, true);
+  assert.equal(writerPolicy.canRequestScope, true);
+
+  const readOnlyPolicy = resolveMemberToolPolicy({
+    allowedTools: ["read_file", "write_file", "run_command"],
+    deniedTools: ["team_request_scope"],
+    writeScope: []
+  });
+  assert.ok(readOnlyPolicy.allowedTools?.includes("read_file"));
+  assert.ok(readOnlyPolicy.allowedTools?.includes("team_update_task"));
+  assert.equal(readOnlyPolicy.allowedTools?.includes("write_file"), false);
+  assert.equal(readOnlyPolicy.allowedTools?.includes("run_command"), false);
+  assert.equal(readOnlyPolicy.allowedTools?.includes("team_request_scope"), false);
+  assert.equal(readOnlyPolicy.canUpdateTask, true);
+  assert.equal(readOnlyPolicy.canRequestScope, false);
+
+  const noUpdatePolicy = resolveMemberToolPolicy({
+    allowedTools: ["read_file"],
+    deniedTools: ["team_update_task"],
+    writeScope: []
+  });
+  assert.equal(noUpdatePolicy.canUpdateTask, false);
+  assert.equal(noUpdatePolicy.allowedTools?.includes("team_update_task"), false);
+
+  // 2. 真实运行时回归：设置 allowed_tools=["write_file","read_file"] 的成员可正常调用 team_update_task / team_send_message / team_request_scope
+  await withTempDir(async (dir) => {
+    const seenToolNames = new Map<string, string[]>();
+    const seenPrompts = new Map<string, string>();
+    const memberResults: Record<string, string> = {};
+
+    const model: ModelProvider = {
+      name: "r2-whitelist-mock",
+      async complete(req) {
+        const userMsg = req.messages.find((m) => m.role === "user")?.content ?? "";
+        const toolMsgs = req.messages.filter((m) => m.role === "tool");
+        const toolNames = (req.tools ?? []).map((t) => t.name);
+
+        if (userMsg.includes("任务 ID: t1 ")) {
+          seenToolNames.set("t1", toolNames);
+          seenPrompts.set("t1", userMsg);
+          const attemptMatch = /attempt_id=([a-f0-9-]+)/i.exec(userMsg);
+          const attemptId = attemptMatch?.[1] ?? "";
+          if (toolMsgs.length === 0) {
+            return {
+              content: "",
+              finishReason: "tool_calls",
+              toolCalls: [
+                { id: "c1", name: "write_file", rawArguments: JSON.stringify({ path: "team/a.txt", content: "alpha" }) },
+                { id: "c2", name: "write_file", rawArguments: JSON.stringify({ path: "team/outside.txt", content: "bad" }) },
+                { id: "c3", name: "team_update_task", rawArguments: JSON.stringify({ task_id: "t2", attempt_id: attemptId, status: "completed" }) },
+                { id: "c4", name: "team_update_task", rawArguments: JSON.stringify({ task_id: "t1", attempt_id: "stale-attempt", status: "completed" }) },
+                { id: "c5", name: "team_send_message", rawArguments: JSON.stringify({ to: "captain", content: "已完成写入", dedupe_key: "done-t1" }) },
+                { id: "c6", name: "team_request_scope", rawArguments: JSON.stringify({ paths: ["team/extra.txt"], reason: "测试申请" }) },
+                { id: "c7", name: "team_handle_scope_request", rawArguments: JSON.stringify({ request_id: "sr-fake", approve: true }) },
+                { id: "c8", name: "team_update_task", rawArguments: JSON.stringify({ task_id: "t1", attempt_id: attemptId, status: "completed", output: "alpha written", evidence: "ok" }) }
+              ]
+            };
+          }
+          for (const msg of toolMsgs) {
+            if (msg.toolCallId) memberResults[msg.toolCallId] = msg.content;
+          }
+          return { content: "t1 done", finishReason: "stop" };
+        }
+
+        if (userMsg.includes("任务 ID: t2 ")) {
+          seenToolNames.set("t2", toolNames);
+          seenPrompts.set("t2", userMsg);
+          return { content: "t2 done", finishReason: "stop" };
+        }
+
+        return { content: "ok", finishReason: "stop" };
+      }
+    };
+
+    const rt = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    await rt.startAll([
+      {
+        plugin: {
+          id: "test-model",
+          version: "1.0.0",
+          apiVersion: PLUGIN_API_VERSION,
+          provides: [ModelProviderKey, ApprovalPortKey],
+          activate(ctx) {
+            ctx.provide(ModelProviderKey, model);
+            ctx.provide(ApprovalPortKey, { async requestApproval() { return false; } });
+          }
+        }
+      },
+      { plugin: createModeManagerPlugin(), config: { defaultMode: "build", defaultPermission: "allow-all" } },
+      { plugin: createMemorySessionPlugin() },
+      { plugin: createModePolicyPlugin(), config: { rootDir: dir, workspaceStateDir: ".lincode" } },
+      { plugin: createToolsPlugin() },
+      { plugin: createFilesReadToolPlugin(), config: { rootDir: dir } },
+      { plugin: createFilesWriteToolPlugin(), config: { rootDir: dir } },
+      { plugin: createShellToolPlugin(), config: { rootDir: dir, workspaceStateDir: ".lincode" } },
+      { plugin: createBasicContextPlugin() },
+      { plugin: createCommandsPlugin() },
+      { plugin: createSubagentPlugin(), config: { maxConcurrency: 2, maxSharedStepsPerTurn: 16, maxSharedToolCallsPerTurn: 32 } },
+      { plugin: createAgentTeamsPlugin(), config: { rootDir: dir, workspaceStateDir: ".lincode", defaultMaxRetries: 0 } }
+    ]);
+
+    try {
+      await execTool(rt, "team_create", { name: "r2-team" });
+      await execTool(rt, "team_add_member", {
+        name: "agent-a",
+        role: "engineer",
+        allowed_tools: ["write_file", "read_file", "team_create"]
+      });
+      await execTool(rt, "team_add_member", {
+        name: "reviewer",
+        role: "reviewer",
+        allowed_tools: ["read_file", "write_file"],
+        denied_tools: ["team_update_task", "team_request_scope"]
+      });
+      await execTool(rt, "team_create_task", {
+        subject: "写 a.txt",
+        assignee: "agent-a",
+        write_scope: ["team/a.txt"]
+      });
+      await execTool(rt, "team_create_task", {
+        subject: "只读审核",
+        assignee: "reviewer",
+        dependencies: ["t1"],
+        write_scope: []
+      });
+
+      const dispatchRes = await execTool(rt, "team_dispatch", { run_until_blocked: true });
+      assert.equal(dispatchRes.ok, true);
+
+      // agent-a 的工具集保留协作基础工具且排除队长专属工具
+      const t1Tools = seenToolNames.get("t1") ?? [];
+      assert.ok(t1Tools.includes("write_file"));
+      assert.ok(t1Tools.includes("team_update_task"));
+      assert.ok(t1Tools.includes("team_send_message"));
+      assert.ok(t1Tools.includes("team_request_scope"));
+      assert.ok(t1Tools.includes("team_status"));
+      assert.equal(t1Tools.includes("team_create"), false);
+      assert.equal(t1Tools.includes("team_handle_scope_request"), false);
+      assert.match(seenPrompts.get("t1") ?? "", /team_update_task/);
+
+      // reviewer 被显式禁用 team_update_task / team_request_scope 且只读无 write_file，提示词不得再要求调用
+      const t2Tools = seenToolNames.get("t2") ?? [];
+      assert.ok(t2Tools.includes("read_file"));
+      assert.equal(t2Tools.includes("write_file"), false);
+      assert.equal(t2Tools.includes("team_update_task"), false);
+      assert.equal(t2Tools.includes("team_request_scope"), false);
+      assert.doesNotMatch(seenPrompts.get("t2") ?? "", /请调用 team_update_task/);
+      assert.match(seenPrompts.get("t2") ?? "", /未启用 team_update_task/);
+
+      // 校验各项正反调用结果
+      assert.match(memberResults["c1"] ?? "", /成功写入/);
+      assert.match(memberResults["c2"] ?? "", /写入范围拒绝/);
+      assert.match(memberResults["c3"] ?? "", /权限拒绝/);
+      assert.match(memberResults["c4"] ?? "", /attempt_id 已过期或不匹配/);
+      assert.match(memberResults["c5"] ?? "", /已完成写入/);
+      assert.match(memberResults["c6"] ?? "", /pending/);
+      assert.match(memberResults["c7"] ?? "", /无权调用工具|权限拒绝/);
+      assert.match(memberResults["c8"] ?? "", /"status": "completed"/);
+
+      assert.equal(await readFile(join(dir, "team", "a.txt"), "utf8"), "alpha");
+      const status = JSON.parse((await execTool(rt, "team_status", {})).output);
+      assert.equal(status.status, "completed");
+      assert.equal(status.tasks[0].output, "alpha written");
+      assert.equal(status.scopeRequests.length, 1);
+      assert.equal(status.scopeRequests[0].status, "pending");
+    } finally {
+      await rt.shutdown();
+    }
+  });
+});

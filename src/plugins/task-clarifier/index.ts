@@ -32,6 +32,8 @@ import {
   applyBriefDiff,
   buildManualFallbackAnalysis,
   formatBriefForInstruction,
+  mergeFollowUpAnswersIntoBrief,
+  parseQuestionAnswerMessage,
   synthesizeBriefFromAnswers
 } from "./brief.ts";
 import {
@@ -166,6 +168,54 @@ export function createTaskClarifierPlugin(): PluginDefinition<TaskClarifierConfi
       });
       ctx.on<{ oldSessionId?: string }>("session:active-deleted", (ev) => {
         if (ev?.oldSessionId) store.deleteSession(ev.oldSessionId);
+      });
+
+      let followUpQueue: Promise<void> = Promise.resolve();
+      const enqueueFollowUp = (task: () => Promise<void>): Promise<void> => {
+        const next = followUpQueue.then(task, task);
+        followUpQueue = next.catch(() => undefined);
+        return next;
+      };
+
+      // 同步主代理后续发起并经用户真实确认的 question 回答到已确认的任务简报
+      ctx.on<{ sessionId?: string; content: string }>("agent:question:answered", (ev) => {
+        if (!config.watchRevisions || typeof ev?.content !== "string" || !ev.content.trim()) {
+          return undefined;
+        }
+        const sid = activeSid(ev.sessionId);
+        return enqueueFollowUp(async () => {
+          const entry = await store.loadSession(sid);
+          if (!entry.brief || !entry.brief.confirmedByUser) return;
+          const pairs = parseQuestionAnswerMessage(ev.content);
+          if (pairs.length === 0) return;
+
+          const existingKeys = new Set(
+            entry.brief.answers.map(
+              (item) => `${item.question.trim().toLowerCase()}\0${item.answer.trim().toLowerCase()}`
+            )
+          );
+          const fresh = pairs.filter(
+            (pair) => !existingKeys.has(`${pair.question.trim().toLowerCase()}\0${pair.answer.trim().toLowerCase()}`)
+          );
+          if (fresh.length === 0) return;
+
+          const delta = await analyzeRevisionDeltaWithCurrentModel(
+            model,
+            entry.brief,
+            ev.content,
+            ctx.signal,
+            config.analysisTimeoutMs
+          );
+          if (ctx.signal.aborted) return;
+
+          const updated = mergeFollowUpAnswersIntoBrief(entry.brief, fresh, delta);
+          if (!updated) return;
+
+          store.updateSession(sid, { brief: updated });
+          await store.flush();
+          emitBriefUpdated(sid, updated);
+          emitStateChanged(sid);
+        });
       });
 
       const askViaUiEvent = (
@@ -769,9 +819,12 @@ export function createTaskClarifierPlugin(): PluginDefinition<TaskClarifierConfi
       }
 
       ctx.onDispose(() =>
-        store.flush().finally(() => {
-          store.clearMemory();
-        })
+        followUpQueue
+          .catch(() => undefined)
+          .then(() => store.flush())
+          .finally(() => {
+            store.clearMemory();
+          })
       );
     }
   };

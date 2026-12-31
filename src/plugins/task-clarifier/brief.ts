@@ -422,6 +422,133 @@ export function applyBriefDiff(existing: TaskBrief, delta: BriefRevisionDelta): 
   };
 }
 
+export interface ParsedQuestionAnswer {
+  readonly question: string;
+  readonly answer: string;
+}
+
+const IGNORED_ANSWER_RE = /^(?:\(未选择\)|用户取消了提问|未提供回答)/;
+
+/**
+ * 解析 tool-question 产出的 `# Questions` 结构化问答消息。
+ * 非 `# Questions` 格式、空回答或取消占位符一律忽略。
+ */
+export function parseQuestionAnswerMessage(content: string): ParsedQuestionAnswer[] {
+  const trimmed = content.trim();
+  if (!/^#\s*Questions\b/i.test(trimmed)) return [];
+  const body = trimmed.replace(/^#\s*Questions\b[^\r\n]*/i, "").trim();
+  if (!body) return [];
+  const blocks = body.split(/\r?\n\s*\r?\n/);
+  const pairs: ParsedQuestionAnswer[] = [];
+  for (const block of blocks) {
+    const lines = block
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (lines.length < 2) continue;
+    const question = lines[0]!;
+    const answer = lines.slice(1).join("、").trim();
+    if (!question || !answer || IGNORED_ANSWER_RE.test(answer)) continue;
+    pairs.push({ question, answer });
+  }
+  return pairs;
+}
+
+function mergeAnswerRecords(
+  existing: readonly { readonly question: string; readonly answer: string }[],
+  incoming: readonly ParsedQuestionAnswer[]
+): { question: string; answer: string }[] {
+  const out = existing.map((item) => ({ question: item.question, answer: item.answer }));
+  const seen = new Set(out.map((item) => `${item.question.trim().toLowerCase()}\0${item.answer.trim().toLowerCase()}`));
+  for (const pair of incoming) {
+    const key = `${pair.question.trim().toLowerCase()}\0${pair.answer.trim().toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ question: pair.question.trim(), answer: pair.answer.trim() });
+  }
+  return out;
+}
+
+/**
+ * 将后续真实确认的问答增量合并到已有任务简报：
+ * - 若提供了模型差异分析结果 delta，严格按 delta.changed 决定是否更新；
+ * - 否则仅在问答明确命中简报维度关键词时做保守归类，普通无关问答返回 undefined。
+ */
+export function mergeFollowUpAnswersIntoBrief(
+  existing: TaskBrief,
+  pairs: readonly ParsedQuestionAnswer[],
+  delta?: BriefRevisionDelta
+): TaskBrief | undefined {
+  if (!existing.confirmedByUser || pairs.length === 0) return undefined;
+  const existingKeys = new Set(
+    existing.answers.map((item) => `${item.question.trim().toLowerCase()}\0${item.answer.trim().toLowerCase()}`)
+  );
+  const fresh = pairs.filter(
+    (pair) => !existingKeys.has(`${pair.question.trim().toLowerCase()}\0${pair.answer.trim().toLowerCase()}`)
+  );
+  if (fresh.length === 0) return undefined;
+
+  if (delta !== undefined) {
+    if (!delta.changed) return undefined;
+    const updated = applyBriefDiff(existing, delta);
+    return {
+      ...updated,
+      answers: mergeAnswerRecords(existing.answers, fresh)
+    };
+  }
+
+  let goal = existing.goal;
+  let deliverable = existing.deliverable;
+  const addScope: string[] = [];
+  const addConstraints: string[] = [];
+  const addAcceptance: string[] = [];
+  const addOutOfScope: string[] = [];
+  let matchedAny = false;
+
+  for (const pair of fresh) {
+    const q = pair.question.toLowerCase();
+    const a = pair.answer.trim();
+    if (!a) continue;
+    if (/目标|goal/.test(q)) {
+      goal = a;
+      matchedAny = true;
+    } else if (/交付|deliverable|输出形式|输出结果/.test(q)) {
+      deliverable = a;
+      matchedAny = true;
+    } else if (/验收|acceptance|验收标准|验收方式/.test(q)) {
+      addAcceptance.push(a);
+      matchedAny = true;
+    } else if (/约束|限制|运行环境|依赖|离线|规模|隐私|敏感|脱敏|标准库|constraint/.test(q)) {
+      addConstraints.push(a);
+      matchedAny = true;
+    } else if (/明确不做|不包含|不实现|out of scope/.test(q)) {
+      addOutOfScope.push(a);
+      matchedAny = true;
+    } else if (/范围|输入格式|数据格式|处理范围|处理步骤|scope/.test(q)) {
+      addScope.push(a);
+      matchedAny = true;
+    }
+  }
+
+  if (!matchedAny) return undefined;
+
+  return {
+    ...existing,
+    version: existing.version + 1,
+    goal,
+    deliverable,
+    scope: mergeList(existing.scope, addScope),
+    constraints: mergeList(existing.constraints, addConstraints),
+    acceptance: mergeList(existing.acceptance, addAcceptance),
+    outOfScope: mergeList(existing.outOfScope, addOutOfScope),
+    answers: mergeAnswerRecords(existing.answers, fresh),
+    source: "drift",
+    confirmedByUser: true,
+    lastDiffSummary: `根据后续确认问答补充了 ${fresh.length} 项要求`,
+    updatedAt: new Date().toISOString()
+  };
+}
+
 export function formatBriefForInstruction(brief: TaskBrief): string {
   const lines = [
     `[当前会话已确认任务简报 v${brief.version}]`,

@@ -15,6 +15,7 @@ import { beginTaskAttempt, revokeTaskAttempt, type TeamStore, withTeamLock } fro
 import {
   CAPTAIN_NAME,
   CAPTAIN_ONLY_TOOLS,
+  MEMBER_COLLABORATION_TOOLS,
   MUTATING_TOOLS,
   TERMINAL_TASK_STATUSES,
   type AgentTeamsPluginConfig,
@@ -60,6 +61,40 @@ export interface SchedulerHooks {
   readonly onTeamChanged?: (team: TeamState) => void;
   readonly onTaskChanged?: (team: TeamState, task: TeamTask) => void;
   readonly onMessageSent?: (team: TeamState, messageId: string, from: string, to: string, kind: string) => void;
+}
+
+interface MemberToolPolicy {
+  readonly allowedTools?: readonly string[] | undefined;
+  readonly deniedTools: readonly string[];
+  readonly canUpdateTask: boolean;
+  readonly canRequestScope: boolean;
+}
+
+/**
+ * 合并成员业务工具白名单与团队协作基础工具，始终保持队长专属工具、显式黑名单
+ * 及只读任务的写操作限制优先级最高。
+ */
+export function resolveMemberToolPolicy(ticket: Pick<DispatchTicket, "allowedTools" | "deniedTools" | "writeScope">): MemberToolPolicy {
+  const deniedSet = new Set<string>([
+    ...CAPTAIN_ONLY_TOOLS,
+    ...(ticket.deniedTools ?? []),
+    ...(ticket.writeScope.length === 0 ? MUTATING_TOOLS : [])
+  ]);
+  const allowedTools = ticket.allowedTools
+    ? [...new Set([...ticket.allowedTools, ...MEMBER_COLLABORATION_TOOLS])].filter(
+        (name) => !deniedSet.has(name)
+      )
+    : undefined;
+  const allowSet = allowedTools ? new Set(allowedTools) : undefined;
+  const isAvailable = (toolName: string): boolean =>
+    !deniedSet.has(toolName) && (allowSet === undefined || allowSet.has(toolName));
+
+  return {
+    ...(allowedTools !== undefined ? { allowedTools } : {}),
+    deniedTools: [...deniedSet],
+    canUpdateTask: isAvailable("team_update_task"),
+    canRequestScope: isAvailable("team_request_scope")
+  };
 }
 
 export class TeamScheduler {
@@ -113,7 +148,7 @@ export class TeamScheduler {
     return lines.join("\n");
   }
 
-  private async buildMemberPrompt(team: TeamState, ticket: DispatchTicket): Promise<string> {
+  private async buildMemberPrompt(team: TeamState, ticket: DispatchTicket, toolPolicy: MemberToolPolicy): Promise<string> {
     const depSummary = this.buildDependencySummary(team, {
       id: ticket.taskId,
       subject: ticket.subject,
@@ -144,7 +179,7 @@ export class TeamScheduler {
       `任务 ID: ${ticket.taskId} — ${ticket.subject}`,
       `尝试编号: attempt=${ticket.attempt}, attempt_id=${ticket.attemptId}`,
       ticket.writeScope.length > 0
-        ? `允许写入范围: ${ticket.writeScope.join(", ")}（超出范围将被拦截，如需扩展请调用 team_request_scope）`
+        ? `允许写入范围: ${ticket.writeScope.join(", ")}（超出范围将被拦截${toolPolicy.canRequestScope ? "，如需扩展请调用 team_request_scope" : ""}）`
         : "写入权限: 只读任务（禁止修改工作区文件）"
     ];
     if (ticket.description) parts.push(`\n任务说明:\n${ticket.description}`);
@@ -165,7 +200,9 @@ export class TeamScheduler {
       );
     }
     parts.push(
-      `\n完成后请调用 team_update_task（携带 task_id="${ticket.taskId}"、attempt_id="${ticket.attemptId}"、status="completed" 或 "failed"、output 与验收 evidence）；若无法继续请在最终回复中给出明确结果与证据。`
+      toolPolicy.canUpdateTask
+        ? `\n完成后请调用 team_update_task（携带 task_id="${ticket.taskId}"、attempt_id="${ticket.attemptId}"、status="completed" 或 "failed"、output 与验收 evidence）；若无法继续请在最终回复中给出明确结果与证据。`
+        : `\n完成后请在最终回复中给出明确结果与验收 evidence（当前工具集未启用 team_update_task）。`
     );
     return parts.join("\n");
   }
@@ -231,19 +268,14 @@ export class TeamScheduler {
     let stoppedReason: string | undefined;
     const results = await Promise.all(
       tickets.map(async (ticket) => {
-        const prompt = await this.buildMemberPrompt(teamSnapshot, ticket);
+        const toolPolicy = resolveMemberToolPolicy(ticket);
+        const prompt = await this.buildMemberPrompt(teamSnapshot, ticket, toolPolicy);
         const controller = new AbortController();
         const ctrlKey = `${teamId}:${ticket.taskId}:${ticket.attemptId}`;
         this.activeControllers.set(ctrlKey, controller);
         const combinedSignal = signal
           ? AbortSignal.any([signal, controller.signal])
           : controller.signal;
-
-        const deniedSet = new Set<string>([
-          ...CAPTAIN_ONLY_TOOLS,
-          ...(ticket.deniedTools ?? []),
-          ...(ticket.writeScope.length === 0 ? MUTATING_TOOLS : [])
-        ]);
 
         const execCtx: MemberExecutionContext = {
           teamId,
@@ -266,8 +298,8 @@ export class TeamScheduler {
                 mode: "isolated",
                 backend: ticket.backend,
                 allowNestedSpawn: false,
-                ...(ticket.allowedTools ? { allowedTools: ticket.allowedTools } : {}),
-                deniedTools: [...deniedSet]
+                ...(toolPolicy.allowedTools ? { allowedTools: toolPolicy.allowedTools } : {}),
+                deniedTools: [...toolPolicy.deniedTools]
               },
               combinedSignal
             )

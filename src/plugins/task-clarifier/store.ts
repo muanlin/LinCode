@@ -11,8 +11,11 @@ import type { ClarifierMode, ClarifierSessionPrefs, TaskBrief } from "../../cont
 export interface ClarifierSessionEntry extends ClarifierSessionPrefs {
   readonly sessionId: string;
   readonly brief?: TaskBrief | undefined;
+  readonly briefHistory?: readonly TaskBrief[] | undefined;
   readonly updatedAt: string;
 }
+
+const MAX_BRIEF_HISTORY = 20;
 
 const VALID_MODES = new Set<ClarifierMode>(["off", "manual", "smart"]);
 const RETRYABLE_CODES = new Set(["EPERM", "EACCES", "EBUSY", "EEXIST", "ENOTEMPTY"]);
@@ -179,12 +182,18 @@ export class ClarifierStore {
       if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
         const r = raw as Record<string, unknown>;
         const brief = parseTaskBrief(r["brief"]);
+        const rawHistory = Array.isArray(r["briefHistory"]) ? r["briefHistory"] : [];
+        const briefHistory = rawHistory
+          .map((item) => parseTaskBrief(item))
+          .filter((item): item is TaskBrief => item !== undefined)
+          .slice(-MAX_BRIEF_HISTORY);
         const entry: ClarifierSessionEntry = {
           sessionId,
           skipClarify: r["skipClarify"] === true,
           onceArmed: r["onceArmed"] === true,
           intentHandled: r["intentHandled"] === true,
           ...(brief !== undefined ? { brief } : {}),
+          ...(briefHistory.length > 0 ? { briefHistory } : {}),
           updatedAt: typeof r["updatedAt"] === "string" ? r["updatedAt"] : new Date().toISOString()
         };
         this.sessions.set(sessionId, entry);
@@ -208,12 +217,21 @@ export class ClarifierStore {
     const current = this.getSession(sessionId);
     const hasBriefKey = Object.prototype.hasOwnProperty.call(patch, "brief");
     const nextBrief = hasBriefKey ? patch.brief : current.brief;
+    let nextHistory = current.briefHistory;
+    if (hasBriefKey) {
+      if (nextBrief === undefined) {
+        nextHistory = undefined;
+      } else if (current.brief && current.brief.version !== nextBrief.version) {
+        nextHistory = [...(current.briefHistory ?? []), current.brief].slice(-MAX_BRIEF_HISTORY);
+      }
+    }
     const next: ClarifierSessionEntry = {
       sessionId,
       skipClarify: patch.skipClarify ?? current.skipClarify,
       onceArmed: patch.onceArmed ?? current.onceArmed,
       intentHandled: patch.intentHandled ?? current.intentHandled,
       ...(nextBrief !== undefined ? { brief: nextBrief } : {}),
+      ...(nextHistory && nextHistory.length > 0 ? { briefHistory: nextHistory } : {}),
       updatedAt: new Date().toISOString()
     };
     this.sessions.set(sessionId, next);

@@ -57,6 +57,7 @@ async function setupRuntime(
   options: {
     clarifierConfig?: Record<string, unknown>;
     onQuestion?: (ev: QuestionUiEvent) => void;
+    onEmitReady?: (emit: (event: string, payload: unknown) => Promise<void>) => void;
   } = {}
 ): Promise<PluginRuntime> {
   const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
@@ -71,6 +72,9 @@ async function setupRuntime(
           ctx.provide(ModelProviderKey, model);
           if (options.onQuestion) {
             ctx.on<QuestionUiEvent>("ui:question:request", options.onQuestion);
+          }
+          if (options.onEmitReady) {
+            options.onEmitReady((event, payload) => ctx.emit(event, payload));
           }
         }
       }
@@ -455,8 +459,12 @@ test("task-clarifier: 重启后恢复模式与已确认任务简报", async () =
       return { content: "ok", finishReason: "stop" };
     });
 
+    let emitEvent!: (event: string, payload: unknown) => Promise<void>;
     const rt1 = await setupRuntime(dir, provider, {
       clarifierConfig: { confirmBrief: false },
+      onEmitReady(emit) {
+        emitEvent = emit;
+      },
       onQuestion(ev) {
         ev.claim?.();
         ev.respond([["JSON"], ["确认并生成任务简报"]]);
@@ -591,8 +599,12 @@ test("task-clarifier: 5题完整作答简报保留所有维度，半途不完整
       return { content: "已按完整简报执行", finishReason: "stop" };
     });
 
+    let emitEvent!: (event: string, payload: unknown) => Promise<void>;
     const rt1 = await setupRuntime(dir, provider, {
       clarifierConfig: { confirmBrief: false },
+      onEmitReady(emit) {
+        emitEvent = emit;
+      },
       onQuestion(ev) {
         callIdx += 1;
         assert.equal(ev.request.questions.length, 5);
@@ -659,6 +671,189 @@ test("task-clarifier: 5题完整作答简报保留所有维度，半途不完整
       assert.equal(res.status, "completed");
       assert.equal(askCount, 2);
       assert.equal(rt2.getService(TaskClarifierServiceKey).getBrief(), undefined);
+    } finally {
+      await rt2.shutdown();
+    }
+  });
+});
+
+test("task-clarifier: 后续真实 question 回答增量更新简报版本、约束与历史，并忽略无关或取消问答", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { parseQuestionAnswerMessage, mergeFollowUpAnswersIntoBrief } = await import(
+    "../../src/plugins/task-clarifier/brief.ts"
+  );
+
+  // 1. 解析器正反例
+  assert.deepEqual(
+    parseQuestionAnswerMessage("# Questions\n\n运行环境？\n纯标准库、离线运行\n\n跳过题？\n(未选择)"),
+    [{ question: "运行环境？", answer: "纯标准库、离线运行" }]
+  );
+  assert.deepEqual(parseQuestionAnswerMessage("普通用户消息，不是提问结果"), []);
+  assert.deepEqual(parseQuestionAnswerMessage("# Questions\n\n任意问题\n用户取消了提问（Esc 关闭），未提供回答。"), []);
+
+  // 2. 无关问答（delta.changed=false）不升级版本
+  const baseBrief = {
+    sessionId: "s-unit",
+    version: 1,
+    originalRequest: "做一个工具",
+    goal: "整理实验数据",
+    deliverable: "JSON 报告",
+    scope: [],
+    constraints: [],
+    acceptance: ["仅确认需求简报"],
+    outOfScope: [],
+    assumptions: [],
+    answers: [{ question: "输出形式？", answer: "JSON 报告" }],
+    source: "answers" as const,
+    confirmedByUser: true,
+    updatedAt: "2026-12-31T00:00:00.000Z"
+  };
+  assert.equal(
+    mergeFollowUpAnswersIntoBrief(
+      baseBrief,
+      [{ question: "回复语气偏好？", answer: "简洁" }],
+      { changed: false, diffSummary: "" }
+    ),
+    undefined
+  );
+  assert.equal(
+    mergeFollowUpAnswersIntoBrief(baseBrief, [{ question: "回复语气偏好？", answer: "简洁" }], undefined),
+    undefined
+  );
+
+  // 3. 完整运行时链路：R2 场景（v1 -> v2 -> v3 + 重启恢复 + 会话隔离）
+  await withTempDir(async (dir) => {
+    const analyzeJson = JSON.stringify({
+      understanding: "离线整理实验数据",
+      needClarify: true,
+      reason: "关键维度未决",
+      highValueGaps: ["deliverable", "acceptance"],
+      draftGoal: "整理实验数据并输出 brief.txt",
+      draftDeliverable: "JSON 报告",
+      defaultAssumptions: [],
+      questions: [
+        { header: "输入格式", question: "实验数据主要以什么格式输入？", multiple: false, options: [{ label: "JSON / 文本日志" }] },
+        { header: "输出形式", question: "整理后的结果希望以什么形式输出？", multiple: false, options: [{ label: "清洗后的表格文件、结构化报告 / JSON" }] },
+        { header: "处理范围", question: "数据整理需要覆盖哪些处理步骤？", multiple: false, options: [{ label: "清洗 + 字段标准化与缺失处理" }] },
+        { header: "验收方式", question: "如何验收整理结果是否符合预期？", multiple: false, options: [{ label: "仅确认需求简报" }] }
+      ]
+    });
+
+    let revisionStep = 0;
+    const { provider } = createScriptedModel((req) => {
+      const sys = req.messages.find((m) => m.role === "system")?.content ?? "";
+      if (sys.includes("需求澄清判断器")) {
+        return { content: analyzeJson, finishReason: "stop" };
+      }
+      if (sys.includes("任务简报差异分析器")) {
+        revisionStep += 1;
+        if (revisionStep === 1) {
+          return {
+            content: JSON.stringify({
+              changed: true,
+              diffSummary: "补充数据规模与离线纯标准库约束",
+              addConstraints: ["小批量、无敏感信息", "纯标准库、离线运行"]
+            }),
+            finishReason: "stop"
+          };
+        }
+        if (revisionStep === 2) {
+          return { content: JSON.stringify({ changed: false, diffSummary: "" }), finishReason: "stop" };
+        }
+        // 模拟模型不可用：触发保守关键词回退
+        return { content: "invalid-json", finishReason: "stop" };
+      }
+      return { content: "ok", finishReason: "stop" };
+    });
+
+    let emitEvent!: (event: string, payload: unknown) => Promise<void>;
+    const rt1 = await setupRuntime(dir, provider, {
+      clarifierConfig: { confirmBrief: false },
+      onEmitReady(emit) {
+        emitEvent = emit;
+      },
+      onQuestion(ev) {
+        ev.respond([
+          ["JSON / 文本日志"],
+          ["清洗后的表格文件、结构化报告 / JSON"],
+          ["清洗 + 字段标准化与缺失处理"],
+          ["仅确认需求简报"],
+          ["确认并生成任务简报"]
+        ]);
+      }
+    });
+
+    try {
+      const runner = rt1.getService(AgentRunnerKey);
+      const session = rt1.getService(SessionServiceKey);
+      const clarifier = rt1.getService(TaskClarifierServiceKey);
+      const sid = session.getSessionId?.() ?? "default";
+
+      await runner.runTurn("做一个实验数据整理小工具，仅写 brief.txt");
+      assert.equal(clarifier.getBrief(sid)?.version, 1);
+      assert.deepEqual(clarifier.getBrief(sid)?.constraints, []);
+
+      // 补问 1：命中数据规模与运行环境约束 -> 升级为 v2，保留全部 6 条问答
+      await emitEvent("agent:question:answered", {
+        sessionId: sid,
+        content:
+          "# Questions\n\n输入数据的规模与隐私边界如何？这决定「限制」维度里的分块策略与脱敏要求。\n小批量、无敏感信息\n\n运行环境与依赖限制希望怎么约定？\n纯标准库、离线运行"
+      });
+      const v2 = clarifier.getBrief(sid);
+      assert.ok(v2);
+      assert.equal(v2.version, 2);
+      assert.deepEqual(v2.constraints, ["小批量、无敏感信息", "纯标准库、离线运行"]);
+      assert.equal(v2.answers.length, 6);
+      assert.equal(v2.deliverable, "清洗后的表格文件、结构化报告 / JSON");
+
+      // 补问 2：无关问答 -> 维持 v2 不变
+      await emitEvent("agent:question:answered", {
+        sessionId: sid,
+        content: "# Questions\n\n需要用表格还是列表排版回复？\n表格"
+      });
+      assert.equal(clarifier.getBrief(sid)?.version, 2);
+
+      // 补问 3：另一会话无已确认简报 -> 严格隔离，不受影响
+      await emitEvent("agent:question:answered", {
+        sessionId: "other-session",
+        content: "# Questions\n\n运行环境限制？\n纯离线"
+      });
+      assert.equal(clarifier.getBrief("other-session"), undefined);
+
+      // 补问 4：模型差异分析返回无效 JSON 时回退到保守关键词归类 -> 升级为 v3
+      await emitEvent("agent:question:answered", {
+        sessionId: sid,
+        content: "# Questions\n\n是否还有其他明确不做的内容？\n不提供 Web 界面"
+      });
+      const v3 = clarifier.getBrief(sid);
+      assert.ok(v3);
+      assert.equal(v3.version, 3);
+      assert.deepEqual(v3.outOfScope, ["不提供 Web 界面"]);
+      assert.equal(v3.answers.length, 7);
+
+      // 校验磁盘持久化包含 briefHistory (v1, v2)
+      const persisted = JSON.parse(await readFile(join(dir, ".lincode", "clarifier", `${sid}.json`), "utf8")) as {
+        brief?: { version: number };
+        briefHistory?: { version: number }[];
+      };
+      assert.equal(persisted.brief?.version, 3);
+      assert.deepEqual(
+        persisted.briefHistory?.map((b) => b.version),
+        [1, 2]
+      );
+    } finally {
+      await rt1.shutdown();
+    }
+
+    // 4. 重启恢复验证
+    const rt2 = await setupRuntime(dir, provider, { clarifierConfig: { confirmBrief: false } });
+    try {
+      const recovered = rt2.getService(TaskClarifierServiceKey).getBrief("default");
+      assert.ok(recovered);
+      assert.equal(recovered.version, 3);
+      assert.deepEqual(recovered.constraints, ["小批量、无敏感信息", "纯标准库、离线运行"]);
+      assert.deepEqual(recovered.outOfScope, ["不提供 Web 界面"]);
+      assert.equal(recovered.answers.length, 7);
     } finally {
       await rt2.shutdown();
     }

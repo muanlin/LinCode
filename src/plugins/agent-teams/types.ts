@@ -29,6 +29,14 @@ export const CAPTAIN_ONLY_TOOLS: readonly string[] = [
   "team_handle_scope_request"
 ];
 
+/** 团队成员在自身身份、任务与有效 attempt_id 范围内协作所需的基础工具 */
+export const MEMBER_COLLABORATION_TOOLS: readonly string[] = [
+  "team_update_task",
+  "team_send_message",
+  "team_request_scope",
+  "team_status"
+];
+
 export const MUTATING_TOOLS: readonly string[] = [
   "write_file",
   "edit_file",
