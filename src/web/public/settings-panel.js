@@ -6,12 +6,13 @@
 import { formatModelDisplayName, resolveUpdateProgressView } from "./formatters.js";
 import { createLinCodeLogoSvg, createLinCodeWordmarkSvg, el, renderSafeMarkdown, showToast } from "./markdown.js";
 import { api, post, state } from "./state.js";
+import { resolveUpdaterStatusUrl } from "./updater-client.js";
+const UPDATER_STATUS_RE = /\/api\/plugins\/[^/]+-updater\/status$/;
 
 const THEME_STORAGE_KEY = "lincode-theme";
 const FONT_SIZE_KEY = "lincode-font-size";
 const REDUCE_MOTION_KEY = "lincode-reduce-motion";
 const SAVED_WORKSPACES_KEY = "lincode-saved-workspaces";
-const UPDATER_STATUS_RE = /\/api\/plugins\/[^/]+-updater\/status$/;
 
 let activeTab = "general";
 let expandedProviderId = null;
@@ -65,14 +66,6 @@ export function configureSettingsPanel(cfg = {}) {
 
 export function getActiveSettingsTab() {
   return activeTab;
-}
-
-function resolveUpdaterStatusUrl() {
-  const sections = Array.isArray(state.settingsSections) ? state.settingsSections : [];
-  const match = sections.find((s) => s && typeof s.statusApiPath === "string" && UPDATER_STATUS_RE.test(s.statusApiPath));
-  if (!match) return null;
-  const base = match.statusApiPath.replace(/\/status$/, "");
-  return `${base}/status`;
 }
 
 function makeBtn(cls, text, onClick, title) {

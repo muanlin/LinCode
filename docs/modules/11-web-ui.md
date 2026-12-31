@@ -19,8 +19,8 @@
   - [web-ui.ts](../../src/plugins/web-ui.ts)（`createWebUiPlugin`：配置校验、事件订阅广播、生命周期管理）
 - **前端 SPA（原生 ESM，零依赖）**：
   - [index.html](../../src/web/public/index.html)（TUI-Twin 双态视图、原地 `PromptDock`、居中模态弹窗与会话抽屉骨架）
-  - [styles.css](../../src/web/public/styles.css)（对齐 `cli-tui` 配色与等宽终端布局，Plan 蓝 / Build 紫）
-  - [formatters.js](../../src/web/public/formatters.js) / [markdown.js](../../src/web/public/markdown.js) / [modal-engine.js](../../src/web/public/modal-engine.js) / [modals.js](../../src/web/public/modals.js) / [prompt-dock.js](../../src/web/public/prompt-dock.js) / [transcript.js](../../src/web/public/transcript.js) / [state.js](../../src/web/public/state.js) / [app.js](../../src/web/public/app.js)（纯函数格式化、零 `innerHTML` DOM/Markdown 与富产物/一键下载卡片渲染、支持复选框/多选与表单字段的通用弹窗引擎、业务弹窗集合含模型提供商管理/模型发现选择器/`/init` 与 `/help`、交互组件 `PromptDock`、对话流与工具分组渲染、状态与 REST/SSE 订阅、`/` 与 `@file` 自动补全、按钮/拖拽/`Ctrl+V` 贴图附件）
+  - `src/web/public/styles/`（`tokens.css` / `layout.css` / `plugins.css` / `chat.css` / `composer.css` / `settings.css` / `overlays.css`，按原级联顺序拆分并在 `index.html` 中并行引入）
+  - [app.js](../../src/web/public/app.js)（主编排与启动入口）及按职责拆分的原生 ESM 模块：`composer.js`、`formatters.js`、`markdown.js`、`modal-engine.js`、`modals.js`、`model-popup.js`、`plugins-page.js`、`prompt-dock.js`、`sessions-drawer.js`、`settings-panel.js`、`sidebar-review.js`、`sse-client.js`、`state.js`、`transcript.js`、`updater-client.js`（零 `innerHTML` 渲染）
 - **配置预设**：[default-web.yaml](../../configs/default-web.yaml)、[mock-web.yaml](../../configs/mock-web.yaml)
 - **测试文件**：
   - [web-security.test.ts](../../tests/unit/web-security.test.ts)
@@ -44,7 +44,7 @@
    - 除 `GET /api/health` 与静态资源外全部端点需 `Authorization: Bearer <token>`（`crypto.timingSafeEqual` 恒定时间比对）；`/api/events` 例外改用一次性 SSE 票据（30s TTL、单次消费）。
    - `allowRemote === false`（默认）时 Host 头必须匹配回环地址（防 DNS Rebinding）；携带 `Origin` 头必须精确匹配允许来源（防 CSRF）；非回环绑定必须显式 `allowRemote: true` 且提供长度 >= 32 的固定令牌。
    - 令牌经启动横幅 `#token=` 传递，前端存入 `sessionStorage` 后立即 `history.replaceState` 抹除地址栏；日志、错误与 `/api/health` 绝不包含令牌；`model:switched` 事件脱敏后才广播（原始载荷含 provider 实例）。
-   - 请求体限流（默认 256 KB，超出 `413`）；静态资源仅允许 `index.html` / `styles.css` / `app.js` / `formatters.js` / `markdown.js` / `modal-engine.js` / `modals.js` / `prompt-dock.js` / `state.js` / `transcript.js` / `favicon.svg` 固定白名单，严禁拼接用户输入路径。
+   - 请求体限流（默认 256 KB，超出 `413`）；静态资源仅允许 `api-router.ts` `STATIC_FILES` 固定白名单（含 `index.html`、`styles/*.css`、各前端 `.js` 模块与 `favicon.svg`），严禁拼接用户输入路径。
    - **桌面宿主模式（`LINCODE_DESKTOP_HOST=1`）**：令牌由宿主通过子进程环境变量 `LINCODE_WEB_TOKEN` 传入，不写入 stdout/日志/URL；后端向 stdout 输出不含令牌的 `LINCODE_DESKTOP_READY` JSON 握手行，WebView2 经受控 `window.chrome.webview` 消息通道完成自动鉴权；监听 `stdin` EOF 优雅停机。`model-manager` 监听 `~/.lincode/models.json` 与 `credentials.json` 外部变更并经 SSE 广播 `models:updated` 自动刷新前端。
 4. **前端 XSS 防线**：所有模型输出、工具参数、文件路径与 Diff 一律 `textContent` / `createElement` 渲染，严禁对不可信内容拼接 `innerHTML`（防 Prompt Injection 窃取 Bearer Token）。
 5. **并发与边界**。同一会话内禁止并发回合（冲突返回 `409`），不同会话间允许在回合执行中切换会话、新建会话并独立运行（`GET /api/state` 与 `GET /api/sessions` 返回 `runningSessionIds`、`pendingApprovalSessionIds`、`pendingQuestionSessionIds`）。左侧会话列表严格按 `updatedAt` 倒序排列并展示相对时间标签（`刚刚`/`5m`/`15h`/`2d`），切换会话不打乱顺序。Body、Query 和路径参数以 `unknown` 接收并运行时收窄。SSE 心跳定时器调用 `unref`，客户端写入异常时移除该连接。

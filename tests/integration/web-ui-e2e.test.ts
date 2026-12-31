@@ -625,17 +625,38 @@ describe("P16 端到端集成测试 (真实 HTTP + SSE + Web 审批写入 + 会�
 
       // P22/P25/P27: 校验拆分的静态 ESM 模块白名单、/api/hooks 与 /api/files 端点
       for (const assetPath of [
+        "/composer.js",
         "/formatters.js",
         "/markdown.js",
         "/modal-engine.js",
         "/modals.js",
+        "/model-popup.js",
+        "/plugins-page.js",
         "/prompt-dock.js",
+        "/sessions-drawer.js",
+        "/settings-panel.js",
+        "/sidebar-review.js",
+        "/sse-client.js",
         "/state.js",
-        "/transcript.js"
+        "/transcript.js",
+        "/updater-client.js"
       ]) {
         const assetRes = await fetch(`${baseUrl}${assetPath}`);
         assert.equal(assetRes.status, 200);
         assert.match(assetRes.headers.get("content-type") ?? "", /text\/javascript/);
+      }
+      for (const cssPath of [
+        "/styles/tokens.css",
+        "/styles/layout.css",
+        "/styles/plugins.css",
+        "/styles/chat.css",
+        "/styles/composer.css",
+        "/styles/settings.css",
+        "/styles/overlays.css"
+      ]) {
+        const cssRes = await fetch(`${baseUrl}${cssPath}`);
+        assert.equal(cssRes.status, 200);
+        assert.match(cssRes.headers.get("content-type") ?? "", /text\/css/);
       }
       const hooksRes = await api("/api/hooks");
       assert.equal(hooksRes.status, 200);

@@ -275,9 +275,15 @@ test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失�
   assert.deepEqual(violations, [], `Web 前端存在未定义标识符或缺失导入:\n${violations.join("\n")}`);
 
   const routerCode = readFileSync(resolve(process.cwd(), "src/web/api-router.ts"), "utf8");
-  const missingStatic = readdirSync(publicDir)
-    .filter((f) => f.endsWith(".js") && !routerCode.includes(`"/${f}"`));
-  assert.deepEqual(missingStatic, [], `api-router.ts STATIC_FILES 缺少前端脚本:\n${missingStatic.join("\n")}`);
+  const stylesDir = join(publicDir, "styles");
+  const cssRelPaths = readdirSync(stylesDir)
+    .filter((f) => f.endsWith(".css"))
+    .map((f) => `styles/${f}`);
+  const missingStatic = [
+    ...readdirSync(publicDir).filter((f) => f.endsWith(".js")),
+    ...cssRelPaths
+  ].filter((rel) => !routerCode.includes(`"/${rel}"`));
+  assert.deepEqual(missingStatic, [], `api-router.ts STATIC_FILES 缺少前端静态资源:\n${missingStatic.join("\n")}`);
 
   const html = readFileSync(join(publicDir, "index.html"), "utf8");
   const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]!));
@@ -296,7 +302,12 @@ test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失�
 test("Web 前端三栏布局契约：左右侧栏解耦且对话流与输入框共处居中列", () => {
   const publicDir = resolve(process.cwd(), "src/web/public");
   const html = readFileSync(join(publicDir, "index.html"), "utf8");
-  const css = readFileSync(join(publicDir, "styles.css"), "utf8");
+  const stylesDir = join(publicDir, "styles");
+  const css = readdirSync(stylesDir)
+    .filter((f) => f.endsWith(".css"))
+    .sort()
+    .map((f) => readFileSync(join(stylesDir, f), "utf8"))
+    .join("\n");
 
   assert.match(html, /class="chat-content-shell"[\s\S]*class="chat-conversation-column"[\s\S]*class="chat-body-stage"[\s\S]*class="dock-container"[\s\S]*id="right-resize-handle"[\s\S]*id="right-sidebar"/);
   assert.doesNotMatch(css, /\.right-sidebar\[data-active-tab="overview"\]/);
@@ -444,6 +455,7 @@ test("更新进度计算、步骤视图与统一弹窗防冲突契约", () => {
   const modalEngineCode = readFileSync(join(publicDir, "modal-engine.js"), "utf8");
   const settingsCode = readFileSync(join(publicDir, "settings-panel.js"), "utf8");
   const modalsCode = readFileSync(join(publicDir, "modals.js"), "utf8");
+  const updaterClientCode = readFileSync(join(publicDir, "updater-client.js"), "utf8");
 
   assert.match(modalEngineCode, /\$\("settings-modal"\)\?\.classList\.add\("hidden"\)/);
   assert.match(settingsCode, /hooks\.closeModal\(false\)/);
@@ -453,7 +465,8 @@ test("更新进度计算、步骤视图与统一弹窗防冲突契约", () => {
   assert.match(settingsCode, /hooks\.startUpdaterFrameworkUpdate/);
   assert.doesNotMatch(settingsCode, /post\(urls\.fullUrl/);
   assert.doesNotMatch(settingsCode, /post\(urls\.relyUrl/);
-  assert.match(modalsCode, /hooks\.onOpenSettingsAbout\(\)/);
+  assert.match(updaterClientCode, /hooks\.onOpenSettingsAbout\(\)/);
+  assert.match(updaterClientCode, /settings-modal/);
+  assert.doesNotMatch(updaterClientCode, /function renderUpdateModalBody/);
   assert.doesNotMatch(modalsCode, /function renderUpdateModalBody/);
-  assert.match(modalsCode, /settings-modal/);
 });

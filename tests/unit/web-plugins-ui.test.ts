@@ -19,19 +19,21 @@ test("Web UI 插件页：完全通用数据驱动、零下游硬编码与热重�
   assert.match(html, /id="plugins-tabs" class="plugins-tabs" role="tablist"><\/div>/);
 
   const appJs = readFileSync(resolve(root, "src/web/public/app.js"), "utf8");
-  assert.match(appJs, /buildPluginCategories/);
-  assert.match(appJs, /buildToolCatalogSections/);
-  assert.match(appJs, /renderToolCatalogView/);
+  const pluginsPageJs = readFileSync(resolve(root, "src/web/public/plugins-page.js"), "utf8");
+  assert.match(pluginsPageJs, /buildPluginCategories/);
+  assert.match(pluginsPageJs, /buildToolCatalogSections/);
+  assert.match(pluginsPageJs, /renderToolCatalogView/);
   assert.match(appJs, /\/api\/plugins\/rescan/);
-  assert.match(appJs, /catalog-tool-card/);
-  assert.match(appJs, /plugin-lock-icon/);
-  assert.doesNotMatch(appJs, /EDA_CATALOG_STAGES/);
-  assert.doesNotMatch(appJs, /eda-cli/);
-  assert.doesNotMatch(appJs, /eda-catalog/);
-  assert.doesNotMatch(appJs, /eda-tool-card/);
-  assert.doesNotMatch(appJs, /lineda-updater/);
-  assert.doesNotMatch(appJs, /plugin-badge-core/);
-  assert.doesNotMatch(appJs, /plugins-summary-bar/);
+  assert.match(pluginsPageJs, /catalog-tool-card/);
+  assert.match(pluginsPageJs, /plugin-lock-icon/);
+  assert.doesNotMatch(pluginsPageJs, /EDA_CATALOG_STAGES/);
+  assert.doesNotMatch(pluginsPageJs, /eda-cli/);
+  assert.doesNotMatch(pluginsPageJs, /eda-catalog/);
+  assert.doesNotMatch(pluginsPageJs, /eda-tool-card/);
+  assert.doesNotMatch(pluginsPageJs, /lineda-updater/);
+  assert.doesNotMatch(pluginsPageJs, /plugin-badge-core/);
+  assert.doesNotMatch(pluginsPageJs, /plugins-summary-bar/);
+  assert.doesNotMatch(pluginsPageJs, /\.innerHTML\s*=/);
   assert.doesNotMatch(appJs, /\.innerHTML\s*=/);
 
   const modalsJs = readFileSync(resolve(root, "src/web/public/modals.js"), "utf8");
@@ -39,7 +41,7 @@ test("Web UI 插件页：完全通用数据驱动、零下游硬编码与热重�
   assert.doesNotMatch(modalsJs, /lineda-updater/);
   assert.doesNotMatch(modalsJs, /"LinEDA"/);
 
-  const stylesCss = readFileSync(resolve(root, "src/web/public/styles.css"), "utf8");
+  const stylesCss = readFileSync(resolve(root, "src/web/public/styles/plugins.css"), "utf8");
   assert.match(stylesCss, /\.catalog-tool-card/);
   assert.match(stylesCss, /\.plugin-lock-icon/);
   assert.match(stylesCss, /\.plugin-card\.is-disabled/);
