@@ -11,6 +11,7 @@ import {
   PERMISSION_OPTIONS,
   buildPluginCategories,
   buildToolCatalogSections,
+  computeContextUsagePercent,
   sanitizeAccentColor,
   formatAgentUsage,
   overviewTotals,
@@ -92,6 +93,7 @@ import {
   renderTranscript,
   scheduleTranscriptRender,
   scrollTimelineToBottom,
+  syncTurnScrubberActive,
   toggleAllToolGroups,
   toggleAllToolOutputs,
   updateJumpLatestPill,
@@ -312,7 +314,6 @@ function renderHeaderAndMeta() {
     $("sidebar-workspace-name").textContent = cwdName;
     $("sidebar-workspace-name").title = state.cwd || "";
   }
-  if ($("status-cwd")) $("status-cwd").textContent = state.cwd || "";
 
   const headerTitle = $("header-session-title");
   if (headerTitle) {
@@ -331,10 +332,7 @@ function renderHeaderAndMeta() {
     }
   }
 
-  const statusRight = $("status-right");
-  if (statusRight) {
-    statusRight.textContent = state.isRunning ? "任务执行中" : "";
-  }
+  renderContextRing();
   updatePluginsBackButton();
 
   const sendBtn = $("send-btn");
@@ -392,17 +390,50 @@ function setWelcomeNotice(text, kind = "info") {
   node.textContent = text;
 }
 
-function setStatusMsg(text) {
-  const node = $("status-msg");
-  if (node) node.textContent = text || "";
+function setStatusMsg(_text) {
+  /* 底部状态条已移除，保持空实现以兼容既有调用 */
 }
 
 function setConnection(online) {
-  const dot = $("conn-dot");
-  if (!dot) return;
-  dot.classList.toggle("online", online);
-  dot.classList.toggle("offline", !online);
-  dot.title = online ? "SSE 已连接" : "SSE 重连中…";
+  const pill = $("header-conn-pill");
+  if (!pill) return;
+  pill.classList.toggle("hidden", Boolean(online));
+  pill.title = online ? "SSE 已连接" : "SSE 重连中…";
+}
+
+function renderContextRing() {
+  const btn = $("meta-context-btn");
+  const ring = $("ctx-ring-progress");
+  if (!btn || !ring) return;
+  const info = computeContextUsagePercent(state);
+  const circumference = 40.84;
+  const offset = circumference - (circumference * info.percent) / 100;
+  ring.setAttribute("stroke-dashoffset", offset.toFixed(2));
+  ring.classList.remove("normal", "warn", "danger");
+  ring.classList.add(info.level);
+  btn.title = info.usedTokens > 0
+    ? `上下文用量约 ${info.percent}% (${formatOverviewTokens(info.usedTokens)} / ${formatOverviewTokens(info.maxTokens)}) · 点击查看详情`
+    : "当前上下文用量 · 点击查看详情";
+}
+
+function setOverviewCollapsed(collapsed, persist = true) {
+  document.body.classList.toggle("collapse-overview", Boolean(collapsed));
+  const btn = $("toggle-overview-btn");
+  if (btn) {
+    btn.classList.toggle("active", !collapsed);
+    btn.setAttribute("aria-pressed", collapsed ? "false" : "true");
+  }
+  if (persist) {
+    try { localStorage.setItem("lincode.overviewCollapsed", collapsed ? "1" : "0"); } catch { /* ignore */ }
+  }
+}
+
+function initOverviewToggle() {
+  let collapsed = false;
+  try {
+    collapsed = localStorage.getItem("lincode.overviewCollapsed") === "1";
+  } catch { /* ignore */ }
+  setOverviewCollapsed(collapsed, false);
 }
 
 function syncDesktopRunningState() {
@@ -420,25 +451,14 @@ function setRunning(running) {
     if (running) state.runningSessionIds.add(state.sessionId);
     else state.runningSessionIds.delete(state.sessionId);
   }
-  const bar = $("pulse-bar");
   clearInterval(state.pulseTimer);
   if (running) {
     state.turnStartMs = state.turnStartMs || Date.now();
-    if (bar) bar.classList.remove("hidden");
     state.pulseTimer = setInterval(() => {
-      state.pulseFrame = (state.pulseFrame + 1) % 12;
-      const pos = state.pulseFrame <= 6 ? state.pulseFrame : 12 - state.pulseFrame;
-      if (bar) {
-        bar.textContent = `${"·".repeat(pos)}■■${"·".repeat(6 - pos)}`;
-      }
-      if (state.pulseFrame % 6 === 0) {
-        updateLiveProcessTimers();
-        updateAgentClocks();
-        renderOverviewTelemetry();
-      }
-    }, 110);
-  } else {
-    if (bar) bar.classList.add("hidden");
+      updateLiveProcessTimers();
+      updateAgentClocks();
+      renderOverviewTelemetry();
+    }, 500);
   }
   renderHeaderAndMeta();
   renderOverviewTelemetry();
@@ -1626,7 +1646,10 @@ function renderSessionDrawer() {
     if (isSessionPending) {
       li.append(el("span", "session-pending-badge", "待确认"));
     } else if (isSessionRunning) {
-      li.append(el("span", "session-running-badge", "执行中"));
+      const spin = el("span", "session-spinner");
+      spin.title = "执行中";
+      spin.setAttribute("aria-label", "执行中");
+      li.append(spin);
     } else if (relTime) {
       li.append(el("span", "session-item-time", relTime));
     }
@@ -3009,6 +3032,7 @@ function renderOverviewTelemetry() {
     statusPill.textContent = state.isRunning ? "执行中" : (labels[lastStatus] ?? (totalMs > 0 ? "已结束" : "空闲"));
     statusPill.classList.toggle("running", Boolean(state.isRunning));
   }
+  renderContextRing();
 }
 
 function initSidebarResizers() {
@@ -3867,7 +3891,14 @@ function bindEvents() {
       updateJumpLatestPill();
     }
   }, { passive: true });
+  let scrubberRaf = 0;
   timeline?.addEventListener("scroll", () => {
+    if (!scrubberRaf) {
+      scrubberRaf = requestAnimationFrame(() => {
+        scrubberRaf = 0;
+        syncTurnScrubberActive();
+      });
+    }
     if (isProgrammaticScroll()) return;
     const dist = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight;
     if (dist <= 20) {
@@ -3963,10 +3994,25 @@ function bindEvents() {
   });
   $("welcome-help-link")?.addEventListener("click", () => void openSettingsModal("help"));
   $("welcome-tools-link")?.addEventListener("click", () => void openToolsModal());
-  $("open-commands-btn")?.addEventListener("click", openHelpModal);
-  $("open-models-btn")?.addEventListener("click", () => void openModelsModal());
+  $("header-title-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const cur = state.sessions.find((s) => s.sessionId === state.sessionId) || {
+      sessionId: state.sessionId,
+      preview: state.sessionTitle || "当前会话"
+    };
+    if (cur.sessionId) openSessionContextMenu(ev.currentTarget, cur);
+  });
+  $("meta-context-btn")?.addEventListener("click", () => void openCostModal());
   $("toggle-groups-btn")?.addEventListener("click", toggleAllToolGroups);
-  $("toggle-tools-btn")?.addEventListener("click", toggleAllToolOutputs);
+  $("toggle-overview-btn")?.addEventListener("click", () => {
+    if (!document.body.classList.contains("collapse-right")) {
+      document.body.classList.add("collapse-right");
+      setOverviewCollapsed(false);
+      return;
+    }
+    setOverviewCollapsed(!document.body.classList.contains("collapse-overview"));
+  });
+  $("overview-collapse-btn")?.addEventListener("click", () => setOverviewCollapsed(true));
   $("open-diff-modal-btn")?.addEventListener("click", () => {
     if (document.body.classList.contains("collapse-right")) {
       document.body.classList.remove("collapse-right");
@@ -3985,6 +4031,7 @@ function bindEvents() {
   $("welcome-sidebar-btn")?.addEventListener("click", () => toggleDrawer(true));
   $("close-drawer-btn")?.addEventListener("click", () => toggleDrawer(false));
   initSidebarResizers();
+  initOverviewToggle();
   $("drawer-backdrop")?.addEventListener("click", () => toggleDrawer(false));
   $("nav-plugins-btn")?.addEventListener("click", () => {
     if (window.innerWidth < 900) toggleDrawer(false);

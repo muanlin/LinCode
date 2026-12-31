@@ -439,3 +439,223 @@ export function sortSessionsByTime(sessions) {
     return String(b?.sessionId || "").localeCompare(String(a?.sessionId || ""));
   });
 }
+
+export function classifyToolAction(toolName) {
+  const name = String(toolName ?? "").trim();
+  if (!name) return "other";
+  if (
+    name === "edit_file" ||
+    name === "write_file" ||
+    name === "delete_file" ||
+    name === "patch_file" ||
+    name === "apply_patch" ||
+    /^(edit|write|create|patch|delete|remove|save|modify)_/i.test(name) ||
+    /(edit|write|patch|delete)_file/i.test(name)
+  ) {
+    return "edit";
+  }
+  if (
+    name === "shell" ||
+    name === "run_command" ||
+    name === "bash" ||
+    name === "exec" ||
+    name === "terminal" ||
+    /(shell|command|exec|terminal)/i.test(name)
+  ) {
+    return "command";
+  }
+  if (
+    name === "subagent" ||
+    name === "dispatch_subagent" ||
+    name === "delegate" ||
+    /(subagent|delegate|^agent_)/i.test(name)
+  ) {
+    return "agent";
+  }
+  if (name === "update_plan" || name === "task_plan") {
+    return "plan";
+  }
+  if (
+    name === "read_file" ||
+    name === "list_dir" ||
+    name === "list_files" ||
+    name === "glob" ||
+    name === "grep" ||
+    name === "search_files" ||
+    name === "search_code" ||
+    name === "code_search" ||
+    name === "web_search" ||
+    name === "fetch_url" ||
+    /(^read_|^list_|^glob|^grep|^search_|^find_|^fetch_|^view_|^lsp_|_search$)/i.test(name)
+  ) {
+    return "search";
+  }
+  return "other";
+}
+
+function getBaseName(filePath) {
+  const str = String(filePath ?? "").trim();
+  if (!str) return "";
+  const parts = str.replace(/[\\/]+$/, "").split(/[\\/]/);
+  return parts[parts.length - 1] || str;
+}
+
+export function formatToolActionLabel(toolName, rawArguments) {
+  const name = String(toolName ?? "").trim();
+  const category = classifyToolAction(name);
+  const args = parseJsonObject(rawArguments);
+  const preview = formatArgsPreview(rawArguments);
+  if (name === "edit_file") {
+    return { category, verb: "编辑", target: (args && typeof args.path === "string" ? args.path : "") || preview };
+  }
+  if (name === "write_file") {
+    return { category, verb: "写入", target: (args && typeof args.path === "string" ? args.path : "") || preview };
+  }
+  if (name === "delete_file") {
+    return { category, verb: "删除", target: (args && typeof args.path === "string" ? args.path : "") || preview };
+  }
+  if (name === "read_file") {
+    return { category, verb: "读取", target: (args && typeof args.path === "string" ? args.path : "") || preview };
+  }
+  if (category === "command") {
+    const cmd = args && typeof args.command === "string"
+      ? args.command
+      : args && typeof args.cmd === "string"
+        ? args.cmd
+        : preview;
+    return { category, verb: "运行", target: cmd };
+  }
+  if (name === "grep" || name === "glob" || /^search_/i.test(name) || name === "code_search" || name === "web_search") {
+    const target = (args && (args.pattern || args.query || args.path)) ? String(args.pattern || args.query || args.path) : preview;
+    return { category, verb: "检索", target };
+  }
+  if (category === "agent") {
+    const target = (args && (args.role || args.task)) ? String(args.role || args.task) : preview;
+    return { category, verb: "子代理", target };
+  }
+  return { category, verb: name || "tool", target: preview };
+}
+
+export function summarizeToolGroup(tools) {
+  const list = Array.isArray(tools) ? tools.filter(Boolean) : [];
+  let editFiles = new Set();
+  let editNoPathCount = 0;
+  let readFiles = new Set();
+  let readNoPathCount = 0;
+  let allSearchAreRead = true;
+  let commandCount = 0;
+  let searchCount = 0;
+  let agentCount = 0;
+  let planCount = 0;
+  let otherCount = 0;
+  let errorCount = 0;
+  let totalMs = 0;
+  let runningTool = null;
+  let completedCount = 0;
+
+  for (const t of list) {
+    if (t.status === "error") errorCount++;
+    if (typeof t.elapsedMs === "number" && t.elapsedMs > 0) totalMs += t.elapsedMs;
+    if (t.status === "running") runningTool = t;
+    else completedCount++;
+
+    const cat = classifyToolAction(t.name);
+    const args = parseJsonObject(t.rawArguments);
+    const p = args && typeof args.path === "string" ? args.path.trim() : "";
+    if (cat === "edit") {
+      if (p) editFiles.add(p);
+      else editNoPathCount++;
+    } else if (cat === "command") {
+      commandCount++;
+    } else if (cat === "agent") {
+      agentCount++;
+    } else if (cat === "plan") {
+      planCount++;
+    } else if (cat === "search") {
+      searchCount++;
+      if (t.name === "read_file") {
+        if (p) readFiles.add(p);
+        else readNoPathCount++;
+      } else {
+        allSearchAreRead = false;
+      }
+    } else {
+      otherCount++;
+    }
+  }
+
+  const editTotal = editFiles.size + editNoPathCount;
+  const icon = editTotal > 0
+    ? "edit"
+    : commandCount > 0
+      ? "terminal"
+      : agentCount > 0
+        ? "agent"
+        : searchCount > 0
+          ? "search"
+          : "tool";
+
+  let label = "";
+  if (list.length === 1 && !runningTool) {
+    const only = list[0];
+    const cat = classifyToolAction(only.name);
+    const args = parseJsonObject(only.rawArguments);
+    const base = getBaseName(args && typeof args.path === "string" ? args.path : "");
+    if (cat === "edit") {
+      label = base ? `已编辑 ${base}` : "已编辑 1 个文件";
+    } else if (cat === "command") {
+      label = "已运行 1 条命令";
+    } else if (cat === "agent") {
+      label = "已调用子代理";
+    } else if (cat === "plan") {
+      label = "已更新任务规划";
+    } else if (cat === "search") {
+      label = only.name === "read_file" && base ? `已读取 ${base}` : "已查阅 1 项";
+    } else {
+      label = `已执行 ${only.name || "工具"}`;
+    }
+  } else {
+    const parts = [];
+    if (editTotal > 0) parts.push(`已编辑 ${editTotal} 个文件`);
+    if (commandCount > 0) parts.push(`已运行 ${commandCount} 条命令`);
+    if (searchCount > 0) {
+      if (allSearchAreRead && (readFiles.size + readNoPathCount) > 0) {
+        parts.push(`已读取 ${readFiles.size + readNoPathCount} 个文件`);
+      } else {
+        parts.push(`已查阅 ${searchCount} 项`);
+      }
+    }
+    if (agentCount > 0) parts.push(`已委派 ${agentCount} 个子代理`);
+    if (otherCount > 0) parts.push(`已执行 ${otherCount} 项操作`);
+    if (parts.length === 0 && planCount > 0) parts.push("已更新任务规划");
+    label = parts.length > 0 ? parts.join("，") : `已执行 ${list.length} 项操作`;
+  }
+
+  let runningLabel = "";
+  if (runningTool) {
+    const cat = classifyToolAction(runningTool.name);
+    const args = parseJsonObject(runningTool.rawArguments);
+    const base = getBaseName(args && typeof args.path === "string" ? args.path : "");
+    if (cat === "command") runningLabel = "正在运行命令…";
+    else if (cat === "edit") runningLabel = base ? `正在编辑 ${base}…` : "正在编辑文件…";
+    else if (cat === "search") runningLabel = runningTool.name === "read_file" && base ? `正在读取 ${base}…` : "正在查阅代码…";
+    else if (cat === "agent") runningLabel = "子代理执行中…";
+    else if (cat === "plan") runningLabel = "正在更新任务规划…";
+    else runningLabel = `正在执行 ${runningTool.name || "工具"}…`;
+    if (completedCount > 0) {
+      runningLabel += `（已完成 ${completedCount} 项）`;
+    }
+  }
+
+  return { icon, label, runningLabel, errorCount, totalMs };
+}
+
+export function computeContextUsagePercent(stateLike) {
+  const usedTokens = stateLike && stateLike.contextTokens > 0
+    ? stateLike.contextTokens
+    : (stateLike && stateLike.lastTokens > 0 ? stateLike.lastTokens : 0);
+  const maxTokens = stateLike && stateLike.maxContextTokens > 0 ? stateLike.maxContextTokens : 128000;
+  const percent = usedTokens > 0 ? Math.min(100, Math.max(1, Math.round((usedTokens / maxTokens) * 100))) : 0;
+  const level = percent >= 88 ? "danger" : percent >= 70 ? "warn" : "normal";
+  return { percent, usedTokens, maxTokens, level };
+}

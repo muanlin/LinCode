@@ -10,6 +10,8 @@ import ts from "typescript";
 import {
   buildPluginCategories,
   buildToolCatalogSections,
+  classifyToolAction,
+  computeContextUsagePercent,
   groupPluginTools,
   sanitizeAccentColor,
   filterModalItems,
@@ -24,7 +26,8 @@ import {
   isToolGroupCollapsed,
   mergeSlashCommandLists,
   resolveToolDisplay,
-  sortSessionsByTime
+  sortSessionsByTime,
+  summarizeToolGroup
   // @ts-expect-error 纯浏览器 ESM JS 模块，无 .d.ts 声明文件
 } from "../../src/web/public/formatters.js";
 
@@ -173,6 +176,52 @@ test("P22 Web 前端 ESM 纯函数单元测试 (formatters.js)", () => {
     sorted.map((s: { sessionId: string }) => s.sessionId),
     ["newest", "middle", "older"]
   );
+});
+
+test("工具语义归类、聚合摘要与上下文占用圆环计算", () => {
+  assert.equal(classifyToolAction("edit_file"), "edit");
+  assert.equal(classifyToolAction("write_file"), "edit");
+  assert.equal(classifyToolAction("shell"), "command");
+  assert.equal(classifyToolAction("run_command"), "command");
+  assert.equal(classifyToolAction("read_file"), "search");
+  assert.equal(classifyToolAction("grep"), "search");
+  assert.equal(classifyToolAction("dispatch_subagent"), "agent");
+  assert.equal(classifyToolAction("update_plan"), "plan");
+  assert.equal(classifyToolAction("custom_xyz"), "other");
+
+  const singleEdit = summarizeToolGroup([
+    { name: "edit_file", rawArguments: JSON.stringify({ path: "src/web/public/transcript.js" }), status: "ok", elapsedMs: 120 }
+  ]);
+  assert.equal(singleEdit.icon, "edit");
+  assert.equal(singleEdit.label, "已编辑 transcript.js");
+  assert.equal(singleEdit.errorCount, 0);
+
+  const mixed = summarizeToolGroup([
+    { name: "edit_file", rawArguments: JSON.stringify({ path: "a.ts" }), status: "ok", elapsedMs: 50 },
+    { name: "edit_file", rawArguments: JSON.stringify({ path: "a.ts" }), status: "ok", elapsedMs: 50 },
+    { name: "shell", rawArguments: JSON.stringify({ command: "npm test" }), status: "ok", elapsedMs: 200 },
+    { name: "shell", rawArguments: JSON.stringify({ command: "git status" }), status: "error", elapsedMs: 100 }
+  ]);
+  assert.equal(mixed.icon, "edit");
+  assert.equal(mixed.label, "已编辑 1 个文件，已运行 2 条命令");
+  assert.equal(mixed.errorCount, 1);
+  assert.equal(mixed.totalMs, 400);
+
+  const running = summarizeToolGroup([
+    { name: "read_file", rawArguments: JSON.stringify({ path: "src/a.ts" }), status: "ok" },
+    { name: "shell", rawArguments: JSON.stringify({ command: "node test" }), status: "running" }
+  ]);
+  assert.equal(running.runningLabel, "正在运行命令…（已完成 1 项）");
+
+  assert.deepEqual(computeContextUsagePercent({ contextTokens: 0, lastTokens: 0, maxContextTokens: 100000 }), {
+    percent: 0,
+    usedTokens: 0,
+    maxTokens: 100000,
+    level: "normal"
+  });
+  assert.equal(computeContextUsagePercent({ contextTokens: 75000, maxContextTokens: 100000 }).level, "warn");
+  assert.equal(computeContextUsagePercent({ contextTokens: 92000, maxContextTokens: 100000 }).level, "danger");
+  assert.equal(computeContextUsagePercent({ contextTokens: 150000, maxContextTokens: 100000 }).percent, 100);
 });
 
 test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失导出与零失效 DOM ID", () => {
