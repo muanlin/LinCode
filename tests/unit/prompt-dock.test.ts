@@ -1,5 +1,5 @@
 /**
- * Web 前端 PromptDock 多题交互与 shell-exec 环境提示回归测试
+ * Web 前端 PromptDock 逐题必答问卷交互与 shell-exec 环境提示回归测试
  */
 
 import test from "node:test";
@@ -13,6 +13,9 @@ interface FakeEl {
   type: string;
   value: string;
   placeholder: string;
+  title: string;
+  disabled: boolean;
+  attrs: Map<string, string>;
   children: FakeEl[];
   listeners: Map<string, ((ev: unknown) => void)[]>;
   classList: {
@@ -21,17 +24,22 @@ interface FakeEl {
     remove: (cls: string) => void;
     toggle: (cls: string, force?: boolean) => void;
   };
+  setAttribute: (name: string, val: string) => void;
+  getAttribute: (name: string) => string | undefined;
   append: (...nodes: FakeEl[]) => void;
   replaceChildren: (...nodes: FakeEl[]) => void;
   addEventListener: (name: string, fn: (ev: unknown) => void) => void;
   focus: () => void;
   click: () => void;
-  dispatchKey: (key: string, opts?: { shiftKey?: boolean }) => void;
+  dispatchEvent: (name: string, ev?: Record<string, unknown>) => void;
+  dispatchInput: (value: string) => void;
+  dispatchKey: (key: string, opts?: { shiftKey?: boolean; isComposing?: boolean; keyCode?: number }) => void;
 }
 
 function makeFakeElement(tag: string): FakeEl {
   const listeners = new Map<string, ((ev: unknown) => void)[]>();
   const classes = new Set<string>();
+  const attrs = new Map<string, string>();
   const el: FakeEl = {
     tagName: tag.toUpperCase(),
     get className() {
@@ -45,6 +53,9 @@ function makeFakeElement(tag: string): FakeEl {
     type: "",
     value: "",
     placeholder: "",
+    title: "",
+    disabled: false,
+    attrs,
     children: [],
     listeners,
     classList: {
@@ -55,6 +66,12 @@ function makeFakeElement(tag: string): FakeEl {
         if (force === undefined ? !classes.has(c) : force) classes.add(c);
         else classes.delete(c);
       }
+    },
+    setAttribute(name, val) {
+      attrs.set(name, val);
+    },
+    getAttribute(name) {
+      return attrs.get(name);
     },
     append(...nodes) {
       el.children.push(...nodes);
@@ -69,16 +86,27 @@ function makeFakeElement(tag: string): FakeEl {
     },
     focus() {},
     click() {
+      if (el.disabled) return;
       for (const fn of listeners.get("click") ?? []) {
         fn({ target: el, preventDefault() {}, stopPropagation() {} });
       }
+    },
+    dispatchEvent(name, ev = {}) {
+      for (const fn of listeners.get(name) ?? []) {
+        fn({ target: el, preventDefault() {}, stopPropagation() {}, ...ev });
+      }
+    },
+    dispatchInput(value) {
+      el.value = value;
+      el.dispatchEvent("input");
     },
     dispatchKey(key, opts = {}) {
       for (const fn of listeners.get("keydown") ?? []) {
         fn({
           key,
           shiftKey: Boolean(opts.shiftKey),
-          isComposing: false,
+          isComposing: Boolean(opts.isComposing),
+          keyCode: opts.keyCode ?? 0,
           preventDefault() {},
           stopPropagation() {}
         });
@@ -94,7 +122,13 @@ function findAll(root: FakeEl, pred: (node: FakeEl) => boolean, out: FakeEl[] = 
   return out;
 }
 
-test("prompt-dock: 5题问卷绝不提前提交，支持上一题/下一题/Tab/校验拦截与skipValidation", async () => {
+function findPrimaryBtn(dockEl: FakeEl): FakeEl {
+  const btn = findAll(dockEl, (n) => n.tagName === "BUTTON" && n.classList.contains("dock-primary-btn"))[0];
+  assert.ok(btn, "应存在唯一主按钮 .dock-primary-btn");
+  return btn;
+}
+
+test("prompt-dock: 轻量逐题必答问卷、禁用态、单/多选、中文IME、返回保留与审批不回归", async () => {
   const dockEl = makeFakeElement("div");
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
@@ -141,13 +175,20 @@ test("prompt-dock: 5题问卷绝不提前提交，支持上一题/下一题/Tab/
         pendingQuestions: unknown[];
         modal: unknown;
         imeComposing: boolean;
-        questionDraft: { qIdx: number; validationMessage: string };
+        approvalTicker: ReturnType<typeof setInterval> | null;
+        questionDraft: { qIdx: number } | null;
       };
     };
     const dockMod = (await import(dockUrl)) as {
       initQuestionDraft: (item: unknown) => void;
       renderPromptDock: () => void;
-      handlePromptDockKey: (ev: { key: string; shiftKey?: boolean; preventDefault: () => void }) => boolean;
+      handlePromptDockKey: (ev: {
+        key: string;
+        shiftKey?: boolean;
+        isComposing?: boolean;
+        keyCode?: number;
+        preventDefault: () => void;
+      }) => boolean;
     };
     const { state } = stateMod;
     state.authToken = "test-token";
@@ -179,79 +220,167 @@ test("prompt-dock: 5题问卷绝不提前提交，支持上一题/下一题/Tab/
     dockMod.initQuestionDraft(q5);
     dockMod.renderPromptDock();
 
-    // 点击 Q1 的 JSON 选项 -> 自动推进到 Q2，不提交
-    const optRows1 = findAll(dockEl, (n) => n.classList.contains("dock-opt"));
-    optRows1[0]!.click();
-    assert.equal(state.questionDraft.qIdx, 1);
+    // 1. 轻量化结构：无页签、无底部统计/校验横幅、首题无返回箭头、右上角有 ×
+    assert.equal(findAll(dockEl, (n) => n.classList.contains("dock-tabs") || n.classList.contains("dock-tab")).length, 0);
+    assert.equal(findAll(dockEl, (n) => n.classList.contains("dock-footer-note")).length, 0);
+    assert.equal(findAll(dockEl, (n) => n.classList.contains("dock-validation-banner")).length, 0);
+    assert.equal(findAll(dockEl, (n) => n.classList.contains("dock-back-btn")).length, 0);
+    assert.equal(findAll(dockEl, (n) => n.classList.contains("dock-close-btn")).length, 1);
+    assert.equal(findAll(dockEl, (n) => n.classList.contains("dock-progress"))[0]?.textContent, "1/5");
+    assert.equal(findAll(dockEl, (n) => n.tagName === "BUTTON" && n.textContent === "取消").length, 0);
+    assert.equal(findAll(dockEl, (n) => n.tagName === "BUTTON" && n.textContent === "上一题").length, 0);
+
+    // 2. 未回答时禁用主按钮，点击及所有导航键均不得跳过或循环
+    let primaryBtn = findPrimaryBtn(dockEl);
+    assert.equal(primaryBtn.textContent, "下一题");
+    assert.equal(primaryBtn.disabled, true);
+    primaryBtn.click();
+    assert.equal(state.questionDraft?.qIdx, 0);
+    dockMod.handlePromptDockKey({ key: "Enter", preventDefault() {} });
+    assert.equal(state.questionDraft?.qIdx, 0);
+    assert.equal(dockMod.handlePromptDockKey({ key: "Tab", shiftKey: false, preventDefault() {} }), true);
+    assert.equal(state.questionDraft?.qIdx, 0);
+    assert.equal(dockMod.handlePromptDockKey({ key: "Tab", shiftKey: true, preventDefault() {} }), true);
+    assert.equal(state.questionDraft?.qIdx, 0);
+    assert.equal(dockMod.handlePromptDockKey({ key: "ArrowRight", preventDefault() {} }), true);
+    assert.equal(state.questionDraft?.qIdx, 0);
+    assert.equal(dockMod.handlePromptDockKey({ key: "ArrowLeft", preventDefault() {} }), true);
+    assert.equal(state.questionDraft?.qIdx, 0);
     assert.equal(submittedPayloads.length, 0);
 
-    // 在 Q2 未选时点击「下一题」-> 前进到 Q3，绝不提前提交
-    const nextBtn = findAll(dockEl, (n) => n.tagName === "BUTTON" && n.textContent === "下一题")[0];
-    assert.ok(nextBtn, "非末题按钮文案应为「下一题」");
-    nextBtn.click();
-    assert.equal(state.questionDraft.qIdx, 2);
-    assert.equal(submittedPayloads.length, 0);
+    // 3. 单选点击仅选中，不自动推进；点击「下一题」后才进入 Q2
+    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[0]!.click();
+    assert.equal(state.questionDraft?.qIdx, 0, "单选点击不应自动推进");
+    primaryBtn = findPrimaryBtn(dockEl);
+    assert.equal(primaryBtn.disabled, false);
+    primaryBtn.click();
+    assert.equal(state.questionDraft?.qIdx, 1);
+    assert.equal(findAll(dockEl, (n) => n.classList.contains("dock-progress"))[0]?.textContent, "2/5");
+    assert.equal(findAll(dockEl, (n) => n.classList.contains("dock-back-btn")).length, 1);
 
-    // 点击「上一题」回到 Q2
-    const prevBtn = findAll(dockEl, (n) => n.tagName === "BUTTON" && n.textContent === "上一题")[0];
-    assert.ok(prevBtn, "非首题应显示「上一题」按钮");
-    prevBtn.click();
-    assert.equal(state.questionDraft.qIdx, 1);
+    // 4. Q2 切换至自定义输入：空白禁用、中文 IME 组字期间不误触发 Enter/Esc、上屏后立即可推进
+    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[2]!.click(); // 自定义输入
+    primaryBtn = findPrimaryBtn(dockEl);
+    assert.equal(primaryBtn.disabled, true);
+    const customInput = findAll(dockEl, (n) => n.classList.contains("dock-custom-input"))[0];
+    assert.ok(customInput, "应渲染自定义输入框");
+    customInput.dispatchInput("   ");
+    assert.equal(primaryBtn.disabled, true, "纯空格不得启用下一题");
+    customInput.dispatchKey("Enter");
+    assert.equal(state.questionDraft?.qIdx, 1);
 
-    // Tab 键前进，Shift+Tab 回退
+    customInput.dispatchEvent("compositionstart");
+    customInput.dispatchInput("仅使用标准库");
+    customInput.dispatchKey("Enter", { isComposing: true, keyCode: 229 });
+    assert.equal(state.questionDraft?.qIdx, 1, "IME 组字期间 Enter 不得推进");
+    customInput.dispatchKey("Escape", { isComposing: true });
+    assert.equal(submittedPayloads.length, 0, "IME 组字期间 Esc 不得取消");
+    customInput.dispatchEvent("compositionend");
+    assert.equal(primaryBtn.disabled, false, "IME 结束且内容非空应立即启用下一题");
+    customInput.dispatchKey("Enter");
+    assert.equal(state.questionDraft?.qIdx, 2);
+
+    // 5. Q3 多选：勾选启用，全部取消后再次禁用并阻止前进
+    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[0]!.click(); // 勾选 零依赖
+    assert.equal(findPrimaryBtn(dockEl).disabled, false);
+    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[0]!.click(); // 取消 零依赖
+    assert.equal(findPrimaryBtn(dockEl).disabled, true);
     dockMod.handlePromptDockKey({ key: "Tab", shiftKey: false, preventDefault() {} });
-    assert.equal(state.questionDraft.qIdx, 2);
-    dockMod.handlePromptDockKey({ key: "Tab", shiftKey: true, preventDefault() {} });
-    assert.equal(state.questionDraft.qIdx, 1);
+    assert.equal(state.questionDraft?.qIdx, 2, "多选取消全部后不得前进");
+    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[0]!.click(); // 勾选 零依赖
+    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[1]!.click(); // 勾选 离线
 
-    // 切到末题尝试在 Q2/Q3/Q4 未答时点击「提交回答」 -> 被拦截并跳转至首道未答题 Q2
-    state.questionDraft.qIdx = 4;
-    dockMod.renderPromptDock();
-    const submitBtn = findAll(dockEl, (n) => n.tagName === "BUTTON" && n.textContent === "提交回答")[0];
-    assert.ok(submitBtn);
-    submitBtn.click();
-    assert.equal(submittedPayloads.length, 0, "存在未答题时不得提交");
-    assert.equal(state.questionDraft.qIdx, 1, "应自动跳转到第一道未答题 Q2");
-    assert.ok(state.questionDraft.validationMessage.includes("未作答"));
+    // 6. 返回箭头保留前题答案（含自定义文本），再前进到 Q3
+    findAll(dockEl, (n) => n.classList.contains("dock-back-btn"))[0]!.click();
+    assert.equal(state.questionDraft?.qIdx, 1);
+    assert.ok(
+      findAll(dockEl, (n) => n.classList.contains("dock-opt-desc")).some((n) => n.textContent === "仅使用标准库"),
+      "返回后应保留并展示自定义输入内容"
+    );
+    assert.equal(findPrimaryBtn(dockEl).disabled, false);
+    dockMod.handlePromptDockKey({ key: "ArrowRight", preventDefault() {} });
+    assert.equal(state.questionDraft?.qIdx, 2);
+    assert.equal(findAll(dockEl, (n) => n.classList.contains("dock-opt") && n.classList.contains("active")).length, 2);
 
-    // 补齐 Q2、Q3（多选）、Q4，最后在 Q5 点击「确认生成」完整提交
-    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[0]!.click(); // Q2 -> Q3
-    assert.equal(state.questionDraft.qIdx, 2);
-    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[0]!.click(); // Q3 勾选 零依赖
-    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[1]!.click(); // Q3 勾选 离线
-    findAll(dockEl, (n) => n.tagName === "BUTTON" && n.textContent === "下一题")[0]!.click(); // Q3 -> Q4
-    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[0]!.click(); // Q4 -> Q5
-    assert.equal(state.questionDraft.qIdx, 4);
-    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[0]!.click(); // Q5 提交
+    // 7. 完成 Q3 -> Q4 -> Q5 并在末题点击「提交」
+    dockMod.handlePromptDockKey({ key: "Enter", preventDefault() {} }); // Q3 -> Q4
+    assert.equal(state.questionDraft?.qIdx, 3);
+    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[0]!.click(); // 选中 测试通过
+    findPrimaryBtn(dockEl).click(); // Q4 -> Q5
+    assert.equal(state.questionDraft?.qIdx, 4);
+    primaryBtn = findPrimaryBtn(dockEl);
+    assert.equal(primaryBtn.textContent, "提交");
+    assert.equal(primaryBtn.disabled, true);
+    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[0]!.click(); // 选中 确认生成
+    assert.equal(submittedPayloads.length, 0, "末题点击选项不应自动提交");
+    primaryBtn = findPrimaryBtn(dockEl);
+    assert.equal(primaryBtn.disabled, false);
+    primaryBtn.click();
     await new Promise((r) => setTimeout(r, 10));
 
     assert.equal(submittedPayloads.length, 1);
     assert.deepEqual(submittedPayloads[0]!.body, {
-      answers: [["JSON"], ["报告"], ["零依赖", "离线"], ["测试通过"], ["确认生成"]]
+      answers: [["JSON"], ["仅使用标准库"], ["零依赖", "离线"], ["测试通过"], ["确认生成"]]
     });
 
-    // 跳过动作选项（skipValidation: true）可在未答完时直接结束
+    // 8. 特殊选项 skipValidation: true：选中后不自动提交，点击「提交」才结束
     submittedPayloads.length = 0;
     state.pendingQuestions = [q5];
     dockMod.initQuestionDraft(q5);
-    state.questionDraft.qIdx = 4;
+    state.questionDraft!.qIdx = 4;
     dockMod.renderPromptDock();
     findAll(dockEl, (n) => n.classList.contains("dock-opt"))[1]!.click();
+    assert.equal(submittedPayloads.length, 0);
+    findPrimaryBtn(dockEl).click();
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(submittedPayloads.length, 1);
     assert.deepEqual(submittedPayloads[0]!.body, {
       answers: [[], [], [], [], ["跳过本次"]]
     });
 
-    // 点击取消 -> answers: null
+    // 9. 右上角 × 取消 -> answers: null
     submittedPayloads.length = 0;
     state.pendingQuestions = [q5];
     dockMod.initQuestionDraft(q5);
     dockMod.renderPromptDock();
-    findAll(dockEl, (n) => n.tagName === "BUTTON" && n.textContent === "取消")[0]!.click();
+    findAll(dockEl, (n) => n.classList.contains("dock-close-btn"))[0]!.click();
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(submittedPayloads.length, 1);
     assert.deepEqual(submittedPayloads[0]!.body, { answers: null });
+
+    // 10. Esc 取消 -> answers: null
+    submittedPayloads.length = 0;
+    state.pendingQuestions = [q5];
+    dockMod.initQuestionDraft(q5);
+    dockMod.renderPromptDock();
+    assert.equal(dockMod.handlePromptDockKey({ key: "Escape", preventDefault() {} }), true);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(submittedPayloads.length, 1);
+    assert.deepEqual(submittedPayloads[0]!.body, { answers: null });
+
+    // 11. 审批面板不受提问改动影响
+    submittedPayloads.length = 0;
+    state.pendingQuestions = [];
+    state.questionDraft = null;
+    state.pendingApprovals = [
+      {
+        approvalId: "app-1",
+        toolName: "run_command",
+        targetScope: "echo hi",
+        summary: "测试命令",
+        kind: "command"
+      }
+    ];
+    dockMod.renderPromptDock();
+    const allowBtn = findAll(dockEl, (n) => n.tagName === "BUTTON" && n.textContent === "允许一次")[0];
+    assert.ok(allowBtn, "审批面板应保留「允许一次」按钮");
+    assert.ok(findAll(dockEl, (n) => n.tagName === "BUTTON" && n.textContent === "拒绝")[0]);
+    allowBtn.click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(submittedPayloads.length, 1);
+    assert.match(submittedPayloads[0]!.url, /\/api\/approvals\/app-1\/decision$/);
+    assert.deepEqual(submittedPayloads[0]!.body, { approved: true, scope: "once" });
+    if (state.approvalTicker) clearInterval(state.approvalTicker);
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
