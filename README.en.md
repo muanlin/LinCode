@@ -23,12 +23,12 @@ Use LinCode directly as a local coding and workspace agent, or embed it as the f
 
 ## Key Features
 
-- **Microkernel & Strict Plugin Isolation**: 42 built-in composable plugins. Plugins never import each other's internals—they collaborate exclusively through `lincode/sdk` and typed `ServiceKey` contracts (enforced by CI architecture tests), with deterministic `PluginScope` cleanup and transactional hot reload.
+- **Microkernel & Strict Plugin Isolation**: 44 built-in composable plugins. Plugins never import each other's internals—they collaborate exclusively through `lincode/sdk` and typed `ServiceKey` contracts (enforced by CI architecture tests), with deterministic `PluginScope` cleanup and transactional hot reload.
 - **Multi-Surface UIs**: Run the exact same runtime across a full-screen terminal (TUI), a local browser workbench (Web UI), a native Windows WebView2 desktop shell, or headless CI/script mode (`-p` / `--json`).
 - **Extensible Agent Foundation**: Exposes `lincode/sdk`, `lincode/host`, `lincode/workspace`, `lincode/documents`, and `lincode/updater`. Downstream plugins can register tools, slash commands, custom Web API routes, Web UI panels, and dedicated Web settings sections.
 - **Unified Model Management**: Connect DeepSeek, Zhipu GLM, iFlytek Spark, Alibaba Bailian, Anthropic Claude, OpenAI-compatible endpoints, or an offline Mock provider through `model-manager`, with streaming reasoning, multimodal attachments, model discovery, and live `/models` switching.
 - **Defense-in-Depth Governance**: `Plan` (read-only) / `Build` (controlled write) modes, 4 permission tiers, path-traversal and sensitive-file guards, interactive approval bridges, local execution sandbox, and local credential storage (`~/.lincode/credentials.json`).
-- **End-to-End Agent Capabilities**: Built-in workspace file operations, code search, shell execution, multi-file atomic patching (`apply_patch`) with `/undo` snapshots, LSP diagnostics, web search & fetch, office document tools, MCP client, subagent orchestration, context compaction & micro-pruning, task planning, lifecycle hooks, and JSONL trajectory persistence.
+- **End-to-End Agent Capabilities**: Built-in workspace file operations, code search, shell execution, multi-file atomic patching (`apply_patch`) with `/undo` snapshots, LSP diagnostics, web search & fetch, office document tools, MCP client, subagent orchestration, task clarification, agent teams, factory repair & backup/restore, context compaction & micro-pruning, task planning, lifecycle hooks, and JSONL trajectory persistence.
 
 ## Architecture at a Glance
 
