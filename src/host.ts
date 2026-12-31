@@ -9,3 +9,36 @@ export {
   type AutoDiscoverConfig,
   type PluginEntryConfig
 } from "./bootstrap.ts";
+
+export {
+  createMaintenanceProductProfile,
+  LINCODE_FACTORY_PLUGIN_IDS,
+  inspectStorageInventory,
+  createBackup,
+  listBackups,
+  previewRestore,
+  restoreBackup,
+  cleanCategories,
+  inspectFactoryPlugins,
+  restoreFactoryPlugins,
+  diagnoseSystem,
+  repairSystem,
+  previewFactoryReset,
+  executeFactoryReset,
+  isMaintenanceCliCommand,
+  runMaintenanceCli,
+  type MaintenanceProductProfile,
+  type DataCategoryId,
+  type StorageInventory,
+  type FactoryPluginStatus,
+  type FactoryRestoreResult,
+  type RepairDiagnosis,
+  type RepairExecutionResult,
+  type BackupManifest,
+  type BackupCreateResult,
+  type RestorePreview,
+  type RestoreResult,
+  type FactoryResetLevel,
+  type FactoryResetPreview,
+  type FactoryResetResult
+} from "./maintenance/index.ts";

@@ -54,6 +54,8 @@
 
 8. **模型提供商与模型探测**。`GET /api/models/providers`、`POST /api/models/providers`、`DELETE /api/models/providers/:id` 与 `POST /api/models/discover` 统一管理 `~/.lincode/models.json` 中的提供商；探测由服务端代理请求并复用已保存凭证，响应只返回脱敏状态，绝不回传明文 Key。模型弹窗提供「提供商管理」入口与可用模型挑选器（实时搜索、全选当前可见项、显示计数与容量标签）；API Key 表单明确保存到 `~/.lincode/credentials.json`。
 
+9. **备份与恢复、原厂插件保障与系统维护**。设置弹窗内置「备份与恢复」页签，对应 `/api/maintenance/overview`、`/api/maintenance/diagnose`、`/api/maintenance/repair`、`/api/maintenance/factory-plugins`、`/api/maintenance/backups`（含 `/preview` 与 `/restore`）、`/api/maintenance/clean` 与 `/api/maintenance/reset/{preview,execute}`；全部端点受 Bearer 令牌与 Origin/Host 守卫保护，且独立于业务插件运行，并按 `productId` 与 `workspaceStateDir` 隔离下游产品数据。
+
 ## 5. 局部验证命令
 
 ```powershell

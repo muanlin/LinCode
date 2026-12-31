@@ -21,6 +21,13 @@
   - [npm-plugin-loader.test.ts](../../tests/unit/npm-plugin-loader.test.ts)
   - [creator-mode.test.ts](../../tests/unit/creator-mode.test.ts)
   - [build-mode.test.ts](../../tests/unit/build-mode.test.ts)
+  - [maintenance.test.ts](../../tests/unit/maintenance.test.ts)
+- **原厂插件保障与独立修复（`src/maintenance/`）**：
+  - [profile.ts](../../src/maintenance/profile.ts)（产品隔离画像 `MaintenanceProductProfile` 与数据分类路径映射）
+  - [repair.ts](../../src/maintenance/repair.ts)（`inspectFactoryPlugins`、`restoreFactoryPlugins`、`diagnoseSystem`、`repairSystem`）
+  - [backup.ts](../../src/maintenance/backup.ts)（选择性备份、完整性校验、加密凭据封装与原子回滚恢复）
+  - [factory-reset.ts](../../src/maintenance/factory-reset.ts)（三级恢复出厂设置与操作前预览）
+  - [cli.ts](../../src/maintenance/cli.ts)（在插件加载前运行的独立 `lincode repair / backup / restore / reset` 入口）
 
 ## 3. 契约接口速查（[services.ts](../../src/contracts/services.ts)）
 
