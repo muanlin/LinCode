@@ -14,7 +14,7 @@
   - [sse-hub.ts](../../src/web/sse-hub.ts)（`SseHub` 连接池、递增事件 ID、心跳 unref、`closeAll` 强制销毁）
   - [approval-bridge.ts](../../src/web/approval-bridge.ts)（`WebApprovalBridge` 挂起队列、会话级审批记忆、超时/AbortSignal/dispose 结案）
   - [question-bridge.ts](../../src/web/question-bridge.ts)（`WebQuestionBridge` `ui:question:request` 挂起桥接与超时/取消/dispose 结案）
-  - [api-router.ts](../../src/web/api-router.ts)（`createWebApiHandler` 依赖注入路由、单实例 Turn 控制器、模型提供商/模型探测端点、Key 脱敏配置、压缩/RAG/导出/命令端点、受守卫保护的 `/api/files/download` 文件下载、插件扩展路由与面板端点、静态资源固定白名单）
+  - [api-router.ts](../../src/web/api-router.ts)（`createWebApiHandler` 依赖注入路由、单实例 Turn 控制器、模型提供商/模型探测端点、Key 脱敏配置、压缩/导出/命令端点、受守卫保护的 `/api/files/download` 文件下载、插件扩展路由与面板端点、静态资源固定白名单）
 - **插件实现**：
   - [web-ui.ts](../../src/plugins/web-ui.ts)（`createWebUiPlugin`：配置校验、事件订阅广播、生命周期管理）
 - **前端 SPA（原生 ESM，零依赖）**：
@@ -33,7 +33,7 @@
 
 - **提供**：`WebServerServiceKey`（`"ui.web.server"`），接口 `WebServerService`（`getInfo(): WebServerInfo`、`getAuthToken()` 仅供进程内集成方读取，严禁写入日志；插件扩展入口 `registerRoute`、`registerPanel` / `listPanels`、`registerSettingsSection` / `listSettingsSections`）。
 - **必需消费**：`AgentRunnerKey`、`SessionServiceKey`。
-- **可选消费**：`SessionManagerKey`、`ModeServiceKey`、`PermissionServiceKey`、`TaskPlanServiceKey`、`ModelSwitcherKey`、`TrajectoryServiceKey`、`PluginManagerKey`、`SubagentServiceKey`、`CompactionServiceKey`、`RagServiceKey`、`HookServiceKey`、`CommandRegistryKey`、`ToolRegistryKey`（未装配时对应 API 返回 `null`/`[]` 或 `501`）。
+- **可选消费**：`SessionManagerKey`、`ModeServiceKey`、`PermissionServiceKey`、`TaskPlanServiceKey`、`ModelSwitcherKey`、`TrajectoryServiceKey`、`PluginManagerKey`、`SubagentServiceKey`、`CompactionServiceKey`、`HookServiceKey`、`CommandRegistryKey`、`ToolRegistryKey`（未装配时对应 API 返回 `null`/`[]` 或 `501`）。
 - **审批与提问协作**：复用 `approval-tui` 发出的 `ui:approval:request`（`ApprovalUiEvent`）与 `tool-question` 发出的 `ui:question:request`（`QuestionUiEvent`），不直接依赖具体端口或工具实现。
 
 ## 4. 核心机制与不变量

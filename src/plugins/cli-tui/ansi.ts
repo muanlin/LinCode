@@ -5,7 +5,6 @@
  */
 
 export const BG_PANEL_CODE = "\x1b[48;5;235m";
-export const FG_PANEL_CODE = "\x1b[38;5;235m";
 export const PLAN_THEME_COLOR = "38;5;75";
 export const BUILD_THEME_COLOR = "38;5;141";
 
@@ -93,7 +92,6 @@ export function createAnsiStyle(enabled: boolean): AnsiStyle {
   };
 }
 
-export const ANSI_CLEAR_LINE = "\r\x1b[2K";
 export const ANSI_CLEAR_SCREEN = "\x1b[2J\x1b[H";
 export const ANSI_SYNC_START = "\x1b[?2026h";
 export const ANSI_SYNC_END = "\x1b[?2026l";

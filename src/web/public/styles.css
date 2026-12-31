@@ -150,13 +150,10 @@ body.mode-build {
 }
 
 .hidden { display: none !important; }
-.theme-text { color: var(--accent); }
 .dim-text { color: var(--text-secondary); }
 .muted-link { color: var(--text-secondary); }
-.bright-link { color: var(--text); font-weight: 500; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .error-text { color: var(--red); font-size: 13px; min-height: 1.2em; }
-.warn-text { color: var(--amber); }
 .stat-add { color: var(--green); }
 .stat-del { color: var(--red); }
 
@@ -276,8 +273,7 @@ textarea:focus-visible,
 .tui-btn.small { padding: 4px 10px; font-size: 12.5px; }
 .full-width { width: 100%; }
 
-.ui-chip-btn,
-.tui-chip-btn {
+.ui-chip-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -289,15 +285,13 @@ textarea:focus-visible,
   font: 13px/1.35 var(--font-sans);
   cursor: pointer;
 }
-.ui-chip-btn:hover,
-.tui-chip-btn:hover {
+.ui-chip-btn:hover {
   color: var(--text);
   background: var(--bg-hover);
   border-color: var(--border-strong);
 }
 
-.ui-input,
-.tui-input {
+.ui-input {
   width: 100%;
   background: var(--bg-input);
   color: var(--text);
@@ -306,8 +300,7 @@ textarea:focus-visible,
   padding: 8px 12px;
   font: 14px/1.4 var(--font-sans);
 }
-.ui-input:focus,
-.tui-input:focus {
+.ui-input:focus {
   border-color: var(--brand);
   outline: none;
 }
@@ -400,13 +393,6 @@ body.collapse-right .sidebar-resize-handle.right-handle {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.brand-title {
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--text);
 }
 
 .sidebar-close-btn {
@@ -717,7 +703,7 @@ body.collapse-right .sidebar-resize-handle.right-handle {
   50% { opacity: 0.55; }
 }
 
-/* ── 更新弹窗视图（顶部结论 / 更新说明 / 实时进度） ── */
+/* ── 弹窗图标与更新实时进度条 ── */
 .dialog-title-icon {
   display: inline-flex;
   align-items: center;
@@ -733,90 +719,6 @@ body.collapse-right .sidebar-resize-handle.right-handle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-.update-modal-view {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 4px 2px 6px;
-}
-.update-hero {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 2px 2px 0;
-}
-.update-hero-version {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--brand);
-  letter-spacing: -0.01em;
-}
-.update-hero-desc {
-  font-size: 13px;
-  color: var(--text-secondary);
-  line-height: 1.5;
-}
-.update-fw-inline {
-  margin-top: 8px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--bg-code);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 12.5px;
-}
-.update-fw-inline .update-version-value {
-  margin-left: auto;
-}
-.update-version-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--bg-code);
-}
-.update-version-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 13px;
-}
-.update-version-label {
-  color: var(--text-secondary);
-}
-.update-version-value {
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  color: var(--text);
-}
-.update-pill {
-  font-size: 11.5px;
-  font-weight: 500;
-  padding: 2px 9px;
-  border-radius: 999px;
-  white-space: nowrap;
-}
-.update-pill.available {
-  background: var(--brand-dim);
-  color: var(--brand);
-}
-.update-pill.running {
-  background: rgba(251, 191, 36, 0.16);
-  color: var(--amber);
-}
-.update-pill.ok {
-  background: rgba(52, 211, 153, 0.14);
-  color: var(--green, #34d399);
-}
-.update-pill.error {
-  background: rgba(248, 113, 113, 0.15);
-  color: var(--red);
 }
 .update-progress-strip {
   display: flex;
@@ -842,39 +744,6 @@ body.collapse-right .sidebar-resize-handle.right-handle {
 .update-progress-strip.is-error .update-progress-head {
   color: var(--red);
 }
-.update-detail-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.update-scroll-box {
-  min-height: 96px;
-  max-height: 340px;
-  overflow-y: auto;
-  padding: 14px 16px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--bg-input);
-  font-size: 13px;
-  line-height: 1.65;
-}
-.update-scroll-box .md-h {
-  font-weight: 600;
-  color: var(--text);
-  margin: 12px 0 6px;
-}
-.update-scroll-box .md-h:first-child {
-  margin-top: 0;
-}
-.update-scroll-box .md-ul,
-.update-scroll-box .md-ol {
-  margin: 0 0 10px;
-  padding-left: 18px;
-}
-.update-scroll-box .md-ul li,
-.update-scroll-box .md-ol li {
-  margin: 4px 0;
-}
 .md-link {
   color: var(--brand);
   text-decoration: none;
@@ -885,14 +754,6 @@ body.collapse-right .sidebar-resize-handle.right-handle {
 .md-issue-link {
   font-family: var(--font-mono);
   font-size: 0.92em;
-}
-.update-scroll-empty {
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted);
-  font-size: 12.5px;
 }
 .update-notes-head {
   display: flex;
@@ -1205,17 +1066,6 @@ body.reduce-motion *::after {
   background: color-mix(in srgb, var(--bg-selected) 55%, transparent);
   color: var(--text);
 }
-.session-running-badge {
-  flex-shrink: 0;
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 1;
-  padding: 3px 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
-  transition: opacity 0.12s ease;
-}
 .session-pending-badge {
   flex-shrink: 0;
   font-size: 10.5px;
@@ -1227,8 +1077,6 @@ body.reduce-motion *::after {
   color: #f59e0b;
   transition: opacity 0.12s ease;
 }
-.session-item:hover .session-running-badge,
-.session-item:focus-within .session-running-badge,
 .session-item:hover .session-pending-badge,
 .session-item:focus-within .session-pending-badge {
   opacity: 0;
@@ -1469,11 +1317,6 @@ body.reduce-motion *::after {
 .plugin-card-info { flex: 1; min-width: 0; }
 .plugin-card-title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .plugin-card-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
-.plugin-id-chip {
-  font-size: 11px;
-  font-family: var(--font-mono);
-  color: var(--text-muted);
-}
 .plugin-badge-count {
   font-size: 10.5px;
   padding: 1px 6px;
@@ -1962,9 +1805,6 @@ body.reduce-motion *::after {
 .ov-step.done { color: var(--text-muted); }
 .ov-step.active { color: var(--text); font-weight: 500; }
 .ov-step.failed { color: var(--red); }
-.ov-step-ic { width: 13px; text-align: center; flex-shrink: 0; font-size: 11.5px; }
-.ov-step.done .ov-step-ic { color: var(--green); }
-.ov-step.active .ov-step-ic { color: var(--accent); }
 .ov-step-more { font-size: 12px; color: var(--text-muted); padding-left: 20px; }
 
 /* 用户消息：靠右、沉稳实心高对比气泡（无边框，一眼锁定每轮提问） */
@@ -2039,16 +1879,6 @@ body.reduce-motion *::after {
   font: 12px/1.3 var(--font-mono);
   color: var(--text-secondary);
 }
-.md-code-copy {
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--text-secondary);
-  border-radius: 5px;
-  padding: 2px 8px;
-  font: 12px var(--font-sans);
-  cursor: pointer;
-}
-.md-code-copy:hover { color: var(--text); border-color: var(--border-strong); }
 .md-code-pre {
   margin: 0;
   padding: 12px 14px;
@@ -2214,10 +2044,6 @@ body.reduce-motion *::after {
   padding: 4px 8px 6px 14px;
   border-left: 1px solid var(--border);
 }
-.activity-dispatch-note {
-  margin-left: 20px;
-}
-
 /* ── Turn 三层叙事：过程折叠、里程碑播报、实时进度与错误摘要 ── */
 .turn-process-collapse {
   margin: 4px 0 8px;
@@ -3179,8 +3005,6 @@ html[data-theme="light"] .ctx-ring-track {
   color: var(--text-muted);
   white-space: nowrap;
 }
-.slash-name,
-.slash-cmd { font-family: var(--font-mono); color: var(--brand); font-weight: 600; }
 .slash-desc {
   color: var(--text-secondary);
   font-size: 12.5px;
@@ -3702,7 +3526,6 @@ html[data-theme="light"] .thinking-slider-dot {
   background: var(--brand-dim);
 }
 .choice-card-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
-.choice-card-desc { margin-top: 4px; font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
 .theme-swatch {
   width: 100%;
   height: 36px;
@@ -3754,11 +3577,6 @@ html[data-theme="light"] .thinking-slider-dot {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-.about-hero-name {
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--text);
 }
 .about-version-chip {
   font-family: var(--font-mono);
@@ -3999,11 +3817,6 @@ html[data-theme="light"] .thinking-slider-dot {
   gap: 10px;
   padding-top: 4px;
 }
-.config-index-link {
-  font-size: 12px;
-  font-family: var(--font-mono);
-}
-
 /* ── 右侧统一侧栏（与左栏独立宽度、可拖拽调节与折叠，窄屏自动切为右侧浮层） ── */
 .right-sidebar {
   width: var(--review-width);
@@ -4173,7 +3986,6 @@ body.collapse-right .right-sidebar {
 .sb-step.done { color: var(--text-muted); }
 .sb-step.in_progress { color: var(--text); font-weight: 500; }
 .sb-step.failed { color: var(--red); }
-.sb-step-row,
 .sb-file-row {
   display: flex;
   align-items: center;
@@ -4326,16 +4138,14 @@ body.collapse-right .right-sidebar {
   gap: 3px;
 }
 
-.dialog-group-header,
-.modal-section-header {
+.dialog-group-header {
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.03em;
   color: var(--text-muted);
   padding: 10px 8px 4px;
 }
-.dialog-item,
-.modal-item {
+.dialog-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -4348,9 +4158,7 @@ body.collapse-right .right-sidebar {
   transition: background 0.12s ease;
 }
 .dialog-item:hover,
-.dialog-item.selected,
-.modal-item:hover,
-.modal-item.selected { background: var(--bg-hover); }
+.dialog-item.selected { background: var(--bg-hover); }
 .dialog-item-main {
   display: flex;
   flex-direction: column;
@@ -4363,14 +4171,12 @@ body.collapse-right .right-sidebar {
   font-weight: 500;
   color: var(--text);
 }
-.dialog-item-desc,
-.modal-item-desc {
+.dialog-item-desc {
   font-size: 12.5px;
   color: var(--text-secondary);
   line-height: 1.45;
 }
-.dialog-item-badge,
-.modal-badge {
+.dialog-item-badge {
   font-size: 11.5px;
   font-weight: 500;
   padding: 2px 9px;
@@ -4415,8 +4221,7 @@ body.collapse-right .right-sidebar {
   font-weight: 500;
   color: var(--text-secondary);
 }
-.dialog-pre,
-.modal-pre {
+.dialog-pre {
   margin: 0;
   padding: 12px 14px;
   border-radius: 10px;

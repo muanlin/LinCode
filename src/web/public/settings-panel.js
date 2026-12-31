@@ -67,17 +67,12 @@ export function getActiveSettingsTab() {
   return activeTab;
 }
 
-function resolveUpdaterEndpoints() {
+function resolveUpdaterStatusUrl() {
   const sections = Array.isArray(state.settingsSections) ? state.settingsSections : [];
   const match = sections.find((s) => s && typeof s.statusApiPath === "string" && UPDATER_STATUS_RE.test(s.statusApiPath));
   if (!match) return null;
   const base = match.statusApiPath.replace(/\/status$/, "");
-  return {
-    statusUrl: `${base}/status`,
-    checkUrl: `${base}/check`,
-    relyUrl: `${base}/update-rely`,
-    fullUrl: `${base}/update-full`
-  };
+  return `${base}/status`;
 }
 
 function makeBtn(cls, text, onClick, title) {
@@ -434,11 +429,11 @@ function renderAboutTab(titleEl, subEl, body) {
   titleEl.textContent = "关于与更新";
   subEl.textContent = "";
 
-  const urls = resolveUpdaterEndpoints();
+  const statusUrl = resolveUpdaterStatusUrl();
   const data = state.updaterStatus && typeof state.updaterStatus === "object" ? state.updaterStatus : null;
-  if (urls && !data && !aboutLoading) {
+  if (statusUrl && !data && !aboutLoading) {
     aboutLoading = true;
-    void api(urls.statusUrl)
+    void api(statusUrl)
       .then((res) => {
         if (res && typeof res === "object") state.updaterStatus = res;
       })
@@ -498,7 +493,7 @@ function renderAboutTab(titleEl, subEl, body) {
   brandWrap.append(titleStack);
 
   const actions = el("div", "about-hero-actions");
-  if (urls) {
+  if (statusUrl) {
     const checkBtn = makeBtn(
       `ui-btn ${hasProdUpdate ? "" : "primary "}small`,
       checking ? "检查中…" : (hasAnyUpdate ? "重新检查" : "检查更新"),
@@ -548,7 +543,7 @@ function renderAboutTab(titleEl, subEl, body) {
     if (fw.hasUpdate) fwLeft.append(el("span", "settings-pill warn", "有新版本"));
     else if (data?.checked) fwLeft.append(el("span", "settings-pill ok", "最新"));
     fwRow.append(fwLeft);
-    if (urls && fw.hasUpdate && fw.canInstall !== false) {
+    if (statusUrl && fw.hasUpdate && fw.canInstall !== false) {
       const fwBtn = makeBtn(
         `ui-btn ${hasProdUpdate ? "" : "primary "}small`,
         running ? "更新中…" : "更新框架",

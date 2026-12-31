@@ -1,5 +1,5 @@
 /**
- * LinCode - 零依赖包根目录与 SDK 入口定位工具
+ * LinCode - 零依赖包根目录定位工具
  *
  * 同时兼容源码直跑（`src/...`）与 TypeScript 编译产物（`dist/src/...`、`dist/bin/...`），
  * 避免硬编码固定层级 `..` 导致编译后路径解析断裂。
@@ -46,17 +46,4 @@ export function resolveLinCodePackageRoot(fromMetaUrl?: string): string {
   }
 
   return firstPkgDir ?? resolve(startDir, "..", "..");
-}
-
-/**
- * 定位当前运行环境对应的 LinCode SDK 入口绝对路径：
- * 源码态优先返回 `src/sdk.ts`，打包/编译产物态回退至 `dist/src/sdk.js`。
- */
-export function resolveLinCodeSdkPath(fromMetaUrl: string): string {
-  const pkgRoot = resolveLinCodePackageRoot(fromMetaUrl);
-  const srcSdk = resolve(pkgRoot, "src", "sdk.ts");
-  if (existsSync(srcSdk)) {
-    return srcSdk;
-  }
-  return resolve(pkgRoot, "dist", "src", "sdk.js");
 }

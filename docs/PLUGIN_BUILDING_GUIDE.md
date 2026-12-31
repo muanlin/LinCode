@@ -128,7 +128,6 @@ npm run dev:tui
 | | `TaskPlanServiceKey` | `task.plan` | 维护当前任务步骤计划与文件变更 Diff |
 | | `TrajectoryServiceKey` | `agent.trajectory` | 查询结构化执行轨迹（Prompt/工具/审批/Token） |
 | | `SubagentServiceKey` | `agent.subagent` | 派生与管理内置或外部 CLI 子代理 |
-| | `RagServiceKey` | `rag.service` | 混合检索（BM25 + 向量）工作区代码与文档 |
 | **交互控制面** | `CommandRegistryKey`（别名 `CommandManagerKey`） | `command.registry` | 注册与执行斜杠命令（推荐带 `/` 前缀） |
 | | `DialogServiceKey` | `ui.dialog` | 在 TUI 中打开/更新搜索与详情弹窗 |
 | | `TuiLogoKey` | `ui.tui.logo` | 提供 TUI 欢迎页 Logo |

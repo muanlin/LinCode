@@ -359,10 +359,6 @@ function setWelcomeNotice(text, kind = "info") {
   node.textContent = text;
 }
 
-function setStatusMsg(_text) {
-  /* 底部状态条已移除，保持空实现以兼容既有调用 */
-}
-
 function setConnection(online) {
   const pill = $("header-conn-pill");
   if (!pill) return;
@@ -1812,7 +1808,6 @@ async function switchSession(sessionId) {
     saveCurrentSessionSnapshot();
     pluginsViewOpen = false;
     selectSession(res.sessionId);
-    setStatusMsg("");
     const targetRunning = state.runningSessionIds?.has(res.sessionId) ?? false;
     if (targetRunning && restoreSessionSnapshot(res.sessionId)) {
       setRunning(true);
@@ -2163,7 +2158,6 @@ function handleSseEvent(name, data) {
       state.turnStartMs = Date.now();
       state.turnStepTokens = 0;
       setRunning(true);
-      setStatusMsg("");
       setWelcomeNotice("");
       if (!state.sessionTitle && data.userInput) {
         const line = String(data.userInput).replace(/\s+/g, " ").trim();
@@ -2375,7 +2369,6 @@ function handleSseEvent(name, data) {
             : data.status === "blocked" ? "已阻断"
             : data.status === "error" ? "执行异常"
               : (data.status || "已完成");
-      setStatusMsg(`回合结束: ${endStatusLabel}`);
       renderTranscript();
       renderSidebar();
       void refreshSessions();
@@ -2386,7 +2379,6 @@ function handleSseEvent(name, data) {
       state.optimisticTurnPending = false;
       state.entries = state.entries.filter((e) => e.kind !== "thinking");
       setRunning(false);
-      setStatusMsg("回合执行异常");
       if (data.error) {
         state.entries.push({ kind: "note", level: "error", text: `执行错误: ${data.error}` });
         renderTranscript();
@@ -2714,19 +2706,16 @@ async function sendCurrentInput() {
         state.optimisticTurnPending = false;
         state.entries = state.entries.filter((e) => e.kind !== "thinking");
         setRunning(false);
-        setStatusMsg("当前无进行中回合，已同步最新状态");
         renderTranscript();
         await refreshState();
         await reloadCurrentMessages();
       } else {
-        setStatusMsg("正在取消当前回合...");
         // 若 SSE 意外断连导致未收到 turn:end，兜底同步运行态
         setTimeout(() => {
           if (state.isRunning) {
             void refreshState().then(() => {
               if (!state.isRunning) {
                 state.entries = state.entries.filter((e) => e.kind !== "thinking");
-                setStatusMsg("");
                 renderTranscript();
                 void reloadCurrentMessages();
               }
@@ -2786,7 +2775,6 @@ async function sendCurrentInput() {
     state.entries.push({ kind: "thinking", text: "⟳ 正在请求模型..." });
     state.userScrolledUp = false;
     setRunning(true);
-    setStatusMsg("");
     setWelcomeNotice("");
     renderTranscript();
     renderSidebar();
@@ -4442,7 +4430,6 @@ function startWithCurrentToken() {
       $("token-gate").classList.remove("hidden");
       $("token-error").textContent = "令牌无效，请重新输入。";
     } else {
-      setStatusMsg(`初始化失败: ${err.message}`);
     }
   });
 }
