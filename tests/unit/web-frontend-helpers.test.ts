@@ -8,6 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import ts from "typescript";
 import {
+  annotateToolRetries,
   buildPluginCategories,
   buildThinkingSliderStops,
   buildToolCatalogSections,
@@ -366,4 +367,26 @@ test("Turn 三层叙事：commentary/final_answer 分层、plumbing 识别、旧
   );
   assert.equal(mergedRuns.length, 2);
   assert.equal(mergedRuns.find((r: { runId: string }) => r.runId === "sub-22222222").role, "live-run");
+
+  const readRetries = annotateToolRetries([
+    { name: "read_file", status: "ok" },
+    { name: "read_file", status: "ok" }
+  ]);
+  assert.equal(readRetries[0].isRetry, false);
+  assert.equal(readRetries[1].isRetry, false);
+
+  const failedRetries = annotateToolRetries([
+    { name: "eda_design_workflow", status: "error" },
+    { name: "list_files", status: "error" },
+    { name: "eda_design_workflow", status: "error" },
+    { name: "eda_design_workflow", status: "ok" }
+  ]);
+  assert.equal(failedRetries[0].attempt, 1);
+  assert.equal(failedRetries[0].isRetry, false);
+  assert.equal(failedRetries[1].attempt, 1);
+  assert.equal(failedRetries[1].isRetry, false);
+  assert.equal(failedRetries[2].attempt, 2);
+  assert.equal(failedRetries[2].isRetry, true);
+  assert.equal(failedRetries[3].attempt, 3);
+  assert.equal(failedRetries[3].isRetry, true);
 });

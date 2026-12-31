@@ -8,7 +8,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -22,6 +22,10 @@ import {
 } from "../../src/runtime/tool-presentation.ts";
 import { reconstructTaskPlanFromMessages } from "../../src/storage/task-plan-reconstruct.ts";
 import { JsonlSessionStore } from "../../src/storage/jsonl-store.ts";
+import { PluginRuntime } from "../../src/runtime/plugin-runtime.ts";
+import { createMemorySessionPlugin } from "../../src/plugins/session-memory.ts";
+import { createTaskPlanPlugin } from "../../src/plugins/task-plan.ts";
+import { SessionServiceKey, TaskPlanServiceKey } from "../../src/contracts/services.ts";
 import type { ToolDefinition } from "../../src/contracts/tool.ts";
 import type { ChatMessage } from "../../src/contracts/model.ts";
 
@@ -174,21 +178,87 @@ test("task-plan-reconstruct: 从历史还原最后一次成功的 update_plan", 
   assert.equal(rebuilt.steps[1]?.title, "原理图设计");
 });
 
-test("jsonl-store: message.phase 合法往返持久化", async () => {
+test("jsonl-store: message.phase 合法往返持久化、旧格式兼容与非法值拒绝", async () => {
   const dir = await mkdtemp(join(tmpdir(), "lincode-phase-"));
   try {
-    const file = join(dir, "s1.jsonl");
-    const store = new JsonlSessionStore(file, "s1");
+    const store = new JsonlSessionStore(dir, "s1");
     await store.recover();
     await store.appendMessage({ role: "user", content: "hi" });
     await store.appendMessage({ role: "assistant", content: "正在查文件", phase: "commentary" });
     await store.appendMessage({ role: "assistant", content: "已完成", phase: "final_answer" });
+    await store.appendMessage({ role: "assistant", content: "无阶段旧消息" });
 
-    const reloaded = new JsonlSessionStore(file, "s1");
+    const reloaded = new JsonlSessionStore(dir, "s1");
     const report = await reloaded.recover();
     assert.equal(report.messages[1]?.phase, "commentary");
     assert.equal(report.messages[2]?.phase, "final_answer");
+    assert.equal(report.messages[3]?.phase, undefined);
+
+    const badEvent = JSON.stringify({
+      formatVersion: 1,
+      seq: 1,
+      sessionId: "s2",
+      type: "message",
+      timestamp: new Date().toISOString(),
+      message: { role: "assistant", content: "bad", phase: "invalid" }
+    });
+    await writeFile(join(dir, "s2.jsonl"), `${badEvent}\n`, "utf-8");
+    const badStore = new JsonlSessionStore(dir, "s2");
+    await assert.rejects(() => badStore.recover(), /事件 message\.phase 格式非法/);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("task-plan: clearPlan() 后不会被 ensurePlanHydrated() 从历史重新拉起", async () => {
+  const runtime = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+  try {
+    await runtime.startAll([
+      { plugin: createMemorySessionPlugin() },
+      { plugin: createTaskPlanPlugin() }
+    ]);
+
+    const session = runtime.getService(SessionServiceKey);
+    const taskPlan = runtime.getService(TaskPlanServiceKey);
+
+    session.append({
+      role: "assistant",
+      content: "",
+      toolCalls: [
+        {
+          id: "u1",
+          name: "update_plan",
+          rawArguments: JSON.stringify({
+            goal: "历史规划",
+            steps: [
+              { title: "步骤一", status: "done" },
+              { title: "步骤二", status: "in_progress" }
+            ]
+          })
+        }
+      ]
+    });
+    session.append({
+      role: "tool",
+      toolCallId: "u1",
+      toolName: "update_plan",
+      toolStatus: "completed",
+      content: "已更新任务规划"
+    });
+
+    const hydrated = taskPlan.getPlan();
+    assert.equal(hydrated.steps.length, 2);
+    assert.equal(hydrated.goal, "历史规划");
+
+    taskPlan.clearPlan();
+    assert.equal(taskPlan.getPlan().steps.length, 0);
+
+    taskPlan.setPlan("新目标", [{ id: "1", title: "新步骤", status: "in_progress" }]);
+    const updated = taskPlan.getPlan();
+    assert.equal(updated.goal, "新目标");
+    assert.equal(updated.steps.length, 1);
+    assert.equal(updated.steps[0]?.title, "新步骤");
+  } finally {
+    await runtime.shutdown();
   }
 });

@@ -989,3 +989,24 @@ export function deriveHistoricalSubagents(entries, liveRuns, sessionId) {
   }
   return Array.from(byId.values());
 }
+
+export function annotateToolRetries(tools) {
+  const list = Array.isArray(tools) ? tools : [];
+  const counts = new Map();
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const tool = list[i];
+    const name = String(tool?.name ?? "").trim();
+    const prev = i > 0 ? list[i - 1] : null;
+    const prevName = String(prev?.name ?? "").trim();
+    const prevState = counts.get(name) ?? { attempts: 0, hadError: false };
+    const nextAttempts = prevState.attempts + 1;
+    const isRetry = nextAttempts > 1 && (prevState.hadError || (prevName === name && prev?.status === "error"));
+    counts.set(name, {
+      attempts: nextAttempts,
+      hadError: prevState.hadError || tool?.status === "error"
+    });
+    out.push({ tool, attempt: nextAttempts, isRetry });
+  }
+  return out;
+}

@@ -2227,6 +2227,24 @@ body.reduce-motion *::after {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.activity-tool-retry-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font: 11px/1.5 var(--font-sans);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.activity-tool-retry-badge.is-err {
+  background: rgba(248, 113, 113, 0.14);
+  border-color: rgba(248, 113, 113, 0.28);
+  color: var(--red);
+}
 .activity-tool-progress {
   margin: 0 0 2px 20px;
   display: flex;

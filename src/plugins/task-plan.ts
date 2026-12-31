@@ -67,6 +67,7 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
 
       interface SessionTaskState {
         plan: TaskPlanSnapshot;
+        planCleared: boolean;
         fileChangesMap: Map<string, FileChangeDiffRecord>;
         createdPathsSet: Set<string>;
         snapshots: TurnSnapshotManager;
@@ -78,6 +79,7 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
         if (!st) {
           st = {
             plan: { steps: [], updatedAt: new Date().toISOString() },
+            planCleared: false,
             fileChangesMap: new Map<string, FileChangeDiffRecord>(),
             createdPathsSet: new Set<string>(),
             snapshots: new TurnSnapshotManager({ workspaceDir: rootDir })
@@ -89,6 +91,7 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
 
       const restored = ctx.getRestoredState?.<{
         plan?: TaskPlanSnapshot;
+        planCleared?: boolean;
         fileChanges?: FileChangeDiffRecord[];
         createdPaths?: string[];
       }>();
@@ -96,6 +99,7 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
       if (restored?.plan) {
         initial.plan = clonePlan(restored.plan);
       }
+      initial.planCleared = restored?.planCleared === true && initial.plan.steps.length === 0;
       for (const ch of restored?.fileChanges ?? []) {
         initial.fileChangesMap.set(ch.path, { ...ch, diffLines: [...ch.diffLines] });
       }
@@ -106,6 +110,7 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
         const st = getTaskState();
         return {
           plan: clonePlan(st.plan),
+          planCleared: st.planCleared,
           fileChanges: cloneFileChanges([...st.fileChangesMap.values()]),
           createdPaths: [...st.createdPathsSet]
         };
@@ -121,7 +126,7 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
 
       const ensurePlanHydrated = (sid = resolveSid()): void => {
         const st = getTaskState(sid);
-        if (st.plan.steps.length > 0) return;
+        if (st.plan.steps.length > 0 || st.planCleared) return;
         const session = getSession();
         if (!session) return;
         if (session.getSessionId && session.getSessionId() !== sid) return;
@@ -180,16 +185,19 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
             })),
             updatedAt: new Date().toISOString()
           };
+          st.planCleared = false;
           emitPlan(sid);
           return clonePlan(st.plan);
         },
 
         clearPlan(): void {
           const sid = resolveSid();
-          getTaskState(sid).plan = {
+          const st = getTaskState(sid);
+          st.plan = {
             steps: [],
             updatedAt: new Date().toISOString()
           };
+          st.planCleared = true;
           emitPlan(sid);
         },
 
@@ -359,6 +367,7 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
         const st = sessionStates.get(sid);
         if (st) {
           st.plan = { steps: [], updatedAt: new Date().toISOString() };
+          st.planCleared = false;
           st.fileChangesMap.clear();
           st.createdPathsSet.clear();
           st.snapshots.clear();

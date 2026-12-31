@@ -3,6 +3,7 @@
  */
 
 import {
+  annotateToolRetries,
   formatArgsPreview,
   formatToolItemDisplay,
   groupEntriesIntoTurns,
@@ -136,7 +137,7 @@ function buildQuestionSummaryNode(entry) {
   return wrap;
 }
 
-function buildCompactToolItem(entry) {
+function buildCompactToolItem(entry, retryMeta = null) {
   const resolved = resolveToolDisplay(entry);
   const info = formatToolItemDisplay(entry, state.toolMeta);
   const iconKind = info.category === "command"
@@ -157,6 +158,14 @@ function buildCompactToolItem(entry) {
   const left = el("span", "activity-tool-left");
   left.append(createActionIconSvg(iconKind, 13));
   left.append(el("span", "activity-tool-verb", info.title));
+  if (retryMeta && retryMeta.isRetry) {
+    const retryText = entry.status === "error"
+      ? `第 ${retryMeta.attempt} 次尝试失败`
+      : entry.status === "running"
+        ? `第 ${retryMeta.attempt} 次重试中`
+        : `第 ${retryMeta.attempt} 次重试`;
+    left.append(el("span", `activity-tool-retry-badge${entry.status === "error" ? " is-err" : ""}`, retryText));
+  }
   if (info.subtitle) {
     const targetSpan = el("span", "activity-tool-target", info.subtitle);
     targetSpan.title = info.subtitle;
@@ -502,8 +511,8 @@ function buildActivityGroupNode(entries, isTailRunning) {
         detail.append(rBody);
       }
     }
-    for (const tool of mainTools) {
-      detail.append(buildCompactToolItem(tool));
+    for (const item of annotateToolRetries(mainTools)) {
+      detail.append(buildCompactToolItem(item.tool, item));
     }
     if (plumbingTools.length > 0) {
       const pKey = `${groupId}:plumbing`;

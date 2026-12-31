@@ -104,6 +104,7 @@ export interface ToolMetadata {
   readonly hidden?: boolean;
   readonly group?: { readonly id: string; readonly label: string };
   readonly shortDescription?: string;
+  readonly presentation?: ToolPresentation;
 }
 
 export interface ToolRichOutput {
@@ -112,6 +113,10 @@ export interface ToolRichOutput {
   readonly contentParts?: readonly ContentPart[];     // 供模型下一轮视觉自检的多模态块（如渲染截图）
 }
 ```
+
+- **工具展示契约（`ToolPresentation`）**：插件可在 `metadata.presentation` 中声明 `visibility`（`"primary" | "secondary" | "plumbing"`）、`category`、`label`、`targetKeys` 以及可选钩子 `formatStart(args)` / `formatEnd(args, result)`（返回 `ToolDisplaySnapshot`：`title`、`subtitle`、`summary`、`detailBlocks`）；钩子异常由运行时隔离，不影响工具执行；
+- **瞬态进度上报（`reportToolProgress`）**：`lincode/sdk` 导出 `reportToolProgress(update)`，可在工具 `execute()` 内上报 `{ stage?, message, percent? }`，经 `AsyncLocalStorage` 隔离与节流后通过 `agent:tool:progress` 事件推送（不落盘 JSONL）；
+- **消息语义阶段（`ChatMessage.phase`）**：`assistant` 消息支持可选 `phase?: "commentary" | "final_answer"`，用于区分过程播报与最终交付结论，并在 JSONL 恢复时校验合法性。
 
 - 内置工具声明 `metadata: { readOnly: true }` 后，`policy-mode` 会通过 `ctx.inject([ToolRegistryKey])` 自动识别并放行于 Plan 模式；
 - 为防止未受信任外部插件通过伪造 `metadata.readOnly` 绕过审批，`policy-mode` 仅对内置工具或 `permissionTier === "readonly"` 的受控插件采信只读元数据；
