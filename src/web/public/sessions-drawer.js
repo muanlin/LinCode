@@ -21,6 +21,7 @@ const hooks = {
   onSetRunning: () => {},
   onSyncViewMode: () => {},
   isPluginsViewOpen: () => false,
+  setPluginsViewOpen: (_open) => {},
   onClosePluginsPage: () => {},
   bumpSessionSwitchSeq: () => 0,
   getSessionSwitchSeq: () => 0,
@@ -254,7 +255,7 @@ export async function deleteSessionById(sessionId) {
 }
 
 export async function createNewTaskSession() {
-  hooks.onClosePluginsPage();
+  hooks.setPluginsViewOpen(false);
   const reqSeq = hooks.bumpSessionSwitchSeq();
   hooks.setSwitchingSession(true);
   try {
@@ -403,7 +404,7 @@ export function renderSessionDrawer() {
         hooks.onClosePluginsPage();
         return;
       }
-      hooks.isPluginsViewOpen() = false;
+      hooks.setPluginsViewOpen(false);
       void hooks.onSwitchSession(s.sessionId);
     });
     li.addEventListener("contextmenu", (ev) => {

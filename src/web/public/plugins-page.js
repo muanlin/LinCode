@@ -25,8 +25,16 @@ export function isPluginsViewOpen() {
   return pluginsViewOpen;
 }
 
+export function setPluginsViewOpen(open) {
+  pluginsViewOpen = Boolean(open);
+}
+
 export function getPluginsActiveTab() {
   return pluginsActiveTab;
+}
+
+export function setPluginsActiveTab(tab) {
+  pluginsActiveTab = String(tab || "all");
 }
 
 let pluginsViewOpen = false;
@@ -192,7 +200,6 @@ function resolvePluginDisplay(p, catMeta) {
 export async function openPluginsPage(tab = "all") {
   pluginsViewOpen = true;
   pluginsActiveTab = tab === "local" ? "other" : tab;
-  hooks.onClosePopups();
   hooks.onClosePopups();
   
   document.querySelectorAll(".plugins-tab").forEach((btn) => {

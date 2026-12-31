@@ -75,6 +75,8 @@ import {
   openAddPluginGuideModal,
   openPluginsPage,
   renderPluginsPage,
+  setPluginsActiveTab,
+  setPluginsViewOpen,
   updatePluginsBackButton
 } from "./plugins-page.js";
 import { configurePromptDock, handlePromptDockKey, initQuestionDraft, renderPromptDock } from "./prompt-dock.js";
@@ -141,6 +143,17 @@ import {
   startUpdaterFullUpdate
 } from "./updater-client.js";
 
+configurePromptDock({ onSyncViewMode: syncViewMode });
+configureTranscript({ onSyncViewMode: syncViewMode, onRenderSidebar: renderSidebar });
+configureModals({
+  onRefreshModels: refreshModels,
+  onRefreshSessions: refreshSessions,
+  onRefreshPlugins: refreshPlugins,
+  onReloadCurrentMessages: reloadCurrentMessages,
+  onSwitchSession: switchSession,
+  onCreateSession: createNewTaskSession,
+  onRenderSidebar: renderSidebar
+});
 configureUpdaterClient({
   onUpdateIndicator: renderSidebarUpdateButton,
   onOpenSettingsAbout: () => openSettingsModal("about"),
@@ -182,6 +195,7 @@ configureSessionsDrawer({
   onSetRunning: setRunning,
   onSyncViewMode: syncViewMode,
   isPluginsViewOpen,
+  setPluginsViewOpen,
   onClosePluginsPage: closePluginsPage,
   bumpSessionSwitchSeq: () => { sessionSwitchSeq += 1; return sessionSwitchSeq; },
   getSessionSwitchSeq: () => sessionSwitchSeq,
@@ -721,7 +735,7 @@ async function switchSession(sessionId) {
     const res = await post(`/api/sessions/${encodeURIComponent(sessionId)}/switch`);
     if (reqSeq !== sessionSwitchSeq) return;
     saveCurrentSessionSnapshot();
-    isPluginsViewOpen() = false;
+    setPluginsViewOpen(false);
     selectSession(res.sessionId);
     const targetRunning = state.runningSessionIds?.has(res.sessionId) ?? false;
     if (targetRunning && restoreSessionSnapshot(res.sessionId)) {
@@ -1368,7 +1382,7 @@ function bindEvents() {
     if (!btn) return;
     const tab = btn.getAttribute("data-plugins-tab");
     if (!tab) return;
-    getPluginsActiveTab() = tab;
+    setPluginsActiveTab(tab);
     renderPluginsPage();
   });
   $("nav-settings-btn")?.addEventListener("click", () => {

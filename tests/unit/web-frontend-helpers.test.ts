@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import ts from "typescript";
+import * as esbuild from "esbuild";
 import {
   annotateToolRetries,
   buildPluginCategories,
@@ -248,7 +249,7 @@ test("工具语义归类、聚合摘要与上下文占用圆环计算", () => {
   assert.equal(resolveEffectiveThinkingLevel("disabled", ["disabled", "enabled", "low", "medium", "high", "max"]), "disabled");
 });
 
-test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失导出与零失效 DOM ID", () => {
+test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失导出与零失效 DOM ID", async () => {
   const publicDir = resolve(process.cwd(), "src/web/public");
   const jsFiles = readdirSync(publicDir)
     .filter((f) => f.endsWith(".js"))
@@ -263,16 +264,39 @@ test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失�
     lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"]
   });
 
-  // 2300: Duplicate identifier, 2304: Cannot find name, 2305: Module has no exported member, 2552: Did you mean, 2588: Cannot assign to const
-  const fatalCodes = new Set([2300, 2304, 2305, 2552, 2588]);
+  // 2300: Duplicate identifier, 2304: Cannot find name, 2305: Module has no exported member,
+  // 2307: Cannot find module, 2364: Invalid assignment target, 2552: Did you mean, 2588: Cannot assign to const
+  const fatalCodes = new Set([2300, 2304, 2305, 2307, 2364, 2552, 2588, 2613, 2614, 2662, 2663]);
   const violations: string[] = [];
-  for (const d of ts.getPreEmitDiagnostics(program)) {
-    if (!fatalCodes.has(d.code)) continue;
+  for (const d of [...program.getSyntacticDiagnostics(), ...ts.getPreEmitDiagnostics(program)]) {
+    if (d.category !== ts.DiagnosticCategory.Error) continue;
+    if (d.code >= 2000 && !fatalCodes.has(d.code)) continue;
     const pos = d.file && d.start !== undefined ? d.file.getLineAndCharacterOfPosition(d.start) : null;
     const msg = ts.flattenDiagnosticMessageText(d.messageText, " ");
     violations.push(`${d.file?.fileName ?? "unknown"}:${pos ? pos.line + 1 : 0} [TS${d.code}] ${msg}`);
   }
-  assert.deepEqual(violations, [], `Web 前端存在未定义标识符或缺失导入:\n${violations.join("\n")}`);
+  assert.deepEqual(violations, [], `Web 前端存在语法错误、未定义标识符或缺失导入:\n${violations.join("\n")}`);
+
+  const appCode = readFileSync(join(publicDir, "app.js"), "utf8");
+  const missingConfigureCalls: string[] = [];
+  for (const file of jsFiles) {
+    const code = readFileSync(file, "utf8");
+    for (const m of code.matchAll(/export function (configure\w+)\s*\(/g)) {
+      if (!new RegExp(`\\b${m[1]!}\\s*\\(`).test(appCode)) {
+        missingConfigureCalls.push(`${file} -> ${m[1]}`);
+      }
+    }
+  }
+  assert.deepEqual(missingConfigureCalls, [], `app.js 缺少以下模块的 configure* 装配调用:\n${missingConfigureCalls.join("\n")}`);
+
+  const bundleResult = await esbuild.build({
+    entryPoints: [join(publicDir, "app.js")],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "browser"
+  });
+  assert.equal(bundleResult.errors.length, 0, `esbuild 浏览器打包校验失败: ${bundleResult.errors.map((e) => e.text).join("; ")}`);
 
   const routerCode = readFileSync(resolve(process.cwd(), "src/web/api-router.ts"), "utf8");
   const stylesDir = join(publicDir, "styles");
