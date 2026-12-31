@@ -171,6 +171,12 @@ export interface LinCodeEventMap {
     error?: string | undefined;
     restarting?: boolean | undefined;
     restartMessage?: string | undefined;
+    steps?: ReadonlyArray<{
+      readonly id: string;
+      readonly label: string;
+      readonly status: "pending" | "in_progress" | "done" | "error";
+      readonly detail?: string | undefined;
+    }> | undefined;
     updatedAt?: string | undefined;
   };
   "updater:updated": {

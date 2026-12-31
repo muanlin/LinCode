@@ -149,6 +149,9 @@ function renderSidebarUpdateButton() {
   } else if (hasUpdate) {
     btn.title = avail?.summary ? `${avail.summary}（点击查看更新说明）` : "发现新版本，点击查看更新说明";
   }
+  if (!$("settings-modal")?.classList.contains("hidden") && getActiveSettingsTab() === "about") {
+    renderSettingsPanel("about");
+  }
 }
 
 // ── 双态视图切换与共享 InputCard 迁移 ─────────────────────────────
@@ -3178,7 +3181,8 @@ configureSettingsPanel({
   openPluginsPage,
   openHelpModal,
   openDoctorModal,
-  openUpdateModal
+  openUpdateModal,
+  closeModal
 });
 
 function formatOverviewDuration(ms) {

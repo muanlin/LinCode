@@ -1010,3 +1010,67 @@ export function annotateToolRetries(tools) {
   }
   return out;
 }
+
+export function computeUpdateProgressPercent(job) {
+  if (!job || typeof job !== "object") return 0;
+  if (job.status === "idle") return 0;
+  if (job.status === "done" || job.restarting) return 100;
+  const steps = Array.isArray(job.steps) ? job.steps : [];
+  const activeStep = steps.find((s) => s && s.status === "in_progress");
+  const errorStep = steps.find((s) => s && s.status === "error");
+  const focusStep = activeStep || (job.status === "error" ? errorStep : null);
+  if (focusStep?.id === "check") return 10;
+  if (focusStep?.id === "download") {
+    if (typeof job.percent === "number" && Number.isFinite(job.percent)) {
+      return Math.min(70, 15 + Math.round(Math.max(0, Math.min(100, job.percent)) * 0.55));
+    }
+    return 20;
+  }
+  if (focusStep?.id === "verify") return 78;
+  if (focusStep?.id === "install") return 90;
+  if (focusStep?.id === "restart") return 96;
+  if (typeof job.percent === "number" && Number.isFinite(job.percent) && (job.status === "running" || job.status === "error")) {
+    return Math.max(0, Math.min(100, Math.round(job.percent)));
+  }
+  if (steps.length === 0) return 0;
+  const doneCount = steps.filter((s) => s && s.status === "done").length;
+  const activeHalf = activeStep ? 0.5 : 0;
+  return Math.min(100, Math.round(((doneCount + activeHalf) / steps.length) * 100));
+}
+
+export function resolveUpdateProgressView(job) {
+  const rawSteps = Array.isArray(job?.steps) ? job.steps : [];
+  const steps = rawSteps
+    .filter((s) => s && typeof s === "object")
+    .map((s) => ({
+      id: String(s.id ?? ""),
+      label: String(s.label ?? s.id ?? ""),
+      status: s.status === "done" || s.status === "in_progress" || s.status === "error" ? s.status : "pending",
+      detail: typeof s.detail === "string" ? s.detail : ""
+    }));
+  const percent = job?.restarting ? 100 : computeUpdateProgressPercent(job);
+  const activeIdx = steps.findIndex((s) => s.status === "in_progress");
+  const errorIdx = steps.findIndex((s) => s.status === "error");
+  const doneCount = steps.filter((s) => s.status === "done").length;
+  let stepCounter = "";
+  if (steps.length > 0) {
+    if (job?.status === "done" || job?.restarting) {
+      stepCounter = `已完成 ${steps.length}/${steps.length}`;
+    } else if (activeIdx !== -1) {
+      stepCounter = `步骤 ${activeIdx + 1}/${steps.length}`;
+    } else if (errorIdx !== -1) {
+      stepCounter = `步骤 ${errorIdx + 1}/${steps.length}`;
+    } else {
+      stepCounter = `步骤 ${Math.min(steps.length, doneCount + 1)}/${steps.length}`;
+    }
+  }
+  const activeStep = activeIdx !== -1 ? steps[activeIdx] : null;
+  const headline = job?.restarting
+    ? (job.restartMessage || "更新已完成，正在重启并等待自动重连…")
+    : job?.status === "error"
+      ? (job.error || job.phase || "更新失败")
+      : job?.status === "running"
+        ? (job.phase || activeStep?.label || "正在更新…")
+        : (job?.phase || "更新已完成");
+  return { percent, headline, stepCounter, steps };
+}

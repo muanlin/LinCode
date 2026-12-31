@@ -14,9 +14,11 @@ import {
   buildToolCatalogSections,
   classifyToolAction,
   computeContextUsagePercent,
+  computeUpdateProgressPercent,
   getDefaultThinkingLevel,
   groupPluginTools,
   resolveEffectiveThinkingLevel,
+  resolveUpdateProgressView,
   sanitizeAccentColor,
   deriveHistoricalSubagents,
   extractLegacyDispatchInfo,
@@ -389,4 +391,64 @@ test("Turn 三层叙事：commentary/final_answer 分层、plumbing 识别、旧
   assert.equal(failedRetries[2].isRetry, true);
   assert.equal(failedRetries[3].attempt, 3);
   assert.equal(failedRetries[3].isRetry, true);
+});
+
+test("更新进度计算、步骤视图与统一弹窗防冲突契约", () => {
+  assert.equal(computeUpdateProgressPercent({ status: "idle" }), 0);
+  assert.equal(computeUpdateProgressPercent({ status: "done" }), 100);
+  assert.equal(computeUpdateProgressPercent({ status: "running", restarting: true }), 100);
+
+  const checkView = resolveUpdateProgressView({
+    status: "running",
+    phase: "正在检查最新版本…",
+    steps: [
+      { id: "check", label: "检查版本", status: "in_progress" },
+      { id: "download", label: "下载更新包", status: "pending" }
+    ]
+  });
+  assert.equal(checkView.percent, 10);
+  assert.equal(checkView.stepCounter, "步骤 1/2");
+
+  const dlView = resolveUpdateProgressView({
+    status: "running",
+    percent: 50,
+    phase: "正在下载…",
+    steps: [
+      { id: "check", label: "检查版本", status: "done" },
+      { id: "download", label: "下载更新包", status: "in_progress", detail: "12.0 MB / 24.0 MB" },
+      { id: "verify", label: "校验完整性", status: "pending" },
+      { id: "install", label: "安装替换", status: "pending" },
+      { id: "restart", label: "重启生效", status: "pending" }
+    ]
+  });
+  assert.equal(dlView.percent, 43);
+  assert.equal(dlView.stepCounter, "步骤 2/5");
+  assert.equal(dlView.steps[1].detail, "12.0 MB / 24.0 MB");
+
+  const errView = resolveUpdateProgressView({
+    status: "error",
+    error: "校验失败",
+    steps: [
+      { id: "check", label: "检查版本", status: "done" },
+      { id: "download", label: "下载更新包", status: "done" },
+      { id: "verify", label: "校验完整性", status: "error", detail: "SHA-256 不匹配" },
+      { id: "install", label: "安装替换", status: "pending" },
+      { id: "restart", label: "重启生效", status: "pending" }
+    ]
+  });
+  assert.equal(errView.percent, 78);
+  assert.equal(errView.headline, "校验失败");
+  assert.equal(errView.stepCounter, "步骤 3/5");
+
+  const publicDir = resolve(process.cwd(), "src/web/public");
+  const modalEngineCode = readFileSync(join(publicDir, "modal-engine.js"), "utf8");
+  const settingsCode = readFileSync(join(publicDir, "settings-panel.js"), "utf8");
+  const modalsCode = readFileSync(join(publicDir, "modals.js"), "utf8");
+
+  assert.match(modalEngineCode, /\$\("settings-modal"\)\?\.classList\.add\("hidden"\)/);
+  assert.match(settingsCode, /hooks\.closeModal\(false\)/);
+  assert.doesNotMatch(settingsCode, /update-progress-strip/);
+  assert.doesNotMatch(settingsCode, /post\(urls\.fullUrl/);
+  assert.doesNotMatch(settingsCode, /post\(urls\.relyUrl/);
+  assert.match(modalsCode, /settings-modal/);
 });

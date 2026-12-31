@@ -932,6 +932,60 @@ body.collapse-right .sidebar-resize-handle.right-handle {
   background: var(--brand);
   transition: width 0.2s ease;
 }
+.update-progress-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.update-step-counter {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.update-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+.update-step-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.update-step-row.status-done {
+  color: var(--text-secondary);
+}
+.update-step-row.status-in_progress {
+  color: var(--brand);
+  font-weight: 500;
+}
+.update-step-row.status-error {
+  color: var(--red);
+  font-weight: 500;
+}
+.update-step-icon {
+  width: 14px;
+  text-align: center;
+  flex-shrink: 0;
+}
+.update-step-row.status-done .update-step-icon {
+  color: var(--green, #34d399);
+}
+.update-step-label {
+  flex-shrink: 0;
+}
+.update-step-detail {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
 
 /* ── 中央与右侧工作区容器 ─────────────────────────────── */
 .workspace-stage {

@@ -4,7 +4,7 @@
  */
 
 import { formatModelDisplayName } from "./formatters.js";
-import { createLinCodeLogoSvg, createLinCodeWordmarkSvg, el, renderSafeMarkdown, showToast } from "./markdown.js";
+import { createLinCodeLogoSvg, createLinCodeWordmarkSvg, el, showToast } from "./markdown.js";
 import { api, post, state } from "./state.js";
 
 const THEME_STORAGE_KEY = "lincode-theme";
@@ -48,7 +48,8 @@ const hooks = {
   openPluginsPage: async () => {},
   openHelpModal: () => {},
   openDoctorModal: async () => {},
-  openUpdateModal: async () => {}
+  openUpdateModal: async () => {},
+  closeModal: () => {}
 };
 
 export function configureSettingsPanel(cfg = {}) {
@@ -145,6 +146,7 @@ export async function openSettingsModal(initialTab = "general", opts = {}) {
   hooks.closeContextMenu();
   hooks.closeModelPopup();
   hooks.togglePermPopup(false);
+  hooks.closeModal(false);
   syncPluginSettingsNav();
   if (opts?.expandProvider) expandedProviderId = opts.expandProvider;
   let targetTab = initialTab;
@@ -461,8 +463,12 @@ function renderAboutTab(titleEl, subEl, body) {
   const titleRow = el("div", "about-hero-title-row");
   titleRow.append(createLinCodeWordmarkSvg("lincode-wordmark-about", prodName));
   if (curVer) titleRow.append(el("span", "about-version-chip", `v${curVer}`));
-  if (hasProdUpdate && prod?.latestVersion) {
+  if (running) {
+    titleRow.append(el("span", "settings-pill warn", "更新进行中"));
+  } else if (hasProdUpdate && prod?.latestVersion) {
     titleRow.append(el("span", "settings-pill warn", `新版本 v${prod.latestVersion}`));
+  } else if (!hasProdUpdate && hasFwUpdate) {
+    titleRow.append(el("span", "settings-pill warn", "框架有新版本"));
   } else if (data?.checked && data.ok === false) {
     titleRow.append(el("span", "settings-pill error", "检查失败"));
   } else if (data?.checked && !hasAnyUpdate) {
@@ -473,53 +479,30 @@ function renderAboutTab(titleEl, subEl, body) {
 
   const actions = el("div", "about-hero-actions");
   if (urls) {
-    const checkBtn = makeBtn(
-      `ui-btn ${hasProdUpdate ? "" : "primary "}small`,
-      hasAnyUpdate ? "重新检查" : "检查更新",
-      async () => {
-        checkBtn.disabled = true;
-        checkBtn.textContent = "检查中…";
-        try {
-          const res = await post(urls.checkUrl, {});
-          if (res?.state) state.updaterStatus = res.state;
-          if (res?.state?.available) state.updaterAvailable = res.state.available;
-          if (res?.message) showToast(res.message, res.ok === false ? "error" : "info");
-        } catch (err) {
-          showToast(`检查更新失败: ${err?.message || err}`, "error");
-        } finally {
-          if (activeTab === "about") renderSettingsPanel("about");
-        }
-      }
-    );
-    checkBtn.disabled = running;
-    actions.append(checkBtn);
-
-    if (hasProdUpdate) {
-      if (prod?.canInstall) {
-        const updateBtn = makeBtn("ui-btn primary small", `立即更新 v${prod.latestVersion}`, async () => {
-          updateBtn.disabled = true;
-          updateBtn.textContent = "更新中…";
-          try {
-            const res = await post(urls.fullUrl, {});
-            if (res?.state) state.updaterStatus = res.state;
-            showToast(res?.message || "更新任务已启动", res?.ok === false ? "error" : "info");
-          } catch (err) {
-            showToast(`更新失败: ${err?.message || err}`, "error");
-          } finally {
-            if (activeTab === "about") renderSettingsPanel("about");
-          }
-        });
-        updateBtn.disabled = running;
-        actions.append(updateBtn);
-      } else if (prod?.releaseUrl && /^https:\/\/github\.com\//.test(prod.releaseUrl)) {
-        const link = document.createElement("a");
-        link.className = "ui-btn primary small about-link-btn";
-        link.href = prod.releaseUrl;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.textContent = "发布页 ↗";
-        actions.append(link);
-      }
+    if (running) {
+      actions.append(makeBtn("ui-btn primary small", "查看更新进度", () => {
+        closeSettingsModal();
+        void hooks.openUpdateModal("status");
+      }));
+    } else if (hasAnyUpdate) {
+      const label = hasProdUpdate && prod?.latestVersion
+        ? `查看并更新 v${prod.latestVersion}`
+        : "查看并更新";
+      actions.append(
+        makeBtn("ui-btn small", "重新检查", () => {
+          closeSettingsModal();
+          void hooks.openUpdateModal("check");
+        }),
+        makeBtn("ui-btn primary small", label, () => {
+          closeSettingsModal();
+          void hooks.openUpdateModal("status");
+        })
+      );
+    } else {
+      actions.append(makeBtn("ui-btn primary small", "检查更新", () => {
+        closeSettingsModal();
+        void hooks.openUpdateModal("check");
+      }));
     }
   }
   top.append(brandWrap, actions);
@@ -537,43 +520,12 @@ function renderAboutTab(titleEl, subEl, body) {
     else if (data?.checked) fwLeft.append(el("span", "settings-pill ok", "最新"));
     fwRow.append(fwLeft);
     if (urls && fw.hasUpdate) {
-      const fwBtn = makeBtn("ui-btn small", "更新框架", async () => {
-        fwBtn.disabled = true;
-        fwBtn.textContent = "更新中…";
-        try {
-          const res = await post(urls.relyUrl, {});
-          if (res?.state) state.updaterStatus = res.state;
-          showToast(res?.message || "框架更新已完成", res?.ok === false ? "error" : "info");
-        } catch (err) {
-          showToast(`更新框架失败: ${err?.message || err}`, "error");
-        } finally {
-          if (activeTab === "about") renderSettingsPanel("about");
-        }
-      });
-      fwBtn.disabled = running;
-      fwRow.append(fwBtn);
+      fwRow.append(makeBtn("ui-btn small", "查看更新", () => {
+        closeSettingsModal();
+        void hooks.openUpdateModal("status");
+      }));
     }
     hero.append(fwRow);
-  }
-
-  if (job && (job.status === "running" || job.restarting || job.status === "error")) {
-    const pct = job.restarting ? 100 : (typeof job.percent === "number" ? Math.max(0, Math.min(100, job.percent)) : 0);
-    const strip = el("div", `update-progress-strip${job.restarting ? " is-restarting" : ""}${job.status === "error" ? " is-error" : ""}`);
-    const head = el("div", "update-progress-head");
-    head.append(el("span", "truncate", job.error || job.phase || "处理中…"), el("span", "about-version-chip", `${pct}%`));
-    const track = el("div", "update-progress-track");
-    const fill = el("div", "update-progress-fill");
-    fill.style.width = `${pct}%`;
-    track.append(fill);
-    strip.append(head, track);
-    hero.append(strip);
-  }
-
-  const notes = (hasProdUpdate && prod?.releaseNotes) ? prod.releaseNotes : "";
-  if (notes) {
-    const notesWrap = el("div", "about-notes-wrap");
-    renderSafeMarkdown(notesWrap, notes, { repo: data?.repo });
-    hero.append(notesWrap);
   }
 
   body.append(hero);

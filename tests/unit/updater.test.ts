@@ -326,4 +326,82 @@ test("通用参数化更新器", async (t) => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  await t.test("applySeaBinaryUpdate 上报 download/verify/install/restart 步骤进度", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-upd-prog-"));
+    const exe = join(dir, "app.exe");
+    const payload = Buffer.from("MZ-streaming-payload-v3");
+    const events: Array<{ stepId: string; percent?: number | undefined; detail?: string | undefined }> = [];
+    try {
+      await writeFile(exe, Buffer.from("MZ-old"));
+      const ok = await applySeaBinaryUpdate({
+        repo: "muanlin/LinCode",
+        tag: "v3.0.0",
+        execPath: exe,
+        platform: "win32",
+        arch: "x64",
+        fetchImpl: (async () =>
+          new Response(new Uint8Array(payload), {
+            status: 200,
+            headers: { "content-length": String(payload.length) }
+          })) as typeof fetch,
+        onProgress: (ev) => events.push({ stepId: ev.stepId, percent: ev.percent, detail: ev.detail })
+      });
+      assert.equal(ok.ok, true);
+      assert.equal(ok.updated, true);
+      assert.ok(events.some((e) => e.stepId === "download" && e.percent === 100));
+      assert.ok(events.some((e) => e.stepId === "verify"));
+      assert.ok(events.some((e) => e.stepId === "install"));
+      assert.ok(events.some((e) => e.stepId === "restart"));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("createUpdaterPlugin 异步启动 POST /update-full 并上报带 steps 的进度事件", async () => {
+    const routes = new Map<string, WebPluginRoute>();
+    const progressEvents: Array<{ status?: string; percent?: number; steps?: Array<{ id: string; status: string }> }> = [];
+    const fakeWeb = {
+      id: "fake-web-progress",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      provides: [WebServerServiceKey],
+      activate(ctx: import("../../src/contracts/plugin.ts").PluginContext) {
+        ctx.provide(WebServerServiceKey, {
+          getInfo: () => ({ url: "http://127.0.0.1:0", host: "127.0.0.1", port: 0, allowRemote: false, running: true, connectedClients: 0 }),
+          getAuthToken: () => "tok",
+          registerRoute(r: WebPluginRoute) {
+            routes.set(`${r.method} ${r.pluginId}/${r.subpath}`, r);
+            return () => { routes.delete(`${r.method} ${r.pluginId}/${r.subpath}`); };
+          }
+        });
+        ctx.on("updater:progress", (ev: { status?: string; percent?: number; steps?: Array<{ id: string; status: string }> }) => {
+          progressEvents.push(ev);
+        });
+      }
+    };
+    const rt = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    await rt.startAll([
+      { plugin: fakeWeb },
+      { plugin: createUpdaterPlugin({ productName: "LinCode", currentVersion: "1.9.1", repo: "muanlin/LinCode" }) }
+    ]);
+    try {
+      const res = await routes.get("POST lincode-updater/update-full")!.handler({
+        method: "POST",
+        pathname: "/api/plugins/lincode-updater/update-full",
+        query: new URLSearchParams(),
+        body: {}
+      });
+      const body = res.body as { ok?: boolean; started?: boolean; state?: { job?: { status?: string; steps?: Array<{ id: string }> } } };
+      assert.equal(body.ok, true);
+      assert.equal(body.started, true);
+      assert.ok(Array.isArray(body.state?.job?.steps) && body.state.job.steps.length === 5);
+
+      await new Promise((r) => setTimeout(r, 20));
+      assert.ok(progressEvents.length >= 1);
+      assert.ok(progressEvents.some((e) => Array.isArray(e.steps) && e.steps.length === 5));
+    } finally {
+      await rt.shutdown();
+    }
+  });
 });

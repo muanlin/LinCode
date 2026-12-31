@@ -4,15 +4,17 @@
 
 import {
   buildThinkingSliderStops,
+  computeUpdateProgressPercent,
   formatAgentUsage,
   formatModelDisplayName,
   formatRelativeTime,
   formatThinkingLabel,
   getDefaultThinkingLevel,
   resolveEffectiveThinkingLevel,
+  resolveUpdateProgressView,
   sortSessionsByTime
 } from "./formatters.js";
-import { el, renderSafeMarkdown, showToast } from "./markdown.js";
+import { $, el, renderSafeMarkdown, showToast } from "./markdown.js";
 import { closeModal, getFilteredModalItems, openModal, renderModal } from "./modal-engine.js";
 import { api, post, state } from "./state.js";
 
@@ -991,11 +993,13 @@ export async function checkForUpdatesQuietOnStartup() {
     const res = await post(urls.checkUrl, { forceCheck: false });
     if (res?.state) applyUpdaterState(res.state);
     const targetVer = resolvePrimaryUpdateVersion(state.updaterStatus);
+    const settingsOpen = !$("settings-modal")?.classList.contains("hidden");
     if (
       targetVer &&
       targetVer !== getSkippedUpdateVersion() &&
       targetVer !== autoPromptedVersion &&
       !state.modal &&
+      !settingsOpen &&
       !state.isRunning
     ) {
       autoPromptedVersion = targetVer;
@@ -1026,15 +1030,23 @@ export function handleUpdaterSseEvent(eventName, payload) {
   }
   if (eventName === "updater:progress") {
     const prev = state.updaterStatus && typeof state.updaterStatus === "object" ? state.updaterStatus : {};
-    state.updaterStatus = { ...prev, job: payload };
+    const prevJob = prev.job && typeof prev.job === "object" ? prev.job : {};
+    const nextJob = {
+      ...prevJob,
+      ...payload,
+      ...(Array.isArray(payload.steps) ? { steps: payload.steps } : {})
+    };
+    state.updaterStatus = { ...prev, job: nextJob };
     hooks.onUpdateIndicator();
     if (state.modal?.kind === "update") {
       syncUpdateModalActions();
       renderModal();
     }
-    if (payload.status !== "running" && !payload.restarting) {
+    if (nextJob.status === "running" || nextJob.restarting) {
+      startUpdaterPolling();
+    } else {
       stopUpdaterPolling();
-      if (payload.status === "idle") {
+      if (nextJob.status === "idle") {
         void refreshUpdaterStatusQuiet();
       }
     }
@@ -1060,29 +1072,46 @@ export function handleUpdaterSseEvent(eventName, payload) {
   }
 }
 
-function computeUpdateProgressPercent(job) {
-  if (!job || typeof job !== "object") return 0;
-  if (job.status === "idle") return 0;
-  if (job.status === "done" || job.restarting) return 100;
-  const steps = Array.isArray(job.steps) ? job.steps : [];
-  const activeStep = steps.find((s) => s.status === "in_progress");
-  if (activeStep?.id === "check") return 10;
-  if (activeStep?.id === "download") {
-    if (typeof job.percent === "number" && Number.isFinite(job.percent)) {
-      return Math.min(70, 15 + Math.round(Math.max(0, Math.min(100, job.percent)) * 0.55));
-    }
-    return 20;
+async function startUpdateAction(url, fallbackPhase) {
+  const prev = state.updaterStatus && typeof state.updaterStatus === "object" ? state.updaterStatus : {};
+  const prevJob = prev.job && typeof prev.job === "object" ? prev.job : {};
+  if (prevJob.status !== "running") {
+    state.updaterStatus = {
+      ...prev,
+      job: {
+        ...prevJob,
+        status: "running",
+        phase: fallbackPhase,
+        percent: 5
+      }
+    };
+    hooks.onUpdateIndicator();
+    startUpdaterPolling();
+    syncUpdateModalActions();
+    renderModal();
   }
-  if (activeStep?.id === "verify") return 78;
-  if (activeStep?.id === "install") return 90;
-  if (activeStep?.id === "restart") return 96;
-  if (typeof job.percent === "number" && Number.isFinite(job.percent) && job.status === "running") {
-    return Math.max(0, Math.min(100, Math.round(job.percent)));
+  try {
+    const res = await post(url, {});
+    if (res?.state) applyUpdaterState(res.state);
+    startUpdaterPolling();
+  } catch (err) {
+    const cur = state.updaterStatus && typeof state.updaterStatus === "object" ? state.updaterStatus : {};
+    const curJob = cur.job && typeof cur.job === "object" ? cur.job : {};
+    state.updaterStatus = {
+      ...cur,
+      job: {
+        ...curJob,
+        status: "error",
+        phase: err?.message || "更新失败",
+        error: err?.message || "更新失败"
+      }
+    };
+    stopUpdaterPolling();
+    hooks.onUpdateIndicator();
+    showToast(`启动更新失败: ${err?.message || err}`, "error");
   }
-  if (steps.length === 0) return 0;
-  const doneCount = steps.filter((s) => s.status === "done").length;
-  const activeHalf = activeStep ? 0.5 : 0;
-  return Math.min(100, Math.round(((doneCount + activeHalf) / steps.length) * 100));
+  syncUpdateModalActions();
+  renderModal();
 }
 
 function renderUpdateModalBody(body) {
@@ -1092,6 +1121,14 @@ function renderUpdateModalBody(body) {
     wrap.append(el("div", "dialog-empty", "正在读取版本与更新状态…"));
     body.append(wrap);
     return;
+  }
+
+  if (state.modal?.checking) {
+    const checking = el("div", "update-progress-strip");
+    const head = el("div", "update-progress-head");
+    head.append(el("span", "truncate", "正在检查最新版本…"));
+    checking.append(head);
+    wrap.append(checking);
   }
 
   const job = data.job && typeof data.job === "object" ? data.job : null;
@@ -1167,25 +1204,45 @@ function renderUpdateModalBody(body) {
     return;
   }
 
-  // 2. 更新进度条（仅在更新中 / 重启中 / 完成 / 失败时显示）
+  // 2. 更新进度条与步骤明细（仅在更新中 / 重启中 / 完成 / 失败时显示）
   if (hasJobActivity) {
-    const pct = job ? computeUpdateProgressPercent(job) : 0;
+    const progressView = resolveUpdateProgressView(job);
     const stripCls = `update-progress-strip${job?.restarting ? " is-restarting" : ""}${job?.status === "error" ? " is-error" : ""}`;
     const strip = el("div", stripCls);
     const stripHead = el("div", "update-progress-head");
-    const stripLabel = job?.restarting
-      ? (job.restartMessage || "更新已完成，正在重启并等待自动重连…")
-      : job?.status === "error"
-        ? (job.error || job.phase || "更新失败")
-        : job?.status === "running"
-          ? (job.phase || "正在更新…")
-          : (job?.phase || "更新已完成");
-    stripHead.append(el("span", "truncate", stripLabel), el("span", "update-version-value", `${job?.restarting ? 100 : pct}%`));
+    const stripMeta = el("div", "update-progress-meta");
+    if (progressView.stepCounter) {
+      stripMeta.append(el("span", "update-step-counter", progressView.stepCounter));
+    }
+    stripMeta.append(el("span", "update-version-value", `${progressView.percent}%`));
+    stripHead.append(el("span", "truncate", progressView.headline), stripMeta);
     const track = el("div", "update-progress-track");
     const fill = el("div", "update-progress-fill");
-    fill.style.width = `${job?.restarting ? 100 : pct}%`;
+    fill.style.width = `${progressView.percent}%`;
     track.append(fill);
     strip.append(stripHead, track);
+    if (progressView.steps.length > 0) {
+      const stepsList = el("div", "update-steps-list");
+      for (const step of progressView.steps) {
+        const iconText = step.status === "done"
+          ? "✓"
+          : step.status === "in_progress"
+            ? "⟳"
+            : step.status === "error"
+              ? "✗"
+              : "○";
+        const row = el("div", `update-step-row status-${step.status}`);
+        row.append(
+          el("span", "update-step-icon", iconText),
+          el("span", "update-step-label", step.label)
+        );
+        if (step.detail) {
+          row.append(el("span", "update-step-detail truncate", step.detail));
+        }
+        stepsList.append(row);
+      }
+      strip.append(stepsList);
+    }
     wrap.append(strip);
   }
 
@@ -1278,15 +1335,7 @@ function syncUpdateModalActions() {
         primary: !hasProdUpdate,
         disabled: running,
         onClick: async () => {
-          try {
-            const res = await post(urls.relyUrl, {});
-            if (res?.state) applyUpdaterState(res.state);
-            startUpdaterPolling();
-            syncUpdateModalActions();
-            renderModal();
-          } catch (err) {
-            showToast(`启动框架更新失败: ${err.message}`, "error");
-          }
+          await startUpdateAction(urls.relyUrl, "正在启动框架更新…");
         }
       });
     }
@@ -1298,15 +1347,7 @@ function syncUpdateModalActions() {
           primary: true,
           disabled: running,
           onClick: async () => {
-            try {
-              const res = await post(urls.fullUrl, {});
-              if (res?.state) applyUpdaterState(res.state);
-              startUpdaterPolling();
-              syncUpdateModalActions();
-              renderModal();
-            } catch (err) {
-              showToast(`启动整包更新失败: ${err.message}`, "error");
-            }
+            await startUpdateAction(urls.fullUrl, "正在启动更新任务…");
           }
         });
       } else if (prod?.releaseUrl && /^https:\/\/github\.com\//.test(prod.releaseUrl)) {
@@ -1353,21 +1394,28 @@ export async function openUpdateModal(subcommand = "check", pushHistory = false)
     return openCommandLinesModal(line, `检查与框架更新 (${line})`, `当前版本: v${state.version || "unknown"}`, pushHistory);
   }
 
-  openModal({
-    kind: "update",
-    title: "版本更新",
-    subtitle: "",
-    size: "medium",
-    customRender: renderUpdateModalBody,
-    actions: [],
-    onClose: () => {
-      stopUpdaterPolling();
-    }
-  }, pushHistory);
+  if (state.modal?.kind !== "update") {
+    openModal({
+      kind: "update",
+      title: "版本更新",
+      subtitle: "",
+      size: "medium",
+      customRender: renderUpdateModalBody,
+      actions: [],
+      onClose: () => {
+        stopUpdaterPolling();
+      }
+    }, pushHistory);
+  } else {
+    renderModal();
+  }
 
   const normalized = String(subcommand || "check").trim().toLowerCase();
   if (!state.updaterStatus || (normalized !== "prompt" && normalized !== "status")) {
     await refreshUpdaterStatusQuiet();
+  }
+  if (state.updaterStatus?.job?.status === "running" || state.updaterStatus?.job?.restarting) {
+    startUpdaterPolling();
   }
   syncUpdateModalActions();
   renderModal();
@@ -1376,21 +1424,30 @@ export async function openUpdateModal(subcommand = "check", pushHistory = false)
     return;
   }
 
-  try {
-    if (normalized === "rely") {
-      const res = await post(urls.relyUrl, {});
-      if (res?.state) applyUpdaterState(res.state);
-      startUpdaterPolling();
-    } else if (normalized === "apply") {
-      const res = await post(urls.fullUrl, {});
-      if (res?.state) applyUpdaterState(res.state);
-      startUpdaterPolling();
-    } else if (normalized === "check") {
+  if (normalized === "rely") {
+    await startUpdateAction(urls.relyUrl, "正在启动框架更新…");
+    return;
+  }
+  if (normalized === "apply") {
+    await startUpdateAction(urls.fullUrl, "正在启动更新任务…");
+    return;
+  }
+  if (normalized === "check") {
+    if (state.modal?.kind === "update") {
+      state.modal.checking = true;
+      syncUpdateModalActions();
+      renderModal();
+    }
+    try {
       const res = await post(urls.checkUrl, { forceCheck: true });
       if (res?.state) applyUpdaterState(res.state);
+    } catch (err) {
+      showToast(`检查更新失败: ${err.message}`, "error");
+    } finally {
+      if (state.modal?.kind === "update") {
+        state.modal.checking = false;
+      }
     }
-  } catch (err) {
-    showToast(`更新操作失败: ${err.message}`, "error");
   }
   syncUpdateModalActions();
   renderModal();
