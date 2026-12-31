@@ -378,9 +378,9 @@ export function createTaskClarifierPlugin(): PluginDefinition<TaskClarifierConfi
                   allowCustom: false,
                   options: [
                     { label: ACTION_GENERATE, description: "整理上述回答为任务简报" },
-                    { label: ACTION_ASSUMPTIONS, description: assumptionHint },
-                    { label: ACTION_SKIP, description: "不生成简报，直接执行原需求" },
-                    { label: ACTION_CANCEL, description: "取消本次发送" }
+                    { label: ACTION_ASSUMPTIONS, description: assumptionHint, skipValidation: true },
+                    { label: ACTION_SKIP, description: "不生成简报，直接执行原需求", skipValidation: true },
+                    { label: ACTION_CANCEL, description: "取消本次发送", skipValidation: true }
                   ]
                 }
               ];
@@ -392,11 +392,62 @@ export function createTaskClarifierPlugin(): PluginDefinition<TaskClarifierConfi
               }
 
               const actionIdx = questions.length - 1;
-              const chosenAction = askRes.answers[actionIdx]?.[0] ?? ACTION_GENERATE;
+              const collectedAnswers: string[][] = analysis.questions.map((_, i) =>
+                (askRes.answers[i] ?? []).map((s) => s.trim()).filter(Boolean)
+              );
+              let chosenAction = askRes.answers[actionIdx]?.[0]?.trim() || "";
+
+              const findMissingIndices = (): number[] =>
+                analysis.questions
+                  .map((_, i) => i)
+                  .filter((i) => (collectedAnswers[i]?.length ?? 0) === 0);
+
+              let missingIndices = findMissingIndices();
+              // 若末尾动作未选择或仍有未答题且未明确跳过/取消/采用假设，发起一次补全追问，绝不静默保存不完整简报
+              if (
+                chosenAction === "" ||
+                (chosenAction === ACTION_GENERATE && missingIndices.length > 0)
+              ) {
+                const retryItems: QuestionPromptItem[] = [
+                  ...missingIndices.map((i) => analysis.questions[i]!),
+                  {
+                    header: "执行方式",
+                    question:
+                      missingIndices.length > 0
+                        ? `仍有 ${missingIndices.length} 项未作答，请补齐后生成简报或选择其他执行方式：`
+                        : "请选择后续执行方式：",
+                    multiple: false,
+                    allowCustom: false,
+                    options: [
+                      { label: ACTION_GENERATE, description: "整理上述回答为任务简报" },
+                      { label: ACTION_ASSUMPTIONS, description: assumptionHint, skipValidation: true },
+                      { label: ACTION_SKIP, description: "不生成简报，直接执行原需求", skipValidation: true },
+                      { label: ACTION_CANCEL, description: "取消本次发送", skipValidation: true }
+                    ]
+                  }
+                ];
+                const retryRes = await askViaUiEvent(retryItems, input.signal);
+                if (retryRes.kind === "aborted" || retryRes.kind === "cancelled") {
+                  return { cancel: true, reason: "用户取消了提问引导" };
+                }
+                if (retryRes.kind === "answered") {
+                  missingIndices.forEach((origIdx, pos) => {
+                    const row = (retryRes.answers[pos] ?? []).map((s) => s.trim()).filter(Boolean);
+                    if (row.length > 0) collectedAnswers[origIdx] = row;
+                  });
+                  chosenAction = retryRes.answers[missingIndices.length]?.[0]?.trim() || "";
+                }
+                missingIndices = findMissingIndices();
+              }
+
               if (chosenAction === ACTION_CANCEL) {
                 return { cancel: true, reason: "用户取消了提问引导" };
               }
               if (chosenAction === ACTION_SKIP) {
+                return {};
+              }
+              // 仍未选择动作或仍缺失问题时，不静默保存为 confirmedByUser: true 的简报
+              if (chosenAction === "" || (chosenAction === ACTION_GENERATE && missingIndices.length > 0)) {
                 return {};
               }
 
@@ -404,7 +455,7 @@ export function createTaskClarifierPlugin(): PluginDefinition<TaskClarifierConfi
                 sessionId: sid,
                 originalRequest: text,
                 analysis,
-                answers: askRes.answers.slice(0, actionIdx),
+                answers: collectedAnswers,
                 source: chosenAction === ACTION_ASSUMPTIONS ? "assumptions" : "answers",
                 previousVersion: entry.brief?.version ?? 0
               });
@@ -413,9 +464,13 @@ export function createTaskClarifierPlugin(): PluginDefinition<TaskClarifierConfi
                 const preview = [
                   `目标：${brief.goal}`,
                   `交付物：${brief.deliverable}`,
+                  ...(brief.scope.length > 0 ? [`范围：${brief.scope.join("；")}`] : []),
                   ...(brief.constraints.length > 0 ? [`约束：${brief.constraints.join("；")}`] : []),
                   ...(brief.acceptance.length > 0 ? [`验收：${brief.acceptance.join("；")}`] : []),
-                  ...(brief.assumptions.length > 0 ? [`假设：${brief.assumptions.join("；")}`] : [])
+                  ...(brief.assumptions.length > 0 ? [`假设：${brief.assumptions.join("；")}`] : []),
+                  ...(brief.answers.length > 0
+                    ? ["已答明细：", ...brief.answers.map((a) => `- ${a.question}: ${a.answer}`)]
+                    : [])
                 ].join("\n");
                 const confirmRes = await askViaUiEvent(
                   [

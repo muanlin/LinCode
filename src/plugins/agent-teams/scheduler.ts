@@ -43,7 +43,16 @@ interface DispatchTicket {
 }
 
 export interface DispatchSummary {
-  readonly dispatched: readonly { taskId: string; memberName: string; attemptId: string; status: string }[];
+  readonly dispatched: readonly {
+    taskId: string;
+    memberName: string;
+    attemptId: string;
+    status: string;
+    backend: string;
+    runId?: string | undefined;
+    steps?: number | undefined;
+    toolCallsExecuted?: number | undefined;
+  }[];
   readonly stoppedReason?: string | undefined;
 }
 
@@ -277,7 +286,11 @@ export class TeamScheduler {
           taskId: ticket.taskId,
           memberName: ticket.memberName,
           attemptId: ticket.attemptId,
-          status: reconciledStatus
+          status: reconciledStatus,
+          backend: ticket.backend,
+          ...(run?.runId !== undefined ? { runId: run.runId } : {}),
+          ...(run?.steps !== undefined ? { steps: run.steps } : {}),
+          ...(run?.toolCallsExecuted !== undefined ? { toolCallsExecuted: run.toolCallsExecuted } : {})
         };
       })
     );
@@ -366,7 +379,7 @@ export class TeamScheduler {
   }
 
   async dispatchUntilBlocked(sessionId: string, teamId: string, signal?: AbortSignal): Promise<DispatchSummary> {
-    const allDispatched: { taskId: string; memberName: string; attemptId: string; status: string }[] = [];
+    const allDispatched: DispatchSummary["dispatched"][number][] = [];
     let stoppedReason: string | undefined;
     const team = await this.store.loadTeam(sessionId, teamId);
     const maxRounds = Math.max(1, (team?.tasks.length ?? 0) + 1);

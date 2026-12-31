@@ -20,9 +20,42 @@ export function initQuestionDraft(qItem) {
     qIdx: 0,
     answers: qItem.questions.map(() => new Set()),
     customInputs: qItem.questions.map(() => ""),
-    editingCustom: false
+    editingCustom: false,
+    validationMessage: "",
+    missingHighlight: new Set()
   };
   state.dockSelectedIdx = 0;
+}
+
+export function isQuestionAnswered(draft, idx) {
+  if (!draft || idx < 0 || idx >= draft.questions.length) return false;
+  const selected = draft.answers[idx];
+  const custom = typeof draft.customInputs[idx] === "string" ? draft.customInputs[idx].trim() : "";
+  return Boolean((selected && selected.size > 0) || custom !== "");
+}
+
+export function getUnansweredQuestionIndices(draft) {
+  if (!draft) return [];
+  const missing = [];
+  for (let i = 0; i < draft.questions.length; i += 1) {
+    if (!isQuestionAnswered(draft, i)) missing.push(i);
+  }
+  return missing;
+}
+
+export function buildQuestionSubmissionPayload(draft) {
+  return draft.questions.map((q, i) => {
+    const selected = [...draft.answers[i]];
+    const custom = typeof draft.customInputs[i] === "string" ? draft.customInputs[i].trim() : "";
+    if (custom) {
+      if (q.multiple) {
+        if (!selected.includes(custom)) selected.push(custom);
+      } else {
+        return [custom];
+      }
+    }
+    return selected;
+  });
 }
 
 function getCurrentDockOptions() {
@@ -40,9 +73,14 @@ function getCurrentDockOptions() {
   }
   if (state.questionDraft) {
     const q = state.questionDraft.questions[state.questionDraft.qIdx];
-    const opts = q.options.map((o, idx) => ({ id: `opt_${idx}`, label: o.label, description: o.description }));
+    const opts = q.options.map((o, idx) => ({
+      id: `opt_${idx}`,
+      label: o.label,
+      description: o.description,
+      skipValidation: o.skipValidation === true
+    }));
     if (q.allowCustom !== false) {
-      opts.push({ id: "__custom__", label: "自定义输入", description: "输入自己的回答", isCustom: true });
+      opts.push({ id: "__custom__", label: "自定义输入", description: "输入自己的回答", isCustom: true, skipValidation: false });
     }
     return opts;
   }
@@ -66,15 +104,7 @@ async function submitApprovalDecision(optId) {
 async function submitQuestionAnswers(cancelled) {
   const draft = state.questionDraft;
   if (!draft) return;
-  let payload = null;
-  if (!cancelled) {
-    payload = draft.questions.map((q, i) => {
-      const selected = [...draft.answers[i]];
-      const custom = draft.customInputs[i].trim();
-      if (custom) selected.push(custom);
-      return selected;
-    });
-  }
+  const payload = cancelled ? null : buildQuestionSubmissionPayload(draft);
   try {
     await post(`/api/questions/${encodeURIComponent(draft.questionId)}/answer`, { answers: payload });
   } catch (err) {
@@ -83,6 +113,38 @@ async function submitQuestionAnswers(cancelled) {
     state.questionDraft = null;
     syncViewCallback();
   }
+}
+
+function moveToQuestion(nextIdx) {
+  const draft = state.questionDraft;
+  if (!draft) return;
+  const clamped = Math.max(0, Math.min(draft.questions.length - 1, nextIdx));
+  draft.qIdx = clamped;
+  draft.editingCustom = false;
+  state.dockSelectedIdx = 0;
+  renderPromptDock();
+}
+
+function trySubmitQuestionAnswers(options = {}) {
+  const draft = state.questionDraft;
+  if (!draft) return;
+  const bypassValidation = options.bypassValidation === true;
+  if (!bypassValidation) {
+    const missing = getUnansweredQuestionIndices(draft);
+    if (missing.length > 0) {
+      draft.missingHighlight = new Set(missing);
+      const labels = missing.map((i) => `第 ${i + 1} 题`).join("、");
+      draft.validationMessage = `还有 ${missing.length} 道问题未作答（${labels}），请补齐后再提交，或点击「取消」跳过。`;
+      draft.qIdx = missing[0];
+      draft.editingCustom = false;
+      state.dockSelectedIdx = 0;
+      renderPromptDock();
+      return;
+    }
+  }
+  draft.validationMessage = "";
+  draft.missingHighlight = new Set();
+  void submitQuestionAnswers(false);
 }
 
 function confirmQuestionOption(idx) {
@@ -95,6 +157,7 @@ function confirmQuestionOption(idx) {
 
   if (opt.isCustom) {
     draft.editingCustom = true;
+    draft.validationMessage = "";
     renderPromptDock();
     return;
   }
@@ -102,19 +165,27 @@ function confirmQuestionOption(idx) {
   if (q.multiple) {
     if (draft.answers[draft.qIdx].has(opt.label)) draft.answers[draft.qIdx].delete(opt.label);
     else draft.answers[draft.qIdx].add(opt.label);
+    if (isQuestionAnswered(draft, draft.qIdx)) {
+      draft.missingHighlight.delete(draft.qIdx);
+      draft.validationMessage = "";
+    }
     renderPromptDock();
     return;
   }
 
   draft.answers[draft.qIdx] = new Set([opt.label]);
   draft.customInputs[draft.qIdx] = "";
+  draft.missingHighlight.delete(draft.qIdx);
+  draft.validationMessage = "";
+
+  if (opt.skipValidation) {
+    trySubmitQuestionAnswers({ bypassValidation: true });
+    return;
+  }
   if (draft.qIdx + 1 < draft.questions.length) {
-    draft.qIdx += 1;
-    state.dockSelectedIdx = 0;
-    draft.editingCustom = false;
-    renderPromptDock();
+    moveToQuestion(draft.qIdx + 1);
   } else {
-    void submitQuestionAnswers(false);
+    trySubmitQuestionAnswers();
   }
 }
 
@@ -206,6 +277,9 @@ export function renderPromptDock() {
       initQuestionDraft(qItem);
     }
     const draft = state.questionDraft;
+    if (!(draft.missingHighlight instanceof Set)) {
+      draft.missingHighlight = new Set();
+    }
     const q = draft.questions[draft.qIdx];
     const opts = getCurrentDockOptions();
     state.dockSelectedIdx = Math.max(0, Math.min(opts.length - 1, state.dockSelectedIdx));
@@ -220,15 +294,18 @@ export function renderPromptDock() {
     if (draft.questions.length > 1) {
       const tabs = el("div", "dock-tabs");
       draft.questions.forEach((item, idx) => {
-        const answered = draft.answers[idx].size > 0 || draft.customInputs[idx].trim() !== "";
-        const tab = el("button", `dock-tab${idx === draft.qIdx ? " active" : ""}${answered ? " answered" : ""}`, item.header || `Q${idx + 1}`);
+        const answered = isQuestionAnswered(draft, idx);
+        const missingAlert = draft.missingHighlight.has(idx) && !answered;
+        const tabClass = [
+          "dock-tab",
+          idx === draft.qIdx ? "active" : "",
+          answered ? "answered" : "unanswered",
+          missingAlert ? "missing-alert" : ""
+        ].filter(Boolean).join(" ");
+        const tabLabel = `${item.header || `Q${idx + 1}`}${answered ? " ✓" : ""}`;
+        const tab = el("button", tabClass, tabLabel);
         tab.type = "button";
-        tab.addEventListener("click", () => {
-          draft.qIdx = idx;
-          draft.editingCustom = false;
-          state.dockSelectedIdx = 0;
-          renderPromptDock();
-        });
+        tab.addEventListener("click", () => moveToQuestion(idx));
         tabs.append(tab);
       });
       headRow.append(tabs);
@@ -258,18 +335,28 @@ export function renderPromptDock() {
         input.addEventListener("compositionend", () => { state.imeComposing = false; });
         input.addEventListener("input", () => {
           draft.customInputs[draft.qIdx] = input.value;
+          if (!q.multiple && input.value.trim() !== "") {
+            draft.answers[draft.qIdx].clear();
+          }
+          if (isQuestionAnswered(draft, draft.qIdx)) {
+            draft.missingHighlight.delete(draft.qIdx);
+            draft.validationMessage = "";
+          }
         });
         input.addEventListener("keydown", (ev) => {
           if (ev.key === "Enter" && !state.imeComposing && !ev.isComposing) {
             ev.preventDefault();
             ev.stopPropagation();
-            if (draft.qIdx + 1 < draft.questions.length) {
-              draft.qIdx += 1;
-              draft.editingCustom = false;
-              state.dockSelectedIdx = 0;
+            if (!isQuestionAnswered(draft, draft.qIdx)) {
+              draft.validationMessage = `第 ${draft.qIdx + 1} 题尚未作答，请输入内容或选择其他选项。`;
+              draft.missingHighlight.add(draft.qIdx);
               renderPromptDock();
+              return;
+            }
+            if (draft.qIdx + 1 < draft.questions.length) {
+              moveToQuestion(draft.qIdx + 1);
             } else {
-              void submitQuestionAnswers(false);
+              trySubmitQuestionAnswers();
             }
           } else if (ev.key === "Escape") {
             ev.preventDefault();
@@ -287,7 +374,7 @@ export function renderPromptDock() {
       row.append(indicator, content);
 
       row.addEventListener("click", (ev) => {
-        if (ev.target instanceof HTMLInputElement) return;
+        if (typeof HTMLInputElement !== "undefined" && ev.target instanceof HTMLInputElement) return;
         state.dockSelectedIdx = i;
         confirmQuestionOption(i);
       });
@@ -295,21 +382,43 @@ export function renderPromptDock() {
     }
     dock.append(optList);
 
+    if (draft.validationMessage) {
+      dock.append(el("div", "dock-validation-banner", draft.validationMessage));
+    }
+
+    const totalCount = draft.questions.length;
+    const missing = getUnansweredQuestionIndices(draft);
+    const answeredCount = totalCount - missing.length;
+    const progressText = totalCount > 1
+      ? `已答 ${answeredCount}/${totalCount} 题${missing.length > 0 ? ` · 未答第 ${missing.map((i) => i + 1).join("、")} 题` : " · 可提交"}`
+      : answeredCount > 0 ? "已作答 · 可提交" : "请选择或输入回答";
+
     const foot = el("div", "dock-footer");
+    foot.append(el("span", "dock-footer-note", progressText));
     const btns = el("div", "dock-footer-actions");
     const cancelBtn = el("button", "tui-btn small", "取消");
+    cancelBtn.type = "button";
     cancelBtn.addEventListener("click", () => void submitQuestionAnswers(true));
-    const submitBtn = el("button", "tui-btn primary small", draft.qIdx + 1 < draft.questions.length ? "下一题 / 提交" : "提交回答");
-    submitBtn.addEventListener("click", () => {
-      if (q.multiple && draft.qIdx + 1 < draft.questions.length) {
-        draft.qIdx += 1;
-        state.dockSelectedIdx = 0;
-        renderPromptDock();
+    btns.append(cancelBtn);
+
+    if (draft.qIdx > 0) {
+      const prevBtn = el("button", "tui-btn small", "上一题");
+      prevBtn.type = "button";
+      prevBtn.addEventListener("click", () => moveToQuestion(draft.qIdx - 1));
+      btns.append(prevBtn);
+    }
+
+    const isLast = draft.qIdx + 1 >= totalCount;
+    const primaryBtn = el("button", "tui-btn primary small", isLast ? "提交回答" : "下一题");
+    primaryBtn.type = "button";
+    primaryBtn.addEventListener("click", () => {
+      if (!isLast) {
+        moveToQuestion(draft.qIdx + 1);
       } else {
-        void submitQuestionAnswers(false);
+        trySubmitQuestionAnswers();
       }
     });
-    btns.append(cancelBtn, submitBtn);
+    btns.append(primaryBtn);
     foot.append(btns);
     dock.append(foot);
   }
@@ -317,7 +426,7 @@ export function renderPromptDock() {
 
 export function handlePromptDockKey(ev) {
   if (!hasActiveDock() || state.modal) return false;
-  if (document.activeElement?.classList.contains("dock-custom-input")) return false;
+  if (typeof document !== "undefined" && document.activeElement?.classList?.contains("dock-custom-input")) return false;
 
   const opts = getCurrentDockOptions();
   if (opts.length === 0) return false;
@@ -340,19 +449,36 @@ export function handlePromptDockKey(ev) {
     else void submitQuestionAnswers(true);
     return true;
   }
+  if (state.questionDraft && ev.key === "Tab") {
+    const total = state.questionDraft.questions.length;
+    if (total > 1) {
+      ev.preventDefault();
+      moveToQuestion((state.questionDraft.qIdx + (ev.shiftKey ? -1 : 1) + total) % total);
+      return true;
+    }
+  }
+  if (state.questionDraft && ev.key === " ") {
+    const q = state.questionDraft.questions[state.questionDraft.qIdx];
+    const opt = opts[state.dockSelectedIdx];
+    if (q.multiple && opt && !opt.isCustom) {
+      ev.preventDefault();
+      confirmQuestionOption(state.dockSelectedIdx);
+      return true;
+    }
+  }
   if (ev.key === "Enter" && !state.imeComposing) {
     ev.preventDefault();
     if (state.pendingApprovals.length > 0) {
       void submitApprovalDecision(opts[state.dockSelectedIdx].id);
     } else {
-      const q = state.questionDraft.questions[state.questionDraft.qIdx];
-      if (q.multiple && state.questionDraft.answers[state.questionDraft.qIdx].size > 0 && !opts[state.dockSelectedIdx].isCustom) {
-        if (state.questionDraft.qIdx + 1 < state.questionDraft.questions.length) {
-          state.questionDraft.qIdx += 1;
-          state.dockSelectedIdx = 0;
-          renderPromptDock();
+      const draft = state.questionDraft;
+      const q = draft.questions[draft.qIdx];
+      const opt = opts[state.dockSelectedIdx];
+      if (q.multiple && isQuestionAnswered(draft, draft.qIdx) && !opt?.isCustom) {
+        if (draft.qIdx + 1 < draft.questions.length) {
+          moveToQuestion(draft.qIdx + 1);
         } else {
-          void submitQuestionAnswers(false);
+          trySubmitQuestionAnswers();
         }
       } else {
         confirmQuestionOption(state.dockSelectedIdx);
@@ -364,10 +490,7 @@ export function handlePromptDockKey(ev) {
     const total = state.questionDraft.questions.length;
     if (total > 1) {
       ev.preventDefault();
-      state.questionDraft.qIdx = (state.questionDraft.qIdx + (ev.key === "ArrowRight" ? 1 : -1) + total) % total;
-      state.questionDraft.editingCustom = false;
-      state.dockSelectedIdx = 0;
-      renderPromptDock();
+      moveToQuestion((state.questionDraft.qIdx + (ev.key === "ArrowRight" ? 1 : -1) + total) % total);
       return true;
     }
   }

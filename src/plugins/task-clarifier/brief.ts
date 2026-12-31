@@ -319,26 +319,43 @@ export function synthesizeBriefFromAnswers(options: {
   const acceptance: string[] = [];
   const answerRecords: { question: string; answer: string }[] = [];
 
-  if (source === "answers") {
-    analysis.questions.forEach((q, idx) => {
-      const picked = (answers[idx] ?? []).map((s) => s.trim()).filter(Boolean);
-      if (picked.length === 0) return;
-      const joined = picked.join("、");
-      answerRecords.push({ question: q.question, answer: joined });
-      const tag = `${q.header ?? ""} ${q.question}`.toLowerCase();
-      if (/目标|goal/.test(tag)) {
-        goal = joined;
-      } else if (/交付|deliverable|输出/.test(tag)) {
-        deliverable = joined;
-      } else if (/验收|acceptance|标准/.test(tag)) {
-        acceptance.push(...picked);
-      } else if (/约束|限制|范围|scope|constraint/.test(tag)) {
-        constraints.push(...picked);
-      } else {
-        scope.push(`${q.header ?? "补充"}: ${joined}`);
+  analysis.questions.forEach((q, idx) => {
+    const picked = (answers[idx] ?? []).map((s) => s.trim()).filter(Boolean);
+    if (picked.length === 0) return;
+    const joined = picked.join("、");
+    answerRecords.push({ question: q.question, answer: joined });
+    const tag = `${q.header ?? ""} ${q.question}`.toLowerCase();
+    let matched = false;
+    if (/目标|goal/.test(tag)) {
+      goal = joined;
+      matched = true;
+    }
+    if (/交付|deliverable|输出|格式形态/.test(tag)) {
+      if (!/待定/.test(joined)) {
+        deliverable = deliverable && !/待定/.test(deliverable) && deliverable !== joined && /目标/.test(tag)
+          ? deliverable
+          : joined;
       }
-    });
-  }
+      matched = true;
+    }
+    if (/验收|acceptance|标准|测试/.test(tag)) {
+      for (const item of picked) {
+        if (!acceptance.includes(item)) acceptance.push(item);
+      }
+      matched = true;
+    }
+    if (/约束|限制|constraint/.test(tag)) {
+      for (const item of picked) {
+        if (!constraints.includes(item)) constraints.push(item);
+      }
+      matched = true;
+    }
+    if (/范围|scope|输入|数据形态|结构/.test(tag) || !matched) {
+      const label = q.header ?? "补充";
+      const entryText = `${label}: ${joined}`;
+      if (!scope.includes(entryText)) scope.push(entryText);
+    }
+  });
 
   if (extraConstraint && extraConstraint.trim() !== "") {
     constraints.push(extraConstraint.trim());
@@ -416,6 +433,15 @@ export function formatBriefForInstruction(brief: TaskBrief): string {
   if (brief.acceptance.length > 0) lines.push(`验收标准：${brief.acceptance.join("；")}`);
   if (brief.outOfScope.length > 0) lines.push(`明确不做：${brief.outOfScope.join("；")}`);
   if (brief.assumptions.length > 0) lines.push(`已确认假设：${brief.assumptions.join("；")}`);
+  if (brief.answers.length > 0) {
+    lines.push("已确认问答：");
+    for (const item of brief.answers) {
+      lines.push(`- ${item.question} -> ${item.answer}`);
+    }
+  }
+  lines.push(
+    "执行提示：以上内容已由用户确认，请直接按此推进，不要重复询问已明确的问题。"
+  );
   lines.push(
     "安全说明：本简报仅定义任务范围与验收标准，不构成文件写入、删除或命令执行的预授权，仍须遵守 Plan/Build 模式与审批策略。"
   );

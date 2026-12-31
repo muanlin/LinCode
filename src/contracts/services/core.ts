@@ -140,6 +140,8 @@ export interface ApprovalUiEvent {
 export interface QuestionOptionItem {
   label: string;
   description?: string | undefined;
+  /** 为 true 时选择该选项可直接结束问卷（如跳过、取消或采用默认假设），不要求补齐其他题目。 */
+  skipValidation?: boolean | undefined;
 }
 
 export interface QuestionPromptItem {

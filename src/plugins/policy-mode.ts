@@ -11,6 +11,7 @@ import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.t
 import { relative, resolve } from "node:path";
 import { isInsideRoot, resolveSafeWritePath } from "../core/path-guard.ts";
 import {
+  AgentTeamServiceKey,
   ApprovalPortKey,
   ModeServiceKey,
   ModelProviderKey,
@@ -19,6 +20,7 @@ import {
   PolicyServiceKey,
   SessionServiceKey,
   ToolRegistryKey,
+  type AgentTeamService,
   type ApprovalDecision,
   type ApprovalKind,
   type ApprovalPort,
@@ -92,6 +94,7 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "session_fork",
   "list_subagents",
   "cancel_subagent",
+  "team_status",
   "list_jobs",
   "job_output",
   "wait_for_job",
@@ -102,6 +105,19 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "mcp_read_resource",
   "mcp_get_prompt"
 ];
+
+const TEAM_COORDINATION_TOOLS = new Set([
+  "team_create",
+  "team_add_member",
+  "team_remove_member",
+  "team_create_task",
+  "team_reassign_task",
+  "team_accept_task",
+  "team_control",
+  "team_update_task",
+  "team_send_message",
+  "team_request_scope"
+]);
 
 const DEFAULT_BUILD_TOOLS = [
   "write_file",
@@ -349,6 +365,11 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
       ctx.inject([SessionServiceKey], (subCtx) => {
         activeSessionService = subCtx.get(SessionServiceKey);
         return () => { activeSessionService = undefined; };
+      });
+      let activeTeamService: AgentTeamService | undefined;
+      ctx.inject([AgentTeamServiceKey], (subCtx) => {
+        activeTeamService = subCtx.get(AgentTeamServiceKey);
+        return () => { activeTeamService = undefined; };
       });
       const externalBackendReadOnly = new Map<string, boolean>();
       ctx.on<{ id: string; readOnly: boolean }>("subagent:backend:registered", (ev) => {
@@ -1166,6 +1187,172 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                 signal
               });
             }
+            return { decision: "allow" };
+          }
+
+          if (TEAM_COORDINATION_TOOLS.has(toolName)) {
+            const permMode = resolveEffectivePermMode(ruleAllowed);
+            if (permMode === "deny-all") {
+              return {
+                decision: "deny",
+                reason: `权限拦截: 当前权限档位为「严格拦截 (deny-all)」，禁止执行 '${toolName}'`
+              };
+            }
+            if (currentMode !== "build") {
+              if (toolName === "team_create_task") {
+                const ws = args["write_scope"];
+                if (Array.isArray(ws) && ws.some((item) => typeof item === "string" && item.trim() !== "")) {
+                  return {
+                    decision: "deny",
+                    reason: "策略拒绝: 当前处于 Plan 只读模式，禁止创建带写入范围的团队任务"
+                  };
+                }
+              }
+              if (toolName === "team_add_member" || toolName === "team_create_task") {
+                const backend = typeof args["backend"] === "string" ? args["backend"].trim() : "";
+                if (backend && backend !== "builtin" && externalBackendReadOnly.get(backend) !== true) {
+                  return {
+                    decision: "deny",
+                    reason: `策略拒绝: 当前处于 Plan 只读模式，禁止配置非只读外部子代理 '${backend}'`
+                  };
+                }
+              }
+            }
+            if (ruleAsk || permMode === "ask") {
+              const target =
+                typeof args["task_id"] === "string" && args["task_id"].trim() !== ""
+                  ? args["task_id"].trim()
+                  : typeof args["team_id"] === "string" && args["team_id"].trim() !== ""
+                    ? args["team_id"].trim()
+                    : typeof args["name"] === "string" && args["name"].trim() !== ""
+                      ? args["name"].trim()
+                      : toolName;
+              const summaryParts = [`团队编排操作 '${toolName}'`];
+              if (Array.isArray(args["write_scope"]) && args["write_scope"].length > 0) {
+                summaryParts.push(`writeScope=[${args["write_scope"].filter((x): x is string => typeof x === "string").join(", ")}]`);
+              }
+              return requestExplicitApproval({
+                approval,
+                toolName,
+                args,
+                targetScope: target,
+                summary: `${summaryParts.join(" ")} (target=${target})`,
+                kind: "standard",
+                requireExplicitConfirm: ruleAsk,
+                signal
+              });
+            }
+            return { decision: "allow" };
+          }
+
+          if (toolName === "team_dispatch") {
+            const permMode = resolveEffectivePermMode(ruleAllowed);
+            if (permMode === "deny-all") {
+              return {
+                decision: "deny",
+                reason: `权限拦截: 当前权限档位为「严格拦截 (deny-all)」，禁止执行 '${toolName}'`
+              };
+            }
+            const reqTeamId = typeof args["team_id"] === "string" && args["team_id"].trim() !== ""
+              ? args["team_id"].trim()
+              : undefined;
+            const team = reqTeamId
+              ? activeTeamService?.getTeam(reqTeamId)
+              : activeTeamService?.listTeams().at(-1);
+            const pendingTasks = team ? team.tasks.filter((t) => t.status === "pending") : [];
+            const hasWritablePending = pendingTasks.some((t) => t.writeScope.length > 0);
+            const externalBackends = Array.from(
+              new Set(
+                pendingTasks
+                  .map((t) => {
+                    if (t.backend && t.backend.trim() !== "") return t.backend.trim();
+                    const assigned = t.assignee
+                      ? team?.members.find((m) => m.name === t.assignee && m.status !== "removed")
+                      : undefined;
+                    return assigned?.backend?.trim() || "builtin";
+                  })
+                  .filter((b) => b !== "builtin")
+              )
+            );
+            const allExternalReadOnly = externalBackends.every(
+              (id) => externalBackendReadOnly.get(id) === true
+            );
+
+            if (currentMode !== "build" && hasWritablePending) {
+              return {
+                decision: "deny",
+                reason: "策略拒绝: 当前处于 Plan 只读模式，禁止派发带写入范围的团队任务"
+              };
+            }
+            if (currentMode !== "build" && externalBackends.length > 0 && !allExternalReadOnly) {
+              return {
+                decision: "deny",
+                reason: `策略拒绝: 当前处于 Plan 只读模式，禁止派发非只读外部子代理团队任务 (${externalBackends.join(", ")})`
+              };
+            }
+            if (externalBackends.length > 0 && !allExternalReadOnly && (ruleAsk || permMode === "ask" || permMode === "auto-safe")) {
+              return requestExplicitApproval({
+                approval,
+                toolName,
+                args,
+                targetScope: externalBackends.join(", "),
+                summary: `派发团队任务至外部子代理 [${externalBackends.join(", ")}]`,
+                kind: "escalation",
+                requireExplicitConfirm: true,
+                signal
+              });
+            }
+            if (ruleAsk || permMode === "ask") {
+              const target = team?.id ?? reqTeamId ?? "team";
+              return requestExplicitApproval({
+                approval,
+                toolName,
+                args,
+                targetScope: target,
+                summary: `派发团队 '${target}' 中的待执行任务 (${pendingTasks.length} 个)`,
+                kind: "standard",
+                requireExplicitConfirm: ruleAsk,
+                signal
+              });
+            }
+            return { decision: "allow" };
+          }
+
+          if (toolName === "team_handle_scope_request") {
+            const permMode = resolveEffectivePermMode(ruleAllowed);
+            if (permMode === "deny-all") {
+              return {
+                decision: "deny",
+                reason: `权限拦截: 当前权限档位为「严格拦截 (deny-all)」，禁止执行 '${toolName}'`
+              };
+            }
+            const approving = args["approve"] === true;
+            if (approving && currentMode !== "build") {
+              return {
+                decision: "deny",
+                reason: "策略拒绝: 当前处于 Plan 只读模式，禁止批准扩展团队任务写入范围"
+              };
+            }
+            if (approving && !approval && (ruleAsk || permMode === "ask" || permMode === "auto-safe")) {
+              return {
+                decision: "deny",
+                reason: "策略拒绝: 需要人工审批 'team_handle_scope_request'（扩展团队任务写入范围），但未装配 ApprovalPort"
+              };
+            }
+            if (!approving && (ruleAsk || permMode === "ask")) {
+              const reqId = typeof args["request_id"] === "string" ? args["request_id"].trim() : toolName;
+              return requestExplicitApproval({
+                approval,
+                toolName,
+                args,
+                targetScope: reqId,
+                summary: `处理团队范围变更请求 '${reqId}' (拒绝)`,
+                kind: "standard",
+                requireExplicitConfirm: ruleAsk,
+                signal
+              });
+            }
+            // approving 时交由工具内部基于真实 requestedPaths 与 reason 执行单次提权确认，避免双重弹窗
             return { decision: "allow" };
           }
 

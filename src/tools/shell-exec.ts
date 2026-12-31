@@ -18,6 +18,53 @@ import { resolveSafeExistingPath, resolveSafeWritePath } from "../core/path-guar
 import { createLocalSandboxService, truncateUtf8 } from "./sandbox-local.ts";
 import type { ShellJob, ShellJobRegistry } from "./shell-jobs.ts";
 
+export interface RuntimeShellInfo {
+  readonly platform: NodeJS.Platform;
+  readonly shellName: string;
+  readonly isWindowsCmd: boolean;
+  readonly toolHint: string;
+  readonly promptHint: string;
+}
+
+/**
+ * 描述当前 run_command 实际使用的系统 Shell，与 sandbox-local 的 `spawn(..., { shell: true })` 行为保持一致。
+ * 不宣称使用 PowerShell，避免模型误用不支持的命令语法。
+ */
+export function describeRuntimeShell(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env
+): RuntimeShellInfo {
+  if (platform === "win32") {
+    const comspec = (env.ComSpec || env.COMSPEC || "cmd.exe").trim() || "cmd.exe";
+    const shellName = comspec.split(/[\\/]/).pop() || "cmd.exe";
+    return {
+      platform,
+      shellName,
+      isWindowsCmd: true,
+      toolHint:
+        `当前环境：Windows，run_command 实际通过 ${shellName} 执行（非 bash/PowerShell）。` +
+        `请使用 cmd.exe 语法（如 dir、type、&&，勿用 ls、cat、rm、;）；` +
+        `浏览目录、读取或检索文件优先使用 list_files、read_file、glob、grep 工具。`,
+      promptHint:
+        `运行环境信息：当前系统为 Windows，run_command 实际由 ${shellName}（cmd.exe）执行，不是 bash 或 PowerShell。` +
+        `执行终端命令时请使用 cmd.exe 语法（如 dir、type、&&，勿用 ls、cat、rm、;）；` +
+        `查看目录、读取和搜索文件请优先使用 list_files、read_file、glob、grep 等内置文件工具。`
+    };
+  }
+  const shellName = (env.SHELL || "/bin/sh").trim() || "/bin/sh";
+  return {
+    platform,
+    shellName,
+    isWindowsCmd: false,
+    toolHint:
+      `当前环境：${platform}，run_command 通过系统 Shell 执行（默认 /bin/sh）。` +
+      `浏览目录、读取或检索文件优先使用 list_files、read_file、glob、grep 工具。`,
+    promptHint:
+      `运行环境信息：当前系统为 ${platform}，run_command 通过系统 Shell（默认 /bin/sh）执行。` +
+      `查看目录、读取和搜索文件请优先使用 list_files、read_file、glob、grep 等内置文件工具。`
+  };
+}
+
 export interface ShellExecOptions {
   rootDir: string;
   workspaceStateDir?: string | undefined;
@@ -29,6 +76,8 @@ export interface ShellExecOptions {
   jobs?: ShellJobRegistry | undefined;
   /** 命令超过 timeoutMs 时的处理方式：background 转为后台任务（默认），kill 终止命令 */
   timeoutBehavior?: "background" | "kill" | undefined;
+  /** 仅用于测试或显式覆盖环境提示 */
+  platform?: NodeJS.Platform | undefined;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -164,18 +213,20 @@ export function createShellExecTool(options: ShellExecOptions): ToolDefinition {
   const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const sandbox = options.sandbox ?? createLocalSandboxService({ rootDir: options.rootDir });
   const jobs = options.jobs;
+  const shellInfo = describeRuntimeShell(options.platform ?? process.platform);
 
   return {
     name: "run_command",
     description:
       "在工作目录内通过执行沙箱运行受控终端命令，返回 exitCode、stdout、stderr 与 sandbox（仅 Build 模式可用）。" +
+      shellInfo.toolHint +
       "命令超过 timeoutMs 仍未结束时不会被打断，而是转为后台任务并返回 jobId；之后用 wait_for_job 等待结束、用 job_output 查看输出。" +
       "构建、测试等耗时命令可直接设置 background=true 立即转入后台；可用 list_jobs 查看全部后台任务，用 kill_job 终止任务。",
     metadata: { readOnly: false, category: "tool", shortDescription: "运行终端命令" },
     parameters: {
       type: "object",
       properties: {
-        command: { type: "string", description: "要执行的终端命令" },
+        command: { type: "string", description: `要执行的终端命令（${shellInfo.isWindowsCmd ? "cmd.exe 语法，勿用 ls" : "POSIX sh 语法"}）` },
         cwd: { type: "string", description: "可选：相对于工作目录的执行子目录" },
         timeoutMs: {
           type: "number",

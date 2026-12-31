@@ -54,6 +54,7 @@ import type { ToolCall, ToolResult } from "../contracts/tool.ts";
 import { toolSubagentUsage } from "../runtime/subagent-usage.ts";
 import { addModelUsage } from "../runtime/model-usage.ts";
 import { extractPartialWriteCall, saveInterruptedWriteDraft } from "../tools/atomic-write.ts";
+import { describeRuntimeShell } from "../tools/shell-exec.ts";
 
 // 仅在本次请求仍提供完全相同的定义时省去目录副本。原始会话保留完整结果。
 export function projectDiscovery(history: readonly ChatMessage[], discovery: ReadonlySet<string>, specs: NonNullable<ModelRequest["tools"]>) {
@@ -709,8 +710,10 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 "请优先收口当前关键文件修改与验证，停止探索性查阅；若仍有后续步骤，请清晰列出已完成项与下一步计划，方便用户直接回复「继续」无缝接力。";
             }
 
+            const runtimeShellHint = registry.get("run_command") ? describeRuntimeShell().promptHint : undefined;
             const staticSystems = [
               modePrompt,
+              runtimeShellHint,
               toolProjection
                 ? `当前任务工具投影：${modelToolSpecs
                     .flatMap((spec) => (spec.name ? [spec.name] : []))
@@ -720,7 +723,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                       : ""
                   }`
                 : registry.get("discover_tools")
-                  ? "仅调用本轮工具列表中实际提供的工具；如缺少目标能力，可使用 discover_tools 搜索已注册工具。"
+                  ? "当前已提供全部可用工具，请直接调用工具列表中的对应工具，无需重复调用 discover_tools。"
                   : undefined,
               workspaceInstructions
             ]

@@ -487,3 +487,216 @@ test("agent-teams: 权限审批拒绝时写入范围保持不变", async () => {
     }
   });
 });
+
+test("agent-teams: 真实 policy-mode 权限分类、Plan/deny-all 拦截与只读 run_command 守卫", async () => {
+  const { createModeManagerPlugin } = await import("../../src/plugins/mode-manager.ts");
+  const { createModePolicyPlugin } = await import("../../src/plugins/policy-mode.ts");
+  const { createLocalPolicyPlugin } = await import("../../src/plugins/policy-local.ts");
+  const { createFilesReadToolPlugin, createFilesWriteToolPlugin, createShellToolPlugin } = await import("../../src/plugins/builtin-tools.ts");
+  const { ModeServiceKey, PermissionServiceKey, PolicyServiceKey } = await import("../../src/contracts/services.ts");
+  const { readFile } = await import("node:fs/promises");
+
+  await withTempDir(async (dir) => {
+    // 1. 真实 policy-local：team_status 只读放行，team_create 走审批
+    const localApprovals: string[] = [];
+    const localRt = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    await localRt.startAll([
+      {
+        plugin: {
+          id: "test-local-approval",
+          version: "1.0.0",
+          apiVersion: PLUGIN_API_VERSION,
+          provides: [ApprovalPortKey],
+          activate(ctx) {
+            ctx.provide(ApprovalPortKey, {
+              async requestApproval(req) {
+                localApprovals.push(req.toolName);
+                return req.toolName === "team_create";
+              }
+            });
+          }
+        }
+      },
+      { plugin: createLocalPolicyPlugin(dir) }
+    ]);
+    try {
+      const localPolicy = localRt.getService(PolicyServiceKey);
+      assert.equal((await localPolicy.evaluate("team_status", {})).decision, "allow");
+      assert.equal((await localPolicy.evaluate("team_create", { name: "t" })).decision, "allow");
+      assert.equal((await localPolicy.evaluate("team_dispatch", {})).decision, "deny");
+      assert.deepEqual(localApprovals, ["team_create", "team_dispatch"]);
+    } finally {
+      await localRt.shutdown();
+    }
+
+    // 2. 真实 policy-mode 全链路 + 并行写入 a.txt / b.txt + 依赖只读验收任务 t3
+    let activeWriters = 0;
+    let maxParallelWriters = 0;
+    const timeline: string[] = [];
+    let modelStep = 0;
+    const model: ModelProvider = {
+      name: "team-real-e2e-mock",
+      async complete(req) {
+        const lastUser = req.messages.find((m) => m.role === "user")?.content ?? "";
+        const hasToolResult = req.messages.some((m) => m.role === "tool");
+        if (lastUser.includes("任务 ID: t1 ")) {
+          if (!hasToolResult) {
+            activeWriters += 1;
+            maxParallelWriters = Math.max(maxParallelWriters, activeWriters);
+            timeline.push("t1:start");
+            await new Promise((r) => setTimeout(r, 40));
+            return {
+              content: "",
+              finishReason: "tool_calls",
+              toolCalls: [{ id: "tc-w-a", name: "write_file", rawArguments: JSON.stringify({ path: "team-test/a.txt", content: "alpha" }) }]
+            };
+          }
+          activeWriters -= 1;
+          timeline.push("t1:done");
+          return { content: "已写入 team-test/a.txt = alpha", finishReason: "stop" };
+        }
+        if (lastUser.includes("任务 ID: t2 ")) {
+          if (!hasToolResult) {
+            activeWriters += 1;
+            maxParallelWriters = Math.max(maxParallelWriters, activeWriters);
+            timeline.push("t2:start");
+            await new Promise((r) => setTimeout(r, 40));
+            return {
+              content: "",
+              finishReason: "tool_calls",
+              toolCalls: [{ id: "tc-w-b", name: "write_file", rawArguments: JSON.stringify({ path: "team-test/b.txt", content: "beta" }) }]
+            };
+          }
+          activeWriters -= 1;
+          timeline.push("t2:done");
+          return { content: "已写入 team-test/b.txt = beta", finishReason: "stop" };
+        }
+        if (lastUser.includes("任务 ID: t3 ")) {
+          const toolCount = req.messages.filter((m) => m.role === "tool").length;
+          if (toolCount === 0) {
+            timeline.push("t3:start");
+            return {
+              content: "",
+              finishReason: "tool_calls",
+              toolCalls: [
+                { id: "tc-r-a", name: "read_file", rawArguments: JSON.stringify({ path: "team-test/a.txt" }) },
+                { id: "tc-r-b", name: "read_file", rawArguments: JSON.stringify({ path: "team-test/b.txt" }) },
+                { id: "tc-deny-cmd", name: "run_command", rawArguments: JSON.stringify({ command: "echo hi" }) }
+              ]
+            };
+          }
+          timeline.push("t3:done");
+          const toolMsgs = req.messages.filter((m) => m.role === "tool").map((m) => m.content);
+          return {
+            content: `验收通过: ${toolMsgs.filter((c) => c.includes("alpha") || c.includes("beta")).length === 2 ? "OK" : "BAD"}`,
+            finishReason: "stop"
+          };
+        }
+        modelStep += 1;
+        return { content: `unused-${modelStep}`, finishReason: "stop" };
+      }
+    };
+
+    const rt = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+    await rt.startAll([
+      {
+        plugin: {
+          id: "test-model-and-approval",
+          version: "1.0.0",
+          apiVersion: PLUGIN_API_VERSION,
+          provides: [ModelProviderKey, ApprovalPortKey],
+          activate(ctx) {
+            ctx.provide(ModelProviderKey, model);
+            ctx.provide(ApprovalPortKey, {
+              async requestApproval() {
+                return false;
+              }
+            });
+          }
+        }
+      },
+      { plugin: createModeManagerPlugin(), config: { defaultMode: "build", defaultPermission: "allow-all" } },
+      { plugin: createMemorySessionPlugin() },
+      { plugin: createModePolicyPlugin(), config: { rootDir: dir, workspaceStateDir: ".lincode" } },
+      { plugin: createToolsPlugin() },
+      { plugin: createFilesReadToolPlugin(), config: { rootDir: dir } },
+      { plugin: createFilesWriteToolPlugin(), config: { rootDir: dir } },
+      { plugin: createShellToolPlugin(), config: { rootDir: dir, workspaceStateDir: ".lincode" } },
+      { plugin: createBasicContextPlugin() },
+      { plugin: createCommandsPlugin() },
+      { plugin: createSubagentPlugin(), config: { maxConcurrency: 3, maxSharedStepsPerTurn: 20, maxSharedToolCallsPerTurn: 40 } },
+      { plugin: createAgentTeamsPlugin(), config: { rootDir: dir, workspaceStateDir: ".lincode", defaultMaxRetries: 1 } }
+    ]);
+
+    try {
+      const modeSvc = rt.getService(ModeServiceKey);
+      const permSvc = rt.getService(PermissionServiceKey);
+      const policy = rt.getService(PolicyServiceKey);
+
+      // deny-all 拦截所有非只读团队工具
+      permSvc.setPermissionMode("deny-all");
+      assert.equal((await policy.evaluate("team_create", { name: "blocked" })).decision, "deny");
+      assert.equal((await policy.evaluate("team_dispatch", {})).decision, "deny");
+      assert.equal((await policy.evaluate("team_status", {})).decision, "allow");
+
+      // ask 档位下无批准则拒绝
+      permSvc.setPermissionMode("ask");
+      assert.equal((await policy.evaluate("team_create", { name: "ask-blocked" })).decision, "deny");
+
+      // allow-all + Build 模式下完整并行团队执行与依赖验收
+      permSvc.setPermissionMode("allow-all");
+      modeSvc.setMode("build");
+      assert.equal((await execTool(rt, "team_create", { name: "e2e-team", goal: "并行写入与只读验收" })).ok, true);
+      assert.equal((await execTool(rt, "team_add_member", { name: "writer-a", role: "writer" })).ok, true);
+      assert.equal((await execTool(rt, "team_add_member", { name: "writer-b", role: "writer" })).ok, true);
+      assert.equal((await execTool(rt, "team_add_member", { name: "verifier", role: "reviewer" })).ok, true);
+
+      assert.equal((await execTool(rt, "team_create_task", {
+        subject: "写 a.txt",
+        assignee: "writer-a",
+        write_scope: ["team-test/a.txt"]
+      })).ok, true);
+      assert.equal((await execTool(rt, "team_create_task", {
+        subject: "写 b.txt",
+        assignee: "writer-b",
+        write_scope: ["team-test/b.txt"]
+      })).ok, true);
+      assert.equal((await execTool(rt, "team_create_task", {
+        subject: "只读验收",
+        assignee: "verifier",
+        dependencies: ["t1", "t2"],
+        write_scope: []
+      })).ok, true);
+
+      // Plan 只读模式下禁止派发含写入范围的任务
+      modeSvc.setMode("plan");
+      const planDispatch = await policy.evaluate("team_dispatch", {});
+      assert.equal(planDispatch.decision, "deny");
+      modeSvc.setMode("build");
+
+      const dispatchRes = await execTool(rt, "team_dispatch", { run_until_blocked: true });
+      assert.equal(dispatchRes.ok, true);
+      const dispatchJson = JSON.parse(dispatchRes.output) as {
+        dispatched: { taskId: string; runId?: string; status: string }[];
+        teamStatus: string;
+      };
+      assert.equal(dispatchJson.teamStatus, "completed");
+      assert.equal(dispatchJson.dispatched.length, 3);
+      for (const item of dispatchJson.dispatched) {
+        assert.ok(item.runId, `任务 ${item.taskId} 应包含真实子代理 runId`);
+        assert.equal(item.status, "completed");
+      }
+
+      assert.equal(maxParallelWriters, 2, "t1 与 t2 应真实并行执行");
+      const t3Start = timeline.indexOf("t3:start");
+      assert.ok(t3Start > timeline.indexOf("t1:done"), "t3 必须在 t1 完成后才启动");
+      assert.ok(t3Start > timeline.indexOf("t2:done"), "t3 必须在 t2 完成后才启动");
+
+      assert.equal(await readFile(join(dir, "team-test", "a.txt"), "utf8"), "alpha");
+      assert.equal(await readFile(join(dir, "team-test", "b.txt"), "utf8"), "beta");
+      assert.equal(rt.getService(SubagentServiceKey).listRuns().length, 3);
+    } finally {
+      await rt.shutdown();
+    }
+  });
+});

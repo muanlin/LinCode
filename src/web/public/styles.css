@@ -2748,6 +2748,18 @@ body:not(.collapse-right) .overview-widget {
   cursor: pointer;
 }
 .dock-tab.active { background: var(--brand-dim); border-color: var(--brand); color: var(--brand); font-weight: 600; }
+.dock-tab.answered { border-color: var(--ok, #22c55e); color: var(--ok, #22c55e); }
+.dock-tab.unanswered { opacity: 0.85; }
+.dock-tab.missing-alert { border-color: var(--danger, #ef4444); color: var(--danger, #ef4444); font-weight: 600; }
+.dock-validation-banner {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--danger, #ef4444);
+  background: rgba(239, 68, 68, 0.1);
+  color: var(--danger, #ef4444);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
 .dock-prompt {
   font-size: 14.5px;
   color: var(--text);

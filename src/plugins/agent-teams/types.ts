@@ -37,6 +37,10 @@ export const MUTATING_TOOLS: readonly string[] = [
   "create_directory",
   "copy_file",
   "move_file",
+  "export_document",
+  "convert_document",
+  "run_command",
+  "kill_job",
   "shell_exec"
 ];
 

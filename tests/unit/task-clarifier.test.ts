@@ -554,3 +554,113 @@ test("task-clarifier: Web 设置页状态契约、values 保存与恢复默认",
     }
   });
 });
+
+test("task-clarifier: 5题完整作答简报保留所有维度，半途不完整回答绝不静默确认为已完成简报", async () => {
+  await withTempDir(async (dir) => {
+    const analyzeJson = JSON.stringify({
+      understanding: "离线整理实验数据",
+      needClarify: true,
+      reason: "输入格式、输出形式、验收方式缺失",
+      highValueGaps: ["deliverable", "constraints", "acceptance"],
+      draftGoal: "实现实验数据整理小工具",
+      draftDeliverable: "整理后的输出（待定）",
+      defaultAssumptions: ["仅使用本地虚构数据"],
+      questions: [
+        { header: "输入结构", question: "输入 JSON 数据形态是哪一种？", multiple: false, options: [{ label: "记录数组" }, { label: "嵌套对象" }] },
+        { header: "输出形式", question: "整理后的输出希望是什么形式？", multiple: false, options: [{ label: "JSON 汇总报告" }, { label: "Markdown 表格" }] },
+        { header: "数据规模", question: "预期数据规模与异常策略？", multiple: false, options: [{ label: "中小规模并标记异常" }] },
+        { header: "约束条件", question: "有哪些开发约束？", multiple: true, options: [{ label: "零依赖" }, { label: "不联网" }] },
+        { header: "验收方式", question: "希望如何验收？", multiple: false, options: [{ label: "node:test 自动化测试" }] }
+      ]
+    });
+
+    // 1. 完整回答 5 题 + 确认
+    let callIdx = 0;
+    const { provider } = createScriptedModel((req) => {
+      const sys = req.messages.find((m) => m.role === "system")?.content ?? "";
+      if (sys.includes("需求澄清判断器")) {
+        return { content: analyzeJson, finishReason: "stop" };
+      }
+      if (req.messages.some((m) => m.content.includes("task-clarifier") || m.content.includes("已确认任务简报"))) {
+        const briefSys = req.messages.map((m) => m.content).join("\n");
+        assert.match(briefSys, /不要重复询问已明确的问题/);
+        assert.match(briefSys, /JSON 汇总报告/);
+        assert.match(briefSys, /中小规模并标记异常/);
+        assert.match(briefSys, /零依赖/);
+      }
+      return { content: "已按完整简报执行", finishReason: "stop" };
+    });
+
+    const rt1 = await setupRuntime(dir, provider, {
+      clarifierConfig: { confirmBrief: false },
+      onQuestion(ev) {
+        callIdx += 1;
+        assert.equal(ev.request.questions.length, 5);
+        ev.respond([
+          ["记录数组"],
+          ["JSON 汇总报告"],
+          ["中小规模并标记异常"],
+          ["零依赖", "不联网"],
+          ["确认并生成任务简报"]
+        ]);
+      }
+    });
+    try {
+      const res = await rt1.getService(AgentRunnerKey).runTurn("帮我做实验数据整理工具");
+      assert.equal(res.status, "completed");
+      assert.equal(callIdx, 1);
+      const brief = rt1.getService(TaskClarifierServiceKey).getBrief();
+      assert.ok(brief);
+      assert.equal(brief.deliverable, "JSON 汇总报告");
+      assert.deepEqual(brief.constraints, ["零依赖", "不联网"]);
+      assert.equal(brief.answers.length, 4);
+    } finally {
+      await rt1.shutdown();
+    }
+  });
+
+  // 2. 模拟前端误传仅第 1 题答案、其余 4 题与动作题为空 -> 补全追问后若跳过则不保存 confirmedByUser 简报
+  await withTempDir(async (dir) => {
+    const analyzeJson = JSON.stringify({
+      understanding: "离线整理实验数据",
+      needClarify: true,
+      reason: "缺失关键条件",
+      highValueGaps: ["deliverable", "acceptance"],
+      draftGoal: "实现工具",
+      draftDeliverable: "输出（待定）",
+      defaultAssumptions: ["离线运行"],
+      questions: [
+        { header: "输入", question: "输入格式？", multiple: false, options: [{ label: "JSON" }] },
+        { header: "输出", question: "输出形式？", multiple: false, options: [{ label: "报告" }] },
+        { header: "验收", question: "验收方式？", multiple: false, options: [{ label: "自动化测试" }] }
+      ]
+    });
+    let askCount = 0;
+    const { provider } = createScriptedModel((req) => {
+      const sys = req.messages.find((m) => m.role === "system")?.content ?? "";
+      if (sys.includes("需求澄清判断器")) return { content: analyzeJson, finishReason: "stop" };
+      return { content: "done", finishReason: "stop" };
+    });
+    const rt2 = await setupRuntime(dir, provider, {
+      clarifierConfig: { confirmBrief: false },
+      onQuestion(ev) {
+        askCount += 1;
+        if (askCount === 1) {
+          ev.respond([["JSON"], [], [], []]);
+        } else {
+          // 补全追问中用户显式选择跳过
+          assert.equal(ev.request.questions.length, 3);
+          ev.respond([[], [], ["跳过本次澄清"]]);
+        }
+      }
+    });
+    try {
+      const res = await rt2.getService(AgentRunnerKey).runTurn("帮我做实验数据整理工具");
+      assert.equal(res.status, "completed");
+      assert.equal(askCount, 2);
+      assert.equal(rt2.getService(TaskClarifierServiceKey).getBrief(), undefined);
+    } finally {
+      await rt2.shutdown();
+    }
+  });
+});

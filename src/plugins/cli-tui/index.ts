@@ -676,7 +676,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               label: o.label,
               description: o.description,
               checked: draft.checkedIndices.has(idx),
-              isCustom: false
+              isCustom: false,
+              skipValidation: o.skipValidation === true
             }));
             if (q.allowCustom !== false) {
               opts.push({
@@ -684,7 +685,8 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
                 label: "Type your own answer",
                 description: undefined,
                 checked: false,
-                isCustom: true
+                isCustom: true,
+                skipValidation: false
               });
             }
             return opts;
@@ -746,10 +748,14 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
             return chosen;
           };
 
-          const advanceWith = (answerList: string[]): void => {
+          const advanceWith = (answerList: string[], skipValidation = false): void => {
             const draft = drafts[qIdx]!;
             draft.answer = answerList;
             draft.isEditingCustom = false;
+            if (skipValidation) {
+              finish(drafts.map((d) => d.answer ?? []));
+              return;
+            }
             if (qIdx + 1 < questions.length) {
               qIdx += 1;
               syncDock();
@@ -795,10 +801,10 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
               return;
             }
             if (q.multiple) {
-              advanceWith(collectMultipleAnswers(q, draft, opt.label));
+              advanceWith(collectMultipleAnswers(q, draft, opt.label), opt.skipValidation);
               return;
             }
-            advanceWith([opt.label]);
+            advanceWith([opt.label], opt.skipValidation);
           };
 
           activePromptDock = {

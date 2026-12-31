@@ -25,6 +25,7 @@ import {
   type TeamTaskView
 } from "../../contracts/services.ts";
 import { resolveSafeWritePath } from "../../core/path-guard.ts";
+import { extractPatchPaths } from "../../tools/apply-patch.ts";
 import { computeTaskDepths, normalizeScopeList, pathWithinScope, validateTaskDependencies } from "./graph.ts";
 import { memberExecutionStorage, TeamScheduler } from "./scheduler.ts";
 import {
@@ -54,16 +55,41 @@ const FILE_WRITE_TOOLS = new Set([
   "delete_path",
   "create_directory",
   "copy_file",
-  "move_file"
+  "move_file",
+  "export_document",
+  "convert_document"
 ]);
 
-function extractTargetPaths(args: Readonly<Record<string, unknown>>): string[] {
+function extractTargetPaths(toolName: string, args: Readonly<Record<string, unknown>>): string[] {
   const paths: string[] = [];
-  for (const key of ["path", "targetPath", "from", "to", "source", "destination", "dest"]) {
+  for (const key of ["path", "targetPath", "outputPath", "from", "to", "source", "destination", "dest"]) {
     const val = args[key];
     if (typeof val === "string" && val.trim() !== "") {
       paths.push(val.trim());
     }
+  }
+  if (Array.isArray(args["paths"])) {
+    for (const item of args["paths"]) {
+      if (typeof item === "string" && item.trim() !== "") {
+        paths.push(item.trim());
+      }
+    }
+  }
+  if (Array.isArray(args["items"])) {
+    for (const item of args["items"]) {
+      if (item && typeof item === "object") {
+        const rec = item as Record<string, unknown>;
+        for (const key of ["path", "targetPath"]) {
+          const val = rec[key];
+          if (typeof val === "string" && val.trim() !== "") {
+            paths.push(val.trim());
+          }
+        }
+      }
+    }
+  }
+  if (toolName === "apply_patch" && typeof args["patch"] === "string") {
+    paths.push(...extractPatchPaths(args["patch"]));
   }
   return paths;
 }
@@ -281,14 +307,17 @@ export function createAgentTeamsPlugin(): PluginDefinition<AgentTeamsPluginConfi
               if (captainOnlySet.has(name)) {
                 return `权限拒绝：成员 '${memberCtx.memberName}' 无权调用队长工具 '${name}'`;
               }
-              if (name === "shell_exec" && memberCtx.writeScope.length === 0) {
-                return `权限拒绝：任务 '${memberCtx.taskId}' 为只读任务，禁止执行 shell_exec；如需修改请调用 team_request_scope`;
+              if ((name === "run_command" || name === "shell_exec" || name === "kill_job") && memberCtx.writeScope.length === 0) {
+                return `权限拒绝：任务 '${memberCtx.taskId}' 为只读任务，禁止执行 ${name}；如需修改请调用 team_request_scope`;
               }
               if (FILE_WRITE_TOOLS.has(name)) {
                 if (memberCtx.writeScope.length === 0) {
                   return `权限拒绝：任务 '${memberCtx.taskId}' 为只读任务，禁止调用 '${name}'；如需写入请调用 team_request_scope`;
                 }
-                const targets = extractTargetPaths(args);
+                const targets = extractTargetPaths(name, args);
+                if (targets.length === 0) {
+                  return `写入范围拒绝：无法解析工具 '${name}' 的目标写入路径，请明确指定路径`;
+                }
                 for (const p of targets) {
                   if (!pathWithinScope(p, memberCtx.writeScope, memberCtx.rootDir)) {
                     return `写入范围拒绝：路径 '${p}' 超出任务 '${memberCtx.taskId}' 的授权范围 [${memberCtx.writeScope.join(", ")}]，请调用 team_request_scope 向队长申请`;
