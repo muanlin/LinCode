@@ -7,15 +7,16 @@
  * 构建完成后自动执行 `--smoke-test` 冒烟验证并报告产物体积。
  */
 
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { APP_VERSION } from "../src/version.ts";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const pkg = JSON.parse(readFileSync(resolve(rootDir, "package.json"), "utf8"));
-const appVersion = String(pkg.version || "1.0.0").split("-")[0];
-const numericVersion = /^\d+\.\d+\.\d+$/.test(appVersion) ? `${appVersion}.0` : "1.0.0.0";
+const appVersion = APP_VERSION || "1.0.0";
+const coreVersion = appVersion.split("-")[0] || "1.0.0";
+const numericVersion = /^\d+\.\d+\.\d+$/.test(coreVersion) ? `${coreVersion}.0` : "1.0.0.0";
 const csprojPath = resolve(rootDir, "desktop", "LinCode.Desktop", "LinCode.Desktop.csproj");
 const outDir = resolve(rootDir, "dist-desktop");
 const args = new Set(process.argv.slice(2));
@@ -46,7 +47,7 @@ if (existsSync(outDir)) {
 }
 
 console.log(
-  `[build:desktop] 正在编译发布 LinCodeDesktop.exe (${selfContained ? "self-contained 零依赖" : "framework-dependent 轻量开发"}) -> dist-desktop/ ...`
+  `[build:desktop] 正在编译发布 LinCodeDesktop.exe v${appVersion} (${selfContained ? "self-contained 零依赖" : "framework-dependent 轻量开发"}) -> dist-desktop/ ...`
 );
 const pub = spawnSync(
   "dotnet",
@@ -62,6 +63,7 @@ const pub = spawnSync(
     "-p:IncludeNativeLibrariesForSelfExtract=false",
     ...(selfContained ? ["-p:EnableCompressionInSingleFile=true"] : []),
     `-p:Version=${appVersion}`,
+    "-p:IncludeSourceRevisionInInformationalVersion=false",
     `-p:FileVersion=${numericVersion}`,
     `-p:AssemblyVersion=${numericVersion}`,
     "-p:DebugType=none",

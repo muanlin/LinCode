@@ -26,7 +26,11 @@ test("打包分发：build 脚本生成 dist/ 产物、版本解析正常且 npm
   const pkg = JSON.parse(readFileSync(resolve(ROOT_DIR, "package.json"), "utf-8")) as {
     version: string;
   };
-  assert.equal(versionMod.APP_VERSION, pkg.version);
+  assert.equal(versionMod.PACKAGE_VERSION, pkg.version);
+  assert.equal(versionMod.APP_VERSION, versionMod.resolveAppVersion());
+  assert.ok(
+    versionMod.APP_VERSION === pkg.version || versionMod.APP_VERSION.startsWith(`${pkg.version}-`)
+  );
 
   const packResult =
     process.platform === "win32"

@@ -9,10 +9,11 @@
  *    - `dist-installer/LinCode-CLI-Setup-<version>-x64.exe` (独立 CLI 安装包)
  */
 
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { APP_VERSION } from "../src/version.ts";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = new Set(process.argv.slice(2));
@@ -25,8 +26,7 @@ if (process.platform !== "win32") {
   process.exit(1);
 }
 
-const pkg = JSON.parse(readFileSync(resolve(rootDir, "package.json"), "utf8"));
-const version = String(pkg.version || "0.0.0");
+const version = APP_VERSION || "0.0.0";
 
 function runStep(label, command, cmdArgs) {
   console.log(`[build:installer] ${label} ...`);
