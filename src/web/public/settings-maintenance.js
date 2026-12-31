@@ -14,7 +14,7 @@ function formatStorageBytes(bytes) {
 }
 
 function makeBackBtn(text, onClick) {
-  const btn = el("button", "settings-subview-back", `← ${text}`);
+  const btn = el("button", "settings-subview-back", text);
   btn.type = "button";
   btn.addEventListener("click", onClick);
   return btn;
@@ -31,6 +31,7 @@ function renderRestoreSubview(titleEl, subEl, body, ui, bk, onBack, onRestored) 
   titleEl.textContent = "恢复备份";
   subEl.textContent = "";
   body.replaceChildren();
+  body.scrollTop = 0;
 
   body.append(makeBackBtn("返回备份与恢复", onBack));
 
@@ -119,6 +120,7 @@ function renderResetSubview(titleEl, subEl, body, ui, onBack, onResetDone) {
   titleEl.textContent = "恢复出厂设置";
   subEl.textContent = "";
   body.replaceChildren();
+  body.scrollTop = 0;
 
   body.append(makeBackBtn("返回备份与恢复", onBack));
 
@@ -279,6 +281,7 @@ export async function renderMaintenanceTab(titleEl, subEl, body, ui) {
     titleEl.textContent = "备份与恢复";
     subEl.textContent = "";
     body.replaceChildren();
+    body.scrollTop = 0;
 
     // 1. 数据与备份（全部平铺：顶行摘要与主操作 + 2 列分类勾选网格 + 可选凭据加密行）
     const storageCard = el("div", "settings-card-list");

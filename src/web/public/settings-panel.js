@@ -422,7 +422,7 @@ function renderAboutTab(titleEl, subEl, body) {
         link.href = prod.releaseUrl;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
-        link.textContent = "发布页 ↗";
+        link.textContent = "发布页";
         actions.append(link);
       }
     }
@@ -516,7 +516,7 @@ function renderAboutTab(titleEl, subEl, body) {
       link.href = releaseUrl;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      link.textContent = "GitHub 发布页 ↗";
+      link.textContent = "GitHub 发布页";
       notesHead.append(link);
     }
     const notesWrap = el("div", "about-notes-wrap");

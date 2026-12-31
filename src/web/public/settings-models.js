@@ -43,7 +43,7 @@ export function openProviderSubview(providerId) {
 }
 
 function makeBackBtn(text, onClick) {
-  const btn = el("button", "settings-subview-back", `← ${text}`);
+  const btn = el("button", "settings-subview-back", text);
   btn.type = "button";
   btn.addEventListener("click", onClick);
   return btn;
@@ -110,6 +110,8 @@ function renderModelsOverview(titleEl, subEl, body, ui) {
   const { makeBtn, makeRow, makeSection, makeSeg } = ui;
   titleEl.textContent = "模型";
   subEl.textContent = "";
+  body.replaceChildren();
+  body.scrollTop = 0;
 
   const providers = state.modelProviders ?? [];
   const allPresets = state.models ?? [];
@@ -188,7 +190,7 @@ function renderModelsOverview(titleEl, subEl, body, ui) {
   const secHead = el("div", "provider-sec-head");
   secHead.append(
     el("div", "settings-sec-title", `提供商与模型（${providers.length}）`),
-    makeBtn("ui-btn primary small", "+ 添加提供商", () => {
+    makeBtn("ui-btn primary small", "添加提供商", () => {
       openProviderSubview(null);
       renderModelsTab(titleEl, subEl, body, ui);
     })
@@ -241,7 +243,6 @@ function renderModelsOverview(titleEl, subEl, body, ui) {
           await ui.selectModelAndThinking(entry, undefined);
           renderModelsTab(titleEl, subEl, body, ui);
         }, m.description || m.modelId);
-        if (m.active) chip.append(el("span", "chip-check", "✓"));
         chip.append(el("span", "chip-name", m.displayName));
         const cap = formatTokenCapacity(m.contextWindow);
         if (cap) chip.append(el("span", "chip-cap", cap));
@@ -271,6 +272,7 @@ function renderProviderSubview(titleEl, subEl, body, ui) {
   titleEl.textContent = isCreate ? "添加提供商" : `配置 · ${provider.displayName}`;
   subEl.textContent = "";
   body.replaceChildren();
+  body.scrollTop = 0;
 
   const backToOverview = () => {
     resetModelsSubview();
@@ -474,10 +476,10 @@ function renderProviderSubview(titleEl, subEl, body, ui) {
       });
       const count = Array.isArray(res.models) ? res.models.length : 0;
       testResultEl.className = "provider-test-result ok";
-      testResultEl.textContent = `✓ ${Math.round(performance.now() - t0)} ms · 返回 ${count} 个可用模型`;
+      testResultEl.textContent = `连接成功 · ${Math.round(performance.now() - t0)} ms · 返回 ${count} 个可用模型`;
     } catch (err) {
       testResultEl.className = "provider-test-result err";
-      testResultEl.textContent = `✗ ${err?.message || err}`;
+      testResultEl.textContent = `连接失败 · ${err?.message || err}`;
     } finally {
       testBtn.disabled = false;
       testBtn.textContent = "测试连接";

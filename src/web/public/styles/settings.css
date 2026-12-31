@@ -295,7 +295,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px 4px 6px;
+  padding: 5px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: transparent;
@@ -580,10 +580,6 @@
   background: var(--accent-dim);
   color: var(--text);
   font-weight: 600;
-}
-.provider-model-chip .chip-check {
-  color: var(--accent);
-  font-weight: 700;
 }
 .provider-model-chip .chip-cap {
   font-size: 11px;

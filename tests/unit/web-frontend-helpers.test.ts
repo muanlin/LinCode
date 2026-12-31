@@ -547,8 +547,14 @@ test("模型适配器纯函数：providerKind 匹配、状态格式化与零折�
 
   const publicDir = resolve(process.cwd(), "src/web/public");
   const settingsModelsCode = readFileSync(join(publicDir, "settings-models.js"), "utf8");
+  const settingsMaintenanceCode = readFileSync(join(publicDir, "settings-maintenance.js"), "utf8");
   assert.doesNotMatch(settingsModelsCode, /\.innerHTML\s*=/);
   assert.doesNotMatch(settingsModelsCode, /<details\b/i);
   assert.doesNotMatch(settingsModelsCode, /m\.provider\s*===/);
   assert.match(settingsModelsCode, /resolveProviderModels/);
+  assert.match(settingsModelsCode, /function renderModelsOverview[\s\S]*?body\.replaceChildren\(\)/);
+  assert.doesNotMatch(settingsModelsCode, /← /);
+  assert.doesNotMatch(settingsMaintenanceCode, /← /);
+  assert.doesNotMatch(settingsModelsCode, /"\+ 添加提供商"/);
+  assert.doesNotMatch(settingsModelsCode, /chip-check/);
 });
