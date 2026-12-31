@@ -691,3 +691,386 @@ export function computeContextUsagePercent(stateLike) {
   const level = percent >= 88 ? "danger" : percent >= 70 ? "warn" : "normal";
   return { percent, usedTokens, maxTokens, remainingTokens, level };
 }
+
+const BUILTIN_PLUMBING_SET = new Set([
+  "discover_tools",
+  "read_tool_output",
+  "update_plan"
+]);
+
+export function resolveToolVisibility(entry, toolMetaMap = {}) {
+  const direct = entry?.visibility;
+  if (direct === "primary" || direct === "secondary" || direct === "plumbing") {
+    return direct;
+  }
+  const name = String(entry?.name ?? "").trim();
+  const metaVis = toolMetaMap && name ? toolMetaMap[name]?.visibility : undefined;
+  if (metaVis === "primary" || metaVis === "secondary" || metaVis === "plumbing") {
+    return metaVis;
+  }
+  if (
+    BUILTIN_PLUMBING_SET.has(name) ||
+    /_tool_search$|_decision_log$|_workflow_stage$/i.test(name)
+  ) {
+    return "plumbing";
+  }
+  if (classifyToolAction(name) === "search") {
+    return "secondary";
+  }
+  return "primary";
+}
+
+export function extractLegacyDispatchInfo(entry) {
+  const dispatch = parseJsonObject(entry?.rawArguments);
+  if (
+    !dispatch ||
+    !dispatch.runId ||
+    !Number.isInteger(dispatch.revision) ||
+    typeof dispatch.action !== "string" ||
+    typeof dispatch.direction !== "string"
+  ) {
+    return null;
+  }
+  return {
+    title: `工作流 · ${dispatch.action}`,
+    subtitle: `Rev ${dispatch.revision}`,
+    detailBlock: {
+      label: `主模型决策 · ${dispatch.action}`,
+      content: dispatch.direction,
+      defaultCollapsed: true
+    }
+  };
+}
+
+export function extractToolErrorSummary(entry, maxChars = 140) {
+  if (!entry || entry.status === "ok" || entry.status === "running") {
+    return "";
+  }
+  const direct = entry.errorSummary || entry.display?.summary || entry.outcome?.message;
+  if (typeof direct === "string" && direct.trim() !== "") {
+    const clean = direct.replace(/\s+/g, " ").trim();
+    return clean.length > maxChars ? `${clean.slice(0, maxChars - 1)}…` : clean;
+  }
+  const raw = typeof entry.fullOutput === "string" ? entry.fullOutput : "";
+  if (!raw) return "";
+  for (const line of raw.split(/\r?\n/)) {
+    const clean = line.replace(/\s+/g, " ").trim();
+    if (!clean) continue;
+    return clean.length > maxChars ? `${clean.slice(0, maxChars - 1)}…` : clean;
+  }
+  return "";
+}
+
+export function formatToolItemDisplay(entry, toolMetaMap = {}) {
+  const name = String(entry?.name ?? "").trim();
+  const meta = toolMetaMap && name ? toolMetaMap[name] : undefined;
+  const visibility = resolveToolVisibility(entry, toolMetaMap);
+  const category = entry?.category || meta?.category || classifyToolAction(name);
+  const fallback = formatToolActionLabel(name, entry?.rawArguments);
+  const legacy = !entry?.display ? extractLegacyDispatchInfo(entry) : null;
+
+  let title = fallback.verb;
+  let subtitle = fallback.target || "";
+  let summary = "";
+  let detailBlocks = [];
+
+  if (entry?.display && typeof entry.display.title === "string" && entry.display.title.trim()) {
+    title = entry.display.title.trim();
+    subtitle = typeof entry.display.subtitle === "string" ? entry.display.subtitle : "";
+    summary = typeof entry.display.summary === "string" ? entry.display.summary : "";
+    if (Array.isArray(entry.display.detailBlocks)) {
+      detailBlocks = entry.display.detailBlocks.filter(
+        (b) => b && typeof b.label === "string" && typeof b.content === "string" && b.content.trim() !== ""
+      );
+    }
+  } else if (legacy) {
+    title = legacy.title;
+    subtitle = legacy.subtitle;
+    detailBlocks = [legacy.detailBlock];
+  } else if (meta?.label) {
+    title = meta.label;
+    const args = parseJsonObject(entry?.rawArguments);
+    if (args && Array.isArray(meta.targetKeys)) {
+      const parts = [];
+      for (const k of meta.targetKeys) {
+        const v = args[k];
+        if (typeof v === "string" && v.trim() && v.length <= 96) {
+          parts.push(v.trim());
+        } else if (typeof v === "number" || typeof v === "boolean") {
+          parts.push(String(v));
+        }
+        if (parts.length >= 2) break;
+      }
+      subtitle = parts.join(" · ");
+    }
+  }
+
+  if (!summary && entry?.status === "error") {
+    summary = extractToolErrorSummary(entry);
+  }
+
+  return { title, subtitle, category, visibility, summary, detailBlocks };
+}
+
+function formatCompactDurationZh(ms) {
+  const sec = Math.max(1, Math.round(ms / 1000));
+  if (sec < 60) return `${sec}秒`;
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return rem > 0 ? `${min}分${rem}秒` : `${min}分钟`;
+}
+
+export function groupEntriesIntoTurns(entries, isRunning = false, toolMetaMap = {}) {
+  const list = Array.isArray(entries) ? entries : [];
+  const rawTurns = [];
+  let current = null;
+
+  const startTurn = (userEntry, idx) => {
+    current = {
+      turnKey: `turn-${idx}`,
+      userEntry: userEntry || null,
+      items: [],
+      turnSummary: null
+    };
+    rawTurns.push(current);
+  };
+
+  for (let i = 0; i < list.length; i++) {
+    const entry = list[i];
+    if (!entry) continue;
+    if (entry.kind === "user") {
+      startTurn(entry, i);
+      continue;
+    }
+    if (!current) {
+      startTurn(null, i);
+    }
+    if (entry.kind === "turn_summary") {
+      current.turnSummary = entry;
+      continue;
+    }
+    current.items.push(entry);
+  }
+
+  return rawTurns.map((turn, turnIdx) => {
+    const isLastTurn = turnIdx === rawTurns.length - 1;
+    const isLive = Boolean(isRunning && isLastTurn && !turn.turnSummary);
+    const items = turn.items;
+
+    // 找出本轮中最后一个工具或 assistant 的位置，用于推断无 phase 旧历史的归属
+    let lastToolIdx = -1;
+    let lastAssistantIdx = -1;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].kind === "tool" && items[i].name !== "question") lastToolIdx = i;
+      if (items[i].kind === "assistant") lastAssistantIdx = i;
+    }
+
+    const processEntries = [];
+    const finalEntries = [];
+    const artifacts = [];
+    let toolCount = 0;
+    let primaryCount = 0;
+    let plumbingCount = 0;
+    let errorCount = 0;
+    let commentaryCount = 0;
+    let elapsedMs = 0;
+
+    for (let i = 0; i < items.length; i++) {
+      const entry = items[i];
+      if (entry.kind === "artifact") {
+        artifacts.push(entry);
+        continue;
+      }
+      if (entry.kind === "tool") {
+        if (entry.name !== "question") {
+          toolCount += 1;
+          const vis = resolveToolVisibility(entry, toolMetaMap);
+          if (vis === "plumbing") plumbingCount += 1;
+          else if (vis === "primary") primaryCount += 1;
+          if (entry.status === "error") errorCount += 1;
+          if (typeof entry.elapsedMs === "number" && entry.elapsedMs > 0) elapsedMs += entry.elapsedMs;
+        }
+        processEntries.push(entry);
+        continue;
+      }
+      if (entry.kind === "assistant") {
+        if (entry.phase === "final_answer") {
+          finalEntries.push(entry);
+        } else if (entry.phase === "commentary") {
+          commentaryCount += 1;
+          processEntries.push(entry);
+        } else if (i === lastAssistantIdx && i > lastToolIdx && !isLive) {
+          finalEntries.push(entry);
+        } else if (i === lastAssistantIdx && i > lastToolIdx && isLive) {
+          finalEntries.push(entry);
+        } else {
+          commentaryCount += 1;
+          processEntries.push(entry);
+        }
+        continue;
+      }
+      processEntries.push(entry);
+    }
+
+    if (turn.turnSummary) {
+      const sumMs = typeof turn.turnSummary.elapsedMs === "number"
+        ? turn.turnSummary.elapsedMs
+        : Math.round((Number.parseFloat(String(turn.turnSummary.elapsedSec ?? "0")) || 0) * 1000);
+      if (sumMs > 0) elapsedMs = sumMs;
+    }
+
+    const hasFinalAnswer = finalEntries.some((e) => typeof e.text === "string" && e.text.trim() !== "");
+    return {
+      turnKey: turn.turnKey,
+      userEntry: turn.userEntry,
+      processEntries,
+      finalEntries,
+      artifacts,
+      turnSummary: turn.turnSummary,
+      isLive,
+      hasFinalAnswer,
+      stats: { toolCount, primaryCount, plumbingCount, errorCount, commentaryCount, elapsedMs }
+    };
+  });
+}
+
+export function summarizeTurnProcess(turn) {
+  const stats = turn?.stats ?? {};
+  const parts = ["已完成工作过程"];
+  if (stats.elapsedMs > 0) {
+    parts.push(`用时 ${formatCompactDurationZh(stats.elapsedMs)}`);
+  }
+  if (stats.toolCount > 0) {
+    parts.push(`${stats.toolCount} 项操作`);
+  } else if (stats.commentaryCount > 0) {
+    parts.push(`${stats.commentaryCount} 条进度`);
+  }
+  if (stats.errorCount > 0) {
+    parts.push(`${stats.errorCount} 项异常`);
+  }
+  return parts.join(" · ");
+}
+
+export function deriveHistoricalSubagents(entries, liveRuns, sessionId) {
+  const byId = new Map();
+  const list = Array.isArray(liveRuns) ? liveRuns : [];
+  for (const run of list) {
+    if (!run || !run.runId) continue;
+    if (sessionId && run.ownerSessionId != null && run.ownerSessionId !== sessionId) continue;
+    byId.set(run.runId, run);
+  }
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (entry?.kind !== "tool") continue;
+    if (Array.isArray(entry.subagentUsage)) {
+      for (const u of entry.subagentUsage) {
+        if (!u || !u.runId || byId.has(u.runId)) continue;
+        byId.set(u.runId, {
+          ...u,
+          ownerSessionId: sessionId ?? undefined,
+          historical: true
+        });
+      }
+    }
+    const receipt = entry.subagentReceipt;
+    if (receipt && typeof receipt.runId === "string" && /^sub-[a-f0-9]{8}$/.test(receipt.runId) && !byId.has(receipt.runId)) {
+      byId.set(receipt.runId, {
+        runId: receipt.runId,
+        role: receipt.role || "subagent",
+        backend: receipt.backend || "builtin",
+        status: receipt.status || "completed",
+        steps: receipt.steps ?? 0,
+        toolCallsExecuted: receipt.toolCallsExecuted ?? 0,
+        usage: Number.isSafeInteger(receipt.totalTokens) ? { totalTokens: receipt.totalTokens, promptTokens: 0, completionTokens: 0 } : undefined,
+        tokensPartial: Boolean(receipt.tokensPartial),
+        ownerSessionId: sessionId ?? undefined,
+        historical: true
+      });
+    }
+  }
+  return Array.from(byId.values());
+}
+
+export function annotateToolRetries(tools) {
+  const list = Array.isArray(tools) ? tools : [];
+  const counts = new Map();
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const tool = list[i];
+    const name = String(tool?.name ?? "").trim();
+    const prev = i > 0 ? list[i - 1] : null;
+    const prevName = String(prev?.name ?? "").trim();
+    const prevState = counts.get(name) ?? { attempts: 0, hadError: false };
+    const nextAttempts = prevState.attempts + 1;
+    const isRetry = nextAttempts > 1 && (prevState.hadError || (prevName === name && prev?.status === "error"));
+    counts.set(name, {
+      attempts: nextAttempts,
+      hadError: prevState.hadError || tool?.status === "error"
+    });
+    out.push({ tool, attempt: nextAttempts, isRetry });
+  }
+  return out;
+}
+
+export function computeUpdateProgressPercent(job) {
+  if (!job || typeof job !== "object") return 0;
+  if (job.status === "idle") return 0;
+  if (job.status === "done" || job.restarting) return 100;
+  const steps = Array.isArray(job.steps) ? job.steps : [];
+  const activeStep = steps.find((s) => s && s.status === "in_progress");
+  const errorStep = steps.find((s) => s && s.status === "error");
+  const focusStep = activeStep || (job.status === "error" ? errorStep : null);
+  if (focusStep?.id === "check") return 10;
+  if (focusStep?.id === "download") {
+    if (typeof job.percent === "number" && Number.isFinite(job.percent)) {
+      return Math.min(70, 15 + Math.round(Math.max(0, Math.min(100, job.percent)) * 0.55));
+    }
+    return 20;
+  }
+  if (focusStep?.id === "verify") return 78;
+  if (focusStep?.id === "install") return 90;
+  if (focusStep?.id === "restart") return 96;
+  if (typeof job.percent === "number" && Number.isFinite(job.percent) && (job.status === "running" || job.status === "error")) {
+    return Math.max(0, Math.min(100, Math.round(job.percent)));
+  }
+  if (steps.length === 0) return 0;
+  const doneCount = steps.filter((s) => s && s.status === "done").length;
+  const activeHalf = activeStep ? 0.5 : 0;
+  return Math.min(100, Math.round(((doneCount + activeHalf) / steps.length) * 100));
+}
+
+export function resolveUpdateProgressView(job) {
+  const rawSteps = Array.isArray(job?.steps) ? job.steps : [];
+  const steps = rawSteps
+    .filter((s) => s && typeof s === "object")
+    .map((s) => ({
+      id: String(s.id ?? ""),
+      label: String(s.label ?? s.id ?? ""),
+      status: s.status === "done" || s.status === "in_progress" || s.status === "error" ? s.status : "pending",
+      detail: typeof s.detail === "string" ? s.detail : ""
+    }));
+  const percent = job?.restarting ? 100 : computeUpdateProgressPercent(job);
+  const activeIdx = steps.findIndex((s) => s.status === "in_progress");
+  const errorIdx = steps.findIndex((s) => s.status === "error");
+  const doneCount = steps.filter((s) => s.status === "done").length;
+  let stepCounter = "";
+  if (steps.length > 0) {
+    if (job?.status === "done" || job?.restarting) {
+      stepCounter = `已完成 ${steps.length}/${steps.length}`;
+    } else if (activeIdx !== -1) {
+      stepCounter = `步骤 ${activeIdx + 1}/${steps.length}`;
+    } else if (errorIdx !== -1) {
+      stepCounter = `步骤 ${errorIdx + 1}/${steps.length}`;
+    } else {
+      stepCounter = `步骤 ${Math.min(steps.length, doneCount + 1)}/${steps.length}`;
+    }
+  }
+  const activeStep = activeIdx !== -1 ? steps[activeIdx] : null;
+  const headline = job?.restarting
+    ? (job.restartMessage || "更新已完成，正在重启并等待自动重连…")
+    : job?.status === "error"
+      ? (job.error || job.phase || "更新失败")
+      : job?.status === "running"
+        ? (job.phase || activeStep?.label || "正在更新…")
+        : (job?.phase || "更新已完成");
+  return { percent, headline, stepCounter, steps };
+}

@@ -38,10 +38,14 @@ export type ContentPart =
       readonly sizeBytes?: number | undefined;
     };
 
+export type AssistantMessagePhase = "commentary" | "final_answer";
+
 export interface ChatMessage {
   /** 随父工具回执保存的子任务计量，不含任务正文、回复或推理。 */
   subagentUsage?: readonly SubagentUsage[] | undefined;
   role: ChatRole;
+  /** 助手消息语义阶段：commentary 为过程播报，final_answer 为终态交付。 */
+  phase?: AssistantMessagePhase | undefined;
   /** 瞬态动态系统提示（不持久化）；协议适配器将其追加到尾部而非静态系统前缀，以保护 KV Prompt Cache。 */
   ephemeral?: boolean | undefined;
   /** 可读文本内容（始终保留用于纯文本降级、TUI 渲染、会话检索与摘要） */
@@ -102,6 +106,7 @@ export interface ModelRequest {
 
 export interface ModelResponse {
   content: string;
+  phase?: AssistantMessagePhase | undefined;
   reasoningContent?: string | undefined;
   toolCalls?: ToolCall[] | undefined;
   finishReason: "stop" | "length" | "tool_calls" | "unknown";

@@ -3,15 +3,17 @@
  * 从 app.js 独立拆出，以共享构建原语消除重复 DOM 样板（严禁 .innerHTML =）。
  */
 
-import { formatModelDisplayName } from "./formatters.js";
+import { formatModelDisplayName, resolveUpdateProgressView } from "./formatters.js";
 import { createLinCodeLogoSvg, createLinCodeWordmarkSvg, el, renderSafeMarkdown, showToast } from "./markdown.js";
 import { api, post, state } from "./state.js";
+import { renderMaintenanceTab } from "./settings-maintenance.js";
+import { resolveUpdaterStatusUrl } from "./updater-client.js";
+const UPDATER_STATUS_RE = /\/api\/plugins\/[^/]+-updater\/status$/;
 
 const THEME_STORAGE_KEY = "lincode-theme";
 const FONT_SIZE_KEY = "lincode-font-size";
 const REDUCE_MOTION_KEY = "lincode-reduce-motion";
 const SAVED_WORKSPACES_KEY = "lincode-saved-workspaces";
-const UPDATER_STATUS_RE = /\/api\/plugins\/[^/]+-updater\/status$/;
 
 let activeTab = "general";
 let expandedProviderId = null;
@@ -48,7 +50,13 @@ const hooks = {
   openPluginsPage: async () => {},
   openHelpModal: () => {},
   openDoctorModal: async () => {},
-  openUpdateModal: async () => {}
+  openUpdateModal: async () => {},
+  runUpdaterCheck: async () => {},
+  startUpdaterFullUpdate: async () => {},
+  startUpdaterFrameworkUpdate: async () => {},
+  skipCurrentUpdateVersion: () => {},
+  ensureUpdaterPollingIfRunning: () => {},
+  closeModal: () => {}
 };
 
 export function configureSettingsPanel(cfg = {}) {
@@ -59,19 +67,6 @@ export function configureSettingsPanel(cfg = {}) {
 
 export function getActiveSettingsTab() {
   return activeTab;
-}
-
-function resolveUpdaterEndpoints() {
-  const sections = Array.isArray(state.settingsSections) ? state.settingsSections : [];
-  const match = sections.find((s) => s && typeof s.statusApiPath === "string" && UPDATER_STATUS_RE.test(s.statusApiPath));
-  if (!match) return null;
-  const base = match.statusApiPath.replace(/\/status$/, "");
-  return {
-    statusUrl: `${base}/status`,
-    checkUrl: `${base}/check`,
-    relyUrl: `${base}/update-rely`,
-    fullUrl: `${base}/update-full`
-  };
 }
 
 function makeBtn(cls, text, onClick, title) {
@@ -145,6 +140,7 @@ export async function openSettingsModal(initialTab = "general", opts = {}) {
   hooks.closeContextMenu();
   hooks.closeModelPopup();
   hooks.togglePermPopup(false);
+  hooks.closeModal(false);
   syncPluginSettingsNav();
   if (opts?.expandProvider) expandedProviderId = opts.expandProvider;
   let targetTab = initialTab;
@@ -427,11 +423,11 @@ function renderAboutTab(titleEl, subEl, body) {
   titleEl.textContent = "关于与更新";
   subEl.textContent = "";
 
-  const urls = resolveUpdaterEndpoints();
+  const statusUrl = resolveUpdaterStatusUrl();
   const data = state.updaterStatus && typeof state.updaterStatus === "object" ? state.updaterStatus : null;
-  if (urls && !data && !aboutLoading) {
+  if (statusUrl && !data && !aboutLoading) {
     aboutLoading = true;
-    void api(urls.statusUrl)
+    void api(statusUrl)
       .then((res) => {
         if (res && typeof res === "object") state.updaterStatus = res;
       })
@@ -446,11 +442,24 @@ function renderAboutTab(titleEl, subEl, body) {
   const curVer = data?.currentVersion || state.version || "";
   const prod = data?.product && typeof data.product === "object" ? data.product : null;
   const fw = data?.framework && typeof data.framework === "object" ? data.framework : null;
+  const avail = data?.available && typeof data.available === "object" ? data.available : null;
   const job = data?.job && typeof data.job === "object" ? data.job : null;
   const running = job?.status === "running" || job?.restarting === true;
+  if (running) hooks.ensureUpdaterPollingIfRunning();
+  const checking = state.updaterChecking === true;
+  const hasJobActivity = Boolean(
+    job && (job.status === "running" || job.status === "done" || job.status === "error" || job.restarting)
+  );
   const hasProdUpdate = Boolean(prod?.hasUpdate);
   const hasFwUpdate = Boolean(fw?.hasUpdate);
   const hasAnyUpdate = hasProdUpdate || hasFwUpdate;
+  const targetVer = (hasProdUpdate && prod?.latestVersion)
+    ? String(prod.latestVersion)
+    : (hasFwUpdate && fw?.latestVersion)
+      ? String(fw.latestVersion)
+      : (avail?.hasUpdate && avail.latestVersion)
+        ? String(avail.latestVersion)
+        : "";
 
   const hero = el("div", "about-hero-card");
   const top = el("div", "about-hero-top");
@@ -461,8 +470,14 @@ function renderAboutTab(titleEl, subEl, body) {
   const titleRow = el("div", "about-hero-title-row");
   titleRow.append(createLinCodeWordmarkSvg("lincode-wordmark-about", prodName));
   if (curVer) titleRow.append(el("span", "about-version-chip", `v${curVer}`));
-  if (hasProdUpdate && prod?.latestVersion) {
+  if (running) {
+    titleRow.append(el("span", "settings-pill warn", "更新进行中"));
+  } else if (checking) {
+    titleRow.append(el("span", "settings-pill", "检查中…"));
+  } else if (hasProdUpdate && prod?.latestVersion) {
     titleRow.append(el("span", "settings-pill warn", `新版本 v${prod.latestVersion}`));
+  } else if (!hasProdUpdate && hasFwUpdate) {
+    titleRow.append(el("span", "settings-pill warn", "框架有新版本"));
   } else if (data?.checked && data.ok === false) {
     titleRow.append(el("span", "settings-pill error", "检查失败"));
   } else if (data?.checked && !hasAnyUpdate) {
@@ -472,43 +487,29 @@ function renderAboutTab(titleEl, subEl, body) {
   brandWrap.append(titleStack);
 
   const actions = el("div", "about-hero-actions");
-  if (urls) {
+  if (statusUrl) {
     const checkBtn = makeBtn(
       `ui-btn ${hasProdUpdate ? "" : "primary "}small`,
-      hasAnyUpdate ? "重新检查" : "检查更新",
-      async () => {
-        checkBtn.disabled = true;
-        checkBtn.textContent = "检查中…";
-        try {
-          const res = await post(urls.checkUrl, {});
-          if (res?.state) state.updaterStatus = res.state;
-          if (res?.state?.available) state.updaterAvailable = res.state.available;
-          if (res?.message) showToast(res.message, res.ok === false ? "error" : "info");
-        } catch (err) {
-          showToast(`检查更新失败: ${err?.message || err}`, "error");
-        } finally {
-          if (activeTab === "about") renderSettingsPanel("about");
-        }
-      }
+      checking ? "检查中…" : (hasAnyUpdate ? "重新检查" : "检查更新"),
+      () => { void hooks.runUpdaterCheck(); }
     );
-    checkBtn.disabled = running;
+    checkBtn.disabled = checking || running;
     actions.append(checkBtn);
+
+    if (hasAnyUpdate && !running && targetVer) {
+      actions.append(makeBtn("ui-btn small", "跳过此版本", () => {
+        hooks.skipCurrentUpdateVersion();
+        closeSettingsModal();
+      }));
+    }
 
     if (hasProdUpdate) {
       if (prod?.canInstall) {
-        const updateBtn = makeBtn("ui-btn primary small", `立即更新 v${prod.latestVersion}`, async () => {
-          updateBtn.disabled = true;
-          updateBtn.textContent = "更新中…";
-          try {
-            const res = await post(urls.fullUrl, {});
-            if (res?.state) state.updaterStatus = res.state;
-            showToast(res?.message || "更新任务已启动", res?.ok === false ? "error" : "info");
-          } catch (err) {
-            showToast(`更新失败: ${err?.message || err}`, "error");
-          } finally {
-            if (activeTab === "about") renderSettingsPanel("about");
-          }
-        });
+        const updateBtn = makeBtn(
+          "ui-btn primary small",
+          running ? "更新中…" : `立即更新 v${prod.latestVersion}`,
+          () => { void hooks.startUpdaterFullUpdate(); }
+        );
         updateBtn.disabled = running;
         actions.append(updateBtn);
       } else if (prod?.releaseUrl && /^https:\/\/github\.com\//.test(prod.releaseUrl)) {
@@ -536,44 +537,89 @@ function renderAboutTab(titleEl, subEl, body) {
     if (fw.hasUpdate) fwLeft.append(el("span", "settings-pill warn", "有新版本"));
     else if (data?.checked) fwLeft.append(el("span", "settings-pill ok", "最新"));
     fwRow.append(fwLeft);
-    if (urls && fw.hasUpdate) {
-      const fwBtn = makeBtn("ui-btn small", "更新框架", async () => {
-        fwBtn.disabled = true;
-        fwBtn.textContent = "更新中…";
-        try {
-          const res = await post(urls.relyUrl, {});
-          if (res?.state) state.updaterStatus = res.state;
-          showToast(res?.message || "框架更新已完成", res?.ok === false ? "error" : "info");
-        } catch (err) {
-          showToast(`更新框架失败: ${err?.message || err}`, "error");
-        } finally {
-          if (activeTab === "about") renderSettingsPanel("about");
-        }
-      });
+    if (statusUrl && fw.hasUpdate && fw.canInstall !== false) {
+      const fwBtn = makeBtn(
+        `ui-btn ${hasProdUpdate ? "" : "primary "}small`,
+        running ? "更新中…" : "更新框架",
+        () => { void hooks.startUpdaterFrameworkUpdate(); }
+      );
       fwBtn.disabled = running;
       fwRow.append(fwBtn);
     }
     hero.append(fwRow);
   }
 
-  if (job && (job.status === "running" || job.restarting || job.status === "error")) {
-    const pct = job.restarting ? 100 : (typeof job.percent === "number" ? Math.max(0, Math.min(100, job.percent)) : 0);
-    const strip = el("div", `update-progress-strip${job.restarting ? " is-restarting" : ""}${job.status === "error" ? " is-error" : ""}`);
+  if (checking && !hasJobActivity) {
+    const strip = el("div", "update-progress-strip");
     const head = el("div", "update-progress-head");
-    head.append(el("span", "truncate", job.error || job.phase || "处理中…"), el("span", "about-version-chip", `${pct}%`));
-    const track = el("div", "update-progress-track");
-    const fill = el("div", "update-progress-fill");
-    fill.style.width = `${pct}%`;
-    track.append(fill);
-    strip.append(head, track);
+    head.append(el("span", "truncate", "正在检查最新版本…"));
+    strip.append(head);
     hero.append(strip);
   }
 
-  const notes = (hasProdUpdate && prod?.releaseNotes) ? prod.releaseNotes : "";
-  if (notes) {
+  if (hasJobActivity) {
+    const progressView = resolveUpdateProgressView(job);
+    const strip = el("div", `update-progress-strip${job?.restarting ? " is-restarting" : ""}${job?.status === "error" ? " is-error" : ""}`);
+    const head = el("div", "update-progress-head");
+    const meta = el("div", "update-progress-meta");
+    if (progressView.stepCounter) {
+      meta.append(el("span", "update-step-counter", progressView.stepCounter));
+    }
+    meta.append(el("span", "about-version-chip", `${progressView.percent}%`));
+    head.append(el("span", "truncate", progressView.headline), meta);
+    const track = el("div", "update-progress-track");
+    const fill = el("div", "update-progress-fill");
+    fill.style.width = `${progressView.percent}%`;
+    track.append(fill);
+    strip.append(head, track);
+    if (progressView.steps.length > 0) {
+      const stepsList = el("div", "update-steps-list");
+      for (const step of progressView.steps) {
+        const iconText = step.status === "done"
+          ? "✓"
+          : step.status === "in_progress"
+            ? "⟳"
+            : step.status === "error"
+              ? "✗"
+              : "○";
+        const row = el("div", `update-step-row status-${step.status}`);
+        row.append(
+          el("span", "update-step-icon", iconText),
+          el("span", "update-step-label", step.label)
+        );
+        if (step.detail) {
+          row.append(el("span", "update-step-detail truncate", step.detail));
+        }
+        stepsList.append(row);
+      }
+      strip.append(stepsList);
+    }
+    hero.append(strip);
+  }
+
+  const notesText = job?.releaseNotes || (hasProdUpdate ? prod?.releaseNotes : "") || (hasFwUpdate ? fw?.releaseNotes : "") || "";
+  const releaseUrl = job?.releaseUrl || (hasProdUpdate ? prod?.releaseUrl : "") || (hasFwUpdate ? fw?.releaseUrl : "") || "";
+  const publishedAt = (hasProdUpdate ? prod?.publishedAt : hasFwUpdate ? fw?.publishedAt : "") || avail?.publishedAt || "";
+  if (notesText) {
+    const notesHead = el("div", "update-notes-head");
+    notesHead.append(el("span", "", "更新内容"));
+    if (releaseUrl && /^https:\/\/github\.com\//.test(releaseUrl)) {
+      const link = document.createElement("a");
+      link.className = "update-notes-link";
+      link.href = releaseUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "GitHub 发布页 ↗";
+      notesHead.append(link);
+    }
     const notesWrap = el("div", "about-notes-wrap");
-    renderSafeMarkdown(notesWrap, notes, { repo: data?.repo });
-    hero.append(notesWrap);
+    let displayNotes = String(notesText).trim();
+    if (!/^\[[^\]]+\]/.test(displayNotes) && targetVer) {
+      const datePart = typeof publishedAt === "string" && publishedAt.length >= 10 ? ` - ${publishedAt.slice(0, 10)}` : "";
+      displayNotes = `[${targetVer}]${datePart}\n\n${displayNotes}`;
+    }
+    renderSafeMarkdown(notesWrap, displayNotes, { repo: data?.repo });
+    hero.append(notesHead, notesWrap);
   }
 
   body.append(hero);
@@ -603,7 +649,7 @@ export function renderSettingsPanel(tab) {
   if (tab === "general") { renderGeneralTab(titleEl, subEl, body); return; }
   if (tab === "models") { renderModelsTab(titleEl, subEl, body); return; }
   if (tab === "archived") { renderArchivedTab(titleEl, subEl, body); return; }
-  if (tab === "maintenance") { void renderMaintenanceTab(titleEl, subEl, body); return; }
+  if (tab === "maintenance") { void renderMaintenanceTab(titleEl, subEl, body, { makeBtn, makeRow, makeSection }); return; }
 
   if (tab === "help") {
     titleEl.textContent = "命令";
@@ -637,338 +683,6 @@ export function renderSettingsPanel(tab) {
   }
 
   renderAboutTab(titleEl, subEl, body);
-}
-
-function formatStorageBytes(bytes) {
-  const n = Number(bytes) || 0;
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-async function renderMaintenanceTab(titleEl, subEl, body) {
-  titleEl.textContent = "备份与恢复";
-  subEl.textContent = "数据分类统计、选择性备份与恢复、原厂插件保障、系统修复及三级出厂重置";
-  body.replaceChildren(el("div", "settings-empty", "正在加载系统维护数据…"));
-
-  let overview;
-  try {
-    overview = await api("/api/maintenance/overview");
-  } catch (err) {
-    body.replaceChildren(el("div", "settings-empty", `加载失败: ${err?.message || err}`));
-    return;
-  }
-
-  body.replaceChildren();
-  const inv = overview.inventory;
-  const product = overview.product || {};
-  const selectedCats = new Set(
-    (inv?.categories || []).filter((c) => c.defaultInBackup).map((c) => c.id)
-  );
-
-  // 1. 数据分类与存储占用（手机系统风格选择性备份/清理）
-  const storageCard = el("div", "settings-card-list");
-  storageCard.append(
-    makeRow(
-      `${product.productName || "LinCode"} v${product.productVersion || ""}`,
-      `产品标识: ${product.productId || "lincode"} · 状态目录: ${product.workspaceStateDir || ".lincode"} · 仅管理应用自有数据，不触碰工作区工程源码`,
-      el("span", "settings-pill ok", `${inv.totalFiles} 文件 / ${formatStorageBytes(inv.totalBytes)}`)
-    )
-  );
-  for (const cat of inv.categories || []) {
-    const chk = document.createElement("input");
-    chk.type = "checkbox";
-    chk.checked = selectedCats.has(cat.id);
-    chk.addEventListener("change", () => {
-      if (chk.checked) selectedCats.add(cat.id);
-      else selectedCats.delete(cat.id);
-    });
-    const right = el("div", "settings-row-actions");
-    right.append(el("span", "settings-row-desc", `${cat.fileCount} 项 · ${formatStorageBytes(cat.totalBytes)}`), chk);
-    storageCard.append(makeRow(cat.label, cat.description, right));
-  }
-  storageCard.append(
-    makeRow(
-      "敏感凭据 (credentials.json)",
-      inv.hasCredentials
-        ? `已检测到本地凭据 (${formatStorageBytes(inv.credentialsBytes)})；默认不包含在普通备份中，可设置口令单独加密封装。`
-        : "当前未检测到本地持久化凭据。",
-      el("span", "settings-pill", inv.hasCredentials ? "默认隔离" : "无")
-    )
-  );
-
-  const encRow = el("div", "settings-toolbar");
-  const encPass = document.createElement("input");
-  encPass.type = "password";
-  encPass.className = "ui-input";
-  encPass.placeholder = "可选：输入 >=8 位口令以加密封装凭据";
-  encPass.autocomplete = "new-password";
-  const backupBtn = makeBtn("ui-btn primary small", "备份所选分类", async () => {
-    const cats = [...selectedCats];
-    if (cats.length === 0) { showToast("请至少勾选一个数据分类", "error"); return; }
-    const pwd = encPass.value.trim();
-    backupBtn.disabled = true;
-    try {
-      const res = await post("/api/maintenance/backups", {
-        categories: cats,
-        includeEncryptedCredentials: pwd.length > 0,
-        ...(pwd.length > 0 ? { passphrase: pwd } : {})
-      });
-      showToast(`备份成功：${res.manifest?.fileCount ?? 0} 个文件`, "info");
-      void renderMaintenanceTab(titleEl, subEl, body);
-    } catch (err) {
-      showToast(`备份失败: ${err?.message || err}`, "error");
-    } finally {
-      backupBtn.disabled = false;
-    }
-  });
-  const cleanBtn = makeBtn("ui-btn small", "清理缓存", async () => {
-    cleanBtn.disabled = true;
-    try {
-      const res = await post("/api/maintenance/clean", { categories: ["cache"] });
-      showToast(`已清理 ${res.deletedFiles} 个缓存文件，释放 ${formatStorageBytes(res.freedBytes)}`, "info");
-      void renderMaintenanceTab(titleEl, subEl, body);
-    } catch (err) {
-      showToast(`清理失败: ${err?.message || err}`, "error");
-    } finally {
-      cleanBtn.disabled = false;
-    }
-  });
-  encRow.append(encPass, backupBtn, cleanBtn);
-  const storageSec = makeSection("数据管理与选择性备份", storageCard);
-  storageSec.append(encRow);
-  body.append(storageSec);
-
-  // 2. 历史备份与选择性恢复
-  const backups = overview.backups || [];
-  const backupCard = el("div", "settings-card-list");
-  if (backups.length === 0) {
-    backupCard.append(makeRow("暂无本地备份", "点击上方「备份所选分类」可创建带完整性校验的备份包。"));
-  } else {
-    const conflictSel = document.createElement("select");
-    conflictSel.className = "settings-select";
-    for (const [val, label] of [
-      ["overwrite", "冲突策略：覆盖现有文件"],
-      ["skip", "冲突策略：跳过已存在文件"],
-      ["rename", "冲突策略：重命名保留两份"]
-    ]) {
-      const o = document.createElement("option");
-      o.value = val; o.textContent = label;
-      conflictSel.append(o);
-    }
-    backupCard.append(makeRow("恢复冲突处理", "选择恢复遇到同名文件时的策略", conflictSel));
-    for (const bk of backups.slice(0, 8)) {
-      const title = bk.manifest
-        ? `${bk.manifest.productName} v${bk.manifest.productVersion} · ${bk.manifest.createdAt.slice(0, 19).replace("T", " ")}`
-        : bk.fileName;
-      const desc = bk.valid && bk.manifest
-        ? `分类: ${bk.manifest.categories.join(", ")} · ${bk.manifest.fileCount} 文件 · ${formatStorageBytes(bk.archiveBytes)}${bk.manifest.hasEncryptedCredentials ? " · 含加密凭据" : ""}`
-        : `备份损坏: ${bk.error || "校验失败"}`;
-      const actions = el("div", "settings-row-actions");
-      if (bk.valid) {
-        const restoreBtn = makeBtn("ui-btn small", "恢复", async () => {
-          restoreBtn.disabled = true;
-          try {
-            const preview = await post("/api/maintenance/backups/preview", {
-              backupPath: bk.backupPath,
-              categories: [...selectedCats]
-            });
-            if (!preview.valid || !preview.compatible) {
-              showToast(`无法恢复: ${(preview.errors || []).join("；")}`, "error");
-              return;
-            }
-            const res = await post("/api/maintenance/backups/restore", {
-              backupPath: bk.backupPath,
-              categories: [...selectedCats],
-              conflictStrategy: conflictSel.value,
-              restoreCredentials: Boolean(bk.manifest?.hasEncryptedCredentials && encPass.value.trim()),
-              ...(encPass.value.trim() ? { passphrase: encPass.value.trim() } : {})
-            });
-            if (res.ok) {
-              showToast(`恢复完成：写入 ${res.restoredFiles.length}、跳过 ${res.skippedFiles.length}、重命名 ${res.renamedFiles.length}`, "info");
-              void renderMaintenanceTab(titleEl, subEl, body);
-            } else {
-              showToast(`恢复失败${res.rolledBack ? "（已回滚）" : ""}: ${res.error}`, "error");
-            }
-          } catch (err) {
-            showToast(`恢复失败: ${err?.message || err}`, "error");
-          } finally {
-            restoreBtn.disabled = false;
-          }
-        });
-        actions.append(restoreBtn);
-      } else {
-        actions.append(el("span", "settings-pill error", "已损坏"));
-      }
-      backupCard.append(makeRow(title, desc, actions));
-    }
-  }
-  body.append(makeSection(`备份历史 (${backups.length})`, backupCard));
-
-  // 3. 原厂插件保障
-  const fpList = overview.factoryPlugins || [];
-  const modifiedPlugins = fpList.filter((p) => p.status !== "factory");
-  const fpCard = el("div", "settings-card-list");
-  fpCard.append(
-    makeRow(
-      "原厂插件基线状态",
-      modifiedPlugins.length === 0
-        ? `当前 ${fpList.length} 个官方插件均处于当前版本原厂基线。`
-        : `检测到 ${modifiedPlugins.length} 个官方插件被禁用、覆盖或本地替换。`,
-      makeBtn("ui-btn small", "恢复全部原厂插件", async () => {
-        try {
-          const res = await post("/api/maintenance/factory-plugins", { all: true });
-          showToast(res.restoredPlugins?.length ? `已恢复 ${res.restoredPlugins.length} 个原厂插件` : "已全部处于原厂状态", "info");
-          void renderMaintenanceTab(titleEl, subEl, body);
-        } catch (err) {
-          showToast(`恢复失败: ${err?.message || err}`, "error");
-        }
-      })
-    )
-  );
-  for (const item of modifiedPlugins) {
-    fpCard.append(
-      makeRow(
-        item.pluginId,
-        item.shadowedByLocalFile ? `被本地文件覆盖：${item.shadowedByLocalFile}` : `状态：${item.status}`,
-        makeBtn("ui-btn small", "恢复此插件", async () => {
-          try {
-            await post("/api/maintenance/factory-plugins", { pluginId: item.pluginId });
-            showToast(`已恢复原厂插件 ${item.pluginId}`, "info");
-            void renderMaintenanceTab(titleEl, subEl, body);
-          } catch (err) {
-            showToast(`恢复失败: ${err?.message || err}`, "error");
-          }
-        })
-      )
-    );
-  }
-  body.append(makeSection("原厂插件恢复", fpCard));
-
-  // 4. 系统诊断与修复
-  const repairCard = el("div", "settings-card-list");
-  const diagResultBox = el("div", "settings-guide");
-  diagResultBox.append(el("div", "settings-guide-line", "若应用无法正常启动，可在终端独立运行 `lincode repair --apply --backup-first`（不依赖业务插件或大模型）。"));
-  const repairToolbar = el("div", "settings-toolbar");
-  const diagBtn = makeBtn("ui-btn small", "运行系统诊断", async () => {
-    diagBtn.disabled = true;
-    try {
-      const d = await api("/api/maintenance/diagnose");
-      diagResultBox.replaceChildren();
-      for (const c of d.checks || []) {
-        const icon = c.status === "ok" ? "✓" : c.status === "warn" ? "!" : "✗";
-        diagResultBox.append(el("div", "settings-guide-line", `[${icon}] ${c.label}：${c.detail}`));
-      }
-      if ((d.plan || []).length > 0) {
-        diagResultBox.append(el("div", "settings-guide-line", `待修复项 (${d.plan.length})：${d.plan.map((p) => p.title).join("；")}`));
-      }
-    } catch (err) {
-      showToast(`诊断失败: ${err?.message || err}`, "error");
-    } finally {
-      diagBtn.disabled = false;
-    }
-  });
-  const fixBtn = makeBtn("ui-btn primary small", "先备份并修复", async () => {
-    fixBtn.disabled = true;
-    try {
-      const r = await post("/api/maintenance/repair", { createBackupFirst: true });
-      showToast(r.after?.canBootNormally ? `修复完成（执行 ${r.actions?.length ?? 0} 项）` : "部分问题需人工处理", r.ok ? "info" : "error");
-      void renderMaintenanceTab(titleEl, subEl, body);
-    } catch (err) {
-      showToast(`修复失败: ${err?.message || err}`, "error");
-    } finally {
-      fixBtn.disabled = false;
-    }
-  });
-  repairToolbar.append(diagBtn, fixBtn);
-  const repairSec = makeSection("系统诊断与修复", repairCard);
-  repairSec.append(diagResultBox, repairToolbar);
-  body.append(repairSec);
-
-  // 5. 三级恢复出厂设置
-  const resetCard = el("div", "settings-card-list");
-  const levelSel = document.createElement("select");
-  levelSel.className = "settings-select";
-  for (const [val, label] of [
-    ["factory-plugins", "级别 1：仅恢复原厂插件（保留配置与用户数据）"],
-    ["default-settings", "级别 2：恢复默认设置（重置配置偏好，保留会话与凭据）"],
-    ["full-reset", "级别 3：完整恢复出厂设置（恢复当前版本初始状态）"]
-  ]) {
-    const o = document.createElement("option");
-    o.value = val; o.textContent = label;
-    levelSel.append(o);
-  }
-  const backupFirstChk = document.createElement("input");
-  backupFirstChk.type = "checkbox";
-  backupFirstChk.checked = true;
-  const clearSessionsChk = document.createElement("input");
-  clearSessionsChk.type = "checkbox";
-  const clearArtifactsChk = document.createElement("input");
-  clearArtifactsChk.type = "checkbox";
-  const clearCredsChk = document.createElement("input");
-  clearCredsChk.type = "checkbox";
-
-  resetCard.append(
-    makeRow("重置级别", "不会删除工作区工程源码或应用安装文件", levelSel),
-    makeRow("操作前自动备份", "推荐开启，以便随时回退", backupFirstChk),
-    makeRow("完整重置附带清理：历史会话", "仅在级别 3 勾选时清除", clearSessionsChk),
-    makeRow("完整重置附带清理：应用产物", "仅在级别 3 勾选时清除", clearArtifactsChk),
-    makeRow("完整重置附带清理：本地凭据", "仅在级别 3 勾选时清除", clearCredsChk)
-  );
-  const previewBox = el("div", "settings-guide");
-  let previewConfirmedLevel = null;
-
-  const resetToolbar = el("div", "settings-toolbar");
-  const previewResetBtn = makeBtn("ui-btn small", "预览影响范围", async () => {
-    try {
-      const p = await post("/api/maintenance/reset/preview", {
-        level: levelSel.value,
-        clearSessions: clearSessionsChk.checked,
-        clearArtifacts: clearArtifactsChk.checked,
-        clearCredentials: clearCredsChk.checked
-      });
-      previewConfirmedLevel = levelSel.value;
-      previewBox.replaceChildren(
-        el("div", "settings-guide-line", `将删除 (${p.willDelete.length} 项 / ${formatStorageBytes(p.estimatedBytesToDelete)})：${p.willDelete.slice(0, 6).join("、") || "无"}`),
-        el("div", "settings-guide-line", `将恢复：${p.willRestore.join("；")}`),
-        el("div", "settings-guide-line", `将保留：${p.willKeep.join("；")}`)
-      );
-    } catch (err) {
-      showToast(`预览失败: ${err?.message || err}`, "error");
-    }
-  });
-  const execResetBtn = makeBtn("ui-btn danger small", "确认执行重置", async () => {
-    if (previewConfirmedLevel !== levelSel.value) {
-      showToast("请先点击「预览影响范围」核对将删除/保留的数据", "error");
-      return;
-    }
-    execResetBtn.disabled = true;
-    try {
-      const r = await post("/api/maintenance/reset/execute", {
-        level: levelSel.value,
-        confirm: true,
-        backupFirst: backupFirstChk.checked,
-        clearSessions: clearSessionsChk.checked,
-        clearArtifacts: clearArtifactsChk.checked,
-        clearCredentials: clearCredsChk.checked
-      });
-      if (r.ok) {
-        showToast(`重置完成 (${r.level})，已清理 ${r.deletedPaths.length} 项`, "info");
-        previewConfirmedLevel = null;
-        void renderMaintenanceTab(titleEl, subEl, body);
-      } else {
-        showToast(`重置失败: ${r.error}`, "error");
-      }
-    } catch (err) {
-      showToast(`重置失败: ${err?.message || err}`, "error");
-    } finally {
-      execResetBtn.disabled = false;
-    }
-  });
-  resetToolbar.append(previewResetBtn, execResetBtn);
-  const resetSec = makeSection("恢复出厂设置", resetCard);
-  resetSec.append(previewBox, resetToolbar);
-  body.append(resetSec);
 }
 
 export async function renderPluginSettingsPanel(section, titleEl, subEl, body, preloadedData = null) {

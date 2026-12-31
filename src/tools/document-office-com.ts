@@ -17,8 +17,6 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-export type OfficeComApp = "word" | "excel";
-
 export interface OfficeComOptions {
   timeoutMs?: number | undefined;
   signal?: AbortSignal | undefined;

@@ -7,16 +7,23 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import ts from "typescript";
+import * as esbuild from "esbuild";
 import {
+  annotateToolRetries,
   buildPluginCategories,
   buildThinkingSliderStops,
   buildToolCatalogSections,
   classifyToolAction,
   computeContextUsagePercent,
+  computeUpdateProgressPercent,
   getDefaultThinkingLevel,
   groupPluginTools,
   resolveEffectiveThinkingLevel,
+  resolveUpdateProgressView,
   sanitizeAccentColor,
+  deriveHistoricalSubagents,
+  extractLegacyDispatchInfo,
+  extractToolErrorSummary,
   filterModalItems,
   formatAgentUsage,
   overviewTotals,
@@ -25,12 +32,15 @@ import {
   formatModelDisplayName,
   formatRelativeTime,
   formatThinkingLabel,
+  groupEntriesIntoTurns,
   isToolExpandable,
   isToolGroupCollapsed,
   mergeSlashCommandLists,
   resolveToolDisplay,
+  resolveToolVisibility,
   sortSessionsByTime,
-  summarizeToolGroup
+  summarizeToolGroup,
+  summarizeTurnProcess
   // @ts-expect-error 纯浏览器 ESM JS 模块，无 .d.ts 声明文件
 } from "../../src/web/public/formatters.js";
 
@@ -239,7 +249,7 @@ test("工具语义归类、聚合摘要与上下文占用圆环计算", () => {
   assert.equal(resolveEffectiveThinkingLevel("disabled", ["disabled", "enabled", "low", "medium", "high", "max"]), "disabled");
 });
 
-test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失导出与零失效 DOM ID", () => {
+test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失导出与零失效 DOM ID", async () => {
   const publicDir = resolve(process.cwd(), "src/web/public");
   const jsFiles = readdirSync(publicDir)
     .filter((f) => f.endsWith(".js"))
@@ -254,21 +264,50 @@ test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失�
     lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"]
   });
 
-  // 2300: Duplicate identifier, 2304: Cannot find name, 2305: Module has no exported member, 2552: Did you mean, 2588: Cannot assign to const
-  const fatalCodes = new Set([2300, 2304, 2305, 2552, 2588]);
+  // 2300: Duplicate identifier, 2304: Cannot find name, 2305: Module has no exported member,
+  // 2307: Cannot find module, 2364: Invalid assignment target, 2552: Did you mean, 2588: Cannot assign to const
+  const fatalCodes = new Set([2300, 2304, 2305, 2307, 2364, 2552, 2588, 2613, 2614, 2662, 2663]);
   const violations: string[] = [];
-  for (const d of ts.getPreEmitDiagnostics(program)) {
-    if (!fatalCodes.has(d.code)) continue;
+  for (const d of [...program.getSyntacticDiagnostics(), ...ts.getPreEmitDiagnostics(program)]) {
+    if (d.category !== ts.DiagnosticCategory.Error) continue;
+    if (d.code >= 2000 && !fatalCodes.has(d.code)) continue;
     const pos = d.file && d.start !== undefined ? d.file.getLineAndCharacterOfPosition(d.start) : null;
     const msg = ts.flattenDiagnosticMessageText(d.messageText, " ");
     violations.push(`${d.file?.fileName ?? "unknown"}:${pos ? pos.line + 1 : 0} [TS${d.code}] ${msg}`);
   }
-  assert.deepEqual(violations, [], `Web 前端存在未定义标识符或缺失导入:\n${violations.join("\n")}`);
+  assert.deepEqual(violations, [], `Web 前端存在语法错误、未定义标识符或缺失导入:\n${violations.join("\n")}`);
+
+  const appCode = readFileSync(join(publicDir, "app.js"), "utf8");
+  const missingConfigureCalls: string[] = [];
+  for (const file of jsFiles) {
+    const code = readFileSync(file, "utf8");
+    for (const m of code.matchAll(/export function (configure\w+)\s*\(/g)) {
+      if (!new RegExp(`\\b${m[1]!}\\s*\\(`).test(appCode)) {
+        missingConfigureCalls.push(`${file} -> ${m[1]}`);
+      }
+    }
+  }
+  assert.deepEqual(missingConfigureCalls, [], `app.js 缺少以下模块的 configure* 装配调用:\n${missingConfigureCalls.join("\n")}`);
+
+  const bundleResult = await esbuild.build({
+    entryPoints: [join(publicDir, "app.js")],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "browser"
+  });
+  assert.equal(bundleResult.errors.length, 0, `esbuild 浏览器打包校验失败: ${bundleResult.errors.map((e) => e.text).join("; ")}`);
 
   const routerCode = readFileSync(resolve(process.cwd(), "src/web/api-router.ts"), "utf8");
-  const missingStatic = readdirSync(publicDir)
-    .filter((f) => f.endsWith(".js") && !routerCode.includes(`"/${f}"`));
-  assert.deepEqual(missingStatic, [], `api-router.ts STATIC_FILES 缺少前端脚本:\n${missingStatic.join("\n")}`);
+  const stylesDir = join(publicDir, "styles");
+  const cssRelPaths = readdirSync(stylesDir)
+    .filter((f) => f.endsWith(".css"))
+    .map((f) => `styles/${f}`);
+  const missingStatic = [
+    ...readdirSync(publicDir).filter((f) => f.endsWith(".js")),
+    ...cssRelPaths
+  ].filter((rel) => !routerCode.includes(`"/${rel}"`));
+  assert.deepEqual(missingStatic, [], `api-router.ts STATIC_FILES 缺少前端静态资源:\n${missingStatic.join("\n")}`);
 
   const html = readFileSync(join(publicDir, "index.html"), "utf8");
   const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]!));
@@ -287,11 +326,171 @@ test("Web 前端 ESM 静态完整性守卫：零未定义标识符、零缺失�
 test("Web 前端三栏布局契约：左右侧栏解耦且对话流与输入框共处居中列", () => {
   const publicDir = resolve(process.cwd(), "src/web/public");
   const html = readFileSync(join(publicDir, "index.html"), "utf8");
-  const css = readFileSync(join(publicDir, "styles.css"), "utf8");
+  const stylesDir = join(publicDir, "styles");
+  const css = readdirSync(stylesDir)
+    .filter((f) => f.endsWith(".css"))
+    .sort()
+    .map((f) => readFileSync(join(stylesDir, f), "utf8"))
+    .join("\n");
 
   assert.match(html, /class="chat-content-shell"[\s\S]*class="chat-conversation-column"[\s\S]*class="chat-body-stage"[\s\S]*class="dock-container"[\s\S]*id="right-resize-handle"[\s\S]*id="right-sidebar"/);
   assert.doesNotMatch(css, /\.right-sidebar\[data-active-tab="overview"\]/);
   assert.doesNotMatch(css, /body\.review-tab-overview\s+\.sidebar-resize-handle\.right-handle/);
   assert.doesNotMatch(css, /padding-right:\s*calc\(var\(--sidebar-width\)\s*\+/);
   assert.match(css, /\.timeline\s*\{[^}]*scrollbar-gutter:\s*stable both-edges;/);
+});
+
+test("Turn 三层叙事：commentary/final_answer 分层、plumbing 识别、旧 dispatch 默认折叠与历史 Agents 合并", () => {
+  assert.equal(resolveToolVisibility({ name: "discover_tools" }), "plumbing");
+  assert.equal(resolveToolVisibility({ name: "update_plan" }), "plumbing");
+  assert.equal(resolveToolVisibility({ name: "eda_decision_log" }), "plumbing");
+  assert.equal(resolveToolVisibility({ name: "read_file" }), "secondary");
+  assert.equal(resolveToolVisibility({ name: "edit_file" }), "primary");
+  assert.equal(resolveToolVisibility({ name: "custom_x", visibility: "plumbing" }), "plumbing");
+
+  const legacy = extractLegacyDispatchInfo({
+    name: "eda_design_workflow",
+    rawArguments: JSON.stringify({
+      runId: "6d25e8d8-48b3-4bb2-8be0-54ca516d4b1d",
+      revision: 3,
+      action: "layout-designer",
+      direction: "执行紧凑双层板布局预检"
+    })
+  });
+  assert.ok(legacy);
+  assert.equal(legacy.title, "工作流 · layout-designer");
+  assert.equal(legacy.subtitle, "Rev 3");
+  assert.equal(legacy.detailBlock.defaultCollapsed, true);
+
+  assert.equal(
+    extractToolErrorSummary({ status: "error", fullOutput: "PRE009 间距不足\n详细堆栈..." }),
+    "PRE009 间距不足"
+  );
+
+  const turns = groupEntriesIntoTurns([
+    { kind: "user", text: "做板子" },
+    { kind: "assistant", text: "先检查网表", phase: "commentary" },
+    { kind: "tool", callId: "t1", name: "discover_tools", status: "ok", elapsedMs: 100 },
+    { kind: "tool", callId: "t2", name: "eda_design_workflow", status: "error", elapsedMs: 2000 },
+    { kind: "assistant", text: "最终结论如下", phase: "final_answer" },
+    { kind: "artifact", toolName: "export", artifacts: [{ id: "a1", title: "gerber.zip" }] },
+    { kind: "turn_summary", elapsedMs: 5000, summary: { status: "completed" } }
+  ], false);
+
+  assert.equal(turns.length, 1);
+  assert.equal(turns[0].hasFinalAnswer, true);
+  assert.equal(turns[0].processEntries.length, 3);
+  assert.equal(turns[0].finalEntries.length, 1);
+  assert.equal(turns[0].artifacts.length, 1);
+  assert.equal(turns[0].stats.toolCount, 2);
+  assert.equal(turns[0].stats.plumbingCount, 1);
+  assert.equal(turns[0].stats.errorCount, 1);
+  assert.match(summarizeTurnProcess(turns[0]), /已完成工作过程/);
+  assert.match(summarizeTurnProcess(turns[0]), /2 项操作/);
+  assert.match(summarizeTurnProcess(turns[0]), /1 项异常/);
+
+  const mergedRuns = deriveHistoricalSubagents(
+    [
+      {
+        kind: "tool",
+        subagentUsage: [
+          { runId: "sub-11111111", role: "researcher", backend: "builtin", status: "completed", steps: 2, toolCallsExecuted: 3 },
+          { runId: "sub-22222222", role: "old-run", backend: "builtin", status: "completed", steps: 1, toolCallsExecuted: 1 }
+        ]
+      }
+    ],
+    [{ runId: "sub-22222222", role: "live-run", backend: "builtin", status: "running", steps: 2, toolCallsExecuted: 2, ownerSessionId: "s1" }],
+    "s1"
+  );
+  assert.equal(mergedRuns.length, 2);
+  assert.equal(mergedRuns.find((r: { runId: string }) => r.runId === "sub-22222222").role, "live-run");
+
+  const readRetries = annotateToolRetries([
+    { name: "read_file", status: "ok" },
+    { name: "read_file", status: "ok" }
+  ]);
+  assert.equal(readRetries[0].isRetry, false);
+  assert.equal(readRetries[1].isRetry, false);
+
+  const failedRetries = annotateToolRetries([
+    { name: "eda_design_workflow", status: "error" },
+    { name: "list_files", status: "error" },
+    { name: "eda_design_workflow", status: "error" },
+    { name: "eda_design_workflow", status: "ok" }
+  ]);
+  assert.equal(failedRetries[0].attempt, 1);
+  assert.equal(failedRetries[0].isRetry, false);
+  assert.equal(failedRetries[1].attempt, 1);
+  assert.equal(failedRetries[1].isRetry, false);
+  assert.equal(failedRetries[2].attempt, 2);
+  assert.equal(failedRetries[2].isRetry, true);
+  assert.equal(failedRetries[3].attempt, 3);
+  assert.equal(failedRetries[3].isRetry, true);
+});
+
+test("更新进度计算、步骤视图与统一弹窗防冲突契约", () => {
+  assert.equal(computeUpdateProgressPercent({ status: "idle" }), 0);
+  assert.equal(computeUpdateProgressPercent({ status: "done" }), 100);
+  assert.equal(computeUpdateProgressPercent({ status: "running", restarting: true }), 100);
+
+  const checkView = resolveUpdateProgressView({
+    status: "running",
+    phase: "正在检查最新版本…",
+    steps: [
+      { id: "check", label: "检查版本", status: "in_progress" },
+      { id: "download", label: "下载更新包", status: "pending" }
+    ]
+  });
+  assert.equal(checkView.percent, 10);
+  assert.equal(checkView.stepCounter, "步骤 1/2");
+
+  const dlView = resolveUpdateProgressView({
+    status: "running",
+    percent: 50,
+    phase: "正在下载…",
+    steps: [
+      { id: "check", label: "检查版本", status: "done" },
+      { id: "download", label: "下载更新包", status: "in_progress", detail: "12.0 MB / 24.0 MB" },
+      { id: "verify", label: "校验完整性", status: "pending" },
+      { id: "install", label: "安装替换", status: "pending" },
+      { id: "restart", label: "重启生效", status: "pending" }
+    ]
+  });
+  assert.equal(dlView.percent, 43);
+  assert.equal(dlView.stepCounter, "步骤 2/5");
+  assert.equal(dlView.steps[1].detail, "12.0 MB / 24.0 MB");
+
+  const errView = resolveUpdateProgressView({
+    status: "error",
+    error: "校验失败",
+    steps: [
+      { id: "check", label: "检查版本", status: "done" },
+      { id: "download", label: "下载更新包", status: "done" },
+      { id: "verify", label: "校验完整性", status: "error", detail: "SHA-256 不匹配" },
+      { id: "install", label: "安装替换", status: "pending" },
+      { id: "restart", label: "重启生效", status: "pending" }
+    ]
+  });
+  assert.equal(errView.percent, 78);
+  assert.equal(errView.headline, "校验失败");
+  assert.equal(errView.stepCounter, "步骤 3/5");
+
+  const publicDir = resolve(process.cwd(), "src/web/public");
+  const modalEngineCode = readFileSync(join(publicDir, "modal-engine.js"), "utf8");
+  const settingsCode = readFileSync(join(publicDir, "settings-panel.js"), "utf8");
+  const modalsCode = readFileSync(join(publicDir, "modals.js"), "utf8");
+  const updaterClientCode = readFileSync(join(publicDir, "updater-client.js"), "utf8");
+
+  assert.match(modalEngineCode, /\$\("settings-modal"\)\?\.classList\.add\("hidden"\)/);
+  assert.match(settingsCode, /hooks\.closeModal\(false\)/);
+  assert.match(settingsCode, /resolveUpdateProgressView/);
+  assert.match(settingsCode, /update-steps-list/);
+  assert.match(settingsCode, /hooks\.startUpdaterFullUpdate/);
+  assert.match(settingsCode, /hooks\.startUpdaterFrameworkUpdate/);
+  assert.doesNotMatch(settingsCode, /post\(urls\.fullUrl/);
+  assert.doesNotMatch(settingsCode, /post\(urls\.relyUrl/);
+  assert.match(updaterClientCode, /hooks\.onOpenSettingsAbout\(\)/);
+  assert.match(updaterClientCode, /settings-modal/);
+  assert.doesNotMatch(updaterClientCode, /function renderUpdateModalBody/);
+  assert.doesNotMatch(modalsCode, /function renderUpdateModalBody/);
 });

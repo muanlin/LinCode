@@ -104,6 +104,7 @@ export const state = {
   lastTokens: 0,
   maxContextTokens: 128000,
   toolNames: [],
+  toolMeta: {},
   models: [],
   currentModel: null,
   modelProviders: [],
@@ -130,6 +131,9 @@ export const state = {
   entries: [],
   collapsedToolGroups: new Set(),
   expandedToolGroups: new Set(),
+  expandedTurnProcesses: new Set(),
+  expandedPlumbingGroups: new Set(),
+  expandedDetailBlocks: new Set(),
   userScrolledUp: false,
   pendingApprovals: [],
   pendingQuestions: [],
@@ -161,7 +165,8 @@ export const state = {
   inputHistoryIdx: -1,
   updaterStatus: null,
   updaterAvailable: null,
-  updaterPollTimer: null
+  updaterPollTimer: null,
+  updaterChecking: false
 };
 
 export function hasActiveDock() {

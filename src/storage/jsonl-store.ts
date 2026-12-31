@@ -243,6 +243,13 @@ function validateEvent(rawInput: unknown, expectedSessionId: string, expectedSeq
     }
   }
   // 会话分析元数据为可选字段，读取时校验已提供的值。
+  if (
+    msg["phase"] !== undefined &&
+    msg["phase"] !== "commentary" &&
+    msg["phase"] !== "final_answer"
+  ) {
+    throw new Error("事件 message.phase 格式非法");
+  }
   if (msg["reasoningContent"] !== undefined && typeof msg["reasoningContent"] !== "string") {
     throw new Error("事件 message.reasoningContent 必须是字符串");
   }

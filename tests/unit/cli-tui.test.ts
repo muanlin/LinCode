@@ -3235,4 +3235,48 @@ describe("cli-tui 产品品牌配置（TuiBrand）", () => {
     assert.equal(interrupts, 2);
     input.stop();
   });
+
+  it("TTY 模式渲染 commentary/final_answer 阶段、工具展示标题、实时进度与错误摘要", () => {
+    let buf = "";
+    const out: TuiOutput = {
+      isTTY: true,
+      columns: 100,
+      rows: 30,
+      write(chunk: string) {
+        buf += chunk;
+      }
+    };
+    const renderer = new TuiRenderer(out, false);
+    try {
+      renderer.beginTurn();
+
+      renderer.onTextDelta("先核对板框参数");
+      buf = "";
+      renderer.onStepEnd({ totalTokens: 12 }, "commentary");
+      assert.ok(buf.includes("◇ 先核对板框参数"), `期望包含 ◇ commentary，实际: ${buf}`);
+      assert.ok(!buf.includes("◆ 先核对板框参数"), "commentary 不应渲染为 ◆");
+
+      buf = "";
+      renderer.onToolStart("c1", "eda_design_workflow", '{"revision":3}', {
+        title: "布局布线预检",
+        subtitle: "Rev 3"
+      });
+      assert.ok(buf.includes("布局布线预检(Rev 3)"), `期望包含自定义展示标题，实际: ${buf}`);
+
+      buf = "";
+      renderer.onToolProgress("c1", "布局", "试排中", 45);
+      assert.ok(buf.includes("[布局] 试排中 (45%)"), `期望包含实时进度，实际: ${buf}`);
+
+      buf = "";
+      renderer.onToolEnd("c1", "eda_design_workflow", false, "完整长日志\n堆栈", "完整长日志\n堆栈", "PRE009 间距不足");
+      assert.ok(buf.includes("✗ PRE009 间距不足"), `期望包含单行错误摘要，实际: ${buf}`);
+
+      buf = "";
+      renderer.onTextDelta("已完成全部检查");
+      renderer.onStepEnd({ totalTokens: 20 }, "final_answer");
+      assert.ok(buf.includes("◆ 已完成全部检查"), `期望包含 ◆ final_answer，实际: ${buf}`);
+    } finally {
+      renderer.dispose();
+    }
+  });
 });

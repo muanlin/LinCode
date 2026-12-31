@@ -52,6 +52,8 @@ import type {
 } from "../contracts/model.ts";
 import type { ToolCall, ToolResult } from "../contracts/tool.ts";
 import { toolSubagentUsage } from "../runtime/subagent-usage.ts";
+import { createThrottledToolProgressEmitter, toolProgressContext } from "../runtime/tool-progress.ts";
+import { resolveToolEndDisplay, resolveToolStartDisplay } from "../runtime/tool-presentation.ts";
 import { addModelUsage } from "../runtime/model-usage.ts";
 import { extractPartialWriteCall, saveInterruptedWriteDraft } from "../tools/atomic-write.ts";
 import { describeRuntimeShell } from "../tools/shell-exec.ts";
@@ -274,7 +276,10 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
 
       const OUTPUT_FORMAT_SYSTEM_PROMPT =
         "输出排版规范：回复保持紧凑精炼，避免连续空行与多余客套；" +
-        "列举多个工具、插件、文件清单或对比项时，优先使用简洁的 Markdown 表格或紧凑分组展示。";
+        "列举多个工具、插件、文件清单或对比项时，优先使用简洁的 Markdown 表格或紧凑分组展示。" +
+        "进度汇报规范：进入新阶段、完成一批关键工具调用或工具失败需调整策略时，用 1–2 句简洁自然语言同步进展与下一步意图；" +
+        "琐碎单步查询不必逐条汇报，严禁在正文中复述大段内部指令或原始 JSON；" +
+        "全部工具完成后，在最后一条回复中给出结构化、自包含的结果总结（含关键结论、产物路径与待确认项）。";
 
       const PLAN_MODE_SYSTEM_PROMPT =
         "当前处于 LinCode Plan 模式（只读分析与规划）：仅可执行只读检索与契约查询工具，" +
@@ -909,12 +914,21 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             } else if (!canRetryEmptyLength && pending && response.content) {
               await ctx.emit("agent:text:delta", { delta: response.content, step: steps });
             }
+            const rawToolCallCount = response.toolCalls?.length ?? 0;
+            const stepHasText = response.content.trim() !== "";
+            const stepPhase = stepHasText
+              ? response.phase ??
+                (rawToolCallCount > 0 || Boolean(premature) || canRetryEmptyLength
+                  ? "commentary"
+                  : "final_answer")
+              : undefined;
             await ctx.emit("agent:step:end", {
               ...sidField,
               step: steps,
               modelMs: Math.max(0, Date.now() - stepStartedAt),
               replyPreview: response.content.slice(0, 160),
-              toolCallCount: response.toolCalls?.length ?? 0,
+              toolCallCount: rawToolCallCount,
+              ...(stepPhase ? { phase: stepPhase } : {}),
               usage: response.usage
             });
 
@@ -948,6 +962,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               append({
                 role: "assistant",
                 content: reason,
+                phase: "final_answer",
                 modelId: model.name,
                 ...(response.usage ? { usage: response.usage } : {}),
                 finishReason: response.finishReason,
@@ -987,6 +1002,7 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
             append({
               role: "assistant",
               content: response.content,
+              ...(stepPhase ? { phase: stepPhase } : {}),
               toolCalls: response.toolCalls,
               ...(response.usage ? { usage: response.usage } : {}),
               // 保存推理文本、模型标识、结束原因与起止时间，供会话分析。
@@ -1232,8 +1248,21 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               const subagentUsage: SubagentUsage[] = [];
               let result: ToolResult;
               let executed = false;
+              const progressEmitter = createThrottledToolProgressEmitter((update) => {
+                void ctx
+                  .emit("agent:tool:progress", {
+                    ...sidField,
+                    callId: call.id,
+                    name: call.name,
+                    ...update,
+                    elapsedMs: Math.max(0, Date.now() - startedAt)
+                  })
+                  .catch(() => {});
+              });
               try {
-                result = await toolSubagentUsage.run(subagentUsage, () => executor.execute(call, signal));
+                result = await toolProgressContext.run(progressEmitter, () =>
+                  toolSubagentUsage.run(subagentUsage, () => executor.execute(call, signal))
+                );
                 executed = result.executed ?? true;
                 if (executed) {
                   actualToolExecutions += 1;
@@ -1389,6 +1418,15 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 pendingUserMessages.push(normalizedOutput);
               }
               const endedAt = execRes.endedAt ?? Date.now();
+              const endDef = registry.get(result.toolName);
+              const matchedCall = toolCalls.find((c) => c.id === result.callId);
+              const endDisplay = resolveToolEndDisplay(
+                endDef,
+                result.toolName,
+                matchedCall?.rawArguments ?? "",
+                result,
+                normalizedOutput
+              );
               await ctx.emit("agent:tool:end", {
                 ...sidField,
                 durationMs: Math.max(0, endedAt - execRes.startedAt),
@@ -1397,11 +1435,15 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 ok: result.ok,
                 executed,
                 readOnly:
-                  registry.get(result.toolName)?.metadata?.readOnly === true &&
-                  registry.get(result.toolName)?.interactive !== true,
+                  endDef?.metadata?.readOnly === true &&
+                  endDef?.interactive !== true,
                 outcome: result.outcome,
                 outputPreview: normalizedOutput.slice(0, 120),
                 fullOutput: normalizedOutput,
+                visibility: endDisplay.visibility,
+                category: endDisplay.category,
+                ...(endDisplay.display ? { display: endDisplay.display } : {}),
+                ...(endDisplay.errorSummary ? { errorSummary: endDisplay.errorSummary } : {}),
                 ...(result.artifacts && result.artifacts.length > 0
                   ? { artifactCount: result.artifacts.length }
                   : {})
@@ -1480,11 +1522,19 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
                 if (batch.length >= 2) {
                   for (const item of batch) {
                     toolCallsExecuted += 1;
+                    const startDisplay = resolveToolStartDisplay(
+                      registry.get(item.name),
+                      item.name,
+                      item.rawArguments
+                    );
                     await ctx.emit("agent:tool:start", {
                       ...sidField,
                       callId: item.id,
                       name: item.name,
-                      rawArguments: item.rawArguments
+                      rawArguments: item.rawArguments,
+                      visibility: startDisplay.visibility,
+                      category: startDisplay.category,
+                      ...(startDisplay.display ? { display: startDisplay.display } : {})
                     });
                   }
                   const results = await Promise.all(batch.map((item) => executeSingleToolCall(item)));
@@ -1497,11 +1547,19 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
               }
 
               toolCallsExecuted += 1;
+              const startDisplay = resolveToolStartDisplay(
+                registry.get(call.name),
+                call.name,
+                call.rawArguments
+              );
               await ctx.emit("agent:tool:start", {
                 ...sidField,
                 callId: call.id,
                 name: call.name,
-                rawArguments: call.rawArguments
+                rawArguments: call.rawArguments,
+                visibility: startDisplay.visibility,
+                category: startDisplay.category,
+                ...(startDisplay.display ? { display: startDisplay.display } : {})
               });
               const singleRes = await executeSingleToolCall(call);
               await finalizeToolResult(singleRes);

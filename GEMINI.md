@@ -4,7 +4,8 @@
 
 ## 非标准命令与项目约束
 
-- **开发迭代与提交**：一轮集中解决当前确认的已知问题（允许多项及必要关联改动），禁止叠加无关新功能或无实证优化；完成后按 [CONTRIBUTING.md](CONTRIBUTING.md) 验证，必需检查通过后自动生成并执行一次本地 WIP 提交，交由维护者实测，新增问题在下一轮处理。不自动推送、改写历史或正式发布；只要求提交信息时不执行 Git 操作。
+- **阶段与发布**：WIP 用于仍有较大开发改动；维护者确认功能定型后进入 Beta，只做测试与必要修复。两阶段按正式基线独立递增编号，退回阶段延续原编号，不改写历史。正式提交、合并、CI、标签、Release 与开发线回同步必须遵守 [CONTRIBUTING.md](CONTRIBUTING.md) 的发布检查清单，未获发布授权不得触发发布。
+- **开发迭代与提交**：一轮集中解决当前确认的已知问题（允许多项及必要关联改动），禁止叠加无关新功能或无实证优化；完成后按 [CONTRIBUTING.md](CONTRIBUTING.md) 验证，必需检查通过后自动生成并执行一次本地 WIP/Beta 提交，交由维护者实测，新增问题在下一轮处理。不自动推送、改写历史或正式发布；只要求提交信息时不执行 Git 操作。
 
 - **命令与入口差异**：Windows PowerShell 下使用 `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run dev:tui`（`configs/default-tui.json`）与 `npm.cmd run dev:web`（`configs/default-web.yaml`）。全局入口 `bin/lincode.ts`（`lincode` / `lin`）默认加载 `configs/default-tui.json`，而 `npm.cmd start`（`src/bootstrap.ts`）默认加载 `configs/mock-readonly.json`；离线 Mock 入口为 `npm.cmd run dev:mock:tui` / `dev:mock:web`。
 - **版本号单一来源**：[src/version.ts](src/version.ts) 运行时直接读取 [package.json](package.json) 的 `version`，更新版本时只同步受本次改动影响的文档。

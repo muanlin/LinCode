@@ -7,7 +7,8 @@ import { $, el, renderDiffLinesInto } from "./markdown.js";
 import { state } from "./state.js";
 
 export function openModal(spec, pushHistory = false) {
-  // 打开模态框时自动收起浮层菜单，避免背景残留重叠
+  // 打开模态框时自动收起设置窗口与浮层菜单，避免背景残留重叠
+  $("settings-modal")?.classList.add("hidden");
   state.permOpen = false;
   state.slashOpen = false;
   $("perm-popup")?.classList.add("hidden");

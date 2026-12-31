@@ -3,12 +3,16 @@
  */
 
 import {
+  annotateToolRetries,
   formatArgsPreview,
-  formatToolActionLabel,
+  formatToolItemDisplay,
+  groupEntriesIntoTurns,
   isToolExpandable,
   parseJsonObject,
   resolveToolDisplay,
-  summarizeToolGroup
+  resolveToolVisibility,
+  summarizeToolGroup,
+  summarizeTurnProcess
 } from "./formatters.js";
 import { $, el, renderSafeMarkdown, showToast } from "./markdown.js";
 import { downloadWorkspaceFile, state } from "./state.js";
@@ -133,16 +137,16 @@ function buildQuestionSummaryNode(entry) {
   return wrap;
 }
 
-function buildCompactToolItem(entry) {
+function buildCompactToolItem(entry, retryMeta = null) {
   const resolved = resolveToolDisplay(entry);
-  const action = formatToolActionLabel(entry.name, entry.rawArguments);
-  const iconKind = action.category === "command"
+  const info = formatToolItemDisplay(entry, state.toolMeta);
+  const iconKind = info.category === "command"
     ? "terminal"
-    : action.category === "edit"
+    : info.category === "edit"
       ? "edit"
-      : action.category === "agent"
+      : info.category === "agent"
         ? "agent"
-        : action.category === "search"
+        : info.category === "search"
           ? "search"
           : "tool";
 
@@ -153,10 +157,18 @@ function buildCompactToolItem(entry) {
 
   const left = el("span", "activity-tool-left");
   left.append(createActionIconSvg(iconKind, 13));
-  left.append(el("span", "activity-tool-verb", action.verb));
-  if (action.target) {
-    const targetSpan = el("span", "activity-tool-target", action.target);
-    targetSpan.title = action.target;
+  left.append(el("span", "activity-tool-verb", info.title));
+  if (retryMeta && retryMeta.isRetry) {
+    const retryText = entry.status === "error"
+      ? `第 ${retryMeta.attempt} 次尝试失败`
+      : entry.status === "running"
+        ? `第 ${retryMeta.attempt} 次重试中`
+        : `第 ${retryMeta.attempt} 次重试`;
+    left.append(el("span", `activity-tool-retry-badge${entry.status === "error" ? " is-err" : ""}`, retryText));
+  }
+  if (info.subtitle) {
+    const targetSpan = el("span", "activity-tool-target", info.subtitle);
+    targetSpan.title = info.subtitle;
     left.append(targetSpan);
   }
   row.append(left);
@@ -186,19 +198,59 @@ function buildCompactToolItem(entry) {
   }
   item.append(row);
 
-  const dispatch = parseJsonObject(entry.rawArguments);
-  if (
-    dispatch?.runId &&
-    Number.isInteger(dispatch.revision) &&
-    typeof dispatch.action === "string" &&
-    typeof dispatch.direction === "string"
-  ) {
-    const decision = el("div", "ov-agent-run activity-dispatch-note");
-    decision.append(
-      el("strong", "", `主模型决策 · ${dispatch.action}`),
-      el("div", "", dispatch.direction)
-    );
-    item.append(decision);
+  if (entry.status === "running") {
+    const progWrap = el("div", `activity-tool-progress${entry.progress ? "" : " hidden"}`);
+    if (entry.callId) progWrap.setAttribute("data-tool-progress-call", entry.callId);
+    const progText = entry.progress
+      ? [entry.progress.stage, entry.progress.message].filter(Boolean).join(" · ")
+      : "";
+    progWrap.append(el("span", "activity-tool-progress-text", progText));
+    if (entry.progress && typeof entry.progress.percent === "number") {
+      const bar = el("div", "activity-progress-bar");
+      const fill = el("div", "activity-progress-fill");
+      fill.style.width = `${Math.max(0, Math.min(100, entry.progress.percent))}%`;
+      bar.append(fill);
+      progWrap.append(bar);
+    }
+    item.append(progWrap);
+  }
+
+  if (entry.status === "error" && info.summary) {
+    item.append(el("div", "activity-tool-err-inline", info.summary));
+  }
+
+  if (Array.isArray(info.detailBlocks) && info.detailBlocks.length > 0) {
+    for (let bi = 0; bi < info.detailBlocks.length; bi++) {
+      const block = info.detailBlocks[bi];
+      const blockKey = `${entry.callId || entry.name}:${bi}`;
+      const isExpanded = block.defaultCollapsed === false
+        ? !state.expandedDetailBlocks.has(`collapsed:${blockKey}`)
+        : state.expandedDetailBlocks.has(blockKey);
+      const wrap = el("div", "activity-detail-block");
+      const toggle = el("button", "activity-detail-toggle");
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+      const chev = createActionIconSvg("chevron", 11);
+      chev.classList.add("inline-chev");
+      if (isExpanded) chev.classList.add("open");
+      toggle.append(chev, el("span", "", block.label));
+      toggle.addEventListener("click", () => {
+        if (block.defaultCollapsed === false) {
+          const ck = `collapsed:${blockKey}`;
+          if (state.expandedDetailBlocks.has(ck)) state.expandedDetailBlocks.delete(ck);
+          else state.expandedDetailBlocks.add(ck);
+        } else {
+          if (state.expandedDetailBlocks.has(blockKey)) state.expandedDetailBlocks.delete(blockKey);
+          else state.expandedDetailBlocks.add(blockKey);
+        }
+        renderTranscript();
+      });
+      wrap.append(toggle);
+      if (isExpanded) {
+        wrap.append(el("div", "activity-detail-content", block.content));
+      }
+      item.append(wrap);
+    }
   }
 
   if (expandable && !entry.collapsed && resolved.expandableText) {
@@ -399,8 +451,19 @@ function buildActivityGroupNode(entries, isTailRunning) {
   head.type = "button";
   head.setAttribute("aria-expanded", expanded ? "true" : "false");
 
+  const plumbingTools = tools.filter((t) => resolveToolVisibility(t, state.toolMeta) === "plumbing");
+  const mainTools = tools.filter((t) => resolveToolVisibility(t, state.toolMeta) !== "plumbing");
+  const runningTool = tools.find((t) => t.status === "running");
+  let summaryText = isRunning ? summary.runningLabel : summary.label;
+  if (isRunning && runningTool?.progress?.message) {
+    const pText = [runningTool.progress.stage, runningTool.progress.message].filter(Boolean).join(" · ");
+    summaryText = pText;
+  } else if (!isRunning && mainTools.length === 0 && plumbingTools.length > 0) {
+    summaryText = `内部准备与检索（${plumbingTools.length} 项）`;
+  }
+
   head.append(createActionIconSvg(summary.icon, 14));
-  head.append(el("span", "activity-summary-text", isRunning ? summary.runningLabel : summary.label));
+  head.append(el("span", "activity-summary-text", summaryText));
   if (!isRunning && summary.errorCount > 0) {
     head.append(el("span", "activity-summary-err", `· ${summary.errorCount} 项异常`));
   }
@@ -448,8 +511,31 @@ function buildActivityGroupNode(entries, isTailRunning) {
         detail.append(rBody);
       }
     }
-    for (const tool of tools) {
-      detail.append(buildCompactToolItem(tool));
+    for (const item of annotateToolRetries(mainTools)) {
+      detail.append(buildCompactToolItem(item.tool, item));
+    }
+    if (plumbingTools.length > 0) {
+      const pKey = `${groupId}:plumbing`;
+      const pExpanded = mainTools.length === 0 || state.expandedPlumbingGroups.has(pKey);
+      if (mainTools.length > 0) {
+        const pToggle = el("button", "activity-plumbing-toggle");
+        pToggle.type = "button";
+        const pChev = createActionIconSvg("chevron", 11);
+        pChev.classList.add("inline-chev");
+        if (pExpanded) pChev.classList.add("open");
+        pToggle.append(pChev, el("span", "", `内部准备与检索（${plumbingTools.length} 项）`));
+        pToggle.addEventListener("click", () => {
+          if (state.expandedPlumbingGroups.has(pKey)) state.expandedPlumbingGroups.delete(pKey);
+          else state.expandedPlumbingGroups.add(pKey);
+          renderTranscript();
+        });
+        detail.append(pToggle);
+      }
+      if (pExpanded) {
+        for (const tool of plumbingTools) {
+          detail.append(buildCompactToolItem(tool));
+        }
+      }
     }
     wrap.append(detail);
   }
@@ -514,6 +600,124 @@ export function syncTurnScrubberActive() {
   });
 }
 
+function appendProcessSequence(container, entries, isLive) {
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (isProcessEntry(entry)) {
+      const group = [entry];
+      let j = i + 1;
+      while (j < entries.length && isProcessEntry(entries[j])) {
+        group.push(entries[j]);
+        j++;
+      }
+      const isTail = j >= entries.length;
+      const hasTools = group.some((g) => g.kind === "tool");
+      if (hasTools) {
+        container.append(buildActivityGroupNode(group, Boolean(isLive && isTail)));
+      } else {
+        container.append(buildThinkingChainGroup(group, Boolean(isLive && isTail)));
+      }
+      i = j - 1;
+      continue;
+    }
+
+    if (entry.kind === "tool" && entry.name === "question") {
+      container.append(buildQuestionSummaryNode(entry));
+      continue;
+    }
+
+    if (entry.kind === "assistant") {
+      const box = el("div", "tui-commentary-entry");
+      box.setAttribute("data-step", String(entry.step ?? ""));
+      renderSafeMarkdown(box, entry.text);
+      container.append(box);
+      continue;
+    }
+
+    if (entry.kind === "note") {
+      container.append(el("div", `tui-note ${entry.level || ""}`, entry.text));
+      continue;
+    }
+  }
+}
+
+function renderArtifactCard(entry) {
+  const card = el("div", "artifact-card");
+  const head = el("div", "artifact-head");
+  head.append(
+    el("span", "artifact-badge", "生成产物"),
+    el("span", "artifact-tool", entry.toolName || "tool")
+  );
+  card.append(head);
+  for (const art of entry.artifacts || []) {
+    const item = el("div", "artifact-item");
+    const titleRow = el("div", "artifact-title-row");
+    titleRow.append(
+      el("span", "artifact-title", art.title || art.id),
+      el("span", "artifact-mime", `${art.kind} · ${art.mimeType || ""}`)
+    );
+    item.append(titleRow);
+    if (art.path) {
+      const pathRow = el("div", "artifact-path-row");
+      pathRow.append(el("span", "artifact-path", art.path));
+      const dlBtn = el("button", "artifact-download-btn");
+      const dlIcon = document.createElementNS(SVG_NS, "svg");
+      dlIcon.setAttribute("viewBox", "0 0 24 24");
+      dlIcon.setAttribute("width", "13");
+      dlIcon.setAttribute("height", "13");
+      dlIcon.setAttribute("fill", "none");
+      dlIcon.setAttribute("stroke", "currentColor");
+      dlIcon.setAttribute("stroke-width", "1.9");
+      dlIcon.setAttribute("stroke-linecap", "round");
+      dlIcon.setAttribute("stroke-linejoin", "round");
+      dlIcon.setAttribute("aria-hidden", "true");
+      const p1 = document.createElementNS(SVG_NS, "path");
+      p1.setAttribute("d", "M12 3v12");
+      const p2 = document.createElementNS(SVG_NS, "path");
+      p2.setAttribute("d", "m7 10 5 5 5-5");
+      const p3 = document.createElementNS(SVG_NS, "path");
+      p3.setAttribute("d", "M5 20h14");
+      dlIcon.append(p1, p2, p3);
+      dlBtn.append(dlIcon, el("span", "", "下载文件"));
+      dlBtn.type = "button";
+      dlBtn.title = `下载 ${art.path}`;
+      dlBtn.addEventListener("click", () => {
+        void downloadWorkspaceFile(art.path, art.path.split(/[\\/]/).pop() || art.title).catch((err) => {
+          showToast(`下载失败: ${err.message}`, "error");
+        });
+      });
+      pathRow.append(dlBtn);
+      item.append(pathRow);
+    }
+    if (art.kind === "image" && typeof art.content === "string" && art.content) {
+      const img = document.createElement("img");
+      img.className = "artifact-img";
+      img.alt = art.title || "image";
+      img.src = art.content.startsWith("data:")
+        ? art.content
+        : `data:${art.mimeType || "image/png"};base64,${art.content}`;
+      item.append(img);
+    } else if (art.kind === "svg" && typeof art.content === "string" && art.content) {
+      const img = document.createElement("img");
+      img.className = "artifact-img";
+      img.alt = art.title || "svg";
+      const b64 = btoa(unescape(encodeURIComponent(art.content)));
+      img.src = `data:image/svg+xml;base64,${b64}`;
+      item.append(img);
+    } else if (typeof art.content === "string" && art.content) {
+      const details = document.createElement("details");
+      details.className = "artifact-details";
+      const summary = document.createElement("summary");
+      summary.textContent = "查看内容";
+      const pre = el("pre", "artifact-pre", art.content);
+      details.append(summary, pre);
+      item.append(details);
+    }
+    card.append(item);
+  }
+  return card;
+}
+
 export function renderTranscript() {
   hooks.onSyncViewMode();
   const timeline = $("timeline");
@@ -523,63 +727,98 @@ export function renderTranscript() {
   programmaticScroll = true;
   timeline.replaceChildren();
 
+  const turns = groupEntriesIntoTurns(state.entries, state.isRunning, state.toolMeta);
   let userTurnIdx = 0;
-  for (let i = 0; i < state.entries.length; i++) {
-    const entry = state.entries[i];
-    if (entry.kind === "user") {
-      const rawText = String(entry.text ?? "");
+
+  for (const turn of turns) {
+    if (turn.userEntry) {
+      const rawText = String(turn.userEntry.text ?? "");
       if (rawText.startsWith("# Questions\n") || rawText.startsWith("# Questions\r\n")) {
         const qaCard = buildQuestionAnswerCard(rawText);
         if (qaCard) {
           timeline.append(qaCard);
-          continue;
         }
-      }
-      const userNode = el("div", "tui-user-entry", rawText);
-      const compactPreview = rawText.replace(/\s+/g, " ").trim().slice(0, 42);
-      userNode.setAttribute("data-turn-index", String(userTurnIdx++));
-      userNode.setAttribute("data-turn-preview", compactPreview || "用户消息");
-      timeline.append(userNode);
-      continue;
-    }
-
-    if (isProcessEntry(entry)) {
-      const group = [entry];
-      let j = i + 1;
-      while (j < state.entries.length && isProcessEntry(state.entries[j])) {
-        group.push(state.entries[j]);
-        j++;
-      }
-      const isTail = j >= state.entries.length;
-      const hasTools = group.some((g) => g.kind === "tool");
-      if (hasTools) {
-        timeline.append(buildActivityGroupNode(group, Boolean(state.isRunning && isTail)));
       } else {
-        timeline.append(buildThinkingChainGroup(group, Boolean(state.isRunning && isTail)));
+        const userNode = el("div", "tui-user-entry", rawText);
+        const compactPreview = rawText.replace(/\s+/g, " ").trim().slice(0, 42);
+        userNode.setAttribute("data-turn-index", String(userTurnIdx++));
+        userNode.setAttribute("data-turn-preview", compactPreview || "用户消息");
+        timeline.append(userNode);
       }
-      i = j - 1;
-      continue;
     }
 
-    if (entry.kind === "tool" && entry.name === "question") {
-      timeline.append(buildQuestionSummaryNode(entry));
-      continue;
+    if (turn.processEntries.length > 0) {
+      const shouldCollapse = !turn.isLive && turn.hasFinalAnswer;
+      if (shouldCollapse) {
+        const isExpanded = state.expandedTurnProcesses.has(turn.turnKey);
+        const collapseWrap = el("div", `turn-process-collapse${isExpanded ? " expanded" : ""}`);
+        const toggle = el("button", "turn-process-toggle");
+        toggle.type = "button";
+        toggle.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+        const chev = createActionIconSvg("chevron", 12);
+        chev.classList.add("inline-chev");
+        if (isExpanded) chev.classList.add("open");
+        toggle.append(chev, el("span", "turn-process-toggle-label", summarizeTurnProcess(turn)));
+        if (turn.stats.errorCount > 0) {
+          toggle.append(el("span", "turn-process-toggle-err", `${turn.stats.errorCount} 异常`));
+        }
+        toggle.addEventListener("click", () => {
+          if (state.expandedTurnProcesses.has(turn.turnKey)) {
+            state.expandedTurnProcesses.delete(turn.turnKey);
+          } else {
+            state.expandedTurnProcesses.add(turn.turnKey);
+          }
+          renderTranscript();
+        });
+        collapseWrap.append(toggle);
+        if (isExpanded) {
+          const body = el("div", "turn-process-body");
+          appendProcessSequence(body, turn.processEntries, false);
+          collapseWrap.append(body);
+        }
+        timeline.append(collapseWrap);
+      } else {
+        const liveWrap = el("div", "turn-process-live");
+        appendProcessSequence(liveWrap, turn.processEntries, turn.isLive);
+        timeline.append(liveWrap);
+      }
     }
 
-    if (entry.kind === "assistant") {
-      const box = el("div", "tui-assistant-entry");
-      box.setAttribute("data-step", String(entry.step ?? ""));
-      renderSafeMarkdown(box, entry.text);
+    if (turn.isLive) {
+      const runningTool = [...turn.processEntries].reverse().find((e) => e.kind === "tool" && e.status === "running");
+      if (runningTool) {
+        const info = formatToolItemDisplay(runningTool, state.toolMeta);
+        const bar = el("div", "turn-live-status-bar");
+        bar.setAttribute("data-live-bar-call", runningTool.callId || "");
+        bar.append(el("span", "activity-tool-spinner"));
+        const text = runningTool.progress?.message
+          ? [runningTool.progress.stage || info.title, runningTool.progress.message].filter(Boolean).join(" · ")
+          : `正在执行 ${info.title}${info.subtitle ? ` · ${info.subtitle}` : ""}`;
+        bar.append(el("span", "turn-live-status-text", text));
+        const timer = el("span", "turn-process-elapsed", "");
+        if (runningTool.startedAt) {
+          timer.setAttribute("data-live-process-timer", "true");
+          timer.setAttribute("data-turn-start", String(runningTool.startedAt));
+        }
+        bar.append(timer);
+        timeline.append(bar);
+      }
+    }
+
+    // 最终交付正文与产物卡片永远处于折叠容器之外
+    for (const fEntry of turn.finalEntries) {
+      const box = el("div", "tui-assistant-entry is-final");
+      box.setAttribute("data-step", String(fEntry.step ?? ""));
+      renderSafeMarkdown(box, fEntry.text);
       timeline.append(box);
-      continue;
     }
 
-    if (entry.kind === "note") {
-      timeline.append(el("div", `tui-note ${entry.level || ""}`, entry.text));
-      continue;
+    for (const artEntry of turn.artifacts) {
+      timeline.append(renderArtifactCard(artEntry));
     }
 
-    if (entry.kind === "turn_summary") {
+    if (turn.turnSummary) {
+      const entry = turn.turnSummary;
       const s = entry.summary;
       const wrap = el("div", "tui-turn-summary-wrap");
       const elapsedMs = typeof entry.elapsedMs === "number"
@@ -621,84 +860,6 @@ export function renderTranscript() {
         wrap.append(el("div", "tui-turn-summary-detail", parts.join(" · ")));
       }
       timeline.append(wrap);
-      continue;
-    }
-
-    if (entry.kind === "artifact") {
-      const card = el("div", "artifact-card");
-      const head = el("div", "artifact-head");
-      head.append(
-        el("span", "artifact-badge", "生成产物"),
-        el("span", "artifact-tool", entry.toolName || "tool")
-      );
-      card.append(head);
-      for (const art of entry.artifacts || []) {
-        const item = el("div", "artifact-item");
-        const titleRow = el("div", "artifact-title-row");
-        titleRow.append(
-          el("span", "artifact-title", art.title || art.id),
-          el("span", "artifact-mime", `${art.kind} · ${art.mimeType || ""}`)
-        );
-        item.append(titleRow);
-        if (art.path) {
-          const pathRow = el("div", "artifact-path-row");
-          pathRow.append(el("span", "artifact-path", art.path));
-          const dlBtn = el("button", "artifact-download-btn");
-          const dlIcon = document.createElementNS(SVG_NS, "svg");
-          dlIcon.setAttribute("viewBox", "0 0 24 24");
-          dlIcon.setAttribute("width", "13");
-          dlIcon.setAttribute("height", "13");
-          dlIcon.setAttribute("fill", "none");
-          dlIcon.setAttribute("stroke", "currentColor");
-          dlIcon.setAttribute("stroke-width", "1.9");
-          dlIcon.setAttribute("stroke-linecap", "round");
-          dlIcon.setAttribute("stroke-linejoin", "round");
-          dlIcon.setAttribute("aria-hidden", "true");
-          const p1 = document.createElementNS(SVG_NS, "path");
-          p1.setAttribute("d", "M12 3v12");
-          const p2 = document.createElementNS(SVG_NS, "path");
-          p2.setAttribute("d", "m7 10 5 5 5-5");
-          const p3 = document.createElementNS(SVG_NS, "path");
-          p3.setAttribute("d", "M5 20h14");
-          dlIcon.append(p1, p2, p3);
-          dlBtn.append(dlIcon, el("span", "", "下载文件"));
-          dlBtn.type = "button";
-          dlBtn.title = `下载 ${art.path}`;
-          dlBtn.addEventListener("click", () => {
-            void downloadWorkspaceFile(art.path, art.path.split(/[\\/]/).pop() || art.title).catch((err) => {
-              showToast(`下载失败: ${err.message}`, "error");
-            });
-          });
-          pathRow.append(dlBtn);
-          item.append(pathRow);
-        }
-        if (art.kind === "image" && typeof art.content === "string" && art.content) {
-          const img = document.createElement("img");
-          img.className = "artifact-img";
-          img.alt = art.title || "image";
-          img.src = art.content.startsWith("data:")
-            ? art.content
-            : `data:${art.mimeType || "image/png"};base64,${art.content}`;
-          item.append(img);
-        } else if (art.kind === "svg" && typeof art.content === "string" && art.content) {
-          const img = document.createElement("img");
-          img.className = "artifact-img";
-          img.alt = art.title || "svg";
-          const b64 = btoa(unescape(encodeURIComponent(art.content)));
-          img.src = `data:image/svg+xml;base64,${b64}`;
-          item.append(img);
-        } else if (typeof art.content === "string" && art.content) {
-          const details = document.createElement("details");
-          details.className = "artifact-details";
-          const summary = document.createElement("summary");
-          summary.textContent = "查看内容";
-          const pre = el("pre", "artifact-pre", art.content);
-          details.append(summary, pre);
-          item.append(details);
-        }
-        card.append(item);
-      }
-      timeline.append(card);
     }
   }
 
@@ -731,7 +892,9 @@ export function patchStreamingAssistantText(step, text) {
   if (typeof step !== "number" || !Number.isFinite(step)) return false;
   const timeline = $("timeline");
   if (!timeline) return false;
-  const nodes = timeline.querySelectorAll(`.tui-assistant-entry[data-step="${step}"]`);
+  const nodes = timeline.querySelectorAll(
+    `.tui-assistant-entry[data-step="${step}"], .tui-commentary-entry[data-step="${step}"]`
+  );
   const node = nodes.length > 0 ? nodes[nodes.length - 1] : null;
   if (!node) return false;
   renderSafeMarkdown(node, text);
@@ -740,6 +903,40 @@ export function patchStreamingAssistantText(step, text) {
   }
   updateJumpLatestPill();
   return true;
+}
+
+export function patchLiveToolProgress(callId, progress) {
+  if (!callId || !progress) return false;
+  const timeline = $("timeline");
+  if (!timeline) return false;
+  const text = [progress.stage, progress.message].filter(Boolean).join(" · ");
+  let patched = false;
+
+  const progNode = timeline.querySelector(`[data-tool-progress-call="${callId}"]`);
+  if (progNode) {
+    progNode.classList.remove("hidden");
+    const label = progNode.querySelector(".activity-tool-progress-text");
+    if (label) label.textContent = text;
+    if (typeof progress.percent === "number") {
+      let fill = progNode.querySelector(".activity-progress-fill");
+      if (!fill) {
+        const bar = el("div", "activity-progress-bar");
+        fill = el("div", "activity-progress-fill");
+        bar.append(fill);
+        progNode.append(bar);
+      }
+      fill.style.width = `${Math.max(0, Math.min(100, progress.percent))}%`;
+    }
+    patched = true;
+  }
+
+  const barNode = timeline.querySelector(`[data-live-bar-call="${callId}"] .turn-live-status-text`);
+  if (barNode) {
+    barNode.textContent = text;
+    patched = true;
+  }
+
+  return patched;
 }
 
 /**
@@ -807,6 +1004,13 @@ export function toggleAllToolOutputs() {
 export function toggleAllToolGroups() {
   const thinkingAnchors = [];
   const toolGroupIds = [];
+  const turnProcessKeys = [];
+  const turns = groupEntriesIntoTurns(state.entries, state.isRunning, state.toolMeta);
+  for (const t of turns) {
+    if (!t.isLive && t.hasFinalAnswer && t.processEntries.length > 0) {
+      turnProcessKeys.push(t.turnKey);
+    }
+  }
   for (let i = 0; i < state.entries.length; i++) {
     if (!isProcessEntry(state.entries[i])) continue;
     const group = [state.entries[i]];
@@ -823,10 +1027,15 @@ export function toggleAllToolGroups() {
     }
     i = j - 1;
   }
-  if (thinkingAnchors.length === 0 && toolGroupIds.length === 0) return;
+  if (thinkingAnchors.length === 0 && toolGroupIds.length === 0 && turnProcessKeys.length === 0) return;
   const shouldExpand =
+    turnProcessKeys.some((k) => !state.expandedTurnProcesses.has(k)) ||
     thinkingAnchors.some((a) => a._thinkingExpanded !== true) ||
     toolGroupIds.some((id) => !state.expandedToolGroups.has(id));
+  for (const k of turnProcessKeys) {
+    if (shouldExpand) state.expandedTurnProcesses.add(k);
+    else state.expandedTurnProcesses.delete(k);
+  }
   for (const a of thinkingAnchors) a._thinkingExpanded = shouldExpand;
   for (const id of toolGroupIds) {
     if (shouldExpand) {
@@ -844,6 +1053,9 @@ export function loadHistoryIntoEntries(messages) {
   state.entries = [];
   state.collapsedToolGroups.clear();
   state.expandedToolGroups.clear();
+  state.expandedTurnProcesses.clear();
+  state.expandedPlumbingGroups.clear();
+  state.expandedDetailBlocks.clear();
   state.userScrolledUp = false;
   state.sessionTitle = "";
 
@@ -866,7 +1078,11 @@ export function loadHistoryIntoEntries(messages) {
         state.entries.push({ kind: "reasoning", step: 0, text: m.reasoningContent });
       }
       if (m.content && m.content.trim() !== "") {
-        state.entries.push({ kind: "assistant", text: m.content });
+        state.entries.push({
+          kind: "assistant",
+          text: m.content,
+          ...(m.phase ? { phase: m.phase } : {})
+        });
       }
       for (const tc of m.toolCalls ?? []) {
         const toolEntry = {
@@ -888,6 +1104,8 @@ export function loadHistoryIntoEntries(messages) {
         const compact = m.content.replace(/\r?\n/g, " ⏎ ").trim();
         target.resultPreview = compact.length > 72 ? `${compact.slice(0, 69)}...` : (compact || "done");
         target.fullOutput = m.content;
+        target.outcome = m.toolOutcome;
+        target.subagentUsage = m.subagentUsage;
         target.subagentReceipt = parseJsonObject(m.content)?.subagentReceipt;
         if (m.toolStatus === "completed" || m.toolStatus === "error" || m.toolStatus === "cancelled") {
           target.status = m.toolStatus === "completed" ? "ok" : "error";

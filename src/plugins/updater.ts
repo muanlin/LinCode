@@ -58,6 +58,27 @@ export function createUpdaterPlugin(
     },
 
     activate(ctx, config) {
+      interface JobStepState {
+        id: string;
+        label: string;
+        status: "pending" | "in_progress" | "done" | "error";
+        detail?: string;
+      }
+
+      const createInitialSteps = (kind: "full" | "rely"): JobStepState[] =>
+        kind === "rely"
+          ? [
+              { id: "check", label: "检查框架版本", status: "pending" },
+              { id: "install", label: "更新框架依赖", status: "pending" }
+            ]
+          : [
+              { id: "check", label: "检查版本", status: "pending" },
+              { id: "download", label: "下载更新包", status: "pending" },
+              { id: "verify", label: "校验完整性", status: "pending" },
+              { id: "install", label: "安装替换", status: "pending" },
+              { id: "restart", label: "重启生效", status: "pending" }
+            ];
+
       let lastCheck: UpdaterStatusView["available"];
       let lastCheckResult: UpdaterCheckSummary | undefined;
       let job: {
@@ -67,7 +88,50 @@ export function createUpdaterPlugin(
         percent?: number;
         error?: string;
         restarting?: boolean;
+        restartMessage?: string;
+        steps?: JobStepState[];
+        updatedAt?: string;
       } = { status: "idle", phase: "就绪" };
+
+      const emitProgress = () => {
+        void ctx.emit("updater:progress", {
+          status: job.status,
+          ...(job.kind ? { kind: job.kind } : {}),
+          phase: job.phase,
+          ...(job.percent !== undefined ? { percent: job.percent } : {}),
+          ...(job.steps ? { steps: job.steps.map((s) => ({ ...s })) } : {}),
+          ...(job.error ? { error: job.error } : {}),
+          ...(job.restarting ? { restarting: true } : {}),
+          ...(job.restartMessage ? { restartMessage: job.restartMessage } : {}),
+          ...(job.updatedAt ? { updatedAt: job.updatedAt } : {})
+        }).catch(() => {});
+      };
+
+      const advanceStep = (
+        stepId: string,
+        phase: string,
+        percent?: number,
+        detail?: string
+      ) => {
+        if (job.steps) {
+          const targetIdx = job.steps.findIndex((s) => s.id === stepId);
+          if (targetIdx !== -1) {
+            for (let i = 0; i < job.steps.length; i += 1) {
+              const s = job.steps[i]!;
+              if (i < targetIdx) {
+                s.status = "done";
+              } else if (i === targetIdx) {
+                s.status = "in_progress";
+                if (detail !== undefined) s.detail = detail;
+              }
+            }
+          }
+        }
+        job.phase = phase;
+        if (percent !== undefined) job.percent = percent;
+        job.updatedAt = new Date().toISOString();
+        emitProgress();
+      };
       const hasFramework = Boolean(config.frameworkRepo);
       const routePrefix = config.routePrefix ?? "lincode-updater";
       const statusPath = `/api/plugins/${routePrefix}/status`;
@@ -183,33 +247,82 @@ export function createUpdaterPlugin(
         },
         async apply(opts) {
           const targetKind = opts?.target ?? "full";
-          job = { status: "running", kind: targetKind, phase: "正在执行更新…", percent: 25 };
-          void ctx.emit("updater:progress", {
+          if (job.status === "running") {
+            return {
+              ok: true,
+              updated: false,
+              installMode: detectInstallMode(config.projectRoot),
+              message: "更新任务正在进行中"
+            };
+          }
+          job = {
             status: "running",
             kind: targetKind,
-            phase: "正在执行更新…"
-          }).catch(() => {});
-          const res = await runUpdate({ ...config, target: targetKind, dryRun: opts?.dryRun });
-          job = res.ok
-            ? {
-                status: "done",
-                kind: targetKind,
-                phase: res.message,
-                percent: 100,
-                ...(res.updated ? { restarting: true } : {})
-              }
-            : {
+            steps: createInitialSteps(targetKind),
+            phase: "正在启动更新任务…",
+            percent: 5,
+            updatedAt: new Date().toISOString()
+          };
+          emitProgress();
+          let res: Awaited<ReturnType<typeof runUpdate>>;
+          try {
+            res = await runUpdate({
+              ...config,
+              target: targetKind,
+              dryRun: opts?.dryRun,
+              onProgress: (ev) => advanceStep(ev.stepId, ev.phase, ev.percent, ev.detail)
+            });
+          } catch (err: unknown) {
+            const errMsg = err instanceof Error ? err.message : String(err);
+            res = {
+              ok: false,
+              updated: false,
+              installMode: detectInstallMode(config.projectRoot),
+              message: errMsg
+            };
+          }
+          const updatedAt = new Date().toISOString();
+          if (res.ok) {
+            const nextSteps = (job.steps ?? []).map((s) =>
+              res.updated && s.id === "restart"
+                ? { ...s, status: "in_progress" as const, detail: "等待重启并自动重连…" }
+                : { ...s, status: "done" as const }
+            );
+            job = {
+              status: "done",
+              kind: targetKind,
+              steps: nextSteps,
+              phase: res.message,
+              percent: 100,
+              updatedAt,
+              ...(res.updated
+                ? {
+                    restarting: true,
+                    restartMessage: "更新已完成，正在重启并等待自动重连…"
+                  }
+                : {})
+            };
+          } else {
+            const nextSteps = (job.steps ?? []).map((s) => ({ ...s }));
+            const activeIdx = nextSteps.findIndex((s) => s.status === "in_progress");
+            const failIdx = activeIdx !== -1 ? activeIdx : nextSteps.findIndex((s) => s.status !== "done");
+            if (failIdx !== -1) {
+              nextSteps[failIdx] = {
+                ...nextSteps[failIdx]!,
                 status: "error",
-                kind: targetKind,
-                phase: res.message,
-                error: res.message
+                detail: res.message
               };
-          void ctx.emit("updater:progress", {
-            status: res.ok ? "done" : "error",
-            kind: targetKind,
-            phase: res.message,
-            ...(res.ok ? {} : { error: res.message })
-          }).catch(() => {});
+            }
+            job = {
+              status: "error",
+              kind: targetKind,
+              steps: nextSteps,
+              phase: res.message,
+              error: res.message,
+              updatedAt
+            };
+          }
+          emitProgress();
           if (res.ok && res.updated) {
             void ctx.emit("updater:updated", {
               fromVersion: config.currentVersion ?? APP_VERSION,
@@ -295,8 +408,11 @@ export function createUpdaterPlugin(
           method: "POST",
           subpath: "update-full",
           async handler() {
-            const res = await service.apply({ target: "full" });
-            return { status: 200, body: { ...res, state: buildWebStatus() } };
+            if (job.status === "running") {
+              return { status: 200, body: { ok: true, started: false, message: "更新任务正在进行中", state: buildWebStatus() } };
+            }
+            void service.apply({ target: "full" });
+            return { status: 200, body: { ok: true, started: true, message: "已开始更新，请查看进度", state: buildWebStatus() } };
           }
         }));
         if (hasFramework) {
@@ -305,8 +421,11 @@ export function createUpdaterPlugin(
             method: "POST",
             subpath: "update-rely",
             async handler() {
-              const res = await service.apply({ target: "rely" });
-              return { status: 200, body: { ...res, state: buildWebStatus() } };
+              if (job.status === "running") {
+                return { status: 200, body: { ok: true, started: false, message: "更新任务正在进行中", state: buildWebStatus() } };
+              }
+              void service.apply({ target: "rely" });
+              return { status: 200, body: { ok: true, started: true, message: "已开始更新框架，请查看进度", state: buildWebStatus() } };
             }
           }));
         }

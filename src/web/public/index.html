@@ -5,7 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LinCode</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles/tokens.css" />
+  <link rel="stylesheet" href="/styles/layout.css" />
+  <link rel="stylesheet" href="/styles/plugins.css" />
+  <link rel="stylesheet" href="/styles/chat.css" />
+  <link rel="stylesheet" href="/styles/composer.css" />
+  <link rel="stylesheet" href="/styles/settings.css" />
+  <link rel="stylesheet" href="/styles/overlays.css" />
 </head>
 <body class="mode-build view-welcome">
   <!-- 令牌缺失时的引导层（仅浏览器模式；桌面端通过 WebView2 受控消息通道自动认证） -->
@@ -385,7 +391,7 @@
     </div>
   </div>
 
-  <!-- 统一居中模态弹窗（/models /thinking /sessions /tasks /diff /trajectory /plugins /mcp /rag /agents /keys /help /settings） -->
+  <!-- 统一居中模态弹窗（/models /thinking /sessions /tasks /diff /trajectory /plugins /mcp /agents /keys /help /settings） -->
   <div id="dialog-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
     <div id="dialog-box" class="dialog-box size-medium">
       <div class="dialog-head">

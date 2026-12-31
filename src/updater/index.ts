@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { isSeaRuntime } from "../core/sea-assets.ts";
 import { compareSemver, parseSemver } from "../core/semver.ts";
 import { APP_VERSION } from "../version.ts";
@@ -265,6 +265,17 @@ export async function checkForUpdates(
   }
 }
 
+export type UpdaterProgressStepId = "check" | "download" | "verify" | "install" | "restart";
+
+export interface UpdaterProgressEvent {
+  readonly stepId: UpdaterProgressStepId;
+  readonly phase: string;
+  readonly percent?: number | undefined;
+  readonly detail?: string | undefined;
+}
+
+export type UpdaterProgressCallback = (event: UpdaterProgressEvent) => void;
+
 export interface SeaBinaryUpdateOptions {
   readonly repo: string;
   readonly tag: string;
@@ -275,6 +286,14 @@ export interface SeaBinaryUpdateOptions {
   readonly expectedSha256?: string | undefined;
   readonly dryRun?: boolean | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  readonly onProgress?: UpdaterProgressCallback | undefined;
+}
+
+function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export async function applySeaBinaryUpdate(options: SeaBinaryUpdateOptions): Promise<UpdaterRunSummary> {
@@ -288,12 +307,64 @@ export async function applySeaBinaryUpdate(options: SeaBinaryUpdateOptions): Pro
     return { ok: true, updated: false, installMode: "sea", message: `[dry-run] 将下载并替换 ${assetName} (${downloadUrl})` };
   }
 
+  options.onProgress?.({ stepId: "download", phase: `正在下载 ${assetName}…`, percent: 0 });
+
   const fetchFn = options.fetchImpl ?? fetch;
   const res = await fetchFn(downloadUrl, { headers: { "User-Agent": "lincode-updater" } });
   if (!res.ok) {
     return { ok: false, updated: false, installMode: "sea", message: `下载 ${assetName} 失败 (HTTP ${res.status})` };
   }
-  const buf = Buffer.from(await res.arrayBuffer());
+
+  let buf: Buffer;
+  const contentLengthHeader = res.headers.get("content-length");
+  const totalBytes = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : 0;
+  if (res.body && typeof res.body.getReader === "function") {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    let lastEmitMs = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      chunks.push(value);
+      received += value.byteLength;
+      const now = Date.now();
+      if (now - lastEmitMs >= 150) {
+        lastEmitMs = now;
+        const pct = totalBytes > 0 ? Math.min(99, Math.round((received / totalBytes) * 100)) : undefined;
+        const detail = totalBytes > 0
+          ? `${formatByteSize(received)} / ${formatByteSize(totalBytes)}`
+          : formatByteSize(received);
+        options.onProgress?.({
+          stepId: "download",
+          phase: `正在下载 ${assetName}…`,
+          ...(pct !== undefined ? { percent: pct } : {}),
+          detail
+        });
+      }
+    }
+    buf = Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)));
+    const finalDetail = totalBytes > 0
+      ? `${formatByteSize(received)} / ${formatByteSize(totalBytes)}`
+      : formatByteSize(received);
+    options.onProgress?.({
+      stepId: "download",
+      phase: `下载完成 ${assetName}`,
+      percent: 100,
+      detail: finalDetail
+    });
+  } else {
+    buf = Buffer.from(await res.arrayBuffer());
+    options.onProgress?.({
+      stepId: "download",
+      phase: `下载完成 ${assetName}`,
+      percent: 100,
+      detail: formatByteSize(buf.byteLength)
+    });
+  }
+
+  options.onProgress?.({ stepId: "verify", phase: "正在校验文件完整性…" });
   if (platform === "win32" && (buf.length < 2 || buf[0] !== 0x4d || buf[1] !== 0x5a)) {
     return { ok: false, updated: false, installMode: "sea", message: `校验失败: ${assetName} 不是有效的 Windows PE 可执行文件` };
   }
@@ -304,6 +375,7 @@ export async function applySeaBinaryUpdate(options: SeaBinaryUpdateOptions): Pro
     }
   }
 
+  options.onProgress?.({ stepId: "install", phase: `正在安装替换 ${assetName}…` });
   const tmpPath = `${execPath}.new`;
   const oldPath = `${execPath}.old`;
   await writeFile(tmpPath, buf);
@@ -318,7 +390,25 @@ export async function applySeaBinaryUpdate(options: SeaBinaryUpdateOptions): Pro
     }
     throw err;
   }
+  options.onProgress?.({ stepId: "restart", phase: "安装完成，准备重启生效…" });
   return { ok: true, updated: true, installMode: "sea", message: `已更新 ${assetName} 到 ${options.tag}，重启后生效` };
+}
+
+function runNpmInstallAsync(pkgSpec: string, cwd: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const cmd = process.platform === "win32" ? "npm.cmd" : "npm";
+    const child = spawn(cmd, ["install", "-g", pkgSpec], {
+      cwd,
+      shell: process.platform === "win32",
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk: Buffer | string) => { stdout += String(chunk); });
+    child.stderr?.on("data", (chunk: Buffer | string) => { stderr += String(chunk); });
+    child.on("error", (err) => resolve({ status: 1, stdout, stderr: stderr || err.message }));
+    child.on("close", (code) => resolve({ status: code, stdout, stderr }));
+  });
 }
 
 export async function runUpdate(
@@ -326,6 +416,7 @@ export async function runUpdate(
     readonly target?: "full" | "rely" | undefined;
     readonly targetTag?: string | undefined;
     readonly dryRun?: boolean | undefined;
+    readonly onProgress?: UpdaterProgressCallback | undefined;
   } = {}
 ): Promise<UpdaterRunSummary> {
   const projectRoot = options.projectRoot ?? process.cwd();
@@ -333,6 +424,7 @@ export async function runUpdate(
   const pkgName = options.packageName ?? "lincode";
 
   if (options.target === "rely" && options.frameworkRepo) {
+    options.onProgress?.({ stepId: "check", phase: "正在检查框架最新版本…" });
     const fwCheck = await checkForUpdates({
       productName: options.frameworkName ?? "LinCode",
       currentVersion: options.frameworkVersion ?? APP_VERSION,
@@ -343,6 +435,7 @@ export async function runUpdate(
     if (!fwCheck.ok) return { ok: false, updated: false, installMode: mode, message: fwCheck.error ?? "框架版本探测失败" };
     if (!fwCheck.hasUpdate) return { ok: true, updated: false, installMode: mode, message: `底层框架已是最新 v${fwCheck.currentVersion}` };
     const cmd = `npm install ${options.frameworkName?.toLowerCase() ?? "lincode"}@${fwCheck.latestVersion}`;
+    options.onProgress?.({ stepId: "install", phase: `已检测到框架 v${fwCheck.latestVersion}` });
     return {
       ok: true,
       updated: false,
@@ -356,6 +449,7 @@ export async function runUpdate(
   if (mode === "sea") {
     let tag = options.targetTag;
     if (!tag) {
+      options.onProgress?.({ stepId: "check", phase: "正在检查最新版本…" });
       const check = await checkForUpdates({ ...options, forceCheck: true });
       if (!check.ok || !check.targetTag) return { ok: false, updated: false, installMode: "sea", message: check.error ?? "未找到最新 Release" };
       if (!check.hasUpdate) return { ok: true, updated: false, installMode: "sea", message: `当前已是最新版本 v${check.currentVersion}` };
@@ -366,7 +460,8 @@ export async function runUpdate(
       tag,
       assetPrefix: options.seaAssetPrefix ?? "lincode",
       dryRun: options.dryRun,
-      fetchImpl: options.fetchImpl
+      fetchImpl: options.fetchImpl,
+      onProgress: options.onProgress
     });
   }
 
@@ -374,10 +469,8 @@ export async function runUpdate(
     if (options.dryRun) {
       return { ok: true, updated: false, installMode: "npm", message: `[dry-run] 将执行: npm install -g ${pkgName}@latest` };
     }
-    const res = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["install", "-g", `${pkgName}@latest`], {
-      cwd: projectRoot,
-      encoding: "utf-8"
-    });
+    options.onProgress?.({ stepId: "install", phase: `正在通过 npm 更新 ${pkgName}@latest…` });
+    const res = await runNpmInstallAsync(`${pkgName}@latest`, projectRoot);
     return res.status === 0
       ? { ok: true, updated: true, installMode: "npm", message: `已通过 npm 更新 ${pkgName}@latest` }
       : { ok: false, updated: false, installMode: "npm", message: `npm 更新失败: ${(res.stderr || res.stdout || "").trim()}` };

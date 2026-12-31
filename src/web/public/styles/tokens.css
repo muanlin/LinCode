@@ -1,0 +1,306 @@
+/* LinCode Desktop GUI 工作台（深浅双主题语义变量 + 原生无衬线/等宽双排版） */
+
+:root,
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #18181a;
+  --bg-sidebar: #131315;
+  --bg-surface: #202024;
+  --bg-input: #232327;
+  --bg-hover: #2c2c32;
+  --bg-selected: #28282e;
+  --bg-user-bubble: #1d4282;
+  --text-user-bubble: #f4f7ff;
+  --send-btn-bg: #f4f4f5;
+  --send-btn-fg: #141416;
+  --bg-modal: #222226;
+  --bg-code: #141417;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text: #f3f3f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --brand: #9545f9;
+  --brand-hover: #a660ff;
+  --brand-fg: #ffffff;
+  --brand-dim: rgba(149, 69, 249, 0.16);
+  --plan-blue: #3b82f6;
+  --plan-dim: rgba(59, 130, 246, 0.16);
+  --build-purple: #9545f9;
+  --accent: var(--build-purple);
+  --accent-dim: var(--brand-dim);
+  --green: #4ade80;
+  --red: #f87171;
+  --amber: #fbbf24;
+  --cyan: #56d4dd;
+  --diff-add-bg: rgba(74, 222, 128, 0.12);
+  --diff-del-bg: rgba(248, 113, 113, 0.12);
+  --diff-add-text: #86efac;
+  --diff-del-text: #fca5a5;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.2);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.32);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.44);
+  --logo-1: #9545f9;
+  --logo-2: #7934e5;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.14);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.26);
+
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+
+  --font-sans: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --sidebar-width: 248px;
+  --review-width: 300px;
+  --content-max-width: 760px;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-sidebar: #f6f6f7;
+  --bg-surface: #f7f7f9;
+  --bg-input: #ffffff;
+  --bg-hover: #efeff2;
+  --bg-selected: #ececf1;
+  --bg-user-bubble: #e6effe;
+  --text-user-bubble: #162447;
+  --send-btn-bg: #18181b;
+  --send-btn-fg: #ffffff;
+  --bg-modal: #ffffff;
+  --bg-code: #f5f5f7;
+  --border: #e5e5e9;
+  --border-strong: #d4d4dc;
+  --text: #202024;
+  --text-secondary: #686873;
+  --text-muted: #8a8a96;
+  --brand: #7c3aed;
+  --brand-hover: #6d28d9;
+  --brand-fg: #ffffff;
+  --brand-dim: rgba(124, 58, 237, 0.1);
+  --plan-blue: #2563eb;
+  --plan-dim: rgba(37, 99, 235, 0.1);
+  --build-purple: #7c3aed;
+  --accent: var(--build-purple);
+  --accent-dim: var(--brand-dim);
+  --green: #15803d;
+  --red: #dc2626;
+  --amber: #b45309;
+  --cyan: #0e7490;
+  --diff-add-bg: rgba(22, 163, 74, 0.1);
+  --diff-del-bg: rgba(220, 38, 38, 0.1);
+  --diff-add-text: #166534;
+  --diff-del-text: #991b1b;
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.1);
+  --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.14);
+  --logo-1: #9545f9;
+  --logo-2: #7934e5;
+  --scrollbar-thumb: rgba(15, 23, 42, 0.14);
+  --scrollbar-thumb-hover: rgba(15, 23, 42, 0.28);
+}
+
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 3px; }
+*::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
+
+body {
+  margin: 0;
+  height: 100vh;
+  width: 100vw;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.65 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+body.mode-plan {
+  --accent: var(--plan-blue);
+  --accent-dim: var(--plan-dim);
+  --brand: var(--plan-blue);
+  --brand-hover: #60a5fa;
+  --brand-dim: var(--plan-dim);
+  --logo-1: #60a5fa;
+  --logo-2: #2563eb;
+}
+html[data-theme="light"] body.mode-plan {
+  --brand: #2563eb;
+  --brand-hover: #1d4ed8;
+  --logo-1: #3b82f6;
+  --logo-2: #1d4ed8;
+}
+body.mode-build {
+  --accent: var(--build-purple);
+  --accent-dim: var(--brand-dim);
+}
+
+.hidden { display: none !important; }
+.dim-text { color: var(--text-secondary); }
+.muted-link { color: var(--text-secondary); }
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.error-text { color: var(--red); font-size: 13px; min-height: 1.2em; }
+.stat-add { color: var(--green); }
+.stat-del { color: var(--red); }
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* ── Logo 渐变颜色与字标（原版无框图标 + 放大 Segoe UI Bold 字标，i 点跟随模式变色） ── */
+.logo-stop-1 { stop-color: var(--logo-1); }
+.logo-stop-2 { stop-color: var(--logo-2); }
+.lincode-logo { width: 32px; height: 32px; display: block; flex-shrink: 0; }
+.lincode-logo-hero { width: 72px; height: 72px; display: block; margin: 0 auto; }
+.brand-wordmark-wrap { display: inline-flex; align-items: center; color: var(--text); }
+.brand-wordmark {
+  display: inline-flex;
+  align-items: baseline;
+  font-family: "Segoe UI", "Segoe UI Variable Display", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: var(--text);
+  user-select: none;
+}
+.wm-i {
+  position: relative;
+  display: inline-block;
+  letter-spacing: 0;
+  margin-right: -0.02em;
+}
+.wordmark-accent-dot {
+  position: absolute;
+  left: 50%;
+  bottom: 0.646em;
+  transform: translateX(-50%);
+  width: 0.178em;
+  height: 0.178em;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--logo-1), var(--logo-2));
+  transition: background 0.16s ease;
+  pointer-events: none;
+}
+.lincode-wordmark-nav { font-size: 20px; }
+.lincode-wordmark-hero { font-size: 36px; }
+.lincode-wordmark-about { font-size: 22px; }
+
+/* ── 通用控件 ─────────────────────────────────────────── */
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.link-btn:hover { text-decoration: underline; }
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.icon-btn:hover { background: var(--bg-hover); color: var(--text); }
+.icon-btn.small { width: 24px; height: 24px; }
+
+.ui-btn,
+.tui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 7px 14px;
+  font: 13.5px/1.35 var(--font-sans);
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.ui-btn:hover:not(:disabled),
+.tui-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--brand);
+}
+.ui-btn:disabled,
+.tui-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.ui-btn.primary,
+.tui-btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--brand-fg);
+  font-weight: 600;
+}
+.ui-btn.primary:hover:not(:disabled),
+.tui-btn.primary:hover:not(:disabled) {
+  background: var(--brand-hover);
+  border-color: var(--brand-hover);
+}
+.ui-btn.danger,
+.tui-btn.danger {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: var(--red);
+}
+.ui-btn.small,
+.tui-btn.small { padding: 4px 10px; font-size: 12.5px; }
+.full-width { width: 100%; }
+
+.ui-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 10px;
+  font: 13px/1.35 var(--font-sans);
+  cursor: pointer;
+}
+.ui-chip-btn:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.ui-input {
+  width: 100%;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font: 14px/1.4 var(--font-sans);
+}
+.ui-input:focus {
+  border-color: var(--brand);
+  outline: none;
+}

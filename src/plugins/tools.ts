@@ -330,7 +330,16 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
             required: ["query"],
             additionalProperties: false
           },
-          metadata: { readOnly: true, category: "core" },
+          metadata: {
+            readOnly: true,
+            category: "core",
+            presentation: {
+              visibility: "plumbing",
+              category: "search",
+              label: "检索可用工具",
+              targetKeys: ["query"]
+            }
+          },
           async execute(args) {
             const query = typeof args["query"] === "string" ? args["query"].trim().toLowerCase() : "";
             if (query === "") {
@@ -373,7 +382,16 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
             required: ["reference"],
             additionalProperties: false
           },
-          metadata: { readOnly: true, category: "core" },
+          metadata: {
+            readOnly: true,
+            category: "core",
+            presentation: {
+              visibility: "plumbing",
+              category: "search",
+              label: "读取工具分段输出",
+              targetKeys: ["reference"]
+            }
+          },
           async execute(args) {
             const reference = typeof args["reference"] === "string" ? args["reference"] : "";
             const content = outputReferences.get(reference);

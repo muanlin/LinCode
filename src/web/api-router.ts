@@ -20,10 +20,8 @@ import type {
   ManagedPluginRecord,
   ModeService,
   ModelSwitcherService,
-  PermissionPolicyMode,
   PermissionService,
   PluginManagerService,
-  RuntimeMode,
   SessionManager,
   SessionService,
   SessionSummary,
@@ -37,37 +35,13 @@ import type {
   WebPluginRoute,
   WebSettingsSectionSpec
 } from "../contracts/services.ts";
-import type { ChatMessage as ModelChatMessage, ContentPart, ThinkingLevel } from "../contracts/model.ts";
+import type { ChatMessage as ModelChatMessage, ContentPart } from "../contracts/model.ts";
 import { inferMimeTypeFromFilename, validateContentParts } from "../context/attachments.ts";
 import { resolveSafeExistingPath } from "../core/path-guard.ts";
 import { listSafeWorkspaceFiles } from "../context/project-memory.ts";
-import { resolveModelsConfigPath } from "../model/model-store.ts";
-import { resolveCredentialsPath } from "../model/user-credentials.ts";
 import { APP_VERSION } from "../version.ts";
-import { normalizeModelProviderConfig } from "../model/model-store.ts";
-import { isModelApiProtocol } from "../model/model-discovery.ts";
-import type { ModelApiProtocol } from "../contracts/model.ts";
 import type { ApprovalScope, WebApprovalBridge } from "./approval-bridge.ts";
-import {
-  cleanCategories,
-  createBackup,
-  createMaintenanceProductProfile,
-  diagnoseSystem,
-  executeFactoryReset,
-  inspectFactoryPlugins,
-  inspectStorageInventory,
-  isDataCategoryId,
-  listBackups,
-  previewFactoryReset,
-  previewRestore,
-  repairSystem,
-  restoreBackup,
-  restoreFactoryPlugins,
-  type DataCategoryId,
-  type FactoryResetLevel,
-  type MaintenanceProductProfile,
-  type RestoreConflictStrategy
-} from "../maintenance/index.ts";
+import type { MaintenanceProductProfile } from "../maintenance/index.ts";
 import type { WebQuestionBridge } from "./question-bridge.ts";
 import {
   HttpError,
@@ -77,6 +51,9 @@ import {
   type SseTicketStore
 } from "./security.ts";
 import type { SseHub } from "./sse-hub.ts";
+import { asRecord, assertSessionId, isPermissionMode, isRuntimeMode, isThinkingLevel, requireService, sendJson, sendJsonText } from "./http-helpers.ts";
+import { handleMaintenanceRoute } from "./routes-maintenance.ts";
+import { handleModelsRoute } from "./routes-models.ts";
 
 export interface WebApiDeps {
   agentRunner: AgentRunner;
@@ -123,59 +100,38 @@ export interface WebApiDeps {
   onActiveTurnsChanged?: ((turns: ReadonlyMap<string, AbortController>) => void) | undefined;
 }
 
-/** 与 storage 层会话 ID 规则保持一致的本地校验（避免导入存储实现） */
-const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
-
 const SSE_TICKET_TTL_MS = 30_000;
 
 /** 静态资源固定白名单：严禁拼接用户输入路径访问文件系统 */
 const STATIC_FILES: Readonly<Record<string, { file: string; contentType: string }>> = {
   "/": { file: "index.html", contentType: "text/html; charset=utf-8" },
   "/index.html": { file: "index.html", contentType: "text/html; charset=utf-8" },
-  "/styles.css": { file: "styles.css", contentType: "text/css; charset=utf-8" },
+  "/styles/tokens.css": { file: "styles/tokens.css", contentType: "text/css; charset=utf-8" },
+  "/styles/layout.css": { file: "styles/layout.css", contentType: "text/css; charset=utf-8" },
+  "/styles/plugins.css": { file: "styles/plugins.css", contentType: "text/css; charset=utf-8" },
+  "/styles/chat.css": { file: "styles/chat.css", contentType: "text/css; charset=utf-8" },
+  "/styles/composer.css": { file: "styles/composer.css", contentType: "text/css; charset=utf-8" },
+  "/styles/settings.css": { file: "styles/settings.css", contentType: "text/css; charset=utf-8" },
+  "/styles/overlays.css": { file: "styles/overlays.css", contentType: "text/css; charset=utf-8" },
   "/app.js": { file: "app.js", contentType: "text/javascript; charset=utf-8" },
+  "/composer.js": { file: "composer.js", contentType: "text/javascript; charset=utf-8" },
   "/formatters.js": { file: "formatters.js", contentType: "text/javascript; charset=utf-8" },
   "/markdown.js": { file: "markdown.js", contentType: "text/javascript; charset=utf-8" },
   "/modal-engine.js": { file: "modal-engine.js", contentType: "text/javascript; charset=utf-8" },
   "/modals.js": { file: "modals.js", contentType: "text/javascript; charset=utf-8" },
+  "/model-popup.js": { file: "model-popup.js", contentType: "text/javascript; charset=utf-8" },
+  "/plugins-page.js": { file: "plugins-page.js", contentType: "text/javascript; charset=utf-8" },
   "/prompt-dock.js": { file: "prompt-dock.js", contentType: "text/javascript; charset=utf-8" },
+  "/sessions-drawer.js": { file: "sessions-drawer.js", contentType: "text/javascript; charset=utf-8" },
+  "/settings-maintenance.js": { file: "settings-maintenance.js", contentType: "text/javascript; charset=utf-8" },
   "/settings-panel.js": { file: "settings-panel.js", contentType: "text/javascript; charset=utf-8" },
+  "/sidebar-review.js": { file: "sidebar-review.js", contentType: "text/javascript; charset=utf-8" },
+  "/sse-client.js": { file: "sse-client.js", contentType: "text/javascript; charset=utf-8" },
   "/state.js": { file: "state.js", contentType: "text/javascript; charset=utf-8" },
   "/transcript.js": { file: "transcript.js", contentType: "text/javascript; charset=utf-8" },
+  "/updater-client.js": { file: "updater-client.js", contentType: "text/javascript; charset=utf-8" },
   "/favicon.svg": { file: "favicon.svg", contentType: "image/svg+xml; charset=utf-8" }
 };
-
-function asRecord(raw: unknown): Record<string, unknown> {
-  return typeof raw === "object" && raw !== null && !Array.isArray(raw)
-    ? (raw as Record<string, unknown>)
-    : {};
-}
-
-function assertSessionId(raw: string): string {
-  if (!SESSION_ID_PATTERN.test(raw)) {
-    throw new HttpError(400, "非法的 sessionId，仅允许字母、数字、下划线与连字符");
-  }
-  return raw;
-}
-
-function isRuntimeMode(value: unknown): value is RuntimeMode {
-  return value === "plan" || value === "build";
-}
-
-function isPermissionMode(value: unknown): value is PermissionPolicyMode {
-  return value === "ask" || value === "auto-safe" || value === "allow-all" || value === "deny-all";
-}
-
-function isThinkingLevel(value: unknown): value is ThinkingLevel {
-  return (
-    value === "enabled" ||
-    value === "disabled" ||
-    value === "low" ||
-    value === "medium" ||
-    value === "high" ||
-    value === "max"
-  );
-}
 
 function parseQuestionAnswers(raw: unknown): string[][] | null | undefined {
   if (raw === null) {
@@ -192,20 +148,6 @@ function parseQuestionAnswers(raw: unknown): string[][] | null | undefined {
     result.push([...row]);
   }
   return result;
-}
-
-function sendJson(res: ServerResponse, statusCode: number, data: unknown): void {
-  sendJsonText(res, statusCode, JSON.stringify(data));
-}
-
-function sendJsonText(res: ServerResponse, statusCode: number, body: string): void {
-  res.writeHead(statusCode, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY"
-  });
-  res.end(body);
 }
 
 export function createWebApiHandler(
@@ -469,6 +411,26 @@ export function createWebApiHandler(
             }
           : null,
         toolNames: deps.toolRegistry ? deps.toolRegistry.list().map((t) => t.name) : [],
+        toolMeta: deps.toolRegistry
+          ? Object.fromEntries(
+              deps.toolRegistry
+                .list()
+                .filter((t) => t.metadata?.presentation || t.metadata?.readOnly === true)
+                .map((t) => {
+                  const p = t.metadata?.presentation;
+                  return [
+                    t.name,
+                    {
+                      ...(p?.visibility ? { visibility: p.visibility } : {}),
+                      ...(p?.category ? { category: p.category } : {}),
+                      ...(p?.label ? { label: p.label } : {}),
+                      ...(p?.targetKeys ? { targetKeys: p.targetKeys } : {}),
+                      ...(t.metadata?.readOnly === true ? { readOnly: true } : {})
+                    }
+                  ];
+                })
+            )
+          : {},
         contextPressure,
         taskPlan: deps.taskPlanService?.getPlan() ?? null,
         fileDiffs: deps.taskPlanService?.getFileChanges() ?? [],
@@ -490,189 +452,8 @@ export function createWebApiHandler(
       return;
     }
 
-    // 系统维护、原厂插件恢复、备份与恢复、三级恢复出厂设置 API（独立于业务插件）
-    if (pathname.startsWith("/api/maintenance/")) {
-      const profile =
-        deps.maintenanceProfile ??
-        createMaintenanceProductProfile({
-          productName: deps.brand?.productName,
-          productVersion: deps.brand?.productVersion,
-          workspaceDir: deps.cwd ?? process.cwd(),
-          workspaceStateDir: deps.brand?.stateDir,
-          sessionsDir: deps.sessionService.getStorageDir?.()
-        });
-
-      const parseCategoryList = (raw: unknown): DataCategoryId[] | undefined => {
-        if (raw === undefined) return undefined;
-        if (!Array.isArray(raw)) throw new HttpError(400, "categories 必须是数组");
-        const out: DataCategoryId[] = [];
-        for (const item of raw) {
-          if (!isDataCategoryId(item)) throw new HttpError(400, `非法数据分类 '${String(item)}'`);
-          out.push(item);
-        }
-        return out;
-      };
-
-      if (method === "GET" && pathname === "/api/maintenance/overview") {
-        const [inventory, factoryPlugins, backups] = await Promise.all([
-          inspectStorageInventory(profile),
-          inspectFactoryPlugins(profile),
-          listBackups(profile)
-        ]);
-        sendJson(res, 200, {
-          ok: true,
-          product: {
-            productId: profile.productId,
-            productName: profile.productName,
-            productVersion: profile.productVersion,
-            frameworkVersion: profile.frameworkVersion,
-            workspaceStateDir: profile.workspaceStateDir
-          },
-          inventory,
-          factoryPlugins,
-          backups
-        });
-        return;
-      }
-
-      if (method === "GET" && pathname === "/api/maintenance/diagnose") {
-        sendJson(res, 200, await diagnoseSystem(profile));
-        return;
-      }
-
-      if (method === "POST" && pathname === "/api/maintenance/repair") {
-        const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-        const actionIds = Array.isArray(body["actionIds"])
-          ? body["actionIds"].filter((x): x is string => typeof x === "string")
-          : undefined;
-        const result = await repairSystem(profile, {
-          dryRun: body["dryRun"] === true,
-          createBackupFirst: body["createBackupFirst"] === true,
-          ...(actionIds ? { actionIds } : {})
-        });
-        sendJson(res, 200, result);
-        return;
-      }
-
-      if (method === "POST" && pathname === "/api/maintenance/factory-plugins") {
-        const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-        const pluginId = typeof body["pluginId"] === "string" && body["pluginId"].trim() ? body["pluginId"].trim() : undefined;
-        const all = body["all"] === true || !pluginId;
-        try {
-          const result = await restoreFactoryPlugins(profile, all ? { all: true } : { pluginId });
-          // 若 pluginManager 在线，同步重新启用被恢复的原厂插件
-          if (deps.pluginManager) {
-            for (const id of result.restoredPlugins) {
-              const rec = deps.pluginManager.getPlugin(id);
-              if (rec && !rec.enabled) {
-                await deps.pluginManager.enablePlugin(id).catch(() => undefined);
-              }
-            }
-          }
-          sendJson(res, 200, result);
-        } catch (err: unknown) {
-          throw new HttpError(400, err instanceof Error ? err.message : "恢复原厂插件失败");
-        }
-        return;
-      }
-
-      if (method === "GET" && pathname === "/api/maintenance/backups") {
-        sendJson(res, 200, { backupsDir: profile.backupsDir, backups: await listBackups(profile) });
-        return;
-      }
-
-      if (method === "POST" && pathname === "/api/maintenance/backups") {
-        const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-        try {
-          const created = await createBackup(profile, {
-            categories: parseCategoryList(body["categories"]),
-            includeEncryptedCredentials: body["includeEncryptedCredentials"] === true,
-            passphrase: typeof body["passphrase"] === "string" ? body["passphrase"] : undefined
-          });
-          sendJson(res, 200, created);
-        } catch (err: unknown) {
-          throw new HttpError(400, err instanceof Error ? err.message : "创建备份失败");
-        }
-        return;
-      }
-
-      if (method === "POST" && pathname === "/api/maintenance/backups/preview") {
-        const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-        const backupPath = typeof body["backupPath"] === "string" ? body["backupPath"].trim() : "";
-        if (!backupPath) throw new HttpError(400, "缺少 backupPath");
-        sendJson(
-          res,
-          200,
-          await previewRestore(profile, backupPath, {
-            categories: parseCategoryList(body["categories"])
-          })
-        );
-        return;
-      }
-
-      if (method === "POST" && pathname === "/api/maintenance/backups/restore") {
-        const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-        const backupPath = typeof body["backupPath"] === "string" ? body["backupPath"].trim() : "";
-        if (!backupPath) throw new HttpError(400, "缺少 backupPath");
-        const rawStrategy = body["conflictStrategy"];
-        const conflictStrategy: RestoreConflictStrategy =
-          rawStrategy === "skip" || rawStrategy === "rename" ? rawStrategy : "overwrite";
-        const result = await restoreBackup(profile, backupPath, {
-          categories: parseCategoryList(body["categories"]),
-          conflictStrategy,
-          restoreCredentials: body["restoreCredentials"] === true,
-          passphrase: typeof body["passphrase"] === "string" ? body["passphrase"] : undefined
-        });
-        sendJson(res, result.ok ? 200 : 400, result);
-        return;
-      }
-
-      if (method === "POST" && pathname === "/api/maintenance/clean") {
-        const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-        const categories = parseCategoryList(body["categories"]);
-        if (!categories || categories.length === 0) {
-          throw new HttpError(400, "请至少选择一个清理分类");
-        }
-        sendJson(res, 200, await cleanCategories(profile, categories));
-        return;
-      }
-
-      if (method === "POST" && pathname === "/api/maintenance/reset/preview") {
-        const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-        const level = body["level"];
-        if (level !== "factory-plugins" && level !== "default-settings" && level !== "full-reset") {
-          throw new HttpError(400, "level 仅支持 factory-plugins | default-settings | full-reset");
-        }
-        sendJson(
-          res,
-          200,
-          await previewFactoryReset(profile, {
-            level: level as FactoryResetLevel,
-            clearSessions: body["clearSessions"] === true,
-            clearCredentials: body["clearCredentials"] === true,
-            clearArtifacts: body["clearArtifacts"] === true
-          })
-        );
-        return;
-      }
-
-      if (method === "POST" && pathname === "/api/maintenance/reset/execute") {
-        const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-        const level = body["level"];
-        if (level !== "factory-plugins" && level !== "default-settings" && level !== "full-reset") {
-          throw new HttpError(400, "level 仅支持 factory-plugins | default-settings | full-reset");
-        }
-        const result = await executeFactoryReset(profile, {
-          level: level as FactoryResetLevel,
-          confirm: body["confirm"] === true,
-          backupFirst: body["backupFirst"] === true,
-          clearSessions: body["clearSessions"] === true,
-          clearCredentials: body["clearCredentials"] === true,
-          clearArtifacts: body["clearArtifacts"] === true
-        });
-        sendJson(res, result.ok ? 200 : 400, result);
-        return;
-      }
+    if (await handleMaintenanceRoute(req, res, method, pathname, deps)) {
+      return;
     }
 
     // 业务插件通过 WebServerService.registerRoute 注册的扩展路由（已过 Bearer + Origin/Host 鉴权）
@@ -909,209 +690,7 @@ export function createWebApiHandler(
       return;
     }
 
-    if (method === "GET" && pathname === "/api/models") {
-      const switcher = deps.modelSwitcher;
-      const current = switcher?.getCurrentModel();
-      const presets = (switcher?.listEntries() ?? []).map((entry) => {
-        const primaryEnv = entry.envNames[0];
-        const maskedKey = primaryEnv ? switcher?.getMaskedApiKey?.(primaryEnv) : undefined;
-        return {
-          ...entry,
-          ...(maskedKey ? { maskedKey } : {})
-        };
-      });
-      const activeEntry = presets.find((e) => e.active);
-      sendJson(res, 200, {
-        current: current
-          ? {
-              name: current.name,
-              thinkingLevel: current.thinkingLevel ?? null,
-              supportedThinkingLevels: activeEntry?.thinkingLevels ?? []
-            }
-          : null,
-        presets
-      });
-      return;
-    }
-
-    if (method === "GET" && pathname === "/api/models/providers") {
-      const switcher = requireService(deps.modelSwitcher, "模型管理");
-      sendJson(res, 200, {
-        providers: switcher.listProviders(),
-        active: switcher.getActiveSelection?.() ?? null,
-        configFiles: {
-          modelsPath: resolveModelsConfigPath() ?? null,
-          credentialsPath: resolveCredentialsPath() ?? null
-        }
-      });
-      return;
-    }
-
-    if (method === "POST" && pathname === "/api/models/providers") {
-      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-      const rawConfig = body["provider"] !== undefined ? asRecord(body["provider"]) : body;
-      const clearApiKey = body["clearApiKey"] === true;
-      const rawApiKey = body["apiKey"];
-      if (rawApiKey !== undefined && typeof rawApiKey !== "string") {
-        throw new HttpError(400, "apiKey 必须是字符串");
-      }
-      let apiKey: string | null | undefined;
-      if (clearApiKey) {
-        apiKey = null;
-      } else if (typeof rawApiKey === "string" && rawApiKey.trim() !== "") {
-        apiKey = rawApiKey.trim();
-      }
-      let providerConfig;
-      try {
-        providerConfig = normalizeModelProviderConfig(rawConfig);
-      } catch (err: unknown) {
-        throw new HttpError(400, err instanceof Error ? err.message : "提供商配置非法");
-      }
-      const switcher = requireService(deps.modelSwitcher, "模型管理");
-      try {
-        const summary = switcher.upsertProvider(providerConfig, apiKey);
-        sendJson(res, 200, { provider: summary });
-      } catch (err: unknown) {
-        throw new HttpError(400, err instanceof Error ? err.message : "保存提供商失败");
-      }
-      return;
-    }
-
-    if (method === "DELETE" && pathname.startsWith("/api/models/providers/")) {
-      const rawId = decodeURIComponent(pathname.slice("/api/models/providers/".length));
-      if (!/^[a-z][a-z0-9-]*$/.test(rawId)) {
-        throw new HttpError(400, "非法的提供商 id");
-      }
-      assertIdle();
-      const switcher = requireService(deps.modelSwitcher, "模型管理");
-      const changed = switcher.deleteProvider(rawId);
-      const provider = switcher.listProviders().find((item) => item.id === rawId) ?? null;
-      sendJson(res, 200, { deleted: changed, provider });
-      return;
-    }
-
-    if (method === "POST" && pathname === "/api/models/discover") {
-      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-      const providerId =
-        typeof body["providerId"] === "string" && body["providerId"].trim() !== ""
-          ? body["providerId"].trim()
-          : undefined;
-      const baseUrl =
-        typeof body["baseUrl"] === "string" && body["baseUrl"].trim() !== ""
-          ? body["baseUrl"].trim()
-          : undefined;
-      if (!providerId && !baseUrl) {
-        throw new HttpError(400, "providerId 与 baseUrl 至少提供一个");
-      }
-      const apiRaw = body["api"];
-      if (apiRaw !== undefined && !isModelApiProtocol(apiRaw)) {
-        throw new HttpError(400, "api 仅支持 openai-completions | anthropic-messages | google-generative-ai");
-      }
-      const apiKeyRaw = body["apiKey"];
-      if (apiKeyRaw !== undefined && typeof apiKeyRaw !== "string") {
-        throw new HttpError(400, "apiKey 必须是字符串");
-      }
-      let headers: Record<string, string> | undefined;
-      if (body["headers"] !== undefined) {
-        const headersRecord = asRecord(body["headers"]);
-        headers = {};
-        for (const [key, value] of Object.entries(headersRecord)) {
-          if (typeof value !== "string") {
-            throw new HttpError(400, `headers['${key}'] 必须是字符串`);
-          }
-          headers[key] = value;
-        }
-      }
-      const switcher = requireService(deps.modelSwitcher, "模型管理");
-      try {
-        const models = await switcher.discoverModels({
-          ...(providerId !== undefined ? { providerId } : {}),
-          ...(baseUrl !== undefined ? { baseUrl } : {}),
-          ...(apiRaw !== undefined ? { api: apiRaw as ModelApiProtocol } : {}),
-          ...(typeof apiKeyRaw === "string" ? { apiKey: apiKeyRaw } : {}),
-          ...(headers !== undefined ? { headers } : {})
-        });
-        sendJson(res, 200, { models, total: models.length });
-      } catch (err: unknown) {
-        throw new HttpError(400, err instanceof Error ? err.message : "模型探测失败");
-      }
-      return;
-    }
-
-    if (method === "POST" && pathname === "/api/models/switch") {
-      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-      const presetId = body["presetId"];
-      if (typeof presetId !== "string" || presetId.trim() === "") {
-        throw new HttpError(400, "presetId 必须是非空字符串");
-      }
-      assertIdle();
-      const switcher = requireService(deps.modelSwitcher, "模型切换");
-      try {
-        const result = switcher.switchModel(presetId);
-        sendJson(res, 200, {
-          switched: true,
-          current: {
-            name: result.provider.name,
-            thinkingLevel: result.provider.thinkingLevel ?? null,
-            entry: result.entry
-          }
-        });
-      } catch (err: unknown) {
-        throw new HttpError(400, err instanceof Error ? err.message : "模型切换失败");
-      }
-      return;
-    }
-
-    if (method === "POST" && pathname === "/api/models/key") {
-      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-      const envName = body["envName"];
-      const apiKey = body["apiKey"];
-      if (typeof envName !== "string" || envName.trim() === "") {
-        throw new HttpError(400, "envName 必须是非空字符串");
-      }
-      if (typeof apiKey !== "string" || apiKey.trim() === "") {
-        throw new HttpError(400, "apiKey 必须是非空字符串");
-      }
-      const switcher = requireService(deps.modelSwitcher, "模型切换");
-      const allowedEnvNames = new Set(switcher.listEntries().flatMap((e) => e.envNames));
-      if (!allowedEnvNames.has(envName)) {
-        throw new HttpError(400, `未知或不允许配置的环境变量 '${envName}'`);
-      }
-      const setKey = requireService(switcher.setApiKey?.bind(switcher), "API Key 配置");
-      try {
-        const result = setKey(envName, apiKey.trim());
-        sendJson(res, 200, {
-          updatedEnvName: result.updatedEnvName,
-          reloadedActive: result.reloadedActive,
-          maskedKey: switcher.getMaskedApiKey?.(result.updatedEnvName) ?? null
-        });
-      } catch (err: unknown) {
-        throw new HttpError(400, err instanceof Error ? err.message : "API Key 配置失败");
-      }
-      return;
-    }
-
-    if (method === "POST" && pathname === "/api/models/thinking") {
-      const body = asRecord(await readJsonBody(req, deps.maxBodyBytes));
-      const rawLevel = body["level"];
-      if (rawLevel !== undefined && rawLevel !== null && !isThinkingLevel(rawLevel)) {
-        throw new HttpError(400, "level 仅支持 null | enabled | disabled | low | medium | high | max");
-      }
-      assertIdle();
-      const switcher = requireService(deps.modelSwitcher, "模型切换");
-      const active = switcher.listEntries().find((e) => e.active);
-      if (!active) {
-        throw new HttpError(400, "当前未找到活跃模型预设");
-      }
-      try {
-        const resSwitch = switcher.switchModel(active.id, rawLevel ?? null);
-        sendJson(res, 200, {
-          thinkingLevel: resSwitch.provider.thinkingLevel ?? null,
-          current: { name: resSwitch.provider.name }
-        });
-      } catch (err: unknown) {
-        throw new HttpError(400, err instanceof Error ? err.message : "思考强度切换失败");
-      }
+    if (await handleModelsRoute(req, res, method, pathname, deps, assertIdle)) {
       return;
     }
 

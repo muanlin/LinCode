@@ -40,8 +40,6 @@ import type { StagedAttachmentView } from "./image-paste.ts";
 import {
   BUSY_TICK_MS,
   PERMISSION_MENU_OPTIONS,
-  PULSE_GLYPHS,
-  computePulseLevels,
   formatArgsPreview,
   formatModelDisplayName,
   sliceTailByWidth,
@@ -67,6 +65,8 @@ import {
   type TurnStatsSnapshot,
   type TurnSummary
 } from "./renderer-types.ts";
+import { resolveInputCursorHit, resolveTranscriptPointHit, resolveTuiHitTest } from "./hit-test.ts";
+import { buildBusyPulseBar as buildBusyPulseBarView, buildPromptDockLines as buildPromptDockLinesView } from "./render-dock.ts";
 import { renderRightSidebar, type SubagentSidebarSnapshot } from "./render-sidebar.ts";
 import {
   renderCenteredModal,
@@ -403,42 +403,11 @@ export class TuiRenderer {
   }
 
   hitTestInputCursor(x: number, y: number): number | undefined {
-    const input = this.lastInputHitbox;
-    if (!input || input.inputRows.length === 0) {
-      return undefined;
-    }
-    const targetCol = Math.max(0, x - input.textStartCol);
-    const row =
-      input.inputRows[
-        Math.max(0, Math.min(y - input.top - input.inputRowStartOffset, input.inputRows.length - 1))
-      ];
-    let widthAcc = 0;
-    let cursorIndex = row?.start ?? 0;
-    for (const ch of row?.text ?? "") {
-      const cw = ch === "\t" ? 2 : displayWidth(ch);
-      if (widthAcc + cw / 2 > targetCol) {
-        break;
-      }
-      widthAcc += cw;
-      cursorIndex += ch.length;
-    }
-    return cursorIndex;
+    return resolveInputCursorHit(x, y, this.lastInputHitbox);
   }
 
   hitTestTranscriptPoint(x: number, y: number): { line: number; col: number } | undefined {
-    const area = this.lastTranscriptArea;
-    if (!area || this.lastRenderedTranscriptLines.length === 0) {
-      return undefined;
-    }
-    if (y < area.startRow || y > area.endRow || x < 1 || x > area.startCol + area.maxCols) {
-      return undefined;
-    }
-    const absLine = Math.max(
-      0,
-      Math.min(this.lastRenderedTranscriptLines.length - 1, area.startIdx + (y - area.startRow))
-    );
-    const col = Math.max(0, Math.min(area.maxCols, x - area.startCol));
-    return { line: absLine, col };
+    return resolveTranscriptPointHit(x, y, this.lastTranscriptArea, this.lastRenderedTranscriptLines);
   }
 
   setTranscriptSelection(
@@ -660,209 +629,18 @@ export class TuiRenderer {
   }
 
   hitTest(x: number, y: number): HitTestResult {
-    const modal = this.lastModalHitbox;
-    if (modal) {
-      if (
-        modal.backLeft !== undefined &&
-        modal.backRight !== undefined &&
-        y === modal.closeRow &&
-        x >= modal.backLeft &&
-        x <= modal.backRight
-      ) {
-        return { target: "modal_back" };
-      }
-      if (y === modal.closeRow && x >= modal.closeLeft && x <= modal.closeRight) {
-        return { target: "modal_close" };
-      }
-      for (const act of modal.actions) {
-        if (y === act.row && x >= act.left && x <= act.right) {
-          return { target: "modal_action", key: act.key };
-        }
-      }
-      if (
-        x >= modal.left &&
-        x < modal.left + modal.width &&
-        y >= modal.top &&
-        y < modal.top + modal.height
-      ) {
-        const relRow = y - modal.itemStartRow;
-        if (relRow >= 0 && relRow < modal.visibleItems.length) {
-          const index = modal.startIdx + relRow;
-          const item = modal.visibleItems[relRow]!;
-          return { target: "modal_item", index, item };
-        }
-        return { target: "modal_box" };
-      }
-      return { target: "outside" };
-    }
-
-    const permPopup = this.lastPermPopupHitbox;
-    if (
-      permPopup &&
-      x >= permPopup.left &&
-      x < permPopup.left + permPopup.width &&
-      y >= permPopup.top &&
-      y < permPopup.top + permPopup.height
-    ) {
-      const relRow = y - permPopup.itemStartRow;
-      if (relRow >= 0) {
-        const index = Math.floor(relRow / permPopup.rowsPerItem);
-        const opt = permPopup.options[index];
-        if (opt) {
-          return { target: "perm_item", index, mode: opt.mode };
-        }
-      }
-      return { target: "perm_box" };
-    }
-
-    const popup = this.lastPopupHitbox;
-    if (
-      popup &&
-      x >= popup.left &&
-      x < popup.left + popup.width &&
-      y >= popup.top &&
-      y < popup.top + popup.height
-    ) {
-      const relRow = y - popup.itemStartRow;
-      if (relRow >= 0 && relRow < popup.visibleItems.length) {
-        const index = popup.startIdx + relRow;
-        const item = popup.visibleItems[relRow]!;
-        return { target: "popup_item", index, item };
-      }
-      return { target: "popup_box" };
-    }
-
-    const dock = this.lastPromptDockHitbox;
-    if (
-      dock &&
-      x >= dock.left &&
-      x < dock.left + dock.width &&
-      y >= dock.top &&
-      y < dock.top + dock.height
-    ) {
-      const optHit = dock.optionRows.find((r) => r.row === y);
-      if (optHit) {
-        return { target: "prompt_dock_item", index: optHit.index };
-      }
-      return { target: "prompt_dock_box" };
-    }
-
-    const input = this.lastInputHitbox;
-    if (
-      input &&
-      x >= input.left &&
-      x < input.left + input.width &&
-      y >= input.top &&
-      y < input.top + input.height
-    ) {
-      if (input.attachmentChips) {
-        for (const chip of input.attachmentChips) {
-          if (y === chip.row && x >= chip.left && x <= chip.right) {
-            if (x >= chip.removeLeft && x <= chip.removeRight) {
-              return { target: "input_attachment_remove", index: chip.index };
-            }
-            return { target: "input_attachment_preview", index: chip.index };
-          }
-        }
-      }
-      if (
-        input.permRow !== undefined &&
-        input.permLeft !== undefined &&
-        input.permRight !== undefined &&
-        y === input.permRow &&
-        x >= input.permLeft &&
-        x <= input.permRight
-      ) {
-        return { target: "input_permission" };
-      }
-      if (
-        input.thinkingRow !== undefined &&
-        input.thinkingLeft !== undefined &&
-        input.thinkingRight !== undefined &&
-        y === input.thinkingRow &&
-        x >= input.thinkingLeft &&
-        x <= input.thinkingRight
-      ) {
-        return { target: "input_thinking" };
-      }
-      const targetCol = Math.max(0, x - input.textStartCol);
-      let widthAcc = 0;
-      const row =
-        input.inputRows[
-          Math.max(0, Math.min(y - input.top - input.inputRowStartOffset, input.inputRows.length - 1))
-        ];
-      let cursorIndex = row?.start ?? 0;
-      for (const ch of row?.text ?? "") {
-        const cw = ch === "\t" ? 2 : displayWidth(ch);
-        if (widthAcc + cw / 2 > targetCol) {
-          break;
-        }
-        widthAcc += cw;
-        cursorIndex += ch.length;
-      }
-      return { target: "input", cursorIndex };
-    }
-
-    const sidebar = this.lastSidebarHitbox;
-    if (
-      sidebar &&
-      x >= sidebar.left &&
-      x < sidebar.left + sidebar.width &&
-      y >= sidebar.top &&
-      y < sidebar.top + sidebar.height
-    ) {
-      const fileHit = sidebar.fileRows.find((f) => f.row === y);
-      if (fileHit) {
-        return { target: "sidebar_file", index: fileHit.index, path: fileHit.path };
-      }
-      if (
-        sidebar.diffStartRow !== undefined &&
-        sidebar.diffEndRow !== undefined &&
-        y >= sidebar.diffStartRow &&
-        y <= sidebar.diffEndRow
-      ) {
-        return { target: "sidebar_diff" };
-      }
-      return { target: "sidebar_box" };
-    }
-
-    for (const header of this.lastTranscriptReasoningHitboxes) {
-      if (y === header.row && x >= header.left && x <= header.right) {
-        return { target: "transcript_reasoning", entryIndex: header.entryIndex };
-      }
-    }
-
-    for (const groupHit of this.lastTranscriptToolGroupHitboxes) {
-      if (
-        y === groupHit.row &&
-        x >= groupHit.left &&
-        x <= groupHit.right
-      ) {
-        return { target: "transcript_tool_group", groupId: groupHit.groupId };
-      }
-    }
-
-    for (const toolHit of this.lastTranscriptToolHitboxes) {
-      if (
-        y >= toolHit.startRow &&
-        y <= toolHit.endRow &&
-        x >= toolHit.left &&
-        x <= toolHit.right
-      ) {
-        return { target: "transcript_tool", callId: toolHit.callId };
-      }
-    }
-
-    if (
-      this.lastJumpLatestHitbox &&
-      y === this.lastJumpLatestHitbox.row &&
-      x >= this.lastJumpLatestHitbox.left &&
-      x <= this.lastJumpLatestHitbox.right
-    ) {
-      return { target: "jump_latest" };
-    }
-
-    return { target: "outside" };
+    return resolveTuiHitTest(x, y, {
+      modal: this.lastModalHitbox,
+      permPopup: this.lastPermPopupHitbox,
+      popup: this.lastPopupHitbox,
+      dock: this.lastPromptDockHitbox,
+      input: this.lastInputHitbox,
+      sidebar: this.lastSidebarHitbox,
+      reasoningHitboxes: this.lastTranscriptReasoningHitboxes,
+      toolGroupHitboxes: this.lastTranscriptToolGroupHitboxes,
+      toolHitboxes: this.lastTranscriptToolHitboxes,
+      jumpLatest: this.lastJumpLatestHitbox
+    });
   }
 
   scrollBy(deltaLines: number): void {
@@ -963,12 +741,24 @@ export class TuiRenderer {
     this.spinnerTimer.unref?.();
   }
 
-  /** 单步模型调用结束：累加本回合 token（回合结束时以汇总 usage 为准校正） */
-  onStepEnd(usage?: { totalTokens: number } | undefined): void {
-    if (!usage || !this.turnStats || this.turnStats.status !== "running") {
-      return;
+  /** 单步模型调用结束：累加本回合 token 并记录消息语义阶段 */
+  onStepEnd(
+    usage?: { totalTokens: number } | undefined,
+    phase?: "commentary" | "final_answer" | undefined
+  ): void {
+    if (usage && this.turnStats && this.turnStats.status === "running") {
+      this.turnStats.tokens += Math.max(0, usage.totalTokens);
     }
-    this.turnStats.tokens += Math.max(0, usage.totalTokens);
+    if (phase && this.out.isTTY) {
+      for (let i = this.entries.length - 1; i >= 0; i--) {
+        const entry = this.entries[i];
+        if (entry?.kind === "assistant") {
+          entry.phase = phase;
+          this.renderViewport(true);
+          break;
+        }
+      }
+    }
   }
 
   /**
@@ -1099,9 +889,16 @@ export class TuiRenderer {
     this.renderViewport();
   }
 
-  onToolStart(callId: string, name: string, rawArguments?: string): void {
+  onToolStart(
+    callId: string,
+    name: string,
+    rawArguments?: string,
+    display?: { title?: string; subtitle?: string }
+  ): void {
     this.removeThinkingEntry();
-    this.busyLabel = `Running ${name}...`;
+    const displayTitle = display?.title?.trim() || undefined;
+    const displaySubtitle = display?.subtitle?.trim() || undefined;
+    this.busyLabel = `Running ${displayTitle ?? name}...`;
     if (
       !this.out.isTTY &&
       (this.hasStreamedTextInSegment || this.hasStreamedReasoningInSegment)
@@ -1114,9 +911,11 @@ export class TuiRenderer {
     const argsPreview = formatArgsPreview(rawArguments);
 
     if (!this.out.isTTY) {
-      const header = argsPreview
-        ? `${this.style.cyan(name)}${this.style.dim(`(${argsPreview})`)}`
-        : this.style.cyan(name);
+      const label = displayTitle ?? name;
+      const tail = displaySubtitle ?? argsPreview;
+      const header = tail
+        ? `${this.style.cyan(label)}${this.style.dim(`(${tail})`)}`
+        : this.style.cyan(label);
       this.out.write(`  ${this.style.gray("╭─")} ${this.style.cyan("⚙")} ${header}\n`);
       return;
     }
@@ -1127,9 +926,35 @@ export class TuiRenderer {
       name,
       argsPreview,
       rawArguments,
+      ...(displayTitle ? { displayTitle } : {}),
+      ...(displaySubtitle ? { displaySubtitle } : {}),
       status: "running"
     });
     this.renderViewport();
+  }
+
+  onToolProgress(
+    callId: string,
+    stage: string | undefined,
+    message: string,
+    percent?: number
+  ): void {
+    const cleanMsg = message.replace(/\s+/g, " ").trim();
+    if (!cleanMsg) return;
+    const pct = typeof percent === "number" && Number.isFinite(percent) ? ` (${Math.round(percent)}%)` : "";
+    const text = `${stage ? `[${stage}] ` : ""}${cleanMsg}${pct}`;
+    this.busyLabel = text;
+    if (!this.out.isTTY) {
+      return;
+    }
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      const entry = this.entries[i];
+      if (entry && entry.kind === "tool" && entry.callId === callId && entry.status === "running") {
+        entry.progressText = text;
+        this.renderViewport(true);
+        break;
+      }
+    }
   }
 
   onToolEnd(
@@ -1137,13 +962,16 @@ export class TuiRenderer {
     name: string,
     ok: boolean,
     outputPreview?: string,
-    fullOutput?: string
+    fullOutput?: string,
+    errorSummary?: string,
+    display?: { summary?: string }
   ): void {
     const startMs = this.toolStarts.get(callId);
     this.toolStarts.delete(callId);
     const elapsedMs = startMs !== undefined ? Date.now() - startMs : undefined;
     const rawFull = fullOutput ?? outputPreview ?? "";
-    const compact = (outputPreview ?? rawFull).replace(/\r?\n/g, " ⏎ ").trim();
+    const preferredErr = !ok ? (errorSummary?.trim() || display?.summary?.trim()) : undefined;
+    const compact = (preferredErr ?? outputPreview ?? rawFull).replace(/\r?\n/g, " ⏎ ").trim();
     const preview =
       compact.length > 72 ? `${compact.slice(0, 69)}...` : compact || (ok ? "done" : "failed");
 
@@ -1162,6 +990,7 @@ export class TuiRenderer {
         entry.status = ok ? "ok" : "error";
         entry.resultPreview = preview;
         entry.fullOutput = rawFull;
+        entry.progressText = undefined;
         entry.collapsed = true;
         if (elapsedMs !== undefined) {
           entry.elapsedMs = elapsedMs;
@@ -1830,122 +1659,18 @@ export class TuiRenderer {
     cursorRelRow?: number | undefined;
     cursorColOffset?: number | undefined;
   } {
-    const s = this.style;
-    const innerW = Math.max(20, cardW - 3);
-    const barColor = state.kind === "approval" ? "38;5;214" : this.themeBarCode();
-    const lines: string[] = [s.cardHalfTop(innerW, barColor)];
-    const optionRelRows: Array<{ relRow: number; index: number }> = [];
-    let cursorRelRow: number | undefined;
-    let cursorColOffset: number | undefined;
-
-    const pushRow = (content: string): number => {
-      const relRow = lines.length;
-      lines.push(s.cardRow(barColor, ` ${truncateByDisplayWidth(content, innerW - 1)}`, innerW));
-      return relRow;
-    };
-
-    pushRow(state.kind === "approval" ? s.yellow(state.header) : s.muted(state.header));
-    pushRow("");
-    pushRow(s.bold(s.brightWhite(state.prompt)));
-
-    if (state.detailLines && state.detailLines.length > 0) {
-      const maxDetails = Math.max(2, Math.min(6, Math.floor(totalRows / 4)));
-      for (const dl of state.detailLines.slice(0, maxDetails)) {
-        if (dl.startsWith("+") && !dl.startsWith("+++")) {
-          pushRow(s.green(dl));
-        } else if (dl.startsWith("-") && !dl.startsWith("---")) {
-          pushRow(s.red(dl));
-        } else {
-          pushRow(s.dim(dl));
-        }
-      }
-    }
-
-    pushRow("");
-    const maxOptionSlots = Math.max(2, Math.floor(Math.max(4, totalRows - 10) / 2));
-    let startOptIdx = 0;
-    let endOptIdx = state.options.length;
-    if (state.options.length > maxOptionSlots) {
-      startOptIdx = Math.max(
-        0,
-        Math.min(
-          state.options.length - maxOptionSlots,
-          state.selectedIndex - Math.floor(maxOptionSlots / 2)
-        )
-      );
-      endOptIdx = Math.min(state.options.length, startOptIdx + maxOptionSlots);
-    }
-
-    if (startOptIdx > 0) {
-      pushRow(s.dim(`  ↑ 还有 ${startOptIdx} 项`));
-    }
-
-    for (let idx = startOptIdx; idx < endOptIdx; idx++) {
-      const opt = state.options[idx]!;
-      const selected = idx === state.selectedIndex;
-      const numPrefix = `${idx + 1}. `;
-      const checkPrefix = state.multiple && !opt.isCustom ? (opt.checked ? "[✓] " : "[ ] ") : "";
-      const labelStyled = selected
-        ? s.bold(this.themeText(`${numPrefix}${checkPrefix}${opt.label}`))
-        : `${s.dim(numPrefix)}${checkPrefix}${s.brightWhite(opt.label)}`;
-      const optRow = pushRow(labelStyled);
-      optionRelRows.push({ relRow: optRow, index: idx });
-
-      if (opt.isCustom && selected && state.isEditingCustom) {
-        const typed = state.customText ?? "";
-        const cursor = Math.max(0, Math.min(typed.length, state.customCursor ?? typed.length));
-        const availW = Math.max(10, innerW - 7);
-        const beforeCursor = typed.slice(0, cursor);
-        const visibleBefore = sliceTailByWidth(beforeCursor, availW);
-        const visibleAfter = truncatePlain(
-          typed.slice(cursor),
-          Math.max(0, availW - displayWidth(visibleBefore))
-        );
-        const customLine = `   ${s.cyan(">")} ${s.brightWhite(visibleBefore + visibleAfter)}`;
-        cursorRelRow = pushRow(customLine);
-        cursorColOffset = 3 + displayWidth(`   > ${visibleBefore}`);
-      } else if (opt.description) {
-        pushRow(`   ${s.muted(opt.description)}`);
-      }
-    }
-
-    if (endOptIdx < state.options.length) {
-      pushRow(s.dim(`  ↓ 还有 ${state.options.length - endOptIdx} 项`));
-    }
-
-    pushRow("");
-    pushRow(this.formatDockFooterHint(state.footerHint));
-    lines.push(s.cardHalfBottom(innerW, barColor));
-    return { lines, optionRelRows, cursorRelRow, cursorColOffset };
+    return buildPromptDockLinesView({
+      style: this.style,
+      cardW,
+      state,
+      totalRows,
+      themeBarCode: this.themeBarCode(),
+      themeText: (text) => this.themeText(text)
+    });
   }
 
-  private formatDockFooterHint(hint: string): string {
-    const s = this.style;
-    return hint
-      .split("  ")
-      .map((part) => {
-        const spaceIdx = part.indexOf(" ");
-        if (spaceIdx === -1) {
-          return s.dim(part);
-        }
-        const keyPart = part.slice(0, spaceIdx);
-        const descPart = part.slice(spaceIdx + 1);
-        return `${s.brightWhite(keyPart)} ${s.dim(descPart)}`;
-      })
-      .join("  ");
-  }
-
-  /** 往返律动方块：头部大方块，尾迹体积递减，空槽灰点 */
   private buildBusyPulseBar(): string {
-    return computePulseLevels(this.spinnerFrame)
-      .map((level) => {
-        const glyph = PULSE_GLYPHS[level] ?? PULSE_GLYPHS[0];
-        if (level === 0) {
-          return this.style.gray(glyph);
-        }
-        return level === 3 ? this.style.bold(this.themeText(glyph)) : this.themeText(glyph);
-      })
-      .join("");
+    return buildBusyPulseBarView(this.style, this.spinnerFrame, (text) => this.themeText(text));
   }
 
   private composeDiffFrame(

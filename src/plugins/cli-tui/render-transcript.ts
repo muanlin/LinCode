@@ -548,12 +548,14 @@ export function buildTranscriptLinesWithMeta(params: {
     }
 
     const resolved = resolveToolDisplay(entry);
-    const header = resolved.headerArgs
-      ? `${s.cyan(entry.name)}${s.dim(`(${resolved.headerArgs})`)}`
-      : s.cyan(entry.name);
+    const titleText = entry.displayTitle ?? entry.name;
+    const subtitleText = entry.displaySubtitle ?? resolved.headerArgs;
+    const header = subtitleText
+      ? `${s.cyan(titleText)}${s.dim(`(${subtitleText})`)}`
+      : s.cyan(titleText);
     lines.push(`  ${s.gray("╭─")} ${s.cyan("⚙")} ${header}`);
     if (entry.status === "running") {
-      lines.push(`  ${s.gray("╰─")} ${s.yellow("⟳")} ${s.dim("running...")}`);
+      lines.push(`  ${s.gray("╰─")} ${s.yellow("⟳")} ${s.dim(entry.progressText || "running...")}`);
     } else {
       const icon = entry.status === "ok" ? s.green("✓") : s.red("✗");
       const elapsedText =
@@ -736,10 +738,12 @@ export function buildTranscriptLinesWithMeta(params: {
         break;
       }
       case "assistant": {
+        const isCommentary = entry.phase === "commentary";
         const rendered = renderMarkdownLines(entry.text, s, params.maxWidth - 3);
         for (let idx = 0; idx < rendered.length; idx++) {
-          const prefix = idx === 0 ? `${s.accent("◆")} ` : "  ";
-          lines.push(prefix + rendered[idx]!);
+          const prefix = idx === 0 ? (isCommentary ? `${s.dim("◇")} ` : `${s.accent("◆")} `) : "  ";
+          const body = isCommentary ? s.dim(rendered[idx]!) : rendered[idx]!;
+          lines.push(prefix + body);
         }
         break;
       }

@@ -1,5 +1,5 @@
 /**
- * LinCode - Agent 能力扩展服务契约：模型切换、上下文压缩、任务计划、轨迹、子代理与 RAG
+ * LinCode - Agent 能力扩展服务契约：模型切换、上下文压缩、任务计划、轨迹与子代理
  */
 
 import { defineServiceKey, type Disposer } from "../plugin.ts";
@@ -277,37 +277,6 @@ export interface SubagentService {
   getBudgetSnapshot?(): SubagentBudgetSnapshot;
   registerBackend(backend: SubagentBackend): Disposer;
   listBackends(): readonly SubagentBackendInfo[];
-}
-
-export interface RagSearchHit {
-  path: string;
-  startLine: number;
-  endLine: number;
-  score: number;
-  snippet: string;
-  matchedTerms: readonly string[];
-}
-
-export type RagSearchMode = "hybrid" | "bm25" | "vector";
-
-export interface RagSearchOptions {
-  topK?: number | undefined;
-  pathPrefix?: string | undefined;
-  maxSnippetChars?: number | undefined;
-  mode?: RagSearchMode | undefined;
-}
-
-export interface RagIndexStats {
-  rootDir: string;
-  fileCount: number;
-  chunkCount: number;
-  indexedAt: string;
-}
-
-export interface RagService {
-  search(query: string, options?: RagSearchOptions): Promise<RagSearchHit[]>;
-  reindex(): Promise<RagIndexStats>;
-  getStats(): RagIndexStats;
 }
 
 /** 上下文窗口压力评估结果 */

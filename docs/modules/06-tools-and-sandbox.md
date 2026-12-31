@@ -70,6 +70,7 @@
 2. **执行前 Schema 校验**：非法参数在进入策略/审批前直接被 `schema-validator.ts` 拦截并返回结构化错误。
 3. **安全删除与包装器审计**：`delete_path` 对高危/未命中目录硬阻止；`run_command` 递归拆解 `cmd /c`、`powershell -Command`、`bash -c`、`env` 等包装器，防止绕过删除审计。
 4. **后台任务可观测与可终止**：后台任务结束（完成 / 失败 / 被终止）时通过 `ShellJobRegistry.onFinished` 通知模型下一步；`list_jobs` / `job_output` / `wait_for_job` 始终只读，`kill_job` 与 `run_command` 同属 Build 工具，受权限策略与审批控制。
+5. **声明式展示契约与实时进度**：`ToolMetadata.presentation` 支持声明 `visibility`（`"primary" | "secondary" | "plumbing"`）、`category`、`label`、`targetKeys` 与 `formatStart` / `formatEnd` 钩子（异常隔离不影响主循环）；内置 `discover_tools` / `read_tool_output` / `update_plan` 标为 `"plumbing"`。长耗时工具可通过 `lincode/sdk` 导出的 `reportToolProgress({ stage, message, current, total, percent })` 上报实时进度（基于 `AsyncLocalStorage`，内置 250ms 节流与去重），经 `agent:tool:progress` 瞬态广播，不落盘 JSONL。
 
 ## 5. 局部验证命令
 

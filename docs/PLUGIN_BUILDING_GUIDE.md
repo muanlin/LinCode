@@ -128,7 +128,6 @@ npm run dev:tui
 | | `TaskPlanServiceKey` | `task.plan` | 维护当前任务步骤计划与文件变更 Diff |
 | | `TrajectoryServiceKey` | `agent.trajectory` | 查询结构化执行轨迹（Prompt/工具/审批/Token） |
 | | `SubagentServiceKey` | `agent.subagent` | 派生与管理内置或外部 CLI 子代理 |
-| | `RagServiceKey` | `rag.service` | 混合检索（BM25 + 向量）工作区代码与文档 |
 | **交互控制面** | `CommandRegistryKey`（别名 `CommandManagerKey`） | `command.registry` | 注册与执行斜杠命令（推荐带 `/` 前缀） |
 | | `DialogServiceKey` | `ui.dialog` | 在 TUI 中打开/更新搜索与详情弹窗 |
 | | `TuiLogoKey` | `ui.tui.logo` | 提供 TUI 欢迎页 Logo |
@@ -169,7 +168,8 @@ export const AcmeAuditKey = defineServiceKey<AcmeAuditService>("acme.audit");
 | `runtime:plugin:activated` / `dormant` / `unmounted` / `failed` | 内核插件状态迁移（仅内核派发，禁止插件伪造） | `{ pluginId, missingRequires?, error? }` |
 | `runtime:service:ready` / `disposing` / `disposed` | 单值服务上下线通知（驱动 `ctx.inject`） | `{ serviceId, ownerId }` |
 | `agent:turn:start` / `agent:turn:end` | 单轮对话开始与结束 | `{ userInput }` / `{ status, steps, toolCallsExecuted, usage?, endReason?, error? }` |
-| `agent:step:start` / `agent:step:end` | 模型调用步骤开始与结束 | `{ step }` / `{ step, usage? }` |
+| `agent:step:start` / `agent:step:end` | 模型调用步骤开始与结束 | `{ step }` / `{ step, usage?, phase? }` |
+| `agent:tool:start` / `agent:tool:progress` / `agent:tool:end` | 工具开始、瞬态进度与结束 | `{ callId, name, visibility?, category?, display? }` / `{ callId, stage?, message, percent? }` / `{ callId, name, ok, errorSummary?, display? }` |
 | `agent:reasoning:delta` / `agent:text:delta` | 模型推理增量与回答文本增量 | `{ delta, step }` / `{ delta, step }` |
 | `agent:artifact:created` | 工具产出结构化富产物（SVG/图片/JSON/表格/文件） | `{ callId, toolName, sessionId?, artifacts }` |
 | `agent:prompt:built` | 发送给模型前的 Prompt 摘要 | `{ step, messageCount, systemPrompts, toolNames }` |
@@ -179,6 +179,44 @@ export const AcmeAuditKey = defineServiceKey<AcmeAuditService>("acme.audit");
 | `mode:changed` / `permission:changed` / `model:switched` | 模式、权限或当前模型切换 | `{ mode }` / `{ permissionMode }` / `{ provider, presetId? }` |
 | `ui:approval:request` / `ui:question:request` | 交互审批与提问桥接事件 | `{ request, signal?, respond(...) }` |
 | `plugins:changed` / `subagent:progress` | 插件列表变化与子代理实时进度 | `{ action, pluginId? }` / `{ runId, role, status, message? }` |
+
+### 工具展示契约与长耗时进度上报
+
+业务插件可通过 `metadata.presentation` 声明工具在 Web UI 与 TUI 中的展示层级（`primary` / `secondary` / `plumbing`）、标题与默认折叠详情块，并在 `execute()` 内调用 `lincode/sdk` 导出的 `reportToolProgress()` 上报瞬态阶段进度（不写入 JSONL 历史）：
+
+```ts
+import { reportToolProgress } from "lincode/sdk";
+
+tools.register({
+  name: "acme_build",
+  description: "执行构建并实时上报进度",
+  metadata: {
+    presentation: {
+      visibility: "primary",
+      category: "workflow",
+      label: "执行构建",
+      targetKeys: ["target"],
+      formatStart(args) {
+        return {
+          title: "执行构建",
+          subtitle: String(args["target"] ?? ""),
+          detailBlocks: args["notes"]
+            ? [{ label: "构建说明", content: String(args["notes"]), defaultCollapsed: true }]
+            : undefined
+        };
+      },
+      formatEnd(_args, res) {
+        return res.ok ? { summary: "构建成功" } : undefined;
+      }
+    }
+  },
+  parameters: { type: "object", properties: { target: { type: "string" } } },
+  async execute(args) {
+    reportToolProgress({ stage: "编译", message: "正在打包产物", percent: 50 });
+    return `done: ${String(args["target"] ?? "")}`;
+  }
+});
+```
 
 ---
 
