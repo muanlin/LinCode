@@ -624,9 +624,18 @@ function renderAboutTab(titleEl, subEl, body) {
 
   body.append(hero);
 
+  const installModeLabelMap = {
+    sea: "单文件程序 (SEA)",
+    npm: "npm 包",
+    git: "Git 源码",
+    source: "源码目录"
+  };
   const envBox = el("div", "settings-card-list");
   envBox.append(
     makeRow("工作区", state.cwd || "未设置"),
+    ...(data?.installMode
+      ? [makeRow("安装方式", installModeLabelMap[data.installMode] || String(data.installMode))]
+      : []),
     makeRow("环境诊断", "", makeBtn("ui-btn small", "运行自检", () => {
       closeSettingsModal();
       void hooks.openDoctorModal();

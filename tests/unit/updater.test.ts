@@ -4,14 +4,17 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   applySeaBinaryUpdate,
   checkForUpdates,
+  detectInstallMode,
   resolveSeaAssetName,
+  runUpdate,
   sanitizeReleaseNotes
 } from "../../src/updater/index.ts";
 import { createUpdaterPlugin } from "../../src/plugins/updater.ts";
@@ -380,10 +383,11 @@ test("通用参数化更新器", async (t) => {
         });
       }
     };
+    const emptyDir = await mkdtemp(join(tmpdir(), "lincode-upd-src-"));
     const rt = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
     await rt.startAll([
       { plugin: fakeWeb },
-      { plugin: createUpdaterPlugin({ productName: "LinCode", currentVersion: "1.9.1", repo: "muanlin/LinCode" }) }
+      { plugin: createUpdaterPlugin({ productName: "LinCode", currentVersion: "1.9.1", repo: "muanlin/LinCode", projectRoot: emptyDir }) }
     ]);
     try {
       const res = await routes.get("POST lincode-updater/update-full")!.handler({
@@ -402,6 +406,109 @@ test("通用参数化更新器", async (t) => {
       assert.ok(progressEvents.some((e) => Array.isArray(e.steps) && e.steps.length === 5));
     } finally {
       await rt.shutdown();
+      await rm(emptyDir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("detectInstallMode 支持 sea/npm/git/source 且 git 模式在 status 中返回 canInstall=true", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-upd-mode-"));
+    try {
+      assert.equal(detectInstallMode(dir, true), "sea");
+      assert.equal(detectInstallMode(join(dir, "node_modules", "lincode"), false), "npm");
+      assert.equal(detectInstallMode(dir, false), "source");
+      await mkdir(join(dir, ".git"), { recursive: true });
+      assert.equal(detectInstallMode(dir, false), "git");
+
+      const routes = new Map<string, WebPluginRoute>();
+      const fakeWeb = {
+        id: "fake-web-git",
+        version: "1.0.0",
+        apiVersion: PLUGIN_API_VERSION,
+        provides: [WebServerServiceKey],
+        activate(ctx: import("../../src/contracts/plugin.ts").PluginContext) {
+          ctx.provide(WebServerServiceKey, {
+            getInfo: () => ({ url: "http://127.0.0.1:0", host: "127.0.0.1", port: 0, allowRemote: false, running: true, connectedClients: 0 }),
+            getAuthToken: () => "tok",
+            registerRoute(r: WebPluginRoute) {
+              routes.set(`${r.method} ${r.pluginId}/${r.subpath}`, r);
+              return () => { routes.delete(`${r.method} ${r.pluginId}/${r.subpath}`); };
+            }
+          });
+        }
+      };
+      const rt = new PluginRuntime(() => ({ info: () => {}, warn: () => {}, error: () => {} }));
+      await rt.startAll([
+        { plugin: fakeWeb },
+        { plugin: createUpdaterPlugin({ productName: "LinCode", currentVersion: "1.9.1", repo: "muanlin/LinCode", projectRoot: dir }) }
+      ]);
+      try {
+        const res = await routes.get("GET lincode-updater/status")!.handler({
+          method: "GET",
+          pathname: "/api/plugins/lincode-updater/status",
+          query: new URLSearchParams(),
+          body: undefined
+        });
+        const body = res.body as { installMode?: string; product?: { canInstall?: boolean } };
+        assert.equal(body.installMode, "git");
+        assert.equal(body.product?.canInstall, true);
+      } finally {
+        await rt.shutdown();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("runUpdate 在 git 模式下拒绝脏工作区并支持干净快进更新", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lincode-upd-git-"));
+    const bareDir = join(dir, "remote.git");
+    const cloneA = join(dir, "clone-a");
+    const cloneB = join(dir, "clone-b");
+    const git = (cwd: string, args: string[]) =>
+      execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], {
+        cwd,
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+
+    try {
+      git(dir, ["init", "--bare", bareDir]);
+      git(dir, ["clone", bareDir, cloneA]);
+      await writeFile(join(cloneA, "README.md"), "v1\n", "utf-8");
+      git(cloneA, ["add", "README.md"]);
+      git(cloneA, ["commit", "-m", "init"]);
+      git(cloneA, ["push", "-u", "origin", "HEAD"]);
+
+      git(dir, ["clone", bareDir, cloneB]);
+      await writeFile(join(cloneA, "README.md"), "v2\n", "utf-8");
+      git(cloneA, ["add", "README.md"]);
+      git(cloneA, ["commit", "-m", "v2"]);
+      git(cloneA, ["push"]);
+
+      // 脏工作区应被安全拒绝
+      await writeFile(join(cloneB, "dirty.txt"), "wip\n", "utf-8");
+      const dirtyRes = await runUpdate({ projectRoot: cloneB });
+      assert.equal(dirtyRes.ok, false);
+      assert.equal(dirtyRes.updated, false);
+      assert.equal(dirtyRes.installMode, "git");
+      assert.match(dirtyRes.message, /未提交改动/);
+      await rm(join(cloneB, "dirty.txt"), { force: true });
+
+      // 干净工作区应成功快进并上报进度步骤
+      const steps: string[] = [];
+      const okRes = await runUpdate({
+        projectRoot: cloneB,
+        onProgress: (ev) => steps.push(ev.stepId)
+      });
+      assert.equal(okRes.ok, true);
+      assert.equal(okRes.updated, true);
+      assert.equal(okRes.installMode, "git");
+      assert.equal((await readFile(join(cloneB, "README.md"), "utf-8")).trim(), "v2");
+      for (const expected of ["check", "download", "verify", "install", "restart"]) {
+        assert.ok(steps.includes(expected), `缺少进度步骤: ${expected}`);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });
