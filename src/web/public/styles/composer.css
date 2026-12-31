@@ -188,6 +188,7 @@ html[data-theme="light"] .input-card:focus-within {
   padding: 0 6px 0 4px;
   gap: 6px;
 }
+.model-ghost-btn.is-unconfigured .composer-model-name { color: var(--text-muted); font-weight: 400; }
 .composer-model-name { color: var(--text); font-weight: 500; font-size: 13px; }
 .composer-thinking-label { color: var(--text-muted); font-size: 13px; }
 .composer-perm-label { font-size: 13px; font-weight: 500; }

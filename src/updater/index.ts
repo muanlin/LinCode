@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import { isSeaRuntime } from "../core/sea-assets.ts";
+import { resolveLinCodePackageRoot } from "../core/package-root.ts";
 import { compareSemver, parseSemver } from "../core/semver.ts";
 import { APP_VERSION } from "../version.ts";
 import type {
@@ -86,7 +87,7 @@ export function resolveSeaAssetName(
 }
 
 export function detectInstallMode(
-  projectRoot = process.cwd(),
+  projectRoot = resolveLinCodePackageRoot(import.meta.url),
   isSea = isSeaRuntime()
 ): UpdaterInstallMode {
   if (isSea) return "sea";
@@ -411,6 +412,24 @@ function runNpmInstallAsync(pkgSpec: string, cwd: string): Promise<{ status: num
   });
 }
 
+function runGitCommandAsync(
+  args: readonly string[],
+  cwd: string
+): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn("git", [...args], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk: Buffer | string) => { stdout += String(chunk); });
+    child.stderr?.on("data", (chunk: Buffer | string) => { stderr += String(chunk); });
+    child.on("error", (err) => resolve({ status: 1, stdout, stderr: stderr || err.message }));
+    child.on("close", (code) => resolve({ status: code, stdout, stderr }));
+  });
+}
+
 export async function runUpdate(
   options: UpdaterHostConfig & {
     readonly target?: "full" | "rely" | undefined;
@@ -419,7 +438,7 @@ export async function runUpdate(
     readonly onProgress?: UpdaterProgressCallback | undefined;
   } = {}
 ): Promise<UpdaterRunSummary> {
-  const projectRoot = options.projectRoot ?? process.cwd();
+  const projectRoot = options.projectRoot ?? resolveLinCodePackageRoot(import.meta.url);
   const mode = detectInstallMode(projectRoot);
   const pkgName = options.packageName ?? "lincode";
 
@@ -476,11 +495,85 @@ export async function runUpdate(
       : { ok: false, updated: false, installMode: "npm", message: `npm 更新失败: ${(res.stderr || res.stdout || "").trim()}` };
   }
 
+  if (mode === "git") {
+    if (options.dryRun) {
+      return {
+        ok: true,
+        updated: false,
+        installMode: "git",
+        message: "[dry-run] 将检查工作区并执行: git fetch --tags && git pull --ff-only"
+      };
+    }
+    options.onProgress?.({ stepId: "check", phase: "正在检查 Git 工作区状态…" });
+    const statusRes = await runGitCommandAsync(["status", "--porcelain"], projectRoot);
+    if (statusRes.status !== 0) {
+      return {
+        ok: false,
+        updated: false,
+        installMode: "git",
+        message: `检查 Git 状态失败: ${(statusRes.stderr || statusRes.stdout || "").trim()}`
+      };
+    }
+    if (statusRes.stdout.trim() !== "") {
+      return {
+        ok: false,
+        updated: false,
+        installMode: "git",
+        message: "当前 Git 工作区存在未提交改动，无法自动更新；请先提交或暂存后再试"
+      };
+    }
+
+    const beforeHeadRes = await runGitCommandAsync(["rev-parse", "HEAD"], projectRoot);
+    const beforeHead = beforeHeadRes.status === 0 ? beforeHeadRes.stdout.trim() : "";
+
+    options.onProgress?.({ stepId: "download", phase: "正在拉取远端更新 (git fetch --tags)…", percent: 25 });
+    const fetchRes = await runGitCommandAsync(["fetch", "--tags"], projectRoot);
+    if (fetchRes.status !== 0) {
+      return {
+        ok: false,
+        updated: false,
+        installMode: "git",
+        message: `git fetch 失败: ${(fetchRes.stderr || fetchRes.stdout || "").trim()}`
+      };
+    }
+
+    options.onProgress?.({ stepId: "verify", phase: "正在检查当前分支是否可快进更新…", percent: 60 });
+    options.onProgress?.({ stepId: "install", phase: "正在快进更新源码 (git pull --ff-only)…", percent: 80 });
+    const pullRes = await runGitCommandAsync(["pull", "--ff-only"], projectRoot);
+    if (pullRes.status !== 0) {
+      return {
+        ok: false,
+        updated: false,
+        installMode: "git",
+        message: "无法自动快进更新（当前分支可能与远端分叉或未设置上游分支），请手动执行 git pull"
+      };
+    }
+
+    const afterHeadRes = await runGitCommandAsync(["rev-parse", "HEAD"], projectRoot);
+    const afterHead = afterHeadRes.status === 0 ? afterHeadRes.stdout.trim() : "";
+    if (beforeHead && afterHead && beforeHead === afterHead) {
+      return {
+        ok: true,
+        updated: false,
+        installMode: "git",
+        message: "当前 Git 分支已是最新"
+      };
+    }
+
+    options.onProgress?.({ stepId: "restart", phase: "源码更新完成，准备重启生效…", percent: 100 });
+    return {
+      ok: true,
+      updated: true,
+      installMode: "git",
+      message: "已通过 git pull --ff-only 更新源码，重启后生效"
+    };
+  }
+
   return {
     ok: true,
     updated: false,
     installMode: mode,
-    message: mode === "git" ? "当前为 Git 源码模式，请执行: git pull" : `当前为源码模式，请通过 git pull 或 npm install -g ${pkgName}@latest 更新`
+    message: `当前为源码模式，请通过 git pull 或 npm install -g ${pkgName}@latest 更新`
   };
 }
 

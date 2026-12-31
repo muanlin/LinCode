@@ -683,13 +683,13 @@ export function createTaskClarifierPlugin(): PluginDefinition<TaskClarifierConfi
               : "已关闭";
         const statusText =
           snap.mode === "smart"
-            ? "默认已启用：仅在关键条件缺失时主动引导"
+            ? "仅在关键条件缺失时提问"
             : snap.mode === "manual"
               ? "仅通过 /clarify 手动触发"
-              : "已关闭自动提问引导";
+              : "已关闭自动提问";
         const detail = snap.brief
           ? `当前会话任务简报 v${snap.brief.version}：${snap.brief.goal}`
-          : "开箱默认已处于智能模式 (smart)，无需额外配置即可直接使用。";
+          : "";
         return {
           ...snap,
           ok: true,
@@ -698,9 +698,9 @@ export function createTaskClarifierPlugin(): PluginDefinition<TaskClarifierConfi
           statusText,
           detail,
           guide: [
-            "smart（默认推荐）：仅当目标、交付物、约束或验收标准确实缺失时提问，简单任务、问候与延续指令自动放行。",
-            "manual（手动）：平时不自动拦截，仅在输入 /clarify <需求> 或 /clarify once 时触发一次澄清。",
-            "off（关闭）：完全关闭提问引导，与原生对话行为一致。"
+            "smart：默认推荐，仅在关键条件缺失时提问。",
+            "manual：不自动拦截，仅在输入 /clarify 时触发。",
+            "off：关闭提问引导，与原生对话一致。"
           ],
           values: { mode: snap.mode }
         };
@@ -788,8 +788,8 @@ export function createTaskClarifierPlugin(): PluginDefinition<TaskClarifierConfi
             id: "task-clarifier",
             pluginId: "task-clarifier",
             navLabel: "提问引导",
-            title: "提问引导 (task-clarifier)",
-            description: "控制首轮需求澄清触发模式；开箱默认使用智能模式 (smart)。",
+            title: "提问引导",
+            description: "",
             statusApiPath: "/api/plugins/task-clarifier/state",
             saveApiPath: "/api/plugins/task-clarifier/config",
             saveLabel: "保存模式",
@@ -797,12 +797,12 @@ export function createTaskClarifierPlugin(): PluginDefinition<TaskClarifierConfi
               {
                 key: "mode",
                 label: "触发模式",
-                description: "推荐使用默认智能模式，仅在关键条件缺失时提问",
+                description: "",
                 type: "select",
                 options: [
-                  { value: "smart", label: "智能模式 (smart · 默认推荐)" },
-                  { value: "manual", label: "手动模式 (manual · 仅 /clarify 触发)" },
-                  { value: "off", label: "关闭 (off · 不自动拦截)" }
+                  { value: "smart", label: "智能模式（推荐）" },
+                  { value: "manual", label: "手动模式（仅 /clarify）" },
+                  { value: "off", label: "关闭" }
                 ]
               }
             ],

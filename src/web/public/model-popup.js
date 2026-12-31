@@ -7,6 +7,7 @@ import {
   formatModelDisplayName,
   formatThinkingLabel,
   getDefaultThinkingLevel,
+  resolveComposerModelDisplay,
   resolveEffectiveThinkingLevel
 } from "./formatters.js";
 import { $, el, makeSvgPaths, showToast } from "./markdown.js";
@@ -97,7 +98,7 @@ export function renderModelPopup() {
     head.append(spacer, valueText, resetBtn);
     card.append(head);
 
-    const modelName = state.currentModel?.name ? formatModelDisplayName(state.currentModel.name) : "选择模型";
+    const modelName = resolveComposerModelDisplay(state.currentModel).label;
     const modelLink = el("button", "thinking-model-link", modelName);
     modelLink.type = "button";
     modelLink.title = "点击切换模型";
@@ -208,7 +209,7 @@ export function renderModelPopup() {
     const list = el("div", "model-popup-list");
     const groups = new Map();
     for (const entry of configuredModels) {
-      const groupKey = entry.providerLabel || entry.provider || "其他提供商";
+      const groupKey = entry.providerLabel || entry.providerKind || "其他提供商";
       let bucket = groups.get(groupKey);
       if (!bucket) {
         bucket = [];
@@ -273,7 +274,8 @@ export async function handleModelButtonClick() {
   hooks.onCloseOtherPopups();
   await hooks.onRefreshModels();
   const supported = state.currentModel?.supportedThinkingLevels ?? [];
-  modelPopupMode = supported.length > 0 ? "thinking" : "models";
+  const display = resolveComposerModelDisplay(state.currentModel);
+  modelPopupMode = display.configured && supported.length > 0 ? "thinking" : "models";
   renderModelPopup();
 }
 

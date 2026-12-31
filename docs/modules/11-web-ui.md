@@ -20,7 +20,7 @@
 - **前端 SPA（原生 ESM，零依赖）**：
   - [index.html](../../src/web/public/index.html)（TUI-Twin 双态视图、原地 `PromptDock`、居中模态弹窗与会话抽屉骨架）
   - `src/web/public/styles/`（`tokens.css` / `layout.css` / `plugins.css` / `chat.css` / `composer.css` / `settings.css` / `overlays.css`，按原级联顺序拆分并在 `index.html` 中并行引入）
-  - [app.js](../../src/web/public/app.js)（主编排与启动入口）及按职责拆分的原生 ESM 模块：`composer.js`、`formatters.js`、`markdown.js`、`modal-engine.js`、`modals.js`、`model-popup.js`、`plugins-page.js`、`prompt-dock.js`、`sessions-drawer.js`、`settings-maintenance.js`、`settings-panel.js`、`sidebar-review.js`、`sse-client.js`、`state.js`、`transcript.js`、`updater-client.js`（零 `innerHTML` 渲染）
+  - [app.js](../../src/web/public/app.js)（主编排与启动入口）及按职责拆分的原生 ESM 模块：`composer.js`、`formatters.js`、`markdown.js`、`modal-engine.js`、`modals.js`、`model-popup.js`、`plugins-page.js`、`prompt-dock.js`、`sessions-drawer.js`、`settings-maintenance.js`、`settings-models.js`、`settings-panel.js`、`sidebar-review.js`、`sse-client.js`、`state.js`、`transcript.js`、`updater-client.js`（零 `innerHTML` 渲染）
 - **配置预设**：[default-web.yaml](../../configs/default-web.yaml)、[mock-web.yaml](../../configs/mock-web.yaml)
 - **测试文件**：
   - [web-security.test.ts](../../tests/unit/web-security.test.ts)

@@ -590,7 +590,11 @@ export function createModelManagerPlugin(): PluginDefinition<ModelManagerConfig>
           }
           saveUserCredential(cleanEnv, cleanKey, credentialOptions);
           let reloadedActive = false;
-          const current = activeProviderAndModel();
+          let current = activeProviderAndModel();
+          if (!current) {
+            normalizeActive(true);
+            current = activeProviderAndModel();
+          }
           if (current && providerKeyEnvNames(current.provider).includes(cleanEnv)) {
             rebuildUnderlying();
             reloadedActive = true;

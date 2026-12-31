@@ -248,15 +248,19 @@ test("prompt-dock: 轻量逐题必答问卷、禁用态、单/多选、中文IME
     assert.equal(state.questionDraft?.qIdx, 0);
     assert.equal(submittedPayloads.length, 0);
 
-    // 3. 单选点击仅选中，不自动推进；点击「下一题」后才进入 Q2
+    // 3. 单选点击自动推进至 Q2；返回箭头保留 Q1 选中态且可修改或键盘推进
     findAll(dockEl, (n) => n.classList.contains("dock-opt"))[0]!.click();
-    assert.equal(state.questionDraft?.qIdx, 0, "单选点击不应自动推进");
-    primaryBtn = findPrimaryBtn(dockEl);
-    assert.equal(primaryBtn.disabled, false);
-    primaryBtn.click();
-    assert.equal(state.questionDraft?.qIdx, 1);
+    assert.equal(state.questionDraft?.qIdx, 1, "单选点击非末题普通选项应自动推进至下一题");
     assert.equal(findAll(dockEl, (n) => n.classList.contains("dock-progress"))[0]?.textContent, "2/5");
     assert.equal(findAll(dockEl, (n) => n.classList.contains("dock-back-btn")).length, 1);
+
+    findAll(dockEl, (n) => n.classList.contains("dock-back-btn"))[0]!.click();
+    assert.equal(state.questionDraft?.qIdx, 0);
+    assert.equal(findPrimaryBtn(dockEl).disabled, false);
+    assert.equal(findAll(dockEl, (n) => n.classList.contains("dock-opt") && n.classList.contains("active")).length, 1);
+    // 键盘数字键 "1" 在非末题单选上同样自动推进
+    assert.equal(dockMod.handlePromptDockKey({ key: "1", preventDefault() {} }), true);
+    assert.equal(state.questionDraft?.qIdx, 1, "数字键单选应自动推进至 Q2");
 
     // 4. Q2 切换至自定义输入：空白禁用、中文 IME 组字期间不误触发 Enter/Esc、上屏后立即可推进
     findAll(dockEl, (n) => n.classList.contains("dock-opt"))[2]!.click(); // 自定义输入
@@ -302,12 +306,11 @@ test("prompt-dock: 轻量逐题必答问卷、禁用态、单/多选、中文IME
     assert.equal(state.questionDraft?.qIdx, 2);
     assert.equal(findAll(dockEl, (n) => n.classList.contains("dock-opt") && n.classList.contains("active")).length, 2);
 
-    // 7. 完成 Q3 -> Q4 -> Q5 并在末题点击「提交」
+    // 7. 完成 Q3 -> Q4（单选自动推进到 Q5）并在末题点击「提交」
     dockMod.handlePromptDockKey({ key: "Enter", preventDefault() {} }); // Q3 -> Q4
     assert.equal(state.questionDraft?.qIdx, 3);
-    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[0]!.click(); // 选中 测试通过
-    findPrimaryBtn(dockEl).click(); // Q4 -> Q5
-    assert.equal(state.questionDraft?.qIdx, 4);
+    findAll(dockEl, (n) => n.classList.contains("dock-opt"))[0]!.click(); // 选中 测试通过 并自动进入 Q5
+    assert.equal(state.questionDraft?.qIdx, 4, "Q4 单选应自动推进至末题 Q5");
     primaryBtn = findPrimaryBtn(dockEl);
     assert.equal(primaryBtn.textContent, "提交");
     assert.equal(primaryBtn.disabled, true);

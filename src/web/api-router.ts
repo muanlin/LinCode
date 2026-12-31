@@ -124,6 +124,7 @@ const STATIC_FILES: Readonly<Record<string, { file: string; contentType: string 
   "/prompt-dock.js": { file: "prompt-dock.js", contentType: "text/javascript; charset=utf-8" },
   "/sessions-drawer.js": { file: "sessions-drawer.js", contentType: "text/javascript; charset=utf-8" },
   "/settings-maintenance.js": { file: "settings-maintenance.js", contentType: "text/javascript; charset=utf-8" },
+  "/settings-models.js": { file: "settings-models.js", contentType: "text/javascript; charset=utf-8" },
   "/settings-panel.js": { file: "settings-panel.js", contentType: "text/javascript; charset=utf-8" },
   "/sidebar-review.js": { file: "sidebar-review.js", contentType: "text/javascript; charset=utf-8" },
   "/sse-client.js": { file: "sse-client.js", contentType: "text/javascript; charset=utf-8" },
@@ -406,8 +407,9 @@ export function createWebApiHandler(
         model: currentModel
           ? {
               name: currentModel.name,
+              configured: Boolean(activeEntry?.configured),
               thinkingLevel: currentModel.thinkingLevel ?? null,
-              supportedThinkingLevels: activeEntry?.thinkingLevels ?? []
+              supportedThinkingLevels: activeEntry?.configured ? (activeEntry.thinkingLevels ?? []) : []
             }
           : null,
         toolNames: deps.toolRegistry ? deps.toolRegistry.list().map((t) => t.name) : [],

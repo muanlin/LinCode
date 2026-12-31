@@ -6,7 +6,7 @@ import { formatArgsPreview, parseJsonObject } from "./formatters.js";
 import { $, showToast } from "./markdown.js";
 import { openClarifierModal, openTeamModal, refreshSubagentsQuiet } from "./modals.js";
 import { initQuestionDraft, renderPromptDock } from "./prompt-dock.js";
-import { getActiveSettingsTab, renderSettingsPanel } from "./settings-panel.js";
+import { getActiveSettingsTab, isModelsSubviewOpen, renderSettingsPanel } from "./settings-panel.js";
 import { api, clearToken, post, state } from "./state.js";
 import {
   patchLiveToolProgress,
@@ -604,7 +604,15 @@ function handleSseEvent(name, data) {
       break;
 
     case "model:switched":
-      void hooks.onRefreshModels();
+      void hooks.onRefreshModels().then(() => {
+        if (
+          !$("settings-modal")?.classList.contains("hidden") &&
+          getActiveSettingsTab() === "models" &&
+          !isModelsSubviewOpen()
+        ) {
+          renderSettingsPanel("models");
+        }
+      });
       break;
 
     case "session:switched":
@@ -641,7 +649,11 @@ function handleSseEvent(name, data) {
     case "models:updated":
       void hooks.onRefreshModels().then(() => {
         hooks.onRenderModelPopupIfOpen();
-        if (!$("settings-modal")?.classList.contains("hidden") && getActiveSettingsTab() === "models") {
+        if (
+          !$("settings-modal")?.classList.contains("hidden") &&
+          getActiveSettingsTab() === "models" &&
+          !isModelsSubviewOpen()
+        ) {
           renderSettingsPanel("models");
         }
         showToast("检测到配置文件更新，已自动刷新模型");

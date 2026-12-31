@@ -22,6 +22,7 @@ import {
   runUpdate,
   type UpdaterHostConfig
 } from "../updater/index.ts";
+import { resolveLinCodePackageRoot } from "../core/package-root.ts";
 import { APP_VERSION } from "../version.ts";
 
 export interface UpdaterPluginConfig extends UpdaterHostConfig {
@@ -51,7 +52,7 @@ export function createUpdaterPlugin(
         frameworkName: str("frameworkName") ?? defaults.frameworkName,
         frameworkRepo: str("frameworkRepo") ?? defaults.frameworkRepo,
         frameworkVersion: str("frameworkVersion") ?? defaults.frameworkVersion,
-        projectRoot: str("projectRoot") ?? defaults.projectRoot ?? process.cwd(),
+        projectRoot: str("projectRoot") ?? defaults.projectRoot ?? resolveLinCodePackageRoot(import.meta.url),
         routePrefix: str("routePrefix") ?? defaults.routePrefix ?? "lincode-updater",
         fetchImpl: defaults.fetchImpl
       };
@@ -140,7 +141,7 @@ export function createUpdaterPlugin(
         const installMode = detectInstallMode(config.projectRoot);
         const currentVersion = config.currentVersion ?? APP_VERSION;
         const productName = config.productName ?? "LinCode";
-        const canInstall = installMode === "sea" || installMode === "npm";
+        const canInstall = installMode === "sea" || installMode === "npm" || installMode === "git";
         const prodHasUpdate = Boolean(lastCheckResult?.ok && lastCheckResult.hasUpdate);
         const fwHasUpdate = Boolean(hasFramework && lastCheckResult?.ok && lastCheckResult.hasFrameworkUpdate);
         const anyUpdate = prodHasUpdate || fwHasUpdate;

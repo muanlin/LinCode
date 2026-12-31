@@ -82,3 +82,11 @@ test("extractReleaseNotesFromCommits 兼容旧式无分类纯编号提交兜底"
   assert.match(md, /^\[1\.7\.3\] - 2026-12-28/);
   assert.match(md, /### 变更\n- 合并内置工具插件并新增多文件原子补丁能力。\n- 重构更新器为通用参数化模块。/);
 });
+test("signing status is reported without claiming unsigned assets are signed", () => {
+  const md = extractReleaseNotesFromCommits(["1.9.2\n\n修复\n  1. 修复"], {
+    version: "v1.9.2", signingStatus: "unsigned"
+  });
+  assert.match(md, /not Authenticode-signed/);
+  assert.doesNotMatch(md, /Free code signing provided/);
+  assert.ok(md.includes(RELEASE_FOOTER_MARKER));
+});
