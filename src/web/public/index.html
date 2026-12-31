@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
-<body class="mode-build view-welcome collapse-right">
+<body class="mode-build view-welcome">
   <!-- 令牌缺失时的引导层（仅浏览器模式；桌面端通过 WebView2 受控消息通道自动认证） -->
   <div id="token-gate" class="token-gate hidden">
     <div class="token-card">
@@ -207,10 +207,7 @@
                 <button id="toggle-groups-btn" class="icon-btn subtle-header-btn" type="button" title="展开或折叠过程记录" aria-label="折叠工具组">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
                 </button>
-                <button id="toggle-overview-btn" class="icon-btn subtle-header-btn active" type="button" title="展开或收起 Overview" aria-label="Overview 面板" aria-pressed="true">
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/><path d="M8 9h3"/><path d="M8 13h3"/></svg>
-                </button>
-                <button id="toggle-sidebar-btn" class="icon-btn" type="button" title="打开或关闭右侧审查面板" aria-label="右侧审查面板">
+                <button id="toggle-sidebar-btn" class="icon-btn active" type="button" title="展开或收起右侧边栏 (Ctrl+B)" aria-label="右侧边栏" aria-pressed="true">
                   <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
                 </button>
               </div>
@@ -232,69 +229,68 @@
                 <div id="chat-card-slot" class="card-slot"></div>
               </div>
 
-              <aside id="overview-widget" class="overview-widget" aria-label="任务概览">
-                <div class="ov-header">
-                  <div class="ov-header-left">
-                    <span>Overview</span>
-                    <span id="ov-status-pill" class="ov-status-pill">空闲</span>
-                  </div>
-                  <button id="overview-collapse-btn" class="icon-btn small" type="button" title="收起 Overview" aria-label="收起 Overview">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-                  </button>
+              <!-- 右侧可拖拽分隔条与统一侧栏（默认常驻 Overview，可一键折叠进右侧边缘） -->
+              <div id="right-resize-handle" class="sidebar-resize-handle right-handle" role="separator" aria-orientation="vertical" title="拖动调整右侧面板宽度"></div>
+              <aside id="right-sidebar" class="right-sidebar" data-active-tab="overview" aria-label="概览与任务审查">
+                <div class="review-tabs" role="tablist">
+                  <button class="review-tab active" type="button" role="tab" data-review-tab="overview" aria-selected="true">概览</button>
+                  <button class="review-tab" type="button" role="tab" data-review-tab="tasks" aria-selected="false">任务</button>
+                  <button class="review-tab" type="button" role="tab" data-review-tab="changes" aria-selected="false">变更</button>
+                  <button class="review-tab" type="button" role="tab" data-review-tab="agents" aria-selected="false">Agents</button>
                 </div>
-                <div class="ov-metrics-grid" aria-label="实时运行指标">
-                  <div class="ov-metric-card" title="本次任务总耗时">
-                    <span class="ov-metric-label">总用时</span>
-                    <span id="ov-elapsed-time" class="ov-metric-val">00:00</span>
-                  </div>
-                  <div class="ov-metric-card" title="累计 Token 消耗">
-                    <span class="ov-metric-label">Token</span>
-                    <span id="ov-tokens-count" class="ov-metric-val">0</span>
-                  </div>
-                  <div class="ov-metric-card" title="已执行工具次数">
-                    <span class="ov-metric-label">工具</span>
-                    <span id="ov-tools-count" class="ov-metric-val">0</span>
-                  </div>
-                </div>
-                <div class="ov-divider"></div>
-                <button id="ov-review-btn" class="ov-row" type="button" title="打开右侧变更审查面板">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 15h6"/></svg>
-                  <span class="ov-row-label">变更</span>
-                  <span id="ov-diff-stats" class="ov-diff-stats">0</span>
-                </button>
-                <div class="ov-divider"></div>
-                <button id="ov-plan-btn" class="ov-row ov-plan-head" type="button" title="打开右侧任务规划面板">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                  <span class="ov-row-label">任务规划</span>
-                  <span id="ov-plan-ratio" class="ov-count">0/0</span>
-                </button>
-                <div id="ov-plan-bar-wrap" class="ov-progress-wrap hidden">
-                  <div class="ov-progress-track"><div id="ov-plan-bar-fill" class="ov-progress-fill"></div></div>
-                </div>
-                <div id="ov-plan-steps" class="ov-plan-steps"></div>
-                <div class="ov-divider"></div>
-                <button id="ov-agents-btn" class="ov-row" type="button" title="打开右侧子代理面板">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
-                  <span class="ov-row-label">Agents</span>
-                  <span id="ov-agents-count" class="ov-count">0</span>
-                </button>
-                <div id="ov-agent-runs" class="ov-agent-runs" hidden></div>
-              </aside>
-            </div>
-          </main>
 
-          <!-- 右侧可拖拽分隔条与按需审查面板 -->
-          <div id="right-resize-handle" class="sidebar-resize-handle right-handle" role="separator" aria-orientation="vertical" title="拖动调整右侧面板宽度"></div>
-          <aside id="right-sidebar" class="right-sidebar" aria-label="任务与变更审查">
-            <div class="review-tabs" role="tablist">
-              <button class="review-tab active" type="button" role="tab" data-review-tab="tasks" aria-selected="true">任务</button>
-              <button class="review-tab" type="button" role="tab" data-review-tab="changes" aria-selected="false">变更</button>
-              <button class="review-tab" type="button" role="tab" data-review-tab="agents" aria-selected="false">Agents</button>
-            </div>
+                <div class="review-tab-panels">
+                  <!-- 概览页（默认常驻） -->
+                  <div id="review-panel-overview" class="review-panel active" role="tabpanel">
+                    <div id="overview-widget" class="overview-widget" aria-label="任务概览">
+                      <div class="ov-header">
+                        <div class="ov-header-left">
+                          <span>Overview</span>
+                          <span id="ov-status-pill" class="ov-status-pill">空闲</span>
+                        </div>
+                      </div>
+                      <div class="ov-metrics-grid" aria-label="实时运行指标">
+                        <div class="ov-metric-card" title="本次任务总耗时">
+                          <span class="ov-metric-label">总用时</span>
+                          <span id="ov-elapsed-time" class="ov-metric-val">00:00</span>
+                        </div>
+                        <div class="ov-metric-card" title="累计 Token 消耗">
+                          <span class="ov-metric-label">Token</span>
+                          <span id="ov-tokens-count" class="ov-metric-val">0</span>
+                        </div>
+                        <div class="ov-metric-card" title="已执行工具次数">
+                          <span class="ov-metric-label">工具</span>
+                          <span id="ov-tools-count" class="ov-metric-val">0</span>
+                        </div>
+                      </div>
+                      <div class="ov-divider"></div>
+                      <button id="ov-review-btn" class="ov-row" type="button" title="打开变更审查页签">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 15h6"/></svg>
+                        <span class="ov-row-label">变更</span>
+                        <span id="ov-diff-stats" class="ov-diff-stats">0</span>
+                      </button>
+                      <div class="ov-divider"></div>
+                      <button id="ov-plan-btn" class="ov-row ov-plan-head" type="button" title="打开任务规划页签">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                        <span class="ov-row-label">任务规划</span>
+                        <span id="ov-plan-ratio" class="ov-count">0/0</span>
+                      </button>
+                      <div id="ov-plan-bar-wrap" class="ov-progress-wrap hidden">
+                        <div class="ov-progress-track"><div id="ov-plan-bar-fill" class="ov-progress-fill"></div></div>
+                      </div>
+                      <div id="ov-plan-steps" class="ov-plan-steps"></div>
+                      <div class="ov-divider"></div>
+                      <button id="ov-agents-btn" class="ov-row" type="button" title="打开子代理页签">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
+                        <span class="ov-row-label">Agents</span>
+                        <span id="ov-agents-count" class="ov-count">0</span>
+                      </button>
+                      <div id="ov-agent-runs" class="ov-agent-runs" hidden></div>
+                    </div>
+                  </div>
 
-            <div class="review-tab-panels">
-              <!-- 任务页 -->
-              <div id="review-panel-tasks" class="review-panel active" role="tabpanel">
+                  <!-- 任务页 -->
+                  <div id="review-panel-tasks" class="review-panel" role="tabpanel">
                 <div class="sidebar-block sidebar-head-block">
                   <div id="sb-session-title" class="sb-session-title">新任务</div>
                   <div id="sb-session-meta" class="sb-session-meta">0 tokens · 0 tools</div>
@@ -343,8 +339,9 @@
                   <div id="sb-subagents-list" class="sb-plan-steps"></div>
                 </div>
               </div>
+              </aside>
             </div>
-          </aside>
+          </main>
         </div>
       </section>
     </div>

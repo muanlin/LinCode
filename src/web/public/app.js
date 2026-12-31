@@ -416,24 +416,18 @@ function renderContextRing() {
     : "当前上下文用量 · 点击查看详情";
 }
 
-function setOverviewCollapsed(collapsed, persist = true) {
-  document.body.classList.toggle("collapse-overview", Boolean(collapsed));
-  const btn = $("toggle-overview-btn");
+function setRightSidebarCollapsed(collapsed) {
+  document.body.classList.toggle("collapse-right", Boolean(collapsed));
+  const btn = $("toggle-sidebar-btn");
   if (btn) {
     btn.classList.toggle("active", !collapsed);
     btn.setAttribute("aria-pressed", collapsed ? "false" : "true");
   }
-  if (persist) {
-    try { localStorage.setItem("lincode.overviewCollapsed", collapsed ? "1" : "0"); } catch { /* ignore */ }
-  }
 }
 
-function initOverviewToggle() {
-  let collapsed = false;
-  try {
-    collapsed = localStorage.getItem("lincode.overviewCollapsed") === "1";
-  } catch { /* ignore */ }
-  setOverviewCollapsed(collapsed, false);
+function initRightSidebar() {
+  setRightSidebarCollapsed(window.innerWidth < 1120);
+  switchReviewTab("overview");
 }
 
 function syncDesktopRunningState() {
@@ -2736,6 +2730,9 @@ function toggleThemeQuick() {
 }
 
 function switchReviewTab(tabName) {
+  const sidebar = $("right-sidebar");
+  if (sidebar) sidebar.setAttribute("data-active-tab", tabName);
+  document.body.classList.toggle("review-tab-overview", tabName === "overview");
   document.querySelectorAll(".review-tab").forEach((btn) => {
     const active = btn.getAttribute("data-review-tab") === tabName;
     btn.classList.toggle("active", active);
@@ -3814,8 +3811,7 @@ function bindEvents() {
     }
     if (ev.ctrlKey && ev.key.toLowerCase() === "b") {
       ev.preventDefault();
-      if (window.innerWidth <= 960) document.body.classList.toggle("force-show-right");
-      else document.body.classList.toggle("collapse-right");
+      setRightSidebarCollapsed(!document.body.classList.contains("collapse-right"));
       return;
     }
     if (ev.ctrlKey && ev.key.toLowerCase() === "o") {
@@ -3973,15 +3969,15 @@ function bindEvents() {
   });
 
   $("ov-review-btn")?.addEventListener("click", () => {
-    document.body.classList.remove("collapse-right");
+    setRightSidebarCollapsed(false);
     switchReviewTab("changes");
   });
   $("ov-plan-btn")?.addEventListener("click", () => {
-    document.body.classList.remove("collapse-right");
+    setRightSidebarCollapsed(false);
     switchReviewTab("tasks");
   });
   $("ov-agents-btn")?.addEventListener("click", () => {
-    document.body.classList.remove("collapse-right");
+    setRightSidebarCollapsed(false);
     switchReviewTab("agents");
   });
   $("onboarding-ws-btn")?.addEventListener("click", () => requestSwitchWorkspace(null));
@@ -4004,25 +4000,17 @@ function bindEvents() {
   });
   $("meta-context-btn")?.addEventListener("click", () => void openCostModal());
   $("toggle-groups-btn")?.addEventListener("click", toggleAllToolGroups);
-  $("toggle-overview-btn")?.addEventListener("click", () => {
-    if (!document.body.classList.contains("collapse-right")) {
-      document.body.classList.add("collapse-right");
-      setOverviewCollapsed(false);
-      return;
-    }
-    setOverviewCollapsed(!document.body.classList.contains("collapse-overview"));
-  });
-  $("overview-collapse-btn")?.addEventListener("click", () => setOverviewCollapsed(true));
   $("open-diff-modal-btn")?.addEventListener("click", () => {
-    if (document.body.classList.contains("collapse-right")) {
-      document.body.classList.remove("collapse-right");
+    const activeTab = $("right-sidebar")?.getAttribute("data-active-tab");
+    if (document.body.classList.contains("collapse-right") || activeTab !== "changes") {
+      setRightSidebarCollapsed(false);
       switchReviewTab("changes");
     } else {
       openDiffModal(state.selectedFileIndex);
     }
   });
   $("toggle-sidebar-btn")?.addEventListener("click", () => {
-    document.body.classList.toggle("collapse-right");
+    setRightSidebarCollapsed(!document.body.classList.contains("collapse-right"));
   });
   $("sb-diff-expand")?.addEventListener("click", () => openDiffModal(state.selectedFileIndex));
   $("sb-agents-modal-btn")?.addEventListener("click", () => void openAgentsModal());
@@ -4031,7 +4019,7 @@ function bindEvents() {
   $("welcome-sidebar-btn")?.addEventListener("click", () => toggleDrawer(true));
   $("close-drawer-btn")?.addEventListener("click", () => toggleDrawer(false));
   initSidebarResizers();
-  initOverviewToggle();
+  initRightSidebar();
   $("drawer-backdrop")?.addEventListener("click", () => toggleDrawer(false));
   $("nav-plugins-btn")?.addEventListener("click", () => {
     if (window.innerWidth < 900) toggleDrawer(false);

@@ -1798,32 +1798,12 @@ body.reduce-motion *::after {
 }
 
 .overview-widget {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: var(--sidebar-width);
-  background: var(--bg-sidebar);
-  border-left: 1px solid var(--border);
-  border-radius: 0;
-  padding: 14px 12px 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  overflow-y: auto;
-  z-index: 15;
-  transition: transform 0.2s ease, opacity 0.18s ease;
-}
-body.collapse-overview .overview-widget,
-body:not(.collapse-right) .overview-widget {
-  transform: translateX(100%);
-  opacity: 0;
-  pointer-events: none;
-}
-@media (max-width: 1119px) {
-  .overview-widget {
-    display: none;
-  }
+  padding: 0;
+  background: transparent;
+  border: none;
 }
 .ov-header-left {
   display: inline-flex;
@@ -3697,7 +3677,7 @@ body:not(.collapse-right) .overview-widget {
   font-family: var(--font-mono);
 }
 
-/* ── 右侧审查面板（覆盖式抽屉：展开/收起绝不移动主对话流） ── */
+/* ── 右侧统一侧栏（默认常驻 Overview，可一键折叠进右侧边缘，零位移不挤压对话区） ── */
 .right-sidebar {
   position: absolute;
   top: 0;
@@ -3712,6 +3692,11 @@ body:not(.collapse-right) .overview-widget {
   min-height: 0;
   z-index: 28;
   box-shadow: var(--shadow-lg);
+  transition: transform 0.2s ease, opacity 0.18s ease, width 0.18s ease;
+}
+.right-sidebar[data-active-tab="overview"] {
+  width: var(--sidebar-width);
+  box-shadow: none;
 }
 .sidebar-resize-handle.right-handle {
   position: absolute;
@@ -3720,28 +3705,37 @@ body:not(.collapse-right) .overview-widget {
   right: calc(var(--review-width) - 4px);
   z-index: 32;
 }
-
-body.collapse-right .right-sidebar {
+body.collapse-right .sidebar-resize-handle.right-handle,
+body.review-tab-overview .sidebar-resize-handle.right-handle {
   display: none;
 }
 
+body.collapse-right .right-sidebar {
+  transform: translateX(100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
 .review-tabs {
-  height: 52px;
+  height: 40px;
   flex-shrink: 0;
   display: flex;
   align-items: stretch;
-  gap: 4px;
-  padding: 0 16px;
+  gap: 2px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--border);
 }
 
 .review-tab {
   position: relative;
+  flex: 1;
   background: none;
   border: none;
-  padding: 0 12px;
+  padding: 0 4px;
   color: var(--text-secondary);
-  font: 13.5px/1 var(--font-sans);
+  font: 12.5px/1 var(--font-sans);
+  text-align: center;
+  white-space: nowrap;
   cursor: pointer;
 }
 .review-tab:hover { color: var(--text); }
