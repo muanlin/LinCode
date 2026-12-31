@@ -496,19 +496,6 @@ function formatToolGroupHeader(
   return truncateByDisplayWidth(line, maxWidth);
 }
 
-export function buildTranscriptLines(params: {
-  style: AnsiStyle;
-  entries: readonly TranscriptEntry[];
-  maxWidth: number;
-  themeBarCode: string;
-  spinnerFrame: number;
-  thinkingStartMs: number;
-  collapsedToolGroups?: ReadonlySet<string> | undefined;
-  expandedToolGroups?: ReadonlySet<string> | undefined;
-}): string[] {
-  return buildTranscriptLinesWithMeta(params).lines;
-}
-
 export function buildTranscriptLinesWithMeta(params: {
   style: AnsiStyle;
   entries: readonly TranscriptEntry[];

@@ -13,7 +13,7 @@ import {
   isSupportedNodeVersion,
   MIN_NODE_MAJOR,
   formatUnsupportedNodeMessage
-} from "../../src/diagnostics/node-version.ts";
+} from "../../src/maintenance/node-version.ts";
 import { startFromAppConfig } from "../../src/bootstrap.ts";
 import { PluginManagerKey } from "../../src/contracts/services.ts";
 import { parseBootstrapCliArgs } from "../../src/config/cli-args.ts";

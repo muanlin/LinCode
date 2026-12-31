@@ -12,20 +12,6 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-export function buildReasoningExtraBody(options: {
-  thinking?: "enabled" | "disabled" | undefined;
-  temperature?: number | undefined;
-}): Record<string, unknown> | undefined {
-  const extra: Record<string, unknown> = {};
-  if (options.thinking === "enabled" || options.thinking === "disabled") {
-    extra["thinking"] = { type: options.thinking };
-  }
-  if (typeof options.temperature === "number" && Number.isFinite(options.temperature)) {
-    extra["temperature"] = options.temperature;
-  }
-  return Object.keys(extra).length > 0 ? extra : undefined;
-}
-
 export function mapHttpError(status: number, providerLabel: string, apiKeyEnvName: string): string {
   if (status === 401 || status === 403) {
     return `认证失败 (HTTP ${status}): 请检查环境变量 ${apiKeyEnvName} 是否有效`;

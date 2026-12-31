@@ -6,7 +6,7 @@
  */
 
 import type { AppConfig } from "../config/app-config.ts";
-import type { DoctorCheckItem } from "../diagnostics/doctor.ts";
+import type { DoctorCheckItem } from "./doctor.ts";
 
 export type DataCategoryId = "config" | "plugins" | "sessions" | "artifacts" | "cache";
 

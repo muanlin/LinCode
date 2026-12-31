@@ -660,7 +660,3 @@ export async function cleanCategories(
     }
   });
 }
-
-export function formatBackupDisplayName(backupPath: string): string {
-  return basename(backupPath);
-}
