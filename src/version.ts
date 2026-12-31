@@ -2,7 +2,7 @@
  * LinCode - 客户端版本号统一读取入口
  *
  * 从根目录 package.json 读取基础版本号；在开发仓库中自动解析 Git 元数据
- * （例如 dev/cloud 上的 1.8.0-wip.0.13 或 1.8.0-dev.g<hash>），在 SEA 单文件
+ * （仅输出正式版 X.Y.Z 或开发版 X.Y.Z-wip.0.N / X.Y.Z-wip），在 SEA 单文件
  * 构建中优先读取内嵌的 build-meta.json。
  */
 
@@ -14,12 +14,29 @@ import { getSeaAssetText, isSeaRuntime } from "./core/sea-assets.ts";
 
 export interface GitHeadInfo {
   readonly decorations: string;
-  readonly shortHash: string;
+  readonly shortHash?: string | undefined;
   readonly subject: string;
+  readonly matchesReleaseTree?: boolean | undefined;
 }
 
 const WIP_SUBJECT_RE = /^v?(\d+\.\d+\.\d+-wip(?:\.[0-9A-Za-z-]+)*)$/;
-const SHORT_HASH_RE = /^[0-9a-f]{4,16}$/i;
+
+function isReleaseRefDecorated(base: string, decorations: string): boolean {
+  const tokens = decorations
+    .split(",")
+    .map((t) => t.trim())
+    .filter((t) => t.length > 0);
+
+  for (const token of tokens) {
+    if (token === `tag: v${base}` || token === `tag: ${base}`) {
+      return true;
+    }
+    if (token === "HEAD -> master" || token === "HEAD -> main") {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function resolveDevVersionFromGitInfo(baseVersion: string, git: GitHeadInfo): string {
   const base = baseVersion.trim();
@@ -27,40 +44,49 @@ export function resolveDevVersionFromGitInfo(baseVersion: string, git: GitHeadIn
     return base;
   }
 
-  const tokens = git.decorations
-    .split(",")
-    .map((t) => t.trim())
-    .filter((t) => t.length > 0);
-
-  for (const token of tokens) {
-    if (token === `tag: v${base}` || token === `tag: ${base}`) {
-      return base;
-    }
-    if (token === "HEAD -> master" || token === "HEAD -> main") {
-      return base;
-    }
+  if (isReleaseRefDecorated(base, git.decorations)) {
+    return base;
   }
 
-  const wipMatch = WIP_SUBJECT_RE.exec(git.subject.trim());
+  const subject = git.subject.trim();
+  const wipMatch = WIP_SUBJECT_RE.exec(subject);
   if (wipMatch?.[1]) {
     return wipMatch[1];
   }
 
-  const shortHash = git.shortHash.trim();
-  if (SHORT_HASH_RE.test(shortHash)) {
-    return `${base}-dev.g${shortHash.toLowerCase()}`;
+  if (git.matchesReleaseTree === true || subject === base || subject === `v${base}`) {
+    return base;
   }
-  return `${base}-dev`;
+
+  return `${base}-wip`;
 }
 
-function readGitHeadInfo(pkgRoot: string): GitHeadInfo | undefined {
+function readGitTreeHash(pkgRoot: string, ref: string): string | undefined {
+  try {
+    const res = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{tree}`], {
+      cwd: pkgRoot,
+      encoding: "utf-8",
+      timeout: 1500,
+      windowsHide: true
+    });
+    if (res.status !== 0 || typeof res.stdout !== "string") {
+      return undefined;
+    }
+    const tree = res.stdout.trim();
+    return tree.length > 0 ? tree : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readGitHeadInfo(pkgRoot: string, baseVersion: string): GitHeadInfo | undefined {
   if (!existsSync(join(pkgRoot, ".git"))) {
     return undefined;
   }
   try {
     const res = spawnSync(
       "git",
-      ["log", "-n", "1", "--decorate=short", "--format=%D%x1f%h%x1f%s"],
+      ["log", "-n", "1", "--decorate=short", "--format=%D%x1f%T%x1f%s"],
       {
         cwd: pkgRoot,
         encoding: "utf-8",
@@ -73,10 +99,29 @@ function readGitHeadInfo(pkgRoot: string): GitHeadInfo | undefined {
     }
     const line = res.stdout.replace(/\r?\n$/, "");
     const parts = line.split("\x1f");
+    const decorations = (parts[0] ?? "").trim();
+    const headTree = (parts[1] ?? "").trim();
+    const subject = (parts[2] ?? "").trim();
+
+    let matchesReleaseTree = false;
+    if (
+      headTree.length > 0 &&
+      !baseVersion.includes("-") &&
+      !isReleaseRefDecorated(baseVersion, decorations) &&
+      !WIP_SUBJECT_RE.test(subject)
+    ) {
+      for (const ref of [`v${baseVersion}`, baseVersion, "master", "main"]) {
+        if (readGitTreeHash(pkgRoot, ref) === headTree) {
+          matchesReleaseTree = true;
+          break;
+        }
+      }
+    }
+
     return {
-      decorations: (parts[0] ?? "").trim(),
-      shortHash: (parts[1] ?? "").trim(),
-      subject: (parts[2] ?? "").trim()
+      decorations,
+      subject,
+      ...(matchesReleaseTree ? { matchesReleaseTree: true } : {})
     };
   } catch {
     return undefined;
@@ -126,7 +171,7 @@ export function resolveAppVersion(fromMetaUrl = import.meta.url): string {
   }
 
   const pkgRoot = resolveLinCodePackageRoot(fromMetaUrl);
-  const gitInfo = readGitHeadInfo(pkgRoot);
+  const gitInfo = readGitHeadInfo(pkgRoot, baseVersion);
   if (gitInfo) {
     return resolveDevVersionFromGitInfo(baseVersion, gitInfo);
   }
