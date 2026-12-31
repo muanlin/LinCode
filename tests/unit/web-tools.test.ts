@@ -14,13 +14,20 @@ import { decodeHtmlEntities, extractHtmlTitle, htmlToText } from "../../src/tool
 import {
   assertPublicHttpUrl,
   createWebFetchTool,
+  createWebFindInPageTool,
   isPrivateIpAddress,
-  parseWebFetchArgs
+  parseWebFetchArgs,
+  WebPageCache
 } from "../../src/tools/web-fetch.ts";
 import {
   createWebSearchTool,
+  fuseSearchResultsRrf,
+  isDuckDuckGoBlockedHtml,
+  parseBingRss,
   parseDuckDuckGoHtml,
-  searchWeb
+  parseDuckDuckGoLiteHtml,
+  searchWeb,
+  WebSearchCache
 } from "../../src/tools/web-search.ts";
 
 type FetchCall = { url: string; init: RequestInit | undefined };
@@ -289,6 +296,114 @@ test("web_search 工具", async (t) => {
     const tool = createWebSearchTool({ fetchImpl: empty.fetchImpl, env: {} });
     assert.match(await tool.execute({ query: "q" }), /未返回结果/);
     await assert.rejects(() => tool.execute({ query: "   " }), /query 必须是非空字符串/);
+  });
+
+  await t.test("v2.0 多引擎适配：Serper / Bocha / Jina / DDG Lite / Bing RSS 与 RRF 融合", async () => {
+    const serper = createFetchStub([
+      {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ organic: [{ title: "Serper Hit", link: "https://serper.dev/doc", snippet: "s1", date: "2 days ago" }] })
+      }
+    ]);
+    const sr = await searchWeb("ts", { provider: "serper", timeRange: "week", topic: "news", fetchImpl: serper.fetchImpl, env: { SERPER_API_KEY: "sk" } });
+    assert.equal(sr.provider, "serper");
+    assert.equal(serper.calls[0]?.url, "https://google.serper.dev/news");
+    assert.equal(sr.results[0]?.publishedDate, "2 days ago");
+
+    const bocha = createFetchStub([
+      {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ data: { webPages: { value: [{ name: "博查结果", url: "https://bocha.test/a", summary: "中文摘要" }] } } })
+      }
+    ]);
+    const br = await searchWeb("中文", { provider: "bocha", timeRange: "month", fetchImpl: bocha.fetchImpl, env: { BOCHA_API_KEY: "bk" } });
+    assert.equal(br.provider, "bocha");
+    assert.equal(br.results[0]?.snippet, "中文摘要");
+
+    const jina = createFetchStub([
+      {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ data: [{ title: "Jina Doc", url: "https://jina.test/b", description: "jd" }] })
+      }
+    ]);
+    const jr = await searchWeb("jina", { provider: "jina", fetchImpl: jina.fetchImpl, env: { JINA_API_KEY: "jk" } });
+    assert.equal(jr.results[0]?.title, "Jina Doc");
+
+    const liteHtml = '<a class="result-link" href="https://lite.example.com">Lite Title</a><td class="result-snippet">Lite snippet</td>';
+    assert.deepEqual(parseDuckDuckGoLiteHtml(liteHtml), [{ title: "Lite Title", url: "https://lite.example.com", snippet: "Lite snippet" }]);
+
+    const rss = `<rss><channel><item><title>Bing Hit</title><link>https://bing.example.com</link><description>bing desc</description><pubDate>Mon, 01 Jan 2027</pubDate></item></channel></rss>`;
+    assert.equal(parseBingRss(rss)[0]?.title, "Bing Hit");
+
+    const fused = fuseSearchResultsRrf(
+      [
+        [{ title: "A", url: "https://a.com", snippet: "short" }, { title: "B", url: "https://b.com", snippet: "b" }],
+        [{ title: "C", url: "https://c.com", snippet: "c" }, { title: "A", url: "https://a.com", snippet: "longer snippet" }]
+      ],
+      3
+    );
+    assert.equal(fused[0]?.url, "https://a.com");
+    assert.equal(fused[0]?.snippet, "longer snippet");
+  });
+
+  await t.test("v2.0 自动降级链、风控拦截页切换与缓存复用", async () => {
+    const blockedHtml = '<html><body>Unfortunately, bots use DuckDuckGo too. anomaly.js</body></html>';
+    assert.equal(isDuckDuckGoBlockedHtml(blockedHtml), true);
+
+    const calls: string[] = [];
+    const fallbackFetch = (async (input: string | URL | Request) => {
+      const url = input.toString();
+      calls.push(url);
+      if (url.includes("api.tavily.com")) return new Response("rate limited", { status: 429 });
+      if (url.includes("html.duckduckgo.com")) return new Response(blockedHtml, { status: 200, headers: { "content-type": "text/html" } });
+      if (url.includes("lite.duckduckgo.com")) return new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } });
+      return new Response("<rss><channel><item><title>Bing Fallback</title><link>https://docs.example.com/ok</link><description>ok</description></item></channel></rss>", {
+        status: 200,
+        headers: { "content-type": "application/xml" }
+      });
+    }) as typeof fetch;
+
+    const cache = new WebSearchCache({ ttlMs: 60_000 });
+    const res1 = await searchWeb("query", { fetchImpl: fallbackFetch, env: { TAVILY_API_KEY: "k" }, cache });
+    assert.equal(res1.provider, "bing");
+    assert.equal(res1.fallbackUsed, true);
+    assert.deepEqual(res1.triedProviders, ["tavily", "duckduckgo", "duckduckgo-lite", "bing"]);
+    assert.equal(res1.cacheHit, false);
+
+    const countBefore = calls.length;
+    const res2 = await searchWeb("query", { fetchImpl: fallbackFetch, env: { TAVILY_API_KEY: "k" }, cache });
+    assert.equal(res2.cacheHit, true);
+    assert.equal(calls.length, countBefore);
+    cache.clear();
+  });
+
+  await t.test("v2.0 web_fetch 分页/主正文提取/缓存 与 web_find_in_page 页内检索", async () => {
+    const pageCache = new WebPageCache({ ttlMs: 60_000 });
+    const longHtml =
+      "<html><head><title>Doc</title></head><body><nav>Nav Noise</nav>" +
+      "<main><h1>Overview</h1><p>First line of guide.</p><h2>Config</h2><p>Set token=alpha carefully.</p>" +
+      "<p>" + "filler ".repeat(120) + "</p></main><footer>Foot Noise</footer></body></html>";
+    const { calls, fetchImpl } = createFetchStub([{ body: longHtml }]);
+    const fetchTool = createWebFetchTool({ fetchImpl, lookupImpl: publicLookup, pageCache });
+    const findTool = createWebFindInPageTool({ pageCache });
+
+    const page1 = await fetchTool.execute({ url: "https://docs.example.com/guide", format: "markdown", extractMain: true, maxChars: 120 });
+    assert.equal(calls.length, 1);
+    assert.doesNotMatch(page1, /Nav Noise|Foot Noise/);
+    assert.match(page1, /"hasMore":true/);
+
+    // 续读命中缓存，不增加网络请求
+    const page2 = await fetchTool.execute({ url: "https://docs.example.com/guide", format: "markdown", extractMain: true, offset: 120, maxChars: 200 });
+    assert.equal(calls.length, 1);
+    assert.match(page2, /"cacheHit":true/);
+
+    const hit = await findTool.execute({ url: "https://docs.example.com/guide", pattern: "token=alpha" });
+    assert.match(hit, /命中 1 处/);
+    assert.match(hit, /## Config/);
+
+    const miss = await findTool.execute({ url: "https://uncached.example.com", pattern: "abc" });
+    assert.match(miss, /未在缓存中找到/);
+    pageCache.clear();
   });
 });
 

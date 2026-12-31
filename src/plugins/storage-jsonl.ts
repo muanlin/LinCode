@@ -8,7 +8,7 @@
 import { randomBytes } from "node:crypto";
 import { readdir, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import { SessionServiceKey } from "../contracts/services.ts";
 import type { ChatMessage } from "../contracts/model.ts";
 import { JsonlSessionStore } from "../storage/jsonl-store.ts";
@@ -66,10 +66,13 @@ async function recoverAndPersistSession(
 }
 
 export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig> {
-  return {
+  return definePlugin({
     id: "storage-jsonl",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "JSONL 会话存储",
+    description: "本地持久化对话记录、崩溃恢复与多会话隔离。",
+    category: "core",
     provides: [SessionServiceKey],
 
     validateConfig(raw: unknown): JsonlSessionConfig {
@@ -367,5 +370,5 @@ export function createJsonlSessionPlugin(): PluginDefinition<JsonlSessionConfig>
         }
       });
     }
-  };
+  });
 }

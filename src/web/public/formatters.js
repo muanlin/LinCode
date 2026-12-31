@@ -194,7 +194,7 @@ export const PERMISSION_OPTIONS = [
 
 export const COMMAND_ORDER = [
   "/plan", "/build", "/new", "/fork", "/compact", "/perm",
-  "/models", "/thinking", "/sessions", "/tasks", "/diff", "/plugins",
+  "/models", "/thinking", "/sessions", "/tasks", "/diff", "/git", "/skills", "/memory", "/plugins",
   "/doctor", "/update", "/help", "/clear", "/trajectory", "/cost", "/init", "/mcp", "/hooks", "/commands", "/agents", "/keys"
 ];
 
@@ -209,6 +209,9 @@ export const BUILTIN_WEB_COMMANDS = [
   { name: "/compact", description: "压缩以上对话内容释放上下文空间", usage: "/compact [补充指令]" },
   { name: "/tasks", description: "查看结构化任务规划与进度", usage: "/tasks" },
   { name: "/diff", description: "查看本会话文件变更完整 Diff", usage: "/diff" },
+  { name: "/git", description: "查看 Git 仓库状态、提交历史与差异", usage: "/git [status|log|diff]" },
+  { name: "/skills", description: "浏览、重载或查看 SKILL.md 技能包", usage: "/skills [list|reload|show <name>]" },
+  { name: "/memory", description: "管理跨会话持久化项目记忆", usage: "/memory [list|search <query>|delete <id>]" },
   { name: "/keys", description: "查看键盘快捷键面板", usage: "/keys" },
   { name: "/help", description: "命令导航与环境诊断", usage: "/help" },
   { name: "/clear", description: "清空当前会话视图", usage: "/clear" },
@@ -480,6 +483,13 @@ export function classifyToolAction(toolName) {
     name === "delete_file" ||
     name === "patch_file" ||
     name === "apply_patch" ||
+    name === "git_commit" ||
+    name === "git_stash" ||
+    name === "git_worktree" ||
+    name === "memory_save" ||
+    name === "memory_delete" ||
+    name === "github_create_issue" ||
+    name === "github_add_comment" ||
     /^(edit|write|create|patch|delete|remove|save|modify)_/i.test(name) ||
     /(edit|write|patch|delete)_file/i.test(name)
   ) {
@@ -516,7 +526,22 @@ export function classifyToolAction(toolName) {
     name === "search_code" ||
     name === "code_search" ||
     name === "web_search" ||
+    name === "web_find_in_page" ||
     name === "fetch_url" ||
+    name === "git_status" ||
+    name === "git_diff" ||
+    name === "git_log" ||
+    name === "git_blame" ||
+    name === "git_branch" ||
+    name === "skill_list" ||
+    name === "skill_load" ||
+    name === "memory_search" ||
+    name === "memory_list" ||
+    name === "github_search_repos" ||
+    name === "github_search_code" ||
+    name === "github_get_issue" ||
+    name === "github_get_pr" ||
+    name === "github_read_file" ||
     /(^read_|^list_|^glob|^grep|^search_|^find_|^fetch_|^view_|^lsp_|_search$)/i.test(name)
   ) {
     return "search";
@@ -556,9 +581,15 @@ export function formatToolActionLabel(toolName, rawArguments) {
         : preview;
     return { category, verb: "运行", target: cmd };
   }
-  if (name === "grep" || name === "glob" || /^search_/i.test(name) || name === "code_search" || name === "web_search") {
+  if (name === "grep" || name === "glob" || /^search_/i.test(name) || name === "code_search" || name === "web_search" || name === "web_find_in_page" || name === "memory_search" || name === "github_search_repos" || name === "github_search_code") {
     const target = (args && (args.pattern || args.query || args.path)) ? String(args.pattern || args.query || args.path) : preview;
     return { category, verb: "检索", target };
+  }
+  if (name.startsWith("git_")) {
+    return { category, verb: name.replace(/^git_/, "Git "), target: (args && (args.path || args.message || args.branch || args.action)) ? String(args.path || args.message || args.branch || args.action) : preview };
+  }
+  if (name.startsWith("skill_")) {
+    return { category, verb: name === "skill_load" ? "加载技能" : "技能列表", target: (args && (args.name || args.query)) ? String(args.name || args.query) : preview };
   }
   if (category === "agent") {
     const target = (args && (args.role || args.task)) ? String(args.role || args.task) : preview;

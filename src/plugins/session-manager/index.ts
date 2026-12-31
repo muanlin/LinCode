@@ -13,7 +13,7 @@
 import { mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { ChatMessage } from "../../contracts/model.ts";
-import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type Disposer, type PluginDefinition } from "../../contracts/plugin.ts";
 import {
   CommandRegistryKey,
   DialogServiceKey,
@@ -61,10 +61,13 @@ export interface SessionManagerConfig {
 }
 
 export function createSessionManagerPlugin(): PluginDefinition<SessionManagerConfig> {
-  return {
+  return definePlugin({
     id: "session-manager",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "会话管理",
+    description: "支持会话列表、全文搜索、分叉、导出与删除。",
+    category: "core",
     provides: [SessionManagerKey],
     requires: [SessionServiceKey],
     optionalRequires: [CommandRegistryKey, ToolRegistryKey, DialogServiceKey],
@@ -914,5 +917,5 @@ export function createSessionManagerPlugin(): PluginDefinition<SessionManagerCon
 
       }
     }
-  };
+  });
 }

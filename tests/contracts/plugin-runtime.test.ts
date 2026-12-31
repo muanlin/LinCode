@@ -188,7 +188,7 @@ test("P4 插件运行时契约测试", async (t) => {
     assert.equal(runtime.hasService(ClockKey), false);
   });
 
-  await t.test("6. API 版本不支持：执行任何插件代码前直接拒绝", async () => {
+  await t.test("6. API 版本不支持或 SemVer 版本非法：执行任何插件代码前直接拒绝", async () => {
     let executed = false;
     const futurePlugin: PluginDefinition = {
       id: "future",
@@ -201,6 +201,17 @@ test("P4 插件运行时契约测试", async (t) => {
 
     const runtime = new PluginRuntime(silentLogger);
     await assert.rejects(() => runtime.startAll([{ plugin: futurePlugin }]), /apiVersion/);
+    assert.equal(executed, false);
+
+    const badVerPlugin: PluginDefinition = {
+      id: "bad-ver",
+      version: "v1.0",
+      apiVersion: PLUGIN_API_VERSION,
+      activate() {
+        executed = true;
+      }
+    };
+    await assert.rejects(() => runtime.startAll([{ plugin: badVerPlugin }]), /SemVer/);
     assert.equal(executed, false);
   });
 
@@ -892,17 +903,17 @@ test("P14-1 时空可组合内核契约测试", async (t) => {
       }
     });
 
-    await runtime.mount(createStateful("v1"));
-    assert.equal(runtime.getService(ServiceAKey).value, "v1:1");
-    assert.equal(runtime.getService(ServiceAKey).value, "v1:2");
+    await runtime.mount(createStateful("1.0.0"));
+    assert.equal(runtime.getService(ServiceAKey).value, "1.0.0:1");
+    assert.equal(runtime.getService(ServiceAKey).value, "1.0.0:2");
 
-    // 1) 成功 reload 到 v2：延续 count=2 -> 3
-    await runtime.reload(createStateful("v2"));
-    assert.equal(runtime.getService(ServiceAKey).value, "v2:3");
+    // 1) 成功 reload 到 2.0.0：延续 count=2 -> 3
+    await runtime.reload(createStateful("2.0.0"));
+    assert.equal(runtime.getService(ServiceAKey).value, "2.0.0:3");
 
-    // 2) reload 到损坏的 v3：回滚到 v2 且仍保留 count=3 -> 4
-    await assert.rejects(() => runtime.reload(createStateful("v3", true)), /已回滚至旧版本/);
-    assert.equal(runtime.getService(ServiceAKey).value, "v2:4");
+    // 2) reload 到损坏的 3.0.0：回滚到 2.0.0 且仍保留 count=3 -> 4
+    await assert.rejects(() => runtime.reload(createStateful("3.0.0", true)), /已回滚至旧版本/);
+    assert.equal(runtime.getService(ServiceAKey).value, "2.0.0:4");
 
     await runtime.shutdown();
   });

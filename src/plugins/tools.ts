@@ -5,7 +5,7 @@
  * 所有工具调用必须经过统一流水线：查表 -> 参数 JSON 校验 -> 策略评估 -> 超时执行。
  */
 
-import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   AgentGuardRegistryKey,
   type AgentGuard,
@@ -191,10 +191,13 @@ function parseArgs(raw: string): Record<string, unknown> {
 }
 
 export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
-  return {
+  return definePlugin({
     id: "tools",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "工具执行流水线",
+    description: "统一负责工具注册、参数修复校验、审批、超时与脱敏。",
+    category: "core",
     requires: [PolicyServiceKey],
     optionalRequires: [HookServiceKey],
     provides: [ToolRegistryKey, ToolExecutorKey, AgentGuardRegistryKey],
@@ -688,5 +691,5 @@ export function createToolsPlugin(): PluginDefinition<ToolsPluginConfig> {
       ctx.provide(ToolRegistryKey, registry);
       ctx.provide(ToolExecutorKey, executor);
     }
-  };
+  });
 }

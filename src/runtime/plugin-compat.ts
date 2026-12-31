@@ -14,12 +14,13 @@ import {
   type PluginDefinition,
   type ServiceKey
 } from "../contracts/plugin.ts";
+import { parseSemver } from "../core/semver.ts";
 import {
   AgentGuardRegistryKey, AgentInstructionRegistryKey, AgentRunnerKey, AgentTeamServiceKey, AgentTurnMiddlewareRegistryKey, ApprovalPortKey,
   CommandRegistryKey, CompactionServiceKey, ContextBuilderKey, DialogServiceKey,
-  HookServiceKey, LspDiagnosticsServiceKey, ModeServiceKey, ModelProviderKey,
+  HookServiceKey, LspDiagnosticsServiceKey, MemoryServiceKey, ModeServiceKey, ModelProviderKey,
   ModelSwitcherKey, PermissionServiceKey, PluginManagerKey, PolicyServiceKey,
-  SandboxServiceKey, SessionManagerKey, SessionServiceKey, SubagentServiceKey,
+  SandboxServiceKey, SessionManagerKey, SessionServiceKey, SkillRegistryServiceKey, SubagentServiceKey,
   TaskClarifierServiceKey, TaskPlanServiceKey, ToolExecutorKey, ToolRegistryKey, TrajectoryServiceKey,
   TuiLogoKey, UpdaterServiceKey, WebServerServiceKey,
   type AgentRunner, type ApprovalPort, type CommandRegistry, type ContextBuilder,
@@ -81,6 +82,8 @@ const SERVICE_TABLE: readonly [string, ServiceKey<unknown>][] = [
   ["ui.tui.logo", TuiLogoKey], ["tuiLogo", TuiLogoKey],
   ["runtime.hooks", HookServiceKey], ["hooks", HookServiceKey],
   ["lsp.diagnostics", LspDiagnosticsServiceKey], ["lsp", LspDiagnosticsServiceKey],
+  ["agent.memory", MemoryServiceKey], ["memory", MemoryServiceKey],
+  ["agent.skills", SkillRegistryServiceKey], ["skills", SkillRegistryServiceKey],
   ["runtime.mode", ModeServiceKey], ["mode", ModeServiceKey],
   ["model.provider", ModelProviderKey], ["model", ModelProviderKey],
   ["model.switcher", ModelSwitcherKey], ["models", ModelSwitcherKey],
@@ -140,12 +143,24 @@ function wrapDshContext(ctx: PluginContext, pluginId: string): DshContext {
 
 export function adaptDshPlugin<TConfig = unknown>(spec: DshPluginSpec<TConfig>): PluginDefinition<TConfig> {
   const id = (spec.id ?? spec.name ?? "external-plugin").trim();
+  const version = spec.version ?? "1.0.0";
+  if (
+    spec.version !== undefined &&
+    (typeof spec.version !== "string" ||
+      spec.version.trim() === "" ||
+      /^[vV]/.test(spec.version.trim()) ||
+      parseSemver(spec.version) === undefined)
+  ) {
+    throw new Error(
+      `插件 '${id}' 的 version '${String(spec.version)}' 不是合法的 SemVer 版本号（例如 '1.0.0'）`
+    );
+  }
   const reqRaw = Array.isArray(spec.inject) ? spec.inject : spec.inject && typeof spec.inject === "object" ? (spec.inject as { required?: readonly (string | ServiceKey<unknown>)[] }).required : undefined;
   const optRaw = !Array.isArray(spec.inject) && spec.inject && typeof spec.inject === "object" ? (spec.inject as { optional?: readonly (string | ServiceKey<unknown>)[] }).optional : undefined;
   const validateConfig = spec.validateConfig ?? spec.schema;
   return {
     id,
-    version: spec.version ?? "1.0.0",
+    version,
     apiVersion: PLUGIN_API_VERSION,
     ...(spec.displayName !== undefined ? { displayName: spec.displayName } : {}),
     ...(spec.description !== undefined ? { description: spec.description } : {}),

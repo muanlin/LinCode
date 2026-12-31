@@ -11,10 +11,10 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { resolveSafeExistingPath } from "../core/path-guard.ts";
+import { isInsideRoot, isSensitivePath, resolveSafeExistingPath } from "../core/path-guard.ts";
 import type { LspDiagnosticItem, LspDiagnosticsResult } from "../contracts/services.ts";
 
 export type { LspDiagnosticItem, LspDiagnosticsResult };
@@ -403,6 +403,164 @@ function runTscFallback(workspaceDir: string, filterRelPath?: string): Promise<L
   });
 }
 
+export interface LspSymbolEntry {
+  readonly name: string;
+  readonly kind: string;
+  readonly path: string;
+  readonly line: number; // 1-based
+}
+
+const LSP_SYMBOL_KINDS: Readonly<Record<number, string>> = {
+  1: "file", 2: "module", 3: "namespace", 4: "package", 5: "class", 6: "method",
+  7: "property", 8: "field", 9: "constructor", 10: "enum", 11: "interface",
+  12: "function", 13: "variable", 14: "constant", 23: "struct", 26: "type"
+};
+
+const OUTLINE_SKIP_DIRS = new Set([".git", "node_modules", "dist", "coverage", "build", "target", ".venv", "__pycache__"]);
+const OUTLINE_SOURCE_EXTS = new Set([
+  ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+  ".py", ".go", ".rs", ".c", ".h", ".cpp", ".hpp", ".java", ".md"
+]);
+
+/** 零依赖静态符号大纲提取（无可用 Language Server 时回退使用） */
+export function extractStaticSymbols(relPath: string, content: string): LspSymbolEntry[] {
+  const ext = extname(relPath).toLowerCase();
+  const lines = content.split(/\r?\n/);
+  const items: LspSymbolEntry[] = [];
+  const push = (kind: string, name: string | undefined, line: number): void => {
+    const clean = name?.trim();
+    if (clean) items.push({ kind, name: clean, path: relPath, line });
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const lineNo = i + 1;
+    if (ext === ".md") {
+      const m = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
+      if (m) push(`h${m[1]!.length}`, m[2], lineNo);
+      continue;
+    }
+    if (ext === ".py") {
+      const cls = /^\s*class\s+([A-Za-z_]\w*)/.exec(line);
+      if (cls) { push("class", cls[1], lineNo); continue; }
+      const fn = /^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)/.exec(line);
+      if (fn) push("function", fn[1], lineNo);
+      continue;
+    }
+    if (ext === ".go") {
+      const fn = /^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(/.exec(line);
+      if (fn) { push("function", fn[1], lineNo); continue; }
+      const tp = /^type\s+([A-Za-z_]\w*)\s+(struct|interface)\b/.exec(line);
+      if (tp) push(tp[2]!, tp[1], lineNo);
+      continue;
+    }
+    if (ext === ".rs") {
+      const m = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(fn|struct|enum|trait|mod|type)\s+([A-Za-z_]\w*)/.exec(line);
+      if (m) push(m[1] === "fn" ? "function" : m[1]!, m[2], lineNo);
+      continue;
+    }
+    if (ext === ".c" || ext === ".h" || ext === ".cpp" || ext === ".hpp" || ext === ".java") {
+      const cls = /^\s*(?:public|private|protected|abstract|final|static|\s)*(class|interface|enum|struct)\s+([A-Za-z_]\w*)/.exec(line);
+      if (cls) { push(cls[1]!, cls[2], lineNo); continue; }
+      const fn = /^\s*(?:[A-Za-z_][\w:<>,*&[\]\s]+?)\s+([A-Za-z_]\w*)\s*\([^;]*\)\s*\{/.exec(line);
+      if (fn && !["if", "for", "while", "switch", "catch"].includes(fn[1]!)) push("function", fn[1], lineNo);
+      continue;
+    }
+    // JS / TS 家族
+    const tsMatch = /^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(class|interface|type|enum|function)\s+([A-Za-z_$][\w$]*)/.exec(line);
+    if (tsMatch) {
+      push(tsMatch[1]!, tsMatch[2], lineNo);
+      continue;
+    }
+    const constFn = /^\s*export\s+(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\(|function\b)/.exec(line);
+    if (constFn) {
+      push("function", constFn[1], lineNo);
+      continue;
+    }
+    const exportConst = /^\s*export\s+const\s+([A-Z][A-Z0-9_]*|[\w$]+Key)\b/.exec(line);
+    if (exportConst) {
+      push("constant", exportConst[1], lineNo);
+    }
+  }
+  return items;
+}
+
+function flattenDocumentSymbols(raw: unknown, relPath: string, out: LspSymbolEntry[], prefix = ""): void {
+  if (!Array.isArray(raw)) return;
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const name = typeof rec["name"] === "string" ? rec["name"] : "";
+    if (!name) continue;
+    const kindNum = typeof rec["kind"] === "number" ? rec["kind"] : 0;
+    const kind = LSP_SYMBOL_KINDS[kindNum] ?? "symbol";
+    const locRange = (rec["selectionRange"] ?? rec["range"] ?? (rec["location"] as { range?: unknown } | undefined)?.range) as
+      | { start?: { line?: number } }
+      | undefined;
+    const line = (locRange?.start?.line ?? 0) + 1;
+    const fullName = prefix ? `${prefix}.${name}` : name;
+    out.push({ name: fullName, kind, path: relPath, line });
+    if (Array.isArray(rec["children"])) {
+      flattenDocumentSymbols(rec["children"], relPath, out, fullName);
+    }
+  }
+}
+
+async function scanStaticWorkspaceSymbols(workspaceDir: string, query: string): Promise<LspSymbolEntry[]> {
+  const realRoot = await realpath(workspaceDir);
+  const q = query.trim().toLowerCase();
+  const hits: LspSymbolEntry[] = [];
+  const queue: string[] = [realRoot];
+  let filesScanned = 0;
+
+  while (queue.length > 0 && filesScanned < 200 && hits.length < 50) {
+    const dir = queue.shift()!;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (filesScanned >= 200 || hits.length >= 50) break;
+      const abs = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!OUTLINE_SKIP_DIRS.has(entry.name)) {
+          queue.push(abs);
+        }
+        continue;
+      }
+      if (!entry.isFile() || !OUTLINE_SOURCE_EXTS.has(extname(entry.name).toLowerCase())) {
+        continue;
+      }
+      let realFile: string;
+      try {
+        realFile = await realpath(abs);
+        if (!isInsideRoot(realRoot, realFile) || isSensitivePath(realRoot, realFile)) continue;
+        const st = await stat(realFile);
+        if (st.size > 256 * 1024) continue;
+      } catch {
+        continue;
+      }
+      filesScanned += 1;
+      try {
+        const content = await readFile(realFile, "utf-8");
+        const rel = relative(realRoot, realFile).replace(/\\/g, "/");
+        for (const sym of extractStaticSymbols(rel, content)) {
+          if (!q || sym.name.toLowerCase().includes(q)) {
+            hits.push(sym);
+            if (hits.length >= 50) break;
+          }
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+  return hits;
+}
+
 export class LspWorkspaceManager {
   private readonly workspaceDir: string;
   private readonly specs: readonly LspServerSpec[];
@@ -527,13 +685,99 @@ export class LspWorkspaceManager {
   }
 
   async querySymbol(params: {
-    action: "definition" | "references" | "hover";
-    path: string;
-    line: number; // 1-based
-    character: number; // 1-based
-  }): Promise<{ ok: boolean; text: string; locations?: readonly LspLocationItem[] }> {
+    action: "definition" | "references" | "hover" | "outline" | "workspace_symbols";
+    path?: string | undefined;
+    query?: string | undefined;
+    line?: number | undefined; // 1-based
+    character?: number | undefined; // 1-based
+  }): Promise<{ ok: boolean; text: string; locations?: readonly LspLocationItem[]; symbols?: readonly LspSymbolEntry[] }> {
+    if (params.action === "workspace_symbols") {
+      const query = params.query?.trim() ?? "";
+      if (!query) {
+        return { ok: false, text: "workspace_symbols 需要提供非空 query 参数。" };
+      }
+      const aliveConn = Array.from(this.connections.values()).find((c) => c.isAlive());
+      if (aliveConn) {
+        try {
+          const raw = await aliveConn.request("workspace/symbol", { query });
+          if (Array.isArray(raw) && raw.length > 0) {
+            const symbols: LspSymbolEntry[] = [];
+            for (const item of raw.slice(0, 50)) {
+              if (!item || typeof item !== "object") continue;
+              const rec = item as Record<string, unknown>;
+              const name = typeof rec["name"] === "string" ? rec["name"] : "";
+              const loc = rec["location"] as { uri?: string; range?: { start?: { line?: number } } } | undefined;
+              if (!name || !loc?.uri) continue;
+              symbols.push({
+                name,
+                kind: LSP_SYMBOL_KINDS[typeof rec["kind"] === "number" ? rec["kind"] : 0] ?? "symbol",
+                path: uriToRelPath(loc.uri, this.workspaceDir),
+                line: (loc.range?.start?.line ?? 0) + 1
+              });
+            }
+            if (symbols.length > 0) {
+              return {
+                ok: true,
+                text: symbols.map((s) => `${s.path}:${s.line} [${s.kind}] ${s.name}`).join("\n"),
+                symbols
+              };
+            }
+          }
+        } catch {
+          // 回退静态符号搜索
+        }
+      }
+      const symbols = await scanStaticWorkspaceSymbols(this.workspaceDir, query);
+      if (symbols.length === 0) {
+        return { ok: true, text: `(未找到匹配 '${query}' 的符号)`, symbols: [] };
+      }
+      return {
+        ok: true,
+        text: `[static-fallback] 共找到 ${symbols.length} 个符号：\n${symbols.map((s) => `${s.path}:${s.line} [${s.kind}] ${s.name}`).join("\n")}`,
+        symbols
+      };
+    }
+
+    if (!params.path) {
+      return { ok: false, text: `${params.action} 需要提供 path 参数。` };
+    }
     const absPath = await resolveSafeExistingPath(this.workspaceDir, params.path);
+    const relPath = relative(this.workspaceDir, absPath).replace(/\\/g, "/");
     const spec = this.findSpecForFile(absPath);
+
+    if (params.action === "outline") {
+      if (spec) {
+        const conn = await this.getOrStartConnection(spec);
+        if (conn) {
+          try {
+            const uri = await conn.syncDocument(absPath, spec.languageId);
+            const raw = await conn.request("textDocument/documentSymbol", { textDocument: { uri } });
+            const symbols: LspSymbolEntry[] = [];
+            flattenDocumentSymbols(raw, relPath, symbols);
+            if (symbols.length > 0) {
+              return {
+                ok: true,
+                text: symbols.map((s) => `L${s.line} [${s.kind}] ${s.name}`).join("\n"),
+                symbols
+              };
+            }
+          } catch {
+            // 回退静态大纲提取
+          }
+        }
+      }
+      const content = await readFile(absPath, "utf-8");
+      const symbols = extractStaticSymbols(relPath, content);
+      if (symbols.length === 0) {
+        return { ok: true, text: `(未在 ${relPath} 中提取到顶层符号)`, symbols: [] };
+      }
+      return {
+        ok: true,
+        text: `[static-fallback] ${relPath} 大纲 (${symbols.length} 项)：\n${symbols.map((s) => `L${s.line} [${s.kind}] ${s.name}`).join("\n")}`,
+        symbols
+      };
+    }
+
     if (!spec) {
       return { ok: false, text: `不支持该文件类型的 LSP 符号查询: ${params.path}` };
     }
@@ -547,8 +791,8 @@ export class LspWorkspaceManager {
 
     const uri = await conn.syncDocument(absPath, spec.languageId);
     const position = {
-      line: Math.max(0, params.line - 1),
-      character: Math.max(0, params.character - 1)
+      line: Math.max(0, (params.line ?? 1) - 1),
+      character: Math.max(0, (params.character ?? 1) - 1)
     };
 
     if (params.action === "hover") {

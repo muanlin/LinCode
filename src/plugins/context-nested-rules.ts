@@ -8,7 +8,7 @@
 
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import { AgentInstructionRegistryKey } from "../contracts/services.ts";
 import { resolveSafeExistingPath } from "../core/path-guard.ts";
 
@@ -28,10 +28,13 @@ const DEFAULT_MAX_FILES = 20;
 const WATCHED_TOOLS = new Set(["read_file", "edit_file", "write_file", "copy_file", "move_file"]);
 
 export function createNestedRulesPlugin(workspaceDir = process.cwd()): PluginDefinition<NestedRulesConfig> {
-  return {
+  return definePlugin({
     id: "context-nested-rules",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "嵌套规则加载",
+    description: "按读写目录自动加载就近 AGENTS.md 项目规范。",
+    category: "core",
     requires: [AgentInstructionRegistryKey],
 
     validateConfig(raw: unknown): NestedRulesConfig {
@@ -163,5 +166,5 @@ export function createNestedRulesPlugin(workspaceDir = process.cwd()): PluginDef
         })
       );
     }
-  };
+  });
 }

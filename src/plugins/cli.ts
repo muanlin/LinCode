@@ -7,7 +7,7 @@
 
 import { createInterface, type Interface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import type { ModelProvider } from "../contracts/model.ts";
 import {
   AgentRunnerKey,
@@ -28,10 +28,13 @@ export function createCliPlugin(options: CliPluginOptions = {}): PluginDefinitio
   let rl: Interface | undefined;
   let running = false;
 
-  return {
+  return definePlugin({
     id: "cli",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "基础 CLI 交互",
+    description: "提供简洁的命令行问答 REPL 交互入口。",
+    category: "core",
     requires: [AgentRunnerKey, ModelProviderKey, ToolRegistryKey],
     optionalRequires: [CommandRegistryKey, SessionServiceKey],
 
@@ -212,5 +215,5 @@ export function createCliPlugin(options: CliPluginOptions = {}): PluginDefinitio
       running = false;
       rl?.close();
     }
-  };
+  });
 }

@@ -2,7 +2,7 @@
  * LinCode - Mock 模型插件 (model-mock)
  */
 
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import { ModelProviderKey } from "../contracts/services.ts";
 import { MockModelProvider, type MockReply } from "../model/mock-provider.ts";
 
@@ -11,10 +11,13 @@ export interface MockModelConfig {
 }
 
 export function createMockModelPlugin(): PluginDefinition<MockModelConfig> {
-  return {
+  return definePlugin({
     id: "model-mock",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "离线模拟模型",
+    description: "无凭据或测试场景下的本地 Mock 回复适配器。",
+    category: "core",
     provides: [ModelProviderKey],
 
     validateConfig(raw: unknown): MockModelConfig {
@@ -36,5 +39,5 @@ export function createMockModelPlugin(): PluginDefinition<MockModelConfig> {
       const provider = new MockModelProvider(config.replies);
       ctx.provide(ModelProviderKey, provider);
     }
-  };
+  });
 }

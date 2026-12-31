@@ -229,6 +229,15 @@
 .plugin-card-info { flex: 1; min-width: 0; }
 .plugin-card-title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .plugin-card-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.plugin-badge-ver {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
 .plugin-badge-count {
   font-size: 10.5px;
   padding: 1px 6px;

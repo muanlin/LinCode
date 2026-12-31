@@ -147,11 +147,13 @@ export function htmlToMarkdown(html: string): string {
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<head\b[^>]*>[\s\S]*?<\/head\s*>/gi, "");
 
-  // 代码块先行占位，避免其中的空白在后续的空白折叠中被破坏
+  // 代码块先行占位，避免其中的空白在后续的空白折叠中被破坏（保留 language-xxx 围栏标识）
   text = text.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre\s*>/gi, (_match, body: string) => {
+    const langMatch = /\blanguage-([a-z0-9_+-]+)\b|\blang-([a-z0-9_+-]+)\b/i.exec(body);
+    const lang = langMatch?.[1] ?? langMatch?.[2] ?? "";
     const code = decodeHtmlEntities(body.replace(/<[^>]*>/g, "")).replace(/^\n+|\n+$/g, "");
     const fence = code.includes("```") ? "````" : "```";
-    codeBlocks.push(`${fence}\n${code}\n${fence}\n`);
+    codeBlocks.push(`${fence}${lang}\n${code}\n${fence}\n`);
     return `\n\x00${codeBlocks.length - 1}\x00\n`;
   });
 
@@ -193,4 +195,37 @@ export function htmlToMarkdown(html: string): string {
   return normalized
     .replace(/\n?\x00(\d+)\x00\n?/g, (_match, index: string) => codeBlocks[Number(index)] ?? "")
     .trim();
+}
+
+/**
+ * 提取网页主正文区域：优先选取 <main> / <article> 内容并剥离 <nav> / <footer> / <aside> 噪声，
+ * 提取不到有效正文时回退完整 HTML。
+ */
+export function extractMainHtml(html: string): string {
+  const cleaned = removeHiddenBlocks(html)
+    .replace(/<(script|style|noscript|template|svg|iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "");
+  const mainMatch = /<main\b[^>]*>([\s\S]*?)<\/main\s*>/i.exec(cleaned);
+  const articleMatch = /<article\b[^>]*>([\s\S]*?)<\/article\s*>/i.exec(cleaned);
+  const candidate = mainMatch?.[1] ?? articleMatch?.[1];
+  const base = candidate && candidate.replace(/<[^>]*>/g, "").trim().length >= 80 ? candidate : cleaned;
+  const stripped = base.replace(/<(nav|footer|aside)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "");
+  return stripped.trim().length > 0 ? stripped : base;
+}
+
+/** 提取网页章节标题大纲（h1-h4） */
+export function extractHtmlHeadings(
+  html: string,
+  maxHeadings = 20
+): Array<{ level: number; text: string }> {
+  const headings: Array<{ level: number; text: string }> = [];
+  const re = /<h([1-4])\b[^>]*>([\s\S]*?)<\/h\1\s*>/gi;
+  for (const match of html.matchAll(re)) {
+    const level = Number(match[1]);
+    const text = decodeHtmlEntities((match[2] ?? "").replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    headings.push({ level, text });
+    if (headings.length >= maxHeadings) break;
+  }
+  return headings;
 }

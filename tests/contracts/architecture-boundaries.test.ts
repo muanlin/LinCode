@@ -16,6 +16,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import * as servicesMod from "../../src/contracts/services.ts";
 import * as sdkMod from "../../src/sdk.ts";
+import { createBuiltinCatalog } from "../../src/catalog.ts";
+import { isApiVersionCompatible, isTaggedPluginDefinition } from "../../src/contracts/plugin.ts";
+import { parseSemver } from "../../src/core/semver.ts";
 
 const SRC_DIR = resolve(process.cwd(), "src");
 
@@ -165,5 +168,32 @@ test("架构边界与契约同步守卫", async (t) => {
       }
     }
     assert.deepEqual(violations, [], `非组合根模块存在直连插件:\n${violations.join("\n")}`);
+  });
+
+  await t.test("8. 全部内置插件必须使用 definePlugin、声明合法 SemVer 版本与显示元数据", () => {
+    const catalog = createBuiltinCatalog();
+    assert.ok(catalog.size >= 40, `预期内置插件目录包含至少 40 个插件，实际 ${catalog.size}`);
+    const violations: string[] = [];
+    for (const [id, factory] of catalog.entries()) {
+      const def = factory();
+      if (!isTaggedPluginDefinition(def)) violations.push(`${id}: 未使用 definePlugin 标记`);
+      if (
+        typeof def.version !== "string" ||
+        /^[vV]/.test(def.version.trim()) ||
+        parseSemver(def.version) === undefined
+      ) {
+        violations.push(`${id}: 非法 SemVer version='${String(def.version)}'`);
+      }
+      if (!isApiVersionCompatible(def.apiVersion)) {
+        violations.push(`${id}: 不兼容 apiVersion='${def.apiVersion}'`);
+      }
+      if (typeof def.displayName !== "string" || def.displayName.trim() === "") {
+        violations.push(`${id}: 缺少 displayName`);
+      }
+      if (typeof def.description !== "string" || def.description.trim() === "") {
+        violations.push(`${id}: 缺少 description`);
+      }
+    }
+    assert.deepEqual(violations, [], `内置插件元数据契约违规:\n${violations.join("\n")}`);
   });
 });

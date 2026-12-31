@@ -489,3 +489,57 @@ export interface AgentTeamService {
 
 export const AgentTeamServiceKey =
   defineServiceKey<AgentTeamService>("agent.teams");
+
+// ── Agent Skills (SKILL.md) 契约 ─────────────────────────
+export interface SkillSummary {
+  readonly name: string;
+  readonly description: string;
+  readonly version?: string | undefined;
+  readonly tags?: readonly string[] | undefined;
+  readonly source: "workspace" | "user";
+  readonly path: string;
+}
+
+export interface LoadedSkill extends SkillSummary {
+  readonly content: string;
+  readonly directory: string;
+}
+
+export interface SkillRegistryService {
+  listSkills(query?: string): readonly SkillSummary[];
+  loadSkill(name: string): Promise<LoadedSkill | undefined>;
+  readSkillReference(name: string, referencePath: string): Promise<string>;
+  rescan(): Promise<readonly SkillSummary[]>;
+}
+
+export const SkillRegistryServiceKey =
+  defineServiceKey<SkillRegistryService>("agent.skills");
+
+// ── 跨会话持久化记忆 (agent-memory) 契约 ─────────────────
+export type MemoryCategory = "fact" | "preference" | "decision" | "convention" | "note";
+
+export interface MemoryRecord {
+  readonly id: string;
+  readonly title: string;
+  readonly content: string;
+  readonly category: MemoryCategory;
+  readonly tags: readonly string[];
+  readonly pinned: boolean;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface MemorySearchHit {
+  readonly record: MemoryRecord;
+  readonly score: number;
+}
+
+export interface MemoryService {
+  search(query: string, options?: { category?: MemoryCategory | undefined; tags?: readonly string[] | undefined; limit?: number | undefined }): Promise<readonly MemorySearchHit[]>;
+  list(options?: { category?: MemoryCategory | undefined; limit?: number | undefined }): Promise<readonly MemoryRecord[]>;
+  save(input: { id?: string | undefined; title: string; content: string; category?: MemoryCategory | undefined; tags?: readonly string[] | undefined; pinned?: boolean | undefined }): Promise<MemoryRecord>;
+  remove(id: string): Promise<boolean>;
+}
+
+export const MemoryServiceKey =
+  defineServiceKey<MemoryService>("agent.memory");

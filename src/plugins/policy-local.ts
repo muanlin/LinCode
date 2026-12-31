@@ -6,7 +6,7 @@
  * 3. 未在白名单内的未知工具默认拒绝。
  */
 
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   ApprovalPortKey,
   PolicyServiceKey,
@@ -67,10 +67,13 @@ const TEAM_LOCAL_APPROVAL_TOOLS = new Set([
 ]);
 
 export function createLocalPolicyPlugin(rootDir = process.cwd()): PluginDefinition {
-  return {
+  return definePlugin({
     id: "policy-local",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "本地权限策略",
+    description: "为本地工作区提供基础审批与安全执行边界。",
+    category: "core",
     requires: [ApprovalPortKey],
     provides: [PolicyServiceKey],
 
@@ -222,5 +225,5 @@ export function createLocalPolicyPlugin(rootDir = process.cwd()): PluginDefiniti
         }
       });
     }
-  };
+  });
 }

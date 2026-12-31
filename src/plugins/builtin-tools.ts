@@ -8,7 +8,7 @@
 
 import { join } from "node:path";
 import { normalizeWorkspaceStateDir } from "../config/workspace-config.ts";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   AgentInstructionRegistryKey,
   LspDiagnosticsServiceKey,
@@ -27,8 +27,8 @@ import { createDeletePathTool } from "../tools/files-delete.ts";
 import { createConvertDocumentTool, createExportDocumentTool, createReadDocumentTool } from "../tools/document.ts";
 import { createGlobTool, createGrepTool } from "../tools/code-search.ts";
 import { LspWorkspaceManager, type LspServerSpec } from "../tools/lsp-client.ts";
-import { createWebFetchTool } from "../tools/web-fetch.ts";
-import { createWebSearchTool, type WebSearchProvider } from "../tools/web-search.ts";
+import { createWebFetchTool, createWebFindInPageTool, WebPageCache } from "../tools/web-fetch.ts";
+import { createWebSearchTool, WebSearchCache, type WebSearchProvider } from "../tools/web-search.ts";
 import { createJobOutputTool, createKillJobTool, createListJobsTool, createShellExecTool, createWaitForJobTool } from "../tools/shell-exec.ts";
 import { ShellJobRegistry, type ShellJob } from "../tools/shell-jobs.ts";
 import { parsePostEditDiagnosticsMode, type PostEditDiagnosticsMode } from "../tools/post-edit-diagnostics.ts";
@@ -52,8 +52,10 @@ const readPosNum = (raw: unknown, field: string): number | undefined => {
 // --- 1. files-read ---
 export interface FilesReadPluginConfig { rootDir: string; maxReadBytes?: number | undefined; maxLines?: number | undefined; }
 export function createFilesReadToolPlugin(): PluginDefinition<FilesReadPluginConfig> {
-  return {
-    id: "tool-files-read", version: "1.1.0", apiVersion: PLUGIN_API_VERSION, requires: [ToolRegistryKey],
+  return definePlugin({
+    id: "tool-files-read", version: "1.1.0", apiVersion: PLUGIN_API_VERSION,
+    displayName: "文件与图片读取", description: "安全读取源码、目录列表、文件比对与多模态图片。", category: "tools",
+    requires: [ToolRegistryKey],
     validateConfig(raw) {
       const r = asRec(raw);
       const maxReadBytes = readPosInt(r["maxReadBytes"], 4 * 1024 * 1024);
@@ -66,14 +68,15 @@ export function createFilesReadToolPlugin(): PluginDefinition<FilesReadPluginCon
         ctx.onDispose(reg.register(mk(config)));
       }
     }
-  };
+  });
 }
 
 // --- 2. files-edit ---
 export interface FilesEditPluginConfig { rootDir: string; workspaceStateDir?: string | undefined; postEditDiagnostics?: PostEditDiagnosticsMode | undefined; }
 export function createFilesEditToolPlugin(): PluginDefinition<FilesEditPluginConfig> {
-  return {
-    id: "tool-files-edit", version: "1.0.0", apiVersion: PLUGIN_API_VERSION,
+  return definePlugin({
+    id: "tool-files-edit", version: "1.1.0", apiVersion: PLUGIN_API_VERSION,
+    displayName: "文件精准编辑", description: "支持单点/批量差分替换、缩进容错与多文件 apply_patch。", category: "tools",
     requires: [ToolRegistryKey], optionalRequires: [TaskPlanServiceKey, LspDiagnosticsServiceKey],
     validateConfig(raw) {
       const r = asRec(raw);
@@ -99,15 +102,16 @@ export function createFilesEditToolPlugin(): PluginDefinition<FilesEditPluginCon
           : undefined
       })));
     }
-  };
+  });
 }
 
 // --- 3. files-write ---
 const WRITE_TOOLS = ["write_file", "create_directory", "copy_file", "move_file"];
 export interface FilesWritePluginConfig { enabledTools?: string[] | undefined; rootDir: string; workspaceStateDir?: string | undefined; postEditDiagnostics?: PostEditDiagnosticsMode | undefined; }
 export function createFilesWriteToolPlugin(): PluginDefinition<FilesWritePluginConfig> {
-  return {
+  return definePlugin({
     id: "tool-files-write", version: "1.0.0", apiVersion: PLUGIN_API_VERSION,
+    displayName: "文件创建与写入", description: "原子写入文件、创建目录以及安全复制/移动文件。", category: "tools",
     requires: [ToolRegistryKey], optionalRequires: [TaskPlanServiceKey, LspDiagnosticsServiceKey],
     validateConfig(raw) {
       const r = asRec(raw);
@@ -125,14 +129,15 @@ export function createFilesWriteToolPlugin(): PluginDefinition<FilesWritePluginC
         if (!config.enabledTools || config.enabledTools.includes(t.name)) ctx.onDispose(reg.register(t));
       }
     }
-  };
+  });
 }
 
 // --- 4. files-delete ---
 export interface FilesDeletePluginConfig { rootDir: string; }
 export function createFilesDeleteToolPlugin(): PluginDefinition<FilesDeletePluginConfig> {
-  return {
+  return definePlugin({
     id: "tool-files-delete", version: "1.0.0", apiVersion: PLUGIN_API_VERSION,
+    displayName: "文件安全删除", description: "受审批与路径守卫保护的结构化文件/目录删除工具。", category: "tools",
     requires: [ToolRegistryKey], optionalRequires: [TaskPlanServiceKey],
     validateConfig: (raw) => ({ rootDir: readRoot(asRec(raw)) }),
     activate(ctx, config) {
@@ -141,14 +146,16 @@ export function createFilesDeleteToolPlugin(): PluginDefinition<FilesDeletePlugi
         rootDir: config.rootDir, onFileDeleted: taskPlan ? (c) => taskPlan.recordFileChange(c) : undefined
       })));
     }
-  };
+  });
 }
 
 // --- 5. code-search ---
 export interface CodeSearchPluginConfig { rootDir: string; workspaceStateDir?: string | undefined; backend?: "auto" | "rg" | "js" | undefined; }
 export function createCodeSearchToolPlugin(): PluginDefinition<CodeSearchPluginConfig> {
-  return {
-    id: "tool-code-search", version: "1.0.0", apiVersion: PLUGIN_API_VERSION, requires: [ToolRegistryKey],
+  return definePlugin({
+    id: "tool-code-search", version: "1.0.0", apiVersion: PLUGIN_API_VERSION,
+    displayName: "代码检索", description: "按修改时间 glob 查找文件并支持 ripgrep 上下文正则检索。", category: "tools",
+    requires: [ToolRegistryKey],
     validateConfig(raw) {
       const r = asRec(raw);
       const b = r["backend"];
@@ -160,14 +167,16 @@ export function createCodeSearchToolPlugin(): PluginDefinition<CodeSearchPluginC
       ctx.onDispose(reg.register(createGlobTool(config)));
       ctx.onDispose(reg.register(createGrepTool(config)));
     }
-  };
+  });
 }
 
 // --- 6. lsp ---
 export interface ToolLspConfig { readonly servers?: readonly LspServerSpec[] | undefined; }
 export function createLspToolPlugin(workspaceDir?: string): PluginDefinition<ToolLspConfig> {
-  return {
-    id: "tool-lsp", version: "1.0.0", apiVersion: PLUGIN_API_VERSION, requires: [ToolRegistryKey], provides: [LspDiagnosticsServiceKey],
+  return definePlugin({
+    id: "tool-lsp", version: "1.2.0", apiVersion: PLUGIN_API_VERSION,
+    displayName: "代码语言服务", description: "提供类型诊断、跳转定义、引用查找、文件大纲与工作区符号搜索。", category: "tools",
+    requires: [ToolRegistryKey], provides: [LspDiagnosticsServiceKey],
     validateConfig(raw) {
       const list = asRec(raw)["servers"];
       if (!Array.isArray(list)) return {};
@@ -193,7 +202,12 @@ export function createLspToolPlugin(workspaceDir?: string): PluginDefinition<Too
       ctx.onDispose(tools.register({
         name: "lsp_diagnostics",
         description: "获取指定文件（或整个 TypeScript 工作区）的实时类型与语法诊断错误；编辑代码后可快速验证是否存在编译/类型问题。",
-        metadata: { readOnly: true },
+        metadata: {
+          readOnly: true,
+          category: "tool",
+          shortDescription: "实时类型与语法诊断",
+          presentation: { visibility: "secondary", category: "search", label: "类型诊断", targetKeys: ["path"] }
+        },
         parameters: { type: "object", properties: { path: { type: "string", description: "可选，工作区相对文件路径；省略时检查整个 TypeScript 项目" } }, additionalProperties: false },
         async execute(args) {
           const relPath = typeof args["path"] === "string" && args["path"].trim() ? args["path"].trim() : undefined;
@@ -206,37 +220,68 @@ export function createLspToolPlugin(workspaceDir?: string): PluginDefinition<Too
       }));
       ctx.onDispose(tools.register({
         name: "lsp_symbol",
-        description: "通过 Language Server 查询指定代码位置的符号定义 (definition)、全部引用 (references) 或类型悬停说明 (hover)。行号与列号均为 1-based。",
-        metadata: { readOnly: true },
+        description: "通过 Language Server（无 LSP 时大纲/符号搜索自动回退静态提取）查询定义 (definition)、引用 (references)、悬停说明 (hover)、文件大纲 (outline) 或工作区符号搜索 (workspace_symbols)。行号与列号均为 1-based。",
+        metadata: {
+          readOnly: true,
+          category: "tool",
+          shortDescription: "符号跳转、大纲与搜索",
+          presentation: { visibility: "secondary", category: "search", label: "符号查询", targetKeys: ["action", "path", "query"] }
+        },
         parameters: {
           type: "object",
           properties: {
-            action: { type: "string", enum: ["definition", "references", "hover"], description: "查询动作：definition | references | hover" },
-            path: { type: "string", description: "工作区相对文件路径" },
-            line: { type: "integer", minimum: 1, description: "1-based 行号" },
-            character: { type: "integer", minimum: 1, description: "1-based 列号" }
+            action: { type: "string", enum: ["definition", "references", "hover", "outline", "workspace_symbols"], description: "查询动作：definition | references | hover | outline | workspace_symbols" },
+            path: { type: "string", description: "工作区相对文件路径（workspace_symbols 可省略）" },
+            query: { type: "string", description: "符号搜索关键词（workspace_symbols 必填）" },
+            line: { type: "integer", minimum: 1, description: "1-based 行号（definition/references/hover 必填）" },
+            character: { type: "integer", minimum: 1, description: "1-based 列号（definition/references/hover 必填）" }
           },
-          required: ["action", "path", "line", "character"],
+          required: ["action"],
           additionalProperties: false
         },
         async execute(args) {
-          const { action, path, line, character } = args;
-          if ((action !== "definition" && action !== "references" && action !== "hover") || typeof path !== "string" || typeof line !== "number" || typeof character !== "number") {
-            throw new Error("参数校验失败：需要 action、path、line、character");
+          const action = args["action"];
+          const path = typeof args["path"] === "string" && args["path"].trim() ? args["path"].trim() : undefined;
+          const query = typeof args["query"] === "string" && args["query"].trim() ? args["query"].trim() : undefined;
+          const line = typeof args["line"] === "number" ? args["line"] : undefined;
+          const character = typeof args["character"] === "number" ? args["character"] : undefined;
+          if (action === "outline") {
+            if (!path) throw new Error("参数校验失败：outline 需要提供 path");
+            return (await manager.querySymbol({ action, path })).text;
+          }
+          if (action === "workspace_symbols") {
+            if (!query) throw new Error("参数校验失败：workspace_symbols 需要提供 query");
+            return (await manager.querySymbol({ action, query })).text;
+          }
+          if ((action !== "definition" && action !== "references" && action !== "hover") || !path || line === undefined || character === undefined) {
+            throw new Error("参数校验失败：definition/references/hover 需要 action、path、line、character");
           }
           return (await manager.querySymbol({ action, path, line, character })).text;
         }
       }));
     }
-  };
+  });
 }
 
 // --- 7. web ---
-const VALID_SEARCH_PROVIDERS = new Set<WebSearchProvider>(["auto", "duckduckgo", "tavily", "brave", "exa", "searxng"]);
-export interface WebToolsPluginConfig { fetchTimeoutMs?: number | undefined; maxResponseBytes?: number | undefined; searchProvider?: WebSearchProvider | undefined; searchMaxResults?: number | undefined; searchTimeoutMs?: number | undefined; searxngBaseUrl?: string | undefined; }
+const VALID_SEARCH_PROVIDERS = new Set<WebSearchProvider>([
+  "auto", "duckduckgo", "duckduckgo-lite", "bing", "tavily", "brave", "exa", "serper", "bocha", "jina", "searxng"
+]);
+export interface WebToolsPluginConfig {
+  fetchTimeoutMs?: number | undefined;
+  maxResponseBytes?: number | undefined;
+  searchProvider?: WebSearchProvider | undefined;
+  searchMaxResults?: number | undefined;
+  searchTimeoutMs?: number | undefined;
+  searxngBaseUrl?: string | undefined;
+  searchCacheTtlMs?: number | undefined;
+  pageCacheTtlMs?: number | undefined;
+}
 export function createWebToolsPlugin(): PluginDefinition<WebToolsPluginConfig> {
-  return {
-    id: "tool-web", version: "1.0.0", apiVersion: PLUGIN_API_VERSION, requires: [ToolRegistryKey],
+  return definePlugin({
+    id: "tool-web", version: "2.0.0", apiVersion: PLUGIN_API_VERSION,
+    displayName: "网页搜索与抓取", description: "多引擎降级搜索、并发融合、安全抓取、分页缓存与页内检索。", category: "tools",
+    requires: [ToolRegistryKey],
     validateConfig(raw) {
       const r = asRec(raw);
       const p = r["searchProvider"];
@@ -247,22 +292,32 @@ export function createWebToolsPlugin(): PluginDefinition<WebToolsPluginConfig> {
         searchProvider: typeof p === "string" && VALID_SEARCH_PROVIDERS.has(p as WebSearchProvider) ? (p as WebSearchProvider) : "auto",
         searchMaxResults: readPosInt(r["searchMaxResults"], 10) ?? 5,
         searchTimeoutMs: readPosInt(r["searchTimeoutMs"], 120_000) ?? 20_000,
-        ...(searxngBaseUrl !== undefined ? { searxngBaseUrl } : {})
+        ...(searxngBaseUrl !== undefined ? { searxngBaseUrl } : {}),
+        ...(readPosInt(r["searchCacheTtlMs"], 3_600_000) !== undefined ? { searchCacheTtlMs: readPosInt(r["searchCacheTtlMs"], 3_600_000) } : {}),
+        ...(readPosInt(r["pageCacheTtlMs"], 3_600_000) !== undefined ? { pageCacheTtlMs: readPosInt(r["pageCacheTtlMs"], 3_600_000) } : {})
       };
     },
     activate(ctx, c) {
       const reg = ctx.get(ToolRegistryKey);
-      ctx.onDispose(reg.register(createWebFetchTool({ timeoutMs: c.fetchTimeoutMs, maxResponseBytes: c.maxResponseBytes })));
-      ctx.onDispose(reg.register(createWebSearchTool({ provider: c.searchProvider, maxResults: c.searchMaxResults, timeoutMs: c.searchTimeoutMs, searxngBaseUrl: c.searxngBaseUrl })));
+      const searchCache = new WebSearchCache({ ttlMs: c.searchCacheTtlMs });
+      const pageCache = new WebPageCache({ ttlMs: c.pageCacheTtlMs });
+      ctx.onDispose(() => {
+        searchCache.clear();
+        pageCache.clear();
+      });
+      ctx.onDispose(reg.register(createWebFetchTool({ timeoutMs: c.fetchTimeoutMs, maxResponseBytes: c.maxResponseBytes, pageCache })));
+      ctx.onDispose(reg.register(createWebFindInPageTool({ pageCache })));
+      ctx.onDispose(reg.register(createWebSearchTool({ provider: c.searchProvider, maxResults: c.searchMaxResults, timeoutMs: c.searchTimeoutMs, searxngBaseUrl: c.searxngBaseUrl, cache: searchCache })));
     }
-  };
+  });
 }
 
 // --- 8. shell ---
 export interface ShellToolPluginConfig { rootDir: string; workspaceStateDir?: string | undefined; defaultTimeoutMs?: number | undefined; maxTimeoutMs?: number | undefined; maxOutputBytes?: number | undefined; timeoutBehavior: "background" | "kill"; maxBackgroundJobs: number; backgroundLogDir: string | false; }
 export function createShellToolPlugin(): PluginDefinition<ShellToolPluginConfig> {
-  return {
+  return definePlugin({
     id: "tool-shell", version: "1.1.0", apiVersion: PLUGIN_API_VERSION,
+    displayName: "终端命令", description: "在受控沙箱内执行本地 Shell 命令与异步后台任务管理。", category: "tools",
     requires: [ToolRegistryKey], optionalRequires: [SandboxServiceKey, AgentInstructionRegistryKey],
     validateConfig(raw) {
       const r = asRec(raw);
@@ -308,7 +363,7 @@ export function createShellToolPlugin(): PluginDefinition<ShellToolPluginConfig>
       }
       ctx.onDispose(() => { void jobs.dispose(); });
     }
-  };
+  });
 }
 
 // --- 9. question ---
@@ -349,8 +404,10 @@ function parseQuestionItems(args: Record<string, unknown>): QuestionPromptItem[]
 }
 
 export function createQuestionToolPlugin(): PluginDefinition {
-  return {
-    id: "tool-question", version: "1.0.0", apiVersion: PLUGIN_API_VERSION, requires: [ToolRegistryKey],
+  return definePlugin({
+    id: "tool-question", version: "1.0.0", apiVersion: PLUGIN_API_VERSION,
+    displayName: "交互式提问", description: "向用户发起结构化单选/多选或自定义文本提问并等待作答。", category: "tools",
+    requires: [ToolRegistryKey],
     activate(ctx) {
       ctx.onDispose(ctx.get(ToolRegistryKey).register({
         name: "question", interactive: true,
@@ -390,14 +447,15 @@ export function createQuestionToolPlugin(): PluginDefinition {
         }
       }));
     }
-  };
+  });
 }
 
 // --- 10. document (OOXML / PDF / Text 原厂文档工具) ---
 export interface DocumentToolPluginConfig { rootDir: string; workspaceStateDir?: string | undefined; }
 export function createDocumentToolPlugin(): PluginDefinition<DocumentToolPluginConfig> {
-  return {
+  return definePlugin({
     id: "tool-document", version: "1.0.0", apiVersion: PLUGIN_API_VERSION,
+    displayName: "文档解析与生成", description: "读取、导出与转换 PDF、Word、Excel 与 PPT 文档。", category: "tools",
     requires: [ToolRegistryKey], optionalRequires: [TaskPlanServiceKey],
     validateConfig(raw) {
       const r = asRec(raw);
@@ -415,7 +473,7 @@ export function createDocumentToolPlugin(): PluginDefinition<DocumentToolPluginC
         ctx.onDispose(reg.register(mk(opts)));
       }
     }
-  };
+  });
 }
 
 // --- 统一组合入口（可选单插件挂载全部核心工具） ---
@@ -425,8 +483,9 @@ export function createBuiltinToolsPlugin(workspaceDir?: string): PluginDefinitio
     createFilesDeleteToolPlugin(), createCodeSearchToolPlugin(), createLspToolPlugin(workspaceDir),
     createWebToolsPlugin(), createShellToolPlugin(), createQuestionToolPlugin(), createDocumentToolPlugin()
   ] as PluginDefinition<unknown>[];
-  return {
+  return definePlugin({
     id: "builtin-tools", version: "1.0.0", apiVersion: PLUGIN_API_VERSION,
+    displayName: "内置核心工具集", description: "组合装配全部内置文件、搜索、终端、文档、LSP 与联网工具。", category: "tools",
     requires: [ToolRegistryKey],
     optionalRequires: [TaskPlanServiceKey, SandboxServiceKey, AgentInstructionRegistryKey],
     provides: [LspDiagnosticsServiceKey],
@@ -437,5 +496,5 @@ export function createBuiltinToolsPlugin(workspaceDir?: string): PluginDefinitio
         await sub.activate(ctx, subCfg);
       }
     }
-  };
+  });
 }

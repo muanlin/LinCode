@@ -4,7 +4,7 @@
  * 默认拒绝未知或未授权工具；仅放行明确允许的只读/计算工具。
  */
 
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import { PolicyServiceKey, type PolicyDecision } from "../contracts/services.ts";
 
 export interface ReadOnlyPolicyConfig {
@@ -14,10 +14,13 @@ export interface ReadOnlyPolicyConfig {
 const DEFAULT_ALLOWED = ["calculator", "list_files", "file_info", "compare_files", "read_file", "read_document", "question"];
 
 export function createReadOnlyPolicyPlugin(): PluginDefinition<ReadOnlyPolicyConfig> {
-  return {
+  return definePlugin({
     id: "policy-readonly",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "只读安全策略",
+    description: "默认拒绝写入与命令执行，仅放行白名单只读工具。",
+    category: "core",
     provides: [PolicyServiceKey],
 
     validateConfig(raw: unknown): ReadOnlyPolicyConfig {
@@ -44,5 +47,5 @@ export function createReadOnlyPolicyPlugin(): PluginDefinition<ReadOnlyPolicyCon
         }
       });
     }
-  };
+  });
 }

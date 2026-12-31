@@ -8,7 +8,7 @@
  * - 待办、计划类工具的穿插更新不参与计数，也不会掩盖循环。
  */
 
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import { AgentInstructionRegistryKey } from "../contracts/services.ts";
 import { stableJsonStringify } from "../runtime/tool-signature.ts";
 
@@ -43,10 +43,13 @@ export { stableJsonStringify as stableStringify };
 
 /** 创建循环守卫插件 (`loop-guard`) */
 export function createLoopGuardPlugin(): PluginDefinition<LoopGuardConfig> {
-  return {
+  return definePlugin({
     id: "loop-guard",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "重复调用循环守卫",
+    description: "检测连续相同参数工具调用并注入纠偏提醒。",
+    category: "core",
     requires: [AgentInstructionRegistryKey],
 
     validateConfig(raw: unknown): LoopGuardConfig {
@@ -172,5 +175,5 @@ export function createLoopGuardPlugin(): PluginDefinition<LoopGuardConfig> {
         }
       }));
     }
-  };
+  });
 }

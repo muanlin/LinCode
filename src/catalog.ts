@@ -52,6 +52,10 @@ import { createExternalSubagentPlugin } from "./plugins/subagent-external.ts";
 import { createUpdaterPlugin } from "./plugins/updater.ts";
 import { createTaskClarifierPlugin } from "./plugins/task-clarifier/index.ts";
 import { createAgentTeamsPlugin } from "./plugins/agent-teams/index.ts";
+import { createGitToolPlugin } from "./plugins/tool-git.ts";
+import { createGitHubToolPlugin } from "./plugins/tool-github.ts";
+import { createAgentSkillsPlugin } from "./plugins/agent-skills.ts";
+import { createAgentMemoryPlugin } from "./plugins/agent-memory.ts";
 
 /**
  * 构建内置插件 ID -> 工厂函数映射表。
@@ -76,6 +80,10 @@ export function createBuiltinCatalog(
   catalog.set("tool-files-delete", () => createFilesDeleteToolPlugin() as PluginDefinition<unknown>);
   catalog.set("tool-code-search", () => createCodeSearchToolPlugin() as PluginDefinition<unknown>);
   catalog.set("tool-lsp", () => createLspToolPlugin(workspace?.workspaceDir) as PluginDefinition<unknown>);
+  catalog.set("tool-git", () => createGitToolPlugin(workspace?.workspaceDir) as PluginDefinition<unknown>);
+  catalog.set("tool-github", () => createGitHubToolPlugin() as PluginDefinition<unknown>);
+  catalog.set("agent-skills", () => createAgentSkillsPlugin(workspace?.workspaceDir) as PluginDefinition<unknown>);
+  catalog.set("agent-memory", () => createAgentMemoryPlugin(workspace?.workspaceDir) as PluginDefinition<unknown>);
   catalog.set("tool-web", () => createWebToolsPlugin() as PluginDefinition<unknown>);
   catalog.set("tool-shell", () => createShellToolPlugin() as PluginDefinition<unknown>);
   catalog.set("tool-question", () => createQuestionToolPlugin());

@@ -19,7 +19,7 @@
 | 字段 / 方法 | 类型 | 必填 | 说明 |
 | :--- | :--- | :---: | :--- |
 | `id` | `string` | 是 | 全局唯一插件标识（例如 `"acme-metrics"`） |
-| `version` | `string` | 是 | 插件语义化版本号（例如 `"1.0.0"`） |
+| `version` | `string` | 是 | 插件语义化版本号（严格 SemVer 2.0.0 且不含前导 `v`，如 `"1.0.0"`；`resolveActivationOrder` 与 `adaptDshPlugin` 启动前强校验） |
 | `apiVersion` | `string` | 是 | 目标宿主协议版本（当前为 `PLUGIN_API_VERSION = "1.0"`，校验采用主版本一致且次版本 `<=` 宿主） |
 | `displayName` | `string` | 否 | 插件展示名称（供 Web UI 与 TUI `/plugins` 使用） |
 | `description` | `string` | 否 | 插件简介说明 |

@@ -2,7 +2,11 @@
  * LinCode Web UI - 全页式插件中心与工具目录 (plugins-page.js)
  */
 
-import { buildPluginCategories, buildToolCatalogSections, sanitizeAccentColor } from "./formatters.js";
+import {
+  buildPluginCategories,
+  buildToolCatalogSections,
+  sanitizeAccentColor
+} from "./formatters.js";
 import { $, el, makeSvgPaths, showToast } from "./markdown.js";
 import { closeModal, openModal, renderModal } from "./modal-engine.js";
 import { api, hasActiveDock, post, state } from "./state.js";
@@ -87,6 +91,10 @@ const PLUGIN_ICON_PATHS = {
   "tool-lsp": ["m16 18 6-6-6-6", "m8 6-6 6 6 6"],
   "tool-document": ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z", "M14 2v6h6"],
   "tool-web": ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M2 12h20", "M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z"],
+  "tool-git": ["M6 3v12", "M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M18 9a9 9 0 0 1-9 9"],
+  "tool-github": ["M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"],
+  "agent-skills": ["M4 19.5A2.5 2.5 0 0 1 6.5 17H20", "M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"],
+  "agent-memory": ["M12 5a9 3 0 1 0 0 6 9 3 0 1 0 0-6Z", "M3 5v14a9 3 0 0 0 18 0V5", "M3 12a9 3 0 0 0 18 0"],
   "tool-question": ["M12 17h.01", "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z"],
   "subagent": ["M12 8V4H8", "M4 8h16v12H4z", "M9 14h.01", "M15 14h.01"],
   "subagent-external": ["M12 8V4H8", "M4 8h16v12H4z", "m14 14 4 4"],
@@ -169,7 +177,11 @@ const PLUGIN_FRIENDLY_META = {
   "tool-code-search": { title: "代码检索 (Glob/Grep)", desc: "按修改时间检索文件并支持上下文行正则搜索", color: "#8b5cf6", cat: "tools" },
   "tool-lsp": { title: "代码语言服务 (LSP)", desc: "提供类型诊断、跳转定义、引用查找与悬停提示", color: "#6366f1", cat: "tools" },
   "tool-document": { title: "文档解析与生成", desc: "读取、导出与转换 PDF、Word、Excel、PPT 文档", color: "#f59e0b", cat: "tools" },
-  "tool-web": { title: "网页搜索与抓取", desc: "联网检索（Tavily/Brave/Exa/DDG）与安全抓取网页", color: "#06b6d4", cat: "tools" },
+  "tool-web": { title: "网页搜索与抓取", desc: "多引擎降级检索、并发融合、安全抓取与页内检索", color: "#06b6d4", cat: "tools" },
+  "tool-git": { title: "Git 工作流", desc: "安全只读查询与受控提交、暂存及工作树管理", color: "#f97316", cat: "tools" },
+  "tool-github": { title: "GitHub 协作", desc: "检索仓库/代码、查看与创建 Issue/PR 及评论", color: "#38bdf8", cat: "tools" },
+  "agent-skills": { title: "技能包 (SKILL.md)", desc: "按需发现与加载标准 SKILL.md 技能指令和资料", color: "#a855f7", cat: "tools" },
+  "agent-memory": { title: "持久化记忆", desc: "跨会话保存与检索项目事实、偏好和关键决策", color: "#14b8a6", cat: "tools" },
   "tool-question": { title: "交互式提问", desc: "需求不明确时向用户发起结构化选项确认", color: "#ec4899", cat: "tools" },
   "subagent": { title: "子智能体", desc: "派发独立上下文子代理并发执行调研或审核任务", color: "#3b82f6", cat: "tools" },
   "subagent-external": { title: "外部子智能体适配", desc: "桥接外部 CLI 智能体后端协同执行子任务", color: "#3b82f6", cat: "tools" },
@@ -356,7 +368,10 @@ export function renderPluginsPage() {
 
       const info = el("div", "plugin-card-info");
       const titleLine = el("div", "plugin-card-title-line");
-      titleLine.append(el("span", "plugin-card-title", disp.title));
+      titleLine.append(
+        el("span", "plugin-card-title", disp.title),
+        el("span", "plugin-badge-ver", `v${p.version || "1.0.0"}`)
+      );
       if (Array.isArray(p.tools) && p.tools.length > 0) {
         titleLine.append(el("span", "plugin-badge-count", `${p.tools.length} 工具`));
       }
