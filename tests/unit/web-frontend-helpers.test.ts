@@ -645,4 +645,36 @@ test("正在执行工作流提示与思考行风格一致：无框、左对齐�
   assert.match(liveBarSection, /data-live-bar-call/);
   assert.match(liveBarSection, /turn-live-status-text/);
   assert.doesNotMatch(liveBarSection, /activity-tool-spinner/);
+
+  const timelineChildBlock = chatCss.match(/\.timeline > :not\(\.tui-user-entry\):not\(\.qa-answer-card\)\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(timelineChildBlock, /width:\s*100%;/);
+  assert.match(timelineChildBlock, /max-width:\s*var\(--content-max-width\);/);
+  assert.match(timelineChildBlock, /margin-left:\s*auto;/);
+  assert.match(timelineChildBlock, /margin-right:\s*auto;/);
+
+  const collapseBlock = chatCss.match(/\.turn-process-collapse\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(collapseBlock.length > 0);
+  assert.doesNotMatch(collapseBlock, /\bmargin\s*:/);
+
+  const toggleBlock = chatCss.match(/\.turn-process-toggle\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(toggleBlock, /border:\s*none;/);
+  assert.match(toggleBlock, /background:\s*transparent;/);
+  assert.match(toggleBlock, /padding:\s*2px 4px 2px 0;/);
+  assert.doesNotMatch(toggleBlock, /border:\s*1px solid/);
+  assert.doesNotMatch(toggleBlock, /border-radius:\s*999px/);
+
+  const toggleHoverBlock = chatCss.match(/\.turn-process-toggle:hover\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.doesNotMatch(toggleHoverBlock, /background:\s*var\(--bg-hover\)/);
+
+  const detailHoverBlock = chatCss.match(/\.activity-detail-toggle:hover,\s*\.activity-plumbing-toggle:hover\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.doesNotMatch(detailHoverBlock, /background:\s*var\(--bg-hover\)/);
+
+  const collapseToggleJs = transcriptJs.match(/const toggle = el\("button", "turn-process-toggle"\);[\s\S]*?toggle\.addEventListener/)?.[0] ?? "";
+  const labelPos = collapseToggleJs.indexOf("turn-process-toggle-label");
+  const chevPos = collapseToggleJs.indexOf("toggle.append(chev);");
+  assert.ok(labelPos >= 0 && chevPos > labelPos, "turn-process-toggle 应将折叠箭头置于文本右侧");
+
+  const layoutCss = readFileSync(join(publicDir, "styles/layout.css"), "utf8");
+  const welcomeBlock = layoutCss.match(/\.welcome-center\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(welcomeBlock, /max-width:\s*var\(--content-max-width\);/);
 });

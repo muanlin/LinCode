@@ -159,7 +159,7 @@
   flex-direction: column;
   gap: 16px;
 }
-.timeline > * {
+.timeline > :not(.tui-user-entry):not(.qa-answer-card) {
   width: 100%;
   max-width: var(--content-max-width);
   margin-left: auto;
@@ -588,7 +588,6 @@
 }
 /* ── Turn 三层叙事：过程折叠、里程碑播报、实时进度与错误摘要 ── */
 .turn-process-collapse {
-  margin: 4px 0 8px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -597,28 +596,31 @@
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 4px 10px 4px 6px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  gap: 6px;
+  padding: 2px 4px 2px 0;
+  border: none;
+  border-radius: 0;
   background: transparent;
   color: var(--text-muted);
-  font: 12.5px/1.4 var(--font-sans);
+  font: 13px/1.4 var(--font-sans);
   cursor: pointer;
-  transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+  transition: color 0.12s ease;
 }
 .turn-process-toggle:hover {
   color: var(--text-secondary);
-  border-color: var(--border-strong);
-  background: var(--bg-hover);
+}
+.turn-process-toggle:hover .inline-chev {
+  opacity: 0.95;
+}
+.turn-process-toggle-label {
+  font-weight: 500;
 }
 .turn-process-toggle-err {
   color: var(--red);
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: 12.5px;
 }
 .turn-process-body {
-  margin-left: 8px;
+  margin-left: 2px;
   padding: 4px 0 4px 14px;
   border-left: 1.5px solid var(--border-strong);
   display: flex;
@@ -706,18 +708,18 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 6px 2px 2px;
+  padding: 2px 4px 2px 0;
   border: none;
-  border-radius: 6px;
+  border-radius: 0;
   background: transparent;
   color: var(--text-muted);
   font: 12px/1.4 var(--font-sans);
   cursor: pointer;
+  transition: color 0.12s ease;
 }
 .activity-detail-toggle:hover,
 .activity-plumbing-toggle:hover {
   color: var(--text-secondary);
-  background: var(--bg-hover);
 }
 .activity-detail-content {
   padding: 8px 10px;

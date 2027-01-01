@@ -759,10 +759,11 @@ export function renderTranscript() {
         const chev = createActionIconSvg("chevron", 12);
         chev.classList.add("inline-chev");
         if (isExpanded) chev.classList.add("open");
-        toggle.append(chev, el("span", "turn-process-toggle-label", summarizeTurnProcess(turn)));
+        toggle.append(el("span", "turn-process-toggle-label", summarizeTurnProcess(turn)));
         if (turn.stats.errorCount > 0) {
           toggle.append(el("span", "turn-process-toggle-err", `${turn.stats.errorCount} 异常`));
         }
+        toggle.append(chev);
         toggle.addEventListener("click", () => {
           if (state.expandedTurnProcesses.has(turn.turnKey)) {
             state.expandedTurnProcesses.delete(turn.turnKey);
