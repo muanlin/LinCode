@@ -8,6 +8,7 @@
  */
 
 import { execFile } from "node:child_process";
+import { realpath } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import type { ToolDefinition } from "../contracts/tool.ts";
 import { isInsideRoot, resolveSafeExistingPath, resolveSafeWritePath } from "../core/path-guard.ts";
@@ -65,7 +66,7 @@ function runGit(
 }
 
 async function normalizeRepoRelPaths(rootDir: string, rawPaths: readonly string[], mustExist: boolean): Promise<string[]> {
-  const realRoot = resolve(rootDir);
+  const realRoot = await realpath(resolve(rootDir));
   const out: string[] = [];
   for (const raw of rawPaths) {
     const trimmed = raw.trim();

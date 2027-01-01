@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -66,6 +66,26 @@ test("tool-git 原生工具链与安全边界", async () => {
     // worktree list
     assert.match(await worktree.execute({ action: "list" }), /\[/);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("tool-git 兼容符号链接/别名工作区根路径（如 Windows 8.3 短路径）", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lincode-git-real-"));
+  const aliasParent = await mkdtemp(join(tmpdir(), "lincode-git-alias-"));
+  try {
+    initTempRepo(dir);
+    const aliasDir = join(aliasParent, "repo-link");
+    await symlink(dir, aliasDir, process.platform === "win32" ? "junction" : "dir");
+    await writeFile(join(dir, "b.txt"), "alias root\n", "utf-8");
+
+    const commit = createGitCommitTool({ rootDir: aliasDir });
+    const blame = createGitBlameTool({ rootDir: aliasDir });
+
+    await commit.execute({ message: "alias root commit", paths: ["b.txt"] });
+    assert.match(await blame.execute({ path: "b.txt", startLine: 1, endLine: 1 }), /Tester/);
+  } finally {
+    await rm(aliasParent, { recursive: true, force: true });
     await rm(dir, { recursive: true, force: true });
   }
 });
