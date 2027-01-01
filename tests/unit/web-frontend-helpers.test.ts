@@ -621,3 +621,28 @@ test("模型提供商排序（已配置置顶）与输入框未配置态显示",
     }
   );
 });
+
+test("正在执行工作流提示与思考行风格一致：无框、左对齐、统一对话列宽", () => {
+  const publicDir = resolve(process.cwd(), "src/web/public");
+  const chatCss = readFileSync(join(publicDir, "styles/chat.css"), "utf8");
+  const transcriptJs = readFileSync(join(publicDir, "transcript.js"), "utf8");
+
+  const barBlock = chatCss.match(/\.turn-live-status-bar\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(barBlock, /border:\s*none;/);
+  assert.match(barBlock, /background:\s*transparent;/);
+  assert.match(barBlock, /padding:\s*2px 4px 2px 0;/);
+  assert.match(barBlock, /max-width:\s*var\(--content-max-width\);/);
+  assert.doesNotMatch(barBlock, /max-width:\s*100%/);
+  assert.doesNotMatch(barBlock, /border:\s*1px solid/);
+  assert.doesNotMatch(barBlock, /background:\s*var\(--bg-code\)/);
+
+  const textBlock = chatCss.match(/\.turn-live-status-text\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(textBlock, /animation:\s*thinking-breathe\b/);
+  assert.match(textBlock, /text-overflow:\s*ellipsis;/);
+
+  const liveBarSection = transcriptJs.match(/if\s*\(runningTool\)\s*\{[\s\S]*?\(liveWrap \|\| timeline\)\.append\(bar\);/)?.[0] ?? "";
+  assert.ok(liveBarSection.length > 0, "transcript.js 应保留 runningTool 实时状态行挂载于 liveWrap");
+  assert.match(liveBarSection, /data-live-bar-call/);
+  assert.match(liveBarSection, /turn-live-status-text/);
+  assert.doesNotMatch(liveBarSection, /activity-tool-spinner/);
+});

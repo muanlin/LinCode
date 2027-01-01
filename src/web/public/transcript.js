@@ -747,6 +747,7 @@ export function renderTranscript() {
       }
     }
 
+    let liveWrap = null;
     if (turn.processEntries.length > 0) {
       const shouldCollapse = !turn.isLive && turn.hasFinalAnswer;
       if (shouldCollapse) {
@@ -778,7 +779,7 @@ export function renderTranscript() {
         }
         timeline.append(collapseWrap);
       } else {
-        const liveWrap = el("div", "turn-process-live");
+        liveWrap = el("div", "turn-process-live");
         appendProcessSequence(liveWrap, turn.processEntries, turn.isLive);
         timeline.append(liveWrap);
       }
@@ -790,18 +791,21 @@ export function renderTranscript() {
         const info = formatToolItemDisplay(runningTool, state.toolMeta);
         const bar = el("div", "turn-live-status-bar");
         bar.setAttribute("data-live-bar-call", runningTool.callId || "");
-        bar.append(el("span", "activity-tool-spinner"));
         const text = runningTool.progress?.message
           ? [runningTool.progress.stage || info.title, runningTool.progress.message].filter(Boolean).join(" · ")
           : `正在执行 ${info.title}${info.subtitle ? ` · ${info.subtitle}` : ""}`;
-        bar.append(el("span", "turn-live-status-text", text));
-        const timer = el("span", "turn-process-elapsed", "");
-        if (runningTool.startedAt) {
+        const textSpan = el("span", "turn-live-status-text", text);
+        textSpan.title = text;
+        bar.append(textSpan);
+        const hasStart = typeof runningTool.startedAt === "number" && Number.isFinite(runningTool.startedAt);
+        const initialElapsed = hasStart ? Math.max(0, Date.now() - runningTool.startedAt) : 0;
+        const timer = el("span", "turn-process-elapsed", initialElapsed >= 1000 ? formatDurationZh(initialElapsed) : "");
+        if (hasStart) {
           timer.setAttribute("data-live-process-timer", "true");
           timer.setAttribute("data-turn-start", String(runningTool.startedAt));
         }
         bar.append(timer);
-        timeline.append(bar);
+        (liveWrap || timeline).append(bar);
       }
     }
 
@@ -933,6 +937,7 @@ export function patchLiveToolProgress(callId, progress) {
   const barNode = timeline.querySelector(`[data-live-bar-call="${callId}"] .turn-live-status-text`);
   if (barNode) {
     barNode.textContent = text;
+    barNode.title = text;
     patched = true;
   }
 

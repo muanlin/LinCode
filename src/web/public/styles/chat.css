@@ -731,22 +731,29 @@
   overflow: auto;
 }
 .turn-live-status-bar {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-  padding: 5px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg-code);
-  color: var(--text-secondary);
-  font: 12.5px/1.4 var(--font-sans);
-  max-width: 100%;
+  gap: 6px;
+  width: 100%;
+  max-width: var(--content-max-width);
+  padding: 2px 4px 2px 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: 13px/1.4 var(--font-sans);
 }
 .turn-live-status-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text-muted);
+  font-weight: 400;
+  animation: thinking-breathe 1.6s ease-in-out infinite;
+}
+.turn-live-status-bar .turn-process-elapsed {
+  flex-shrink: 0;
 }
 
 /* ── 轻量思考行（无边框） ── */
