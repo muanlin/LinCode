@@ -159,7 +159,7 @@
   flex-direction: column;
   gap: 16px;
 }
-.timeline > * {
+.timeline > :not(.tui-user-entry):not(.qa-answer-card) {
   width: 100%;
   max-width: var(--content-max-width);
   margin-left: auto;
@@ -333,21 +333,64 @@
 .ov-plan-steps {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 2px 10px 4px;
+  gap: 7px;
+  padding: 4px 10px 4px;
 }
 .ov-step {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--text-secondary);
+  gap: 9px;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--text);
+}
+.ov-step-text {
+  line-height: 20px;
+}
+.ov-step .plan-status-icon {
+  transform: translateY(1px);
 }
 .ov-step.done { color: var(--text-muted); }
 .ov-step.active { color: var(--text); font-weight: 500; }
 .ov-step.failed { color: var(--red); }
-.ov-step-more { font-size: 12px; color: var(--text-muted); padding-left: 20px; }
+.ov-step.skipped { color: var(--text-muted); opacity: 0.72; }
+.ov-step-more { font-size: 12px; color: var(--text-muted); padding-left: 24px; }
+
+.plan-status-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  display: block;
+  color: var(--text-muted);
+}
+.plan-status-icon.status-done {
+  color: var(--text-secondary);
+}
+.plan-status-icon.status-in_progress {
+  color: var(--text);
+}
+.plan-status-icon.status-pending {
+  color: var(--text-muted);
+}
+.plan-status-icon.status-failed {
+  color: var(--red);
+}
+.plan-status-icon.status-skipped {
+  color: var(--text-muted);
+  opacity: 0.65;
+}
+.plan-status-icon .plan-dot {
+  opacity: 0.24;
+  animation: plan-dot-chase 1s ease-in-out infinite;
+}
+.plan-status-icon .plan-dot-1 { animation-delay: 0s; }
+.plan-status-icon .plan-dot-2 { animation-delay: 0.25s; }
+.plan-status-icon .plan-dot-3 { animation-delay: 0.5s; }
+.plan-status-icon .plan-dot-4 { animation-delay: 0.75s; }
+@keyframes plan-dot-chase {
+  0%, 100% { opacity: 0.24; }
+  35% { opacity: 1; }
+}
 
 /* 用户消息：靠右、沉稳实心高对比气泡（无边框，一眼锁定每轮提问） */
 .tui-user-entry {
@@ -588,7 +631,6 @@
 }
 /* ── Turn 三层叙事：过程折叠、里程碑播报、实时进度与错误摘要 ── */
 .turn-process-collapse {
-  margin: 4px 0 8px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -597,28 +639,31 @@
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 4px 10px 4px 6px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  gap: 6px;
+  padding: 2px 4px 2px 0;
+  border: none;
+  border-radius: 0;
   background: transparent;
   color: var(--text-muted);
-  font: 12.5px/1.4 var(--font-sans);
+  font: 13px/1.4 var(--font-sans);
   cursor: pointer;
-  transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+  transition: color 0.12s ease;
 }
 .turn-process-toggle:hover {
   color: var(--text-secondary);
-  border-color: var(--border-strong);
-  background: var(--bg-hover);
+}
+.turn-process-toggle:hover .inline-chev {
+  opacity: 0.95;
+}
+.turn-process-toggle-label {
+  font-weight: 500;
 }
 .turn-process-toggle-err {
   color: var(--red);
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: 12.5px;
 }
 .turn-process-body {
-  margin-left: 8px;
+  margin-left: 2px;
   padding: 4px 0 4px 14px;
   border-left: 1.5px solid var(--border-strong);
   display: flex;
@@ -706,18 +751,18 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 6px 2px 2px;
+  padding: 2px 4px 2px 0;
   border: none;
-  border-radius: 6px;
+  border-radius: 0;
   background: transparent;
   color: var(--text-muted);
   font: 12px/1.4 var(--font-sans);
   cursor: pointer;
+  transition: color 0.12s ease;
 }
 .activity-detail-toggle:hover,
 .activity-plumbing-toggle:hover {
   color: var(--text-secondary);
-  background: var(--bg-hover);
 }
 .activity-detail-content {
   padding: 8px 10px;
@@ -731,22 +776,29 @@
   overflow: auto;
 }
 .turn-live-status-bar {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-  padding: 5px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg-code);
-  color: var(--text-secondary);
-  font: 12.5px/1.4 var(--font-sans);
-  max-width: 100%;
+  gap: 6px;
+  width: 100%;
+  max-width: var(--content-max-width);
+  padding: 2px 4px 2px 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: 13px/1.4 var(--font-sans);
 }
 .turn-live-status-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text-muted);
+  font-weight: 400;
+  animation: thinking-breathe 1.6s ease-in-out infinite;
+}
+.turn-live-status-bar .turn-process-elapsed {
+  flex-shrink: 0;
 }
 
 /* ── 轻量思考行（无边框） ── */

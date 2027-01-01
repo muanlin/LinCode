@@ -2,7 +2,7 @@
  * LinCode - L1 本地隔离沙箱插件 (sandbox-local)
  */
 
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import { SandboxServiceKey } from "../contracts/services.ts";
 import { createLocalSandboxService } from "../tools/sandbox-local.ts";
 
@@ -13,10 +13,13 @@ export interface LocalSandboxPluginConfig {
 }
 
 export function createLocalSandboxPlugin(): PluginDefinition<LocalSandboxPluginConfig> {
-  return {
+  return definePlugin({
     id: "sandbox-local",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "本地执行沙箱",
+    description: "提供受工作区边界与环境变量过滤保护的本地命令沙箱。",
+    category: "core",
     provides: [SandboxServiceKey],
 
     validateConfig(raw: unknown): LocalSandboxPluginConfig {
@@ -44,5 +47,5 @@ export function createLocalSandboxPlugin(): PluginDefinition<LocalSandboxPluginC
         })
       );
     }
-  };
+  });
 }

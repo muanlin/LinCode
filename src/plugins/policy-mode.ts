@@ -7,7 +7,7 @@
  *   可选配置 requireApprovalInBuild 以在 Build 模式下叠加人类审批。
  */
 
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import { relative, resolve } from "node:path";
 import { isInsideRoot, resolveSafeWritePath } from "../core/path-guard.ts";
 import {
@@ -34,6 +34,7 @@ import type { ModelProvider } from "../contracts/model.ts";
 import { matchGlob } from "../core/glob-match.ts";
 import { computeArgsHash } from "../tools/approval-hash.ts";
 import { inspectShellCommand, evaluateDeleteTargets, type DeleteEvaluationResult } from "../tools/command-guard.ts";
+import { extractPatchPaths, parseApplyPatch } from "../tools/apply-patch.ts";
 import { buildDeleteDiffPreview, buildFileDiffPreview } from "../tools/diff.ts";
 import { planFiles, type FilePlan } from "../tools/file-operations.ts";
 import { FileObservationTracker } from "../tools/file-observation.ts";
@@ -101,6 +102,23 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "discover_tools",
   "read_tool_output",
   "web_search",
+  "web_find_in_page",
+  "lsp_diagnostics",
+  "lsp_symbol",
+  "git_status",
+  "git_diff",
+  "git_log",
+  "git_blame",
+  "git_branch",
+  "skill_list",
+  "skill_load",
+  "memory_search",
+  "memory_list",
+  "github_search_repos",
+  "github_search_code",
+  "github_get_issue",
+  "github_get_pr",
+  "github_read_file",
   "mcp_list_resources",
   "mcp_read_resource",
   "mcp_get_prompt"
@@ -129,6 +147,13 @@ const DEFAULT_BUILD_TOOLS = [
   "export_document",
   "convert_document",
   "apply_patch",
+  "git_commit",
+  "git_stash",
+  "git_worktree",
+  "memory_save",
+  "memory_delete",
+  "github_create_issue",
+  "github_add_comment",
   "kill_job",
   "run_command"
 ];
@@ -237,7 +262,8 @@ function callPaths(args: Record<string, unknown>): string[] {
   const pairs = Array.isArray(args.items) ? args.items.flatMap((item: unknown) =>
     item && typeof item === "object" && "path" in item && "targetPath" in item ? [item.path, item.targetPath] : []
   ) : [];
-  return [args["path"], args["outputPath"], args["targetPath"], ...pairs, ...(Array.isArray(args["paths"]) ? args["paths"] : [])]
+  const patchPaths = typeof args["patch"] === "string" ? extractPatchPaths(args["patch"]) : [];
+  return [args["path"], args["outputPath"], args["targetPath"], ...pairs, ...patchPaths, ...(Array.isArray(args["paths"]) ? args["paths"] : [])]
     .filter((path): path is string => typeof path === "string" && path.trim() !== "");
 }
 
@@ -272,10 +298,13 @@ export function ruleMatchesCall(rule: PermissionRuleConfig, toolName: string, ar
 }
 
 export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } = {}): PluginDefinition<ModePolicyConfig> {
-  return {
+  return definePlugin({
     id: "policy-mode",
-    version: "1.0.0",
+    version: "1.1.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "权限与审批策略",
+    description: "管控 Plan/Build 权限档位、保护路径、补丁审批与操作安全边界。",
+    category: "core",
     optionalRequires: [
       ModeServiceKey,
       ApprovalPortKey,
@@ -344,6 +373,10 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
         }
         if ((ev.toolName === "read_file" || ev.toolName === "read_image") && typeof path === "string") {
           return st.fileObservations.recordRead(config.rootDir, path);
+        }
+        if (ev.toolName === "apply_patch" && typeof ev.args["patch"] === "string") {
+          const patchPaths = extractPatchPaths(ev.args["patch"]);
+          return Promise.all(patchPaths.map((p) => st.fileObservations.recordWrite(config.rootDir, p))).then(() => undefined);
         }
         if (ev.toolName !== "write_file" && ev.toolName !== "edit_file") return;
         // 返回 Promise 使事件总线等待记录完成，保证紧接着的下一次修改能看到最新状态
@@ -694,10 +727,26 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
           }
           const paths = callPaths(args);
           if (transfer || toolName === "create_directory" || toolName === "delete_path" ||
-              toolName === "write_file" || toolName === "edit_file" ||
+              toolName === "write_file" || toolName === "edit_file" || toolName === "apply_patch" ||
               toolName === "export_document" || toolName === "convert_document") {
+            let deletePaths: string[] = [];
+            if (toolName === "apply_patch" && typeof args["patch"] === "string") {
+              try {
+                for (const op of parseApplyPatch(args["patch"])) {
+                  if (op.kind === "delete" || (op.kind === "update" && op.moveTo && op.moveTo !== op.path)) {
+                    deletePaths.push(op.path);
+                  }
+                }
+              } catch {
+                // 补丁语法错误留待后续执行器返回清晰校验错误，仍按全量提取路径做保护检查
+              }
+            }
             const protection = await checkProtectedPaths(paths, toolName === "delete_path");
             if (protection) return protection;
+            if (deletePaths.length > 0) {
+              const delProtection = await checkProtectedPaths(deletePaths, true);
+              if (delProtection) return delProtection;
+            }
           }
 
           // 1) 声明式权限规则：拒绝优先；ask 强制确认；allow 免除审批提示
@@ -761,9 +810,21 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
 
           // 2) 先读后改：已有文件必须先读取，且读取后未被改动
           if (config.requireReadBeforeEdit) {
+            let patchExistingTargets: string[] = [];
+            if (toolName === "apply_patch" && typeof args["patch"] === "string") {
+              try {
+                patchExistingTargets = parseApplyPatch(args["patch"])
+                  .filter((op) => op.kind === "update" || op.kind === "delete")
+                  .map((op) => op.path);
+              } catch {
+                patchExistingTargets = [];
+              }
+            }
             const editTargets =
               toolName === "move_file" && plan
                 ? plan.entries.filter((entry) => !entry.directory).map((entry) => entry.path)
+                : toolName === "apply_patch"
+                  ? patchExistingTargets
                 : toolName === "write_file" || toolName === "edit_file" ? [args["path"]]
                 : toolName === "delete_path" && Array.isArray(args["paths"])
                   ? args["paths"]
@@ -1046,6 +1107,11 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
                   const msg = err instanceof Error ? err.message : String(err);
                   diffLines = [`(无法生成编辑 Diff 预览: ${msg})`];
                 }
+              } else if (toolName === "apply_patch" && typeof args["patch"] === "string") {
+                const lines = args["patch"].replace(/\r\n/g, "\n").split("\n");
+                diffLines = lines.length > 40
+                  ? [...lines.slice(0, 40), `... (其余 ${lines.length - 40} 行已省略)`]
+                  : lines;
               }
               return requestExplicitApproval({
                 approval,
@@ -1381,5 +1447,5 @@ export function createModePolicyPlugin(options: { trustToolMetadata?: boolean } 
         }
       });
     }
-  };
+  });
 }

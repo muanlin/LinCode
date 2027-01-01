@@ -417,6 +417,19 @@ export class AnthropicMessagesProvider implements ModelProvider {
       messages,
       stream
     };
+    if (request.reasoningEffort) {
+      const effortBudgetMap: Record<"low" | "high" | "max", number> = {
+        low: 2048,
+        high: 8192,
+        max: 16384
+      };
+      const budgetTokens = effortBudgetMap[request.reasoningEffort];
+      const currentMax = typeof payload["max_tokens"] === "number" ? payload["max_tokens"] : this.defaultMaxTokens;
+      if (currentMax <= budgetTokens) {
+        payload["max_tokens"] = Math.min(Math.max(currentMax, budgetTokens + 1024), Math.max(this.maxOutputTokens, budgetTokens + 1024));
+      }
+      payload["thinking"] = { type: "enabled", budget_tokens: budgetTokens };
+    }
     if (request.enablePromptCache !== false) {
       applyAnthropicPromptCache(payload, system, messages, tools);
     } else {
@@ -459,13 +472,16 @@ export class AnthropicMessagesProvider implements ModelProvider {
     }
 
     let content = "";
+    let reasoningContent = "";
     const toolCalls: ToolCall[] = [];
 
     for (const block of parsed["content"]) {
       if (!isRecord(block)) {
         continue;
       }
-      if (block["type"] === "text" && typeof block["text"] === "string") {
+      if (block["type"] === "thinking" && typeof block["thinking"] === "string") {
+        reasoningContent += block["thinking"];
+      } else if (block["type"] === "text" && typeof block["text"] === "string") {
         content += block["text"];
       } else if (block["type"] === "tool_use") {
         const id = block["id"];
@@ -487,6 +503,9 @@ export class AnthropicMessagesProvider implements ModelProvider {
       content,
       finishReason: mapStopReason(parsed["stop_reason"])
     };
+    if (reasoningContent.length > 0) {
+      result.reasoningContent = reasoningContent;
+    }
     if (toolCalls.length > 0) {
       result.toolCalls = toolCalls;
     }
@@ -504,6 +523,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
     }
 
     let content = "";
+    let reasoningContent = "";
     let finishReason: ModelResponse["finishReason"] = "unknown";
     let inputTokens: number | undefined;
     let outputTokens: number | undefined;
@@ -593,7 +613,13 @@ export class AnthropicMessagesProvider implements ModelProvider {
         if (!isRecord(delta)) {
           continue;
         }
-        if (delta["type"] === "text_delta" && typeof delta["text"] === "string") {
+        if (delta["type"] === "thinking_delta" && typeof delta["thinking"] === "string") {
+          const thinkingDelta = delta["thinking"];
+          if (thinkingDelta.length > 0) {
+            reasoningContent += thinkingDelta;
+            yield { type: "reasoning_delta", delta: thinkingDelta };
+          }
+        } else if (delta["type"] === "text_delta" && typeof delta["text"] === "string") {
           const textDelta = delta["text"];
           if (textDelta.length > 0) {
             content += textDelta;
@@ -665,6 +691,9 @@ export class AnthropicMessagesProvider implements ModelProvider {
       content,
       finishReason
     };
+    if (reasoningContent.length > 0) {
+      finalResponse.reasoningContent = reasoningContent;
+    }
     if (toolCalls !== undefined) {
       finalResponse.toolCalls = toolCalls;
     }

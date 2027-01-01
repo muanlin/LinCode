@@ -571,7 +571,7 @@ body.collapse-right .sidebar-resize-handle.right-handle {
 
 .welcome-center {
   width: 100%;
-  max-width: 720px;
+  max-width: var(--content-max-width);
   margin: auto;
   display: flex;
   flex-direction: column;

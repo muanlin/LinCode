@@ -17,6 +17,10 @@ plugins:
   - id: tool-files-delete
   - id: tool-code-search
   - id: tool-lsp
+  - id: tool-git
+  - id: tool-github
+  - id: agent-skills
+  - id: agent-memory
   - id: tool-web
     config:
       searchProvider: auto

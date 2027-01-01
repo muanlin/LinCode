@@ -2,7 +2,7 @@
  * LinCode - 内存会话插件 (session-memory)
  */
 
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import { SessionServiceKey } from "../contracts/services.ts";
 import type { ChatMessage } from "../contracts/model.ts";
 import { assertValidSessionId, buildForkSlice } from "../storage/fork-helper.ts";
@@ -13,10 +13,13 @@ export interface MemorySessionConfig {
 }
 
 export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfig> {
-  return {
+  return definePlugin({
     id: "session-memory",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "内存会话存储",
+    description: "轻量化非持久化内存会话后端，适合无状态与测试场景。",
+    category: "core",
     provides: [SessionServiceKey],
 
     validateConfig(raw: unknown): MemorySessionConfig {
@@ -137,5 +140,5 @@ export function createMemorySessionPlugin(): PluginDefinition<MemorySessionConfi
         }
       });
     }
-  };
+  });
 }

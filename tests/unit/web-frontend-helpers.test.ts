@@ -621,3 +621,89 @@ test("模型提供商排序（已配置置顶）与输入框未配置态显示",
     }
   );
 });
+
+test("正在执行工作流提示与思考行风格一致：无框、左对齐、统一对话列宽", () => {
+  const publicDir = resolve(process.cwd(), "src/web/public");
+  const chatCss = readFileSync(join(publicDir, "styles/chat.css"), "utf8");
+  const transcriptJs = readFileSync(join(publicDir, "transcript.js"), "utf8");
+
+  const barBlock = chatCss.match(/\.turn-live-status-bar\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(barBlock, /border:\s*none;/);
+  assert.match(barBlock, /background:\s*transparent;/);
+  assert.match(barBlock, /padding:\s*2px 4px 2px 0;/);
+  assert.match(barBlock, /max-width:\s*var\(--content-max-width\);/);
+  assert.doesNotMatch(barBlock, /max-width:\s*100%/);
+  assert.doesNotMatch(barBlock, /border:\s*1px solid/);
+  assert.doesNotMatch(barBlock, /background:\s*var\(--bg-code\)/);
+
+  const textBlock = chatCss.match(/\.turn-live-status-text\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(textBlock, /animation:\s*thinking-breathe\b/);
+  assert.match(textBlock, /text-overflow:\s*ellipsis;/);
+
+  const liveBarSection = transcriptJs.match(/if\s*\(runningTool\)\s*\{[\s\S]*?\(liveWrap \|\| timeline\)\.append\(bar\);/)?.[0] ?? "";
+  assert.ok(liveBarSection.length > 0, "transcript.js 应保留 runningTool 实时状态行挂载于 liveWrap");
+  assert.match(liveBarSection, /data-live-bar-call/);
+  assert.match(liveBarSection, /turn-live-status-text/);
+  assert.doesNotMatch(liveBarSection, /activity-tool-spinner/);
+
+  const timelineChildBlock = chatCss.match(/\.timeline > :not\(\.tui-user-entry\):not\(\.qa-answer-card\)\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(timelineChildBlock, /width:\s*100%;/);
+  assert.match(timelineChildBlock, /max-width:\s*var\(--content-max-width\);/);
+  assert.match(timelineChildBlock, /margin-left:\s*auto;/);
+  assert.match(timelineChildBlock, /margin-right:\s*auto;/);
+
+  const collapseBlock = chatCss.match(/\.turn-process-collapse\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(collapseBlock.length > 0);
+  assert.doesNotMatch(collapseBlock, /\bmargin\s*:/);
+
+  const toggleBlock = chatCss.match(/\.turn-process-toggle\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(toggleBlock, /border:\s*none;/);
+  assert.match(toggleBlock, /background:\s*transparent;/);
+  assert.match(toggleBlock, /padding:\s*2px 4px 2px 0;/);
+  assert.doesNotMatch(toggleBlock, /border:\s*1px solid/);
+  assert.doesNotMatch(toggleBlock, /border-radius:\s*999px/);
+
+  const toggleHoverBlock = chatCss.match(/\.turn-process-toggle:hover\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.doesNotMatch(toggleHoverBlock, /background:\s*var\(--bg-hover\)/);
+
+  const detailHoverBlock = chatCss.match(/\.activity-detail-toggle:hover,\s*\.activity-plumbing-toggle:hover\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.doesNotMatch(detailHoverBlock, /background:\s*var\(--bg-hover\)/);
+
+  const collapseToggleJs = transcriptJs.match(/const toggle = el\("button", "turn-process-toggle"\);[\s\S]*?toggle\.addEventListener/)?.[0] ?? "";
+  const labelPos = collapseToggleJs.indexOf("turn-process-toggle-label");
+  const chevPos = collapseToggleJs.indexOf("toggle.append(chev);");
+  assert.ok(labelPos >= 0 && chevPos > labelPos, "turn-process-toggle 应将折叠箭头置于文本右侧");
+
+  const layoutCss = readFileSync(join(publicDir, "styles/layout.css"), "utf8");
+  const welcomeBlock = layoutCss.match(/\.welcome-center\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(welcomeBlock, /max-width:\s*var\(--content-max-width\);/);
+});
+
+test("任务规划步骤状态图标使用统一 SVG 与四点轮播动画", () => {
+  const publicDir = resolve(process.cwd(), "src/web/public");
+  const sidebarJs = readFileSync(join(publicDir, "sidebar-review.js"), "utf8");
+  const chatCss = readFileSync(join(publicDir, "styles/chat.css"), "utf8");
+  const overlaysCss = readFileSync(join(publicDir, "styles/overlays.css"), "utf8");
+
+  assert.doesNotMatch(sidebarJs, /\.innerHTML\s*=/);
+  assert.match(sidebarJs, /function createPlanStatusIcon\(status\)/);
+  assert.match(sidebarJs, /plan-dot plan-dot-1/);
+  assert.match(sidebarJs, /plan-dot plan-dot-4/);
+  assert.match(sidebarJs, /M5\.2 8\.2 7\.1 10\.1 10\.8 6\.1/);
+  assert.match(sidebarJs, /row\.append\(createPlanStatusIcon\(st\.status\), el\("span", "", st\.title\)\)/);
+  assert.match(sidebarJs, /row\.append\(createPlanStatusIcon\(s\.status\), txt\)/);
+
+  assert.match(chatCss, /\.plan-status-icon\s*\{/);
+  assert.match(chatCss, /@keyframes plan-dot-chase\b/);
+  assert.match(chatCss, /\.ov-step\.done\s*\{/);
+  assert.match(chatCss, /\.ov-step\.active\s*\{/);
+  assert.match(chatCss, /\.ov-step\.skipped\s*\{/);
+  assert.match(chatCss, /\.ov-step\s*\{[^}]*font-size:\s*13\.5px;[^}]*line-height:\s*20px;/);
+  assert.match(chatCss, /\.ov-step \.plan-status-icon\s*\{[^}]*transform:\s*translateY\(1px\);/);
+  assert.match(chatCss, /\.plan-status-icon\s*\{[^}]*width:\s*15px;[^}]*height:\s*15px;/);
+  assert.match(chatCss, /\.plan-status-icon\.status-in_progress\s*\{[^}]*color:\s*var\(--text\);/);
+
+  assert.match(overlaysCss, /\.sb-step\.plan-step\s*\{[^}]*font-size:\s*14px;[^}]*line-height:\s*20px;/);
+  assert.match(overlaysCss, /\.sb-step\.plan-step \.plan-status-icon\s*\{[^}]*margin-top:\s*3\.5px;/);
+  assert.match(overlaysCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.plan-status-icon \.plan-dot/);
+});

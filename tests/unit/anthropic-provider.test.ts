@@ -329,4 +329,38 @@ describe("AnthropicMessagesProvider 协议适配器与插件", () => {
     );
     assert.equal(built.name, "Anthropic:claude-sonnet-4-20250514");
   });
+
+  it("reasoningEffort 透传 Extended Thinking 并流式解析 thinking_delta", async () => {
+    let sentBody: Record<string, unknown> = {};
+    const provider = new AnthropicMessagesProvider({
+      apiKey: "sk-ant-test",
+      model: "claude-sonnet-4-20250514",
+      fetchImpl: async (_input, init) => {
+        sentBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return new Response(
+          makeSseStream([
+            'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":0}}}\n\n',
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"step 1"}}\n\n',
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"done"}}\n\n',
+            'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}\n\n',
+            'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+          ]),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } }
+        );
+      }
+    });
+
+    const events: ModelStreamEvent[] = [];
+    for await (const ev of provider.completeStream({
+      messages: [{ role: "user", content: "think" }],
+      reasoningEffort: "high"
+    })) {
+      events.push(ev);
+    }
+    assert.deepEqual(sentBody["thinking"], { type: "enabled", budget_tokens: 8192 });
+    assert.ok(Number(sentBody["max_tokens"]) > 8192);
+    assert.ok(events.some((e) => e.type === "reasoning_delta" && e.delta === "step 1"));
+    const done = events.find((e) => e.type === "done");
+    assert.equal(done?.type === "done" ? done.response.reasoningContent : undefined, "step 1");
+  });
 });

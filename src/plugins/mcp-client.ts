@@ -6,14 +6,15 @@
  * 因此同样受 PolicyService / ApprovalPort 统一策略管控。
  */
 
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
+import type { ContentPart, ImageMediaType } from "../contracts/model.ts";
 import {
   CommandRegistryKey,
   DialogServiceKey,
   ToolRegistryKey,
   type DialogOption
 } from "../contracts/services.ts";
-import { ToolOutcomeError, type JsonSchemaObject } from "../contracts/tool.ts";
+import { defineRichTool, ToolOutcomeError, type JsonSchemaObject } from "../contracts/tool.ts";
 import {
   StdioMcpConnection,
   StreamableHttpMcpConnection,
@@ -26,6 +27,7 @@ export interface McpServerConfig {
   transport: "stdio" | "http";
   command?: string | undefined;
   args?: string[] | undefined;
+  env?: Record<string, string> | undefined;
   url?: string | undefined;
   headers?: Record<string, string> | undefined;
   timeoutMs: number;
@@ -37,22 +39,33 @@ export interface McpClientConfig {
   servers: McpServerConfig[];
 }
 
-function parseOptionalHeaders(raw: unknown, indexLabel: string): Record<string, string> | undefined {
+function parseOptionalStringMap(
+  raw: unknown,
+  indexLabel: string,
+  field: string
+): Record<string, string> | undefined {
   if (raw === undefined) {
     return undefined;
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    throw new Error(`mcp-client ${indexLabel} headers 必须是键值对对象`);
+    throw new Error(`mcp-client ${indexLabel} ${field} 必须是键值对对象`);
   }
-  const headers: Record<string, string> = {};
+  const map: Record<string, string> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (typeof v !== "string") {
-      throw new Error(`mcp-client ${indexLabel} headers['${k}'] 必须是字符串`);
+      throw new Error(`mcp-client ${indexLabel} ${field}['${k}'] 必须是字符串`);
     }
-    headers[k] = v;
+    map[k] = v;
   }
-  return headers;
+  return map;
 }
+
+const IMAGE_MEDIA_TYPES = new Set<ImageMediaType>([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif"
+]);
 
 function parseServerConfig(raw: unknown, indexLabel: string): McpServerConfig {
   if (typeof raw !== "object" || raw === null) {
@@ -101,7 +114,7 @@ function parseServerConfig(raw: unknown, indexLabel: string): McpServerConfig {
     if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
       throw new Error(`mcp-client ${indexLabel} url 仅支持 http/https 协议`);
     }
-    const headers = parseOptionalHeaders(r["headers"], indexLabel);
+    const headers = parseOptionalStringMap(r["headers"], indexLabel, "headers");
     return {
       serverName: serverName.trim(),
       transport: "http",
@@ -122,11 +135,13 @@ function parseServerConfig(raw: unknown, indexLabel: string): McpServerConfig {
     throw new Error(`mcp-client ${indexLabel} args 必须是字符串数组`);
   }
 
+  const env = parseOptionalStringMap(r["env"], indexLabel, "env");
   return {
     serverName: serverName.trim(),
     transport: "stdio",
     command,
     args,
+    env,
     timeoutMs,
     maxReconnects,
     reconnectBaseMs
@@ -134,10 +149,13 @@ function parseServerConfig(raw: unknown, indexLabel: string): McpServerConfig {
 }
 
 export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
-  return {
+  return definePlugin({
     id: "mcp-client",
-    version: "1.0.0",
+    version: "1.1.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "MCP 协议客户端",
+    description: "连接本地 stdio 或远程 Streamable HTTP MCP 服务、工具、资源与提示词。",
+    category: "tools",
     requires: [ToolRegistryKey],
     optionalRequires: [CommandRegistryKey, DialogServiceKey],
 
@@ -262,9 +280,15 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
                   ctx.logger.warn(`[MCP:${server.serverName}] ${msg}`);
                 }
               })
-            : new StdioMcpConnection(server.command!, server.args ?? [], server.timeoutMs, (msg) => {
-                ctx.logger.warn(`[MCP:${server.serverName}] stderr: ${msg}`);
-              });
+            : new StdioMcpConnection(
+                server.command!,
+                server.args ?? [],
+                server.timeoutMs,
+                (msg) => {
+                  ctx.logger.warn(`[MCP:${server.serverName}] stderr: ${msg}`);
+                },
+                server.env
+              );
         ctx.onDispose(() => {
           conn.close();
         });
@@ -281,7 +305,12 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
         conn.notify("notifications/initialized", {});
 
         const listResult = (await conn.request("tools/list", {}, ctx.signal)) as {
-          tools?: Array<{ name?: unknown; description?: unknown; inputSchema?: unknown }>;
+          tools?: Array<{
+            name?: unknown;
+            description?: unknown;
+            inputSchema?: unknown;
+            annotations?: { readOnlyHint?: unknown };
+          }>;
         };
 
         const tools = Array.isArray(listResult?.tools) ? listResult.tools : [];
@@ -295,17 +324,29 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
             typeof remote.inputSchema === "object" && remote.inputSchema !== null
               ? (remote.inputSchema as JsonSchemaObject)
               : { type: "object", properties: {}, required: [] };
+          const readOnlyHint = remote.annotations?.readOnlyHint === true;
 
-          const unregister = registry.register({
+          const unregister = registry.register(defineRichTool({
             name: localName,
             description:
               typeof remote.description === "string"
                 ? `[MCP:${server.serverName}] ${remote.description}`
                 : `MCP 工具 ${remoteName}`,
+            metadata: {
+              category: "mcp",
+              shortDescription: remoteName,
+              ...(readOnlyHint ? { readOnly: true } : {})
+            },
             parameters: schema,
             async execute(args, signal) {
               let callRes: {
-                content?: Array<{ type?: string; text?: string }>;
+                content?: Array<{
+                  type?: string;
+                  text?: string;
+                  data?: string;
+                  mimeType?: string;
+                  resource?: { uri?: string; text?: string; mimeType?: string };
+                }>;
                 isError?: boolean;
               };
               try {
@@ -327,9 +368,31 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
                   }
                 );
               }
-              const texts = (callRes?.content ?? [])
-                .filter((c) => c.type === "text" && typeof c.text === "string")
-                .map((c) => c.text!);
+              const texts: string[] = [];
+              const contentParts: ContentPart[] = [];
+              for (const item of callRes?.content ?? []) {
+                if (item.type === "text" && typeof item.text === "string") {
+                  texts.push(item.text);
+                } else if (
+                  item.type === "image" &&
+                  typeof item.data === "string" &&
+                  typeof item.mimeType === "string" &&
+                  IMAGE_MEDIA_TYPES.has(item.mimeType as ImageMediaType)
+                ) {
+                  contentParts.push({
+                    type: "image",
+                    source: {
+                      type: "base64",
+                      mediaType: item.mimeType as ImageMediaType,
+                      data: item.data
+                    }
+                  });
+                  texts.push(`[MCP 图像: ${item.mimeType}]`);
+                } else if (item.type === "resource" && typeof item.resource?.text === "string") {
+                  const header = item.resource.uri ? `[资源: ${item.resource.uri}] ` : "";
+                  texts.push(`${header}${item.resource.text}`);
+                }
+              }
               const output = texts.join("\n");
               if (callRes?.isError === true) {
                 const message = output || `MCP 工具 '${remoteName}' 返回错误 (isError=true)`;
@@ -341,9 +404,12 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
                   message
                 });
               }
-              return output || "(无文本输出)";
+              return {
+                output: output || "(无文本输出)",
+                ...(contentParts.length > 0 ? { contentParts } : {})
+              };
             }
-          });
+          }));
 
           ctx.onDispose(unregister);
         }
@@ -805,5 +871,5 @@ export function createMcpClientPlugin(): PluginDefinition<McpClientConfig> {
         );
       }
     }
-  };
+  });
 }

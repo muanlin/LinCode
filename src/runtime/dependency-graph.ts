@@ -14,6 +14,7 @@ import {
   isApiVersionCompatible,
   type PluginDefinition
 } from "../contracts/plugin.ts";
+import { parseSemver } from "../core/semver.ts";
 
 export interface PluginRegistration<TConfig = unknown> {
   plugin: PluginDefinition<TConfig>;
@@ -79,6 +80,16 @@ export function resolveActivationOrder(
     if (!isApiVersionCompatible(plugin.apiVersion)) {
       throw new Error(
         `插件 '${plugin.id}' 的 apiVersion '${plugin.apiVersion}' 不受支持（当前运行时要求 '${PLUGIN_API_VERSION}'）`
+      );
+    }
+    if (
+      typeof plugin.version !== "string" ||
+      plugin.version.trim() === "" ||
+      /^[vV]/.test(plugin.version.trim()) ||
+      parseSemver(plugin.version) === undefined
+    ) {
+      throw new Error(
+        `插件 '${plugin.id}' 的 version '${String(plugin.version)}' 不是合法的 SemVer 版本号（例如 '1.0.0'）`
       );
     }
     byId.set(plugin.id, reg);

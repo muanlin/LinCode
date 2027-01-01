@@ -8,7 +8,7 @@
  * 4. 裁剪旧消息时，以“完整交互组”为单位（不切断 assistant toolCalls 与对应的 tool 结果）。
  */
 
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CompactionServiceKey,
   ContextBuilderKey,
@@ -299,10 +299,13 @@ function* groupsFromNewest(messages: readonly ChatMessage[]): Generator<readonly
 }
 
 export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig> {
-  return {
+  return definePlugin({
     id: "context-basic",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "上下文预算裁剪",
+    description: "按模型窗口动态投影历史消息并提升前缀缓存命中率。",
+    category: "core",
     optionalRequires: [CompactionServiceKey, SessionServiceKey, ModelProviderKey, ToolRegistryKey],
     provides: [ContextBuilderKey],
 
@@ -514,5 +517,5 @@ export function createBasicContextPlugin(): PluginDefinition<BasicContextConfig>
         }
       });
     }
-  };
+  });
 }

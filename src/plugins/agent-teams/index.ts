@@ -7,7 +7,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../../contracts/plugin.ts";
 import {
   AgentGuardRegistryKey,
   AgentTeamServiceKey,
@@ -165,7 +165,7 @@ function buildSnapshotView(team: TeamState, messages: readonly {
 }
 
 export function createAgentTeamsPlugin(): PluginDefinition<AgentTeamsPluginConfig> {
-  return {
+  return definePlugin({
     id: "agent-teams",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
@@ -1142,5 +1142,5 @@ export function createAgentTeamsPlugin(): PluginDefinition<AgentTeamsPluginConfi
         store.clearMemory();
       });
     }
-  };
+  });
 }

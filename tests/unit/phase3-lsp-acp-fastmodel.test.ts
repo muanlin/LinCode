@@ -218,4 +218,81 @@ describe("Phase 3: LSP / 轻量辅助模型路由 / ACP 协议", () => {
     assert.equal(parseBootstrapCliArgs(["--acp"]).acp, true);
     assert.throws(() => parseBootstrapCliArgs(["--acp", "--web"]));
   });
+
+  it("tool-lsp outline 与 workspace_symbols 在无 LSP 时静态提取回退有效", async () => {
+    const runtime = new PluginRuntime();
+    try {
+      await runtime.startAll([
+        { plugin: createReadOnlyPolicyPlugin(), config: { allowedTools: ["lsp_diagnostics", "lsp_symbol"] } },
+        { plugin: createToolsPlugin() },
+        { plugin: createLspToolPlugin(process.cwd()) }
+      ]);
+      const sym = runtime.getService(ToolRegistryKey).get("lsp_symbol")!;
+      const outline = await sym.execute({ action: "outline", path: "src/core/semver.ts" });
+      assert.match(outline, /parseSemver/);
+      assert.match(outline, /compareSemver/);
+
+      const found = await sym.execute({ action: "workspace_symbols", query: "parseSemver" });
+      assert.match(found, /parseSemver/);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  it("ACP Stdio 服务端支持运行中 session/cancel 并发中断", async () => {
+    const runtime = new PluginRuntime();
+    let abortedSeen = false;
+    await runtime.startAll([
+      {
+        plugin: {
+          id: "slow-model",
+          version: "1.0.0",
+          apiVersion: PLUGIN_API_VERSION,
+          provides: [ModelProviderKey],
+          activate(ctx) {
+            ctx.provide(ModelProviderKey, {
+              name: "slow-mock",
+              async complete(req) {
+                await new Promise<void>((resolveWait) => {
+                  const timer = setTimeout(resolveWait, 5_000);
+                  req.signal?.addEventListener("abort", () => {
+                    abortedSeen = true;
+                    clearTimeout(timer);
+                    resolveWait();
+                  }, { once: true });
+                });
+                return { content: "partial", finishReason: "stop" };
+              }
+            });
+          }
+        }
+      },
+      { plugin: createReadOnlyPolicyPlugin() },
+      { plugin: createToolsPlugin() },
+      { plugin: createMemorySessionPlugin() },
+      { plugin: createBasicContextPlugin() },
+      { plugin: createAgentLoopPlugin() }
+    ]);
+
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const outLines: string[] = [];
+    output.on("data", (chunk: Buffer) => {
+      for (const line of chunk.toString("utf-8").split("\n")) {
+        if (line.trim()) outLines.push(line.trim());
+      }
+    });
+
+    const serverPromise = runAcpStdioServer({ runtime, input, output });
+    input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/prompt", params: { prompt: "slow" } })}\n`);
+    await new Promise((r) => setTimeout(r, 40));
+    input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "session/cancel" })}\n`);
+    input.end();
+
+    await serverPromise;
+    assert.equal(abortedSeen, true);
+    const msgs = outLines.map((l) => JSON.parse(l) as Record<string, unknown>);
+    assert.equal((msgs.find((m) => m["id"] === 2)?.["result"] as Record<string, unknown>)?.["cancelled"], true);
+    assert.equal((msgs.find((m) => m["id"] === 1)?.["result"] as Record<string, unknown>)?.["stopReason"], "cancelled");
+  });
 });

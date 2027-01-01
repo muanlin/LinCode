@@ -10,7 +10,7 @@
 
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
   CompactionServiceKey,
@@ -74,10 +74,13 @@ function isValidCompactionState(raw: unknown): raw is CompactionState {
 }
 
 export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicConfig> {
-  return {
+  return definePlugin({
     id: "compaction-basic",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "上下文自动压缩",
+    description: "长对话达到阈值时非破坏性摘要压缩早期历史。",
+    category: "core",
     requires: [ModelProviderKey, SessionServiceKey],
     optionalRequires: [CommandRegistryKey, ModelSwitcherKey],
     provides: [CompactionServiceKey],
@@ -484,5 +487,5 @@ export function createCompactionBasicPlugin(): PluginDefinition<CompactionBasicC
         ctx.onDispose(disposeCmd);
       }
     }
-  };
+  });
 }

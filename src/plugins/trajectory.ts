@@ -6,7 +6,7 @@
  */
 
 import type { ModelUsage } from "../contracts/model.ts";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
   DialogServiceKey,
@@ -191,10 +191,13 @@ export function renderTrajectoryToIo(
 }
 
 export function createTrajectoryPlugin(): PluginDefinition {
-  return {
+  return definePlugin({
     id: "trajectory",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "执行轨迹记录",
+    description: "采集每回合步骤、耗时、策略决策与 Token 消耗。",
+    category: "other",
     requires: [SessionServiceKey],
     optionalRequires: [CommandRegistryKey, DialogServiceKey, SubagentServiceKey],
     provides: [TrajectoryServiceKey],
@@ -411,5 +414,5 @@ export function createTrajectoryPlugin(): PluginDefinition {
         );
       }
     }
-  };
+  });
 }

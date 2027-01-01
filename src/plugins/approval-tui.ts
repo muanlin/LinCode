@@ -5,7 +5,7 @@
  * 若当前处于非 TTY 环境或未装配 UI 监听方，则安全回退为拒绝 (false)。
  */
 
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   ApprovalPortKey,
   type ApprovalDecision,
@@ -17,10 +17,13 @@ import { requestUiResponse } from "../ui/request-response.ts";
 export type { ApprovalUiEvent };
 
 export function createTuiApprovalPlugin(): PluginDefinition {
-  return {
+  return definePlugin({
     id: "approval-tui",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "终端审批交互",
+    description: "通过事件总线向 TUI 或 Web 端发起文件修改、删除与命令执行审批。",
+    category: "core",
     provides: [ApprovalPortKey],
 
     activate(ctx) {
@@ -49,5 +52,5 @@ export function createTuiApprovalPlugin(): PluginDefinition {
         }
       });
     }
-  };
+  });
 }

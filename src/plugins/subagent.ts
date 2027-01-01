@@ -7,7 +7,7 @@
 
 import { recordSubagentUsage } from "../runtime/subagent-usage.ts";
 import { randomUUID } from "node:crypto";
-import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
   ContextBuilderKey,
@@ -57,6 +57,23 @@ const DEFAULT_READ_ONLY_TOOLS = [
   "grep",
   "rag_search",
   "web_search",
+  "web_find_in_page",
+  "lsp_diagnostics",
+  "lsp_symbol",
+  "git_status",
+  "git_diff",
+  "git_log",
+  "git_blame",
+  "git_branch",
+  "skill_list",
+  "skill_load",
+  "memory_search",
+  "memory_list",
+  "github_search_repos",
+  "github_search_code",
+  "github_get_issue",
+  "github_get_pr",
+  "github_read_file",
   "update_plan",
   "inspect_plugin_contracts",
   "validate_plugin",
@@ -130,10 +147,13 @@ function parseSpawnRequest(raw: Record<string, unknown>): SubagentSpawnRequest {
 }
 
 export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
-  return {
+  return definePlugin({
     id: "subagent",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "子智能体",
+    description: "派发隔离或分叉上下文子代理并发执行调研与审核任务。",
+    category: "tools",
     requires: [
       ModelProviderKey,
       ToolRegistryKey,
@@ -783,5 +803,5 @@ export function createSubagentPlugin(): PluginDefinition<SubagentPluginConfig> {
         );
       }
     }
-  };
+  });
 }

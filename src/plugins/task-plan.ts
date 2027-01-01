@@ -8,7 +8,7 @@
 
 import { isAbsolute, relative } from "node:path";
 import type { ChatMessage } from "../contracts/model.ts";
-import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
   SessionServiceKey,
@@ -52,10 +52,13 @@ function cloneFileChanges(changes: readonly FileChangeDiffRecord[]): FileChangeD
 }
 
 export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
-  return {
+  return definePlugin({
     id: "task-plan",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "任务规划与变更追踪",
+    description: "维护步骤清单、文件 Diff 台账与 /undo 回合快照。",
+    category: "core",
     optionalRequires: [ToolRegistryKey, CommandRegistryKey, SessionServiceKey],
     provides: [TaskPlanServiceKey],
 
@@ -639,5 +642,5 @@ export function createTaskPlanPlugin(workspaceDir?: string): PluginDefinition {
         );
       }
     }
-  };
+  });
 }

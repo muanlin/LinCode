@@ -13,7 +13,7 @@ import { isDeepStrictEqual } from "node:util";
 import { readdir } from "node:fs/promises";
 import { estimateHistoryTokens } from "../context/compaction.ts";
 import { normalizeWorkspaceStateDir } from "../config/workspace-config.ts";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import type { ChatMessage } from "../contracts/model.ts";
 import {
   formatAttachmentSummary,
@@ -179,10 +179,13 @@ async function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
 
 export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig> {
   let stopTurns: (() => Promise<void>) | undefined;
-  return {
+  return definePlugin({
     id: "agent-loop",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "Agent 循环",
+    description: "驱动多步推理、工具调用闭环、预算收尾与中途纠偏。",
+    category: "core",
     requires: [
       ModelProviderKey,
       ToolRegistryKey,
@@ -1722,5 +1725,5 @@ export function createAgentLoopPlugin(): PluginDefinition<AgentLoopPluginConfig>
     stop() {
       return stopTurns?.();
     }
-  };
+  });
 }

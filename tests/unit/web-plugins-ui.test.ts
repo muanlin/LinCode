@@ -45,6 +45,8 @@ test("Web UI 插件页：完全通用数据驱动、零下游硬编码与热重�
   assert.match(stylesCss, /\.catalog-tool-card/);
   assert.match(stylesCss, /\.plugin-lock-icon/);
   assert.match(stylesCss, /\.plugin-card\.is-disabled/);
+  assert.match(stylesCss, /\.plugin-badge-ver/);
+  assert.match(pluginsPageJs, /plugin-badge-ver/);
   assert.doesNotMatch(stylesCss, /\.eda-tool-card/);
 });
 

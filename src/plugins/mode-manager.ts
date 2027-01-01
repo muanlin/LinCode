@@ -6,7 +6,7 @@
  * - build: 开发与构建模式（允许修改代码、新建/修改本地插件、更新配置与执行受控终端命令）
  */
 
-import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import { loadClientPrefs, saveClientPrefsPatch } from "../config/client-prefs.ts";
 import {
   CommandRegistryKey,
@@ -49,10 +49,13 @@ function isValidPermissionMode(value: unknown): value is PermissionPolicyMode {
 }
 
 export function createModeManagerPlugin(): PluginDefinition<ModeManagerConfig> {
-  return {
+  return definePlugin({
     id: "mode-manager",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "运行模式管理",
+    description: "管理 Plan 只读与 Build 读写模式及四档权限策略。",
+    category: "core",
     optionalRequires: [CommandRegistryKey, DialogServiceKey],
     provides: [ModeServiceKey, PermissionServiceKey],
 
@@ -254,5 +257,5 @@ export function createModeManagerPlugin(): PluginDefinition<ModeManagerConfig> {
         );
       }
     }
-  };
+  });
 }

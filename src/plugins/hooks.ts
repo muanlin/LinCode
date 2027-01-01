@@ -9,7 +9,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { resolve } from "node:path";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
   DialogServiceKey,
@@ -169,10 +169,13 @@ function parseJsonDirective(
 
 /** 创建声明式生命周期钩子插件 (`hooks`) */
 export function createHooksPlugin(): PluginDefinition<HooksPluginConfig> {
-  return {
+  return definePlugin({
     id: "hooks",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "生命周期钩子",
+    description: "支持 PreToolUse、PostToolUse 与 TurnEnd 声明式脚本钩子。",
+    category: "other",
     optionalRequires: [CommandRegistryKey, DialogServiceKey],
     provides: [HookServiceKey],
 
@@ -532,5 +535,5 @@ export function createHooksPlugin(): PluginDefinition<HooksPluginConfig> {
         );
       }
     }
-  };
+  });
 }

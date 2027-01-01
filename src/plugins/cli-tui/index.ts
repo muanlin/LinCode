@@ -18,7 +18,7 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE
 } from "../../context/attachments.ts";
 import { resolveSafeWritePath } from "../../core/path-guard.ts";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../../contracts/plugin.ts";
 import {
   AgentRunnerKey,
   CommandRegistryKey,
@@ -109,10 +109,13 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
     }
   };
 
-  return {
+  return definePlugin({
     id: "cli-tui",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "全屏终端界面",
+    description: "提供全屏 TUI 工作台、快捷键、鼠标交互与模态弹窗渲染。",
+    category: "core",
     requires: [AgentRunnerKey, ModelProviderKey, ToolRegistryKey, SessionServiceKey],
     optionalRequires: [
       CommandRegistryKey,
@@ -1966,5 +1969,5 @@ export function createCliTuiPlugin(options: CliTuiPluginOptions = {}): PluginDef
       rawInput?.stop();
       rl?.close();
     }
-  };
+  });
 }

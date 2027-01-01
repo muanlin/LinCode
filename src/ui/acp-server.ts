@@ -69,6 +69,7 @@ export async function runAcpStdioServer(options: AcpServerOptions): Promise<void
 
   let activeSessionId = session.getSessionId?.() ?? `acp-${Date.now().toString(36)}`;
   let activeAbort: AbortController | undefined;
+  let activePromptPromise: Promise<void> | undefined;
 
   const send = (payload: Record<string, unknown>): void => {
     output.write(`${JSON.stringify({ jsonrpc: "2.0", ...payload })}\n`);
@@ -196,20 +197,29 @@ export async function runAcpStdioServer(options: AcpServerOptions): Promise<void
       }
       const controller = new AbortController();
       activeAbort = controller;
-      try {
-        await runner.runTurn(promptText, controller.signal);
-        sendResult(req.id, {
-          stopReason: controller.signal.aborted ? "cancelled" : "end_turn"
-        });
-      } catch (err: unknown) {
-        if (controller.signal.aborted) {
-          sendResult(req.id, { stopReason: "cancelled" });
-        } else {
-          sendError(req.id, -32000, err instanceof Error ? err.message : String(err));
+      let run: Promise<void> | undefined;
+      run = (async (): Promise<void> => {
+        try {
+          await runner.runTurn(promptText, controller.signal);
+          sendResult(req.id, {
+            stopReason: controller.signal.aborted ? "cancelled" : "end_turn"
+          });
+        } catch (err: unknown) {
+          if (controller.signal.aborted) {
+            sendResult(req.id, { stopReason: "cancelled" });
+          } else {
+            sendError(req.id, -32000, err instanceof Error ? err.message : String(err));
+          }
+        } finally {
+          if (activeAbort === controller) {
+            activeAbort = undefined;
+          }
+          if (activePromptPromise === run) {
+            activePromptPromise = undefined;
+          }
         }
-      } finally {
-        activeAbort = undefined;
-      }
+      })();
+      activePromptPromise = run;
       return;
     }
 
@@ -217,6 +227,7 @@ export async function runAcpStdioServer(options: AcpServerOptions): Promise<void
   };
 
   const rl = createInterface({ input, crlfDelay: Infinity });
+  let streamEndedNormally = false;
   try {
     for await (const rawLine of rl) {
       const trimmed = rawLine.trim();
@@ -230,8 +241,15 @@ export async function runAcpStdioServer(options: AcpServerOptions): Promise<void
       }
       await handleRequest(parsed);
     }
+    streamEndedNormally = true;
+    // 输入流正常关闭时等待进行中的 prompt 结算完，避免提前 abort 丢弃响应与更新事件
+    if (activePromptPromise) {
+      await activePromptPromise;
+    }
   } finally {
-    activeAbort?.abort();
+    if (!streamEndedNormally) {
+      activeAbort?.abort();
+    }
     rl.close();
     await options.runtime.shutdown();
   }

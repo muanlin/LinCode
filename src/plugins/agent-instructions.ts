@@ -1,5 +1,5 @@
 import { addAbortListener } from "node:events";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   AgentInstructionRegistryKey,
   AgentTurnMiddlewareRegistryKey,
@@ -9,10 +9,13 @@ import {
 } from "../contracts/services.ts";
 
 export function createAgentInstructionRegistryPlugin(): PluginDefinition {
-  return {
+  return definePlugin({
     id: "agent-instructions",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "动态指令注入",
+    description: "按阶段与预算向模型动态注入系统指令，并提供回合输入中间件注册。",
+    category: "core",
     provides: [AgentInstructionRegistryKey, AgentTurnMiddlewareRegistryKey],
     activate(ctx) {
       const contributors = new Map<string, AgentInstructionContributor>();
@@ -121,5 +124,5 @@ export function createAgentInstructionRegistryPlugin(): PluginDefinition {
         }
       });
     }
-  };
+  });
 }

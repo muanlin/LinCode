@@ -9,7 +9,7 @@
  * dsh-help-me-to-ask v1.0.5 (Copyright (c) 2026 Dorei Hime, MIT License)。
  */
 
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../../contracts/plugin.ts";
 import {
   AgentInstructionRegistryKey,
   AgentTurnMiddlewareRegistryKey,
@@ -73,7 +73,7 @@ const DRIFT_IGNORE = "忽略变更按原简报继续";
 const DRIFT_CANCEL = "取消本次发送";
 
 export function createTaskClarifierPlugin(): PluginDefinition<TaskClarifierConfig> {
-  return {
+  return definePlugin({
     id: "task-clarifier",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
@@ -827,5 +827,5 @@ export function createTaskClarifierPlugin(): PluginDefinition<TaskClarifierConfi
           })
       );
     }
-  };
+  });
 }

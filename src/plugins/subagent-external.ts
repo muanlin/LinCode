@@ -6,7 +6,7 @@
  */
 
 import { resolve } from "node:path";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import { SandboxServiceKey, SubagentServiceKey } from "../contracts/services.ts";
 import {
   createExternalSubagentBackend,
@@ -65,10 +65,13 @@ function parseProfile(raw: unknown, idx: number): ExternalAgentProfileConfig {
 }
 
 export function createExternalSubagentPlugin(): PluginDefinition<ExternalSubagentPluginConfig> {
-  return {
+  return definePlugin({
     id: "subagent-external",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "外部子智能体适配",
+    description: "桥接外部 CLI 智能体后端协同执行隔离任务。",
+    category: "tools",
     requires: [SubagentServiceKey],
     optionalRequires: [SandboxServiceKey],
 
@@ -100,5 +103,5 @@ export function createExternalSubagentPlugin(): PluginDefinition<ExternalSubagen
         ctx.onDispose(subagentService.registerBackend(backend));
       }
     }
-  };
+  });
 }

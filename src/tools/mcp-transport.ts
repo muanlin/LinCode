@@ -44,10 +44,14 @@ export class StdioMcpConnection implements McpTransport {
     command: string,
     args: string[],
     timeoutMs: number,
-    onStderr?: (line: string) => void
+    onStderr?: (line: string) => void,
+    env?: Readonly<Record<string, string>>
   ) {
     this.timeoutMs = timeoutMs;
-    this.child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
+    this.child = spawn(command, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      ...(env ? { env: { ...process.env, ...env } } : {})
+    });
 
     // 持续消费 stderr，避免子进程输出超过 OS 管道缓冲 (64KB) 时阻塞死锁
     this.child.stderr.on("data", (chunk: Buffer) => {

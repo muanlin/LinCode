@@ -5,7 +5,7 @@
  * 自动获得 /update 斜杠命令、UpdaterServiceKey 与 Web UI 标准更新弹窗契约。
  */
 
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
   UpdaterServiceKey,
@@ -32,10 +32,13 @@ export interface UpdaterPluginConfig extends UpdaterHostConfig {
 export function createUpdaterPlugin(
   defaults: Partial<UpdaterPluginConfig> = {}
 ): PluginDefinition<UpdaterPluginConfig> {
-  return {
+  return definePlugin({
     id: "updater",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "版本更新",
+    description: "检查并安装 LinCode 或宿主产品新版本。",
+    category: "other",
     optionalRequires: [CommandRegistryKey, WebServerServiceKey],
     provides: [UpdaterServiceKey],
 
@@ -451,5 +454,5 @@ export function createUpdaterPlugin(
         }));
       }
     }
-  };
+  });
 }

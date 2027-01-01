@@ -5,10 +5,10 @@ import { resolveDesktopSessionsDir } from "./client-prefs.ts";
 import { normalizeWorkspaceStateDir } from "./workspace-config.ts";
 
 const ROOT_PLUGINS = new Set([
-  "agent-loop", "agent-teams", "policy-mode",
+  "agent-loop", "agent-memory", "agent-skills", "agent-teams", "policy-mode",
   "sandbox-local", "subagent-external", "task-clarifier",
   "tool-code-search", "tool-document", "tool-files-delete", "tool-files-edit",
-  "tool-files-read", "tool-files-write", "tool-shell"
+  "tool-files-read", "tool-files-write", "tool-git", "tool-shell"
 ]);
 
 export async function resolveWorkspaceStateDir(rootDir: string, name?: string): Promise<string> {

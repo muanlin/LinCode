@@ -10,7 +10,7 @@
 
 import { realpath } from "node:fs/promises";
 import { relative, resolve } from "node:path";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import { loadNpmPluginModule } from "../runtime/package-loader.ts";
 import {
   CommandRegistryKey,
@@ -185,7 +185,7 @@ export function buildPluginsModalSpec(
       }
       items.push({ id: `__header_${group.title}`, label: group.title, isHeader: true });
       for (const rec of group.list) {
-        const descParts: string[] = [];
+        const descParts: string[] = [`v${rec.version}`];
         const catText = rec.categoryLabel ?? rec.category;
         if (catText) {
           descParts.push(`[${catText}]`);
@@ -204,7 +204,7 @@ export function buildPluginsModalSpec(
         items.push({
           id: rec.id,
           label: rec.displayName ? `${rec.displayName} (${rec.id})` : rec.id,
-          description: descParts.join(" · ") || `v${rec.version}`,
+          description: descParts.join(" · "),
           badge: formatStateBadge(rec)
         });
       }
@@ -309,10 +309,13 @@ export function buildPluginsModalSpec(
 export function createPluginManagerPlugin(
   options: PluginManagerPluginOptions = {}
 ): PluginDefinition<PluginManagerPluginConfig> {
-  return {
+  return definePlugin({
     id: "plugin-manager",
-    version: "1.0.0",
+    version: "1.1.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "插件管理器",
+    description: "支持插件发现、动态开关、热重载与版本状态管理。",
+    category: "core",
     optionalRequires: [CommandRegistryKey, DialogServiceKey],
     provides: [PluginManagerKey],
 
@@ -939,5 +942,5 @@ export function createPluginManagerPlugin(
         );
       }
     }
-  };
+  });
 }

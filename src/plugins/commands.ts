@@ -8,7 +8,7 @@
 
 import { resolve } from "node:path";
 import { normalizeWorkspaceStateDir } from "../config/workspace-config.ts";
-import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type Disposer, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   CommandRegistryKey,
   DialogServiceKey,
@@ -71,10 +71,13 @@ function scoreCommandMatch(cmd: SlashCommandDefinition, rawQuery: string): numbe
 }
 
 export function createCommandsPlugin(): PluginDefinition<CommandsPluginConfig> {
-  return {
+  return definePlugin({
     id: "commands",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "斜杠命令注册中心",
+    description: "统一管理内置与自定义斜杠命令注册、检索与分发。",
+    category: "other",
     provides: [CommandRegistryKey],
     optionalRequires: [DialogServiceKey],
 
@@ -391,5 +394,5 @@ export function createCommandsPlugin(): PluginDefinition<CommandsPluginConfig> {
         })
       );
     }
-  };
+  });
 }

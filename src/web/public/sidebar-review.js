@@ -7,6 +7,53 @@ import { $, el, renderDiffLinesInto } from "./markdown.js";
 import { openAgentsModal, openDiffModal, refreshSubagentsQuiet } from "./modals.js";
 import { post, state } from "./state.js";
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function createPlanStatusIcon(status) {
+  const normalized =
+    status === "done" || status === "completed"
+      ? "done"
+      : status === "in_progress" || status === "running"
+        ? "in_progress"
+        : status === "failed" || status === "error"
+          ? "failed"
+          : status === "skipped" || status === "cancelled"
+            ? "skipped"
+            : "pending";
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", `plan-status-icon status-${normalized}`);
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
+  svg.setAttribute("aria-hidden", "true");
+
+  const add = (tag, attrs) => {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    svg.append(node);
+  };
+
+  if (normalized === "done") {
+    add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.3 });
+    add("path", { d: "M5.2 8.2 7.1 10.1 10.8 6.1", fill: "none", stroke: "currentColor", "stroke-width": 1.35, "stroke-linecap": "round", "stroke-linejoin": "round" });
+  } else if (normalized === "in_progress") {
+    add("circle", { class: "plan-dot plan-dot-1", cx: 5.0, cy: 5.0, r: 1.95, fill: "currentColor" });
+    add("circle", { class: "plan-dot plan-dot-2", cx: 11.0, cy: 5.0, r: 1.95, fill: "currentColor" });
+    add("circle", { class: "plan-dot plan-dot-3", cx: 11.0, cy: 11.0, r: 1.95, fill: "currentColor" });
+    add("circle", { class: "plan-dot plan-dot-4", cx: 5.0, cy: 11.0, r: 1.95, fill: "currentColor" });
+  } else if (normalized === "failed") {
+    add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.3 });
+    add("path", { d: "M5.8 5.8 10.2 10.2", fill: "none", stroke: "currentColor", "stroke-width": 1.3, "stroke-linecap": "round" });
+    add("path", { d: "M10.2 5.8 5.8 10.2", fill: "none", stroke: "currentColor", "stroke-width": 1.3, "stroke-linecap": "round" });
+  } else if (normalized === "skipped") {
+    add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.3 });
+    add("path", { d: "M5.3 8h5.4", fill: "none", stroke: "currentColor", "stroke-width": 1.3, "stroke-linecap": "round" });
+  } else {
+    add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.3 });
+  }
+  return svg;
+}
+
 const hooks = {
   onRenderContextRing: () => {}
 };
@@ -84,8 +131,8 @@ export function renderSidebar() {
       stepsEl.append(el("div", "sb-empty-hint", "暂无任务拆解"));
     } else {
       for (const st of steps) {
-        const row = el("div", `sb-step ${st.status}`);
-        row.append(el("span", `status-dot ${st.status}`), el("span", "", st.title));
+        const row = el("div", `sb-step plan-step ${st.status}`);
+        row.append(createPlanStatusIcon(st.status), el("span", "", st.title));
         stepsEl.append(row);
         if ((st.status === "in_progress" || st.status === "failed") && st.preview) {
           stepsEl.append(el("div", "sb-step-preview", st.preview));
@@ -364,11 +411,11 @@ function renderOverviewWidget(steps, done, orderedFiles) {
       stepsEl.append(el("div", "ov-step-more", state.isRunning ? "正在执行任务…" : "等待模型提交规划"));
     }
     for (const s of steps.slice(0, 6)) {
-      const cls = s.status === "done" ? "done" : s.status === "in_progress" ? "active" : s.status === "failed" ? "failed" : "";
+      const cls = s.status === "done" ? "done" : s.status === "in_progress" ? "active" : s.status === "failed" ? "failed" : s.status === "skipped" ? "skipped" : "";
       const row = el("div", `ov-step ${cls}`);
       const txt = el("span", "ov-step-text truncate", s.title || s.content || "");
       txt.title = s.title || s.content || "";
-      row.append(el("span", `status-dot ${s.status}`), txt);
+      row.append(createPlanStatusIcon(s.status), txt);
       stepsEl.append(row);
     }
     if (steps.length > 6) {

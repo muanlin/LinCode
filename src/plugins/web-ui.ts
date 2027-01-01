@@ -12,7 +12,7 @@ import { createServer, type Server } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isSeaRuntime } from "../core/sea-assets.ts";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "../contracts/plugin.ts";
 import {
   AgentRunnerKey,
   CommandRegistryKey,
@@ -137,10 +137,13 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
   let startImpl: (() => Promise<void>) | undefined;
   let stopImpl: (() => Promise<void>) | undefined;
 
-  return {
+  return definePlugin({
     id: "web-ui",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "桌面与 Web 控制面",
+    description: "提供本地 HTTP/SSE 控制面、审批桥接与工作台界面。",
+    category: "core",
     requires: [AgentRunnerKey, SessionServiceKey],
     optionalRequires: [
       SessionManagerKey,
@@ -629,5 +632,5 @@ export function createWebUiPlugin(): PluginDefinition<WebUiPluginConfig> {
     stop() {
       return stopImpl?.();
     }
-  };
+  });
 }

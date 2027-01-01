@@ -8,7 +8,7 @@
 
 import { existsSync, mkdirSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
-import { PLUGIN_API_VERSION, type Disposer, type PluginDefinition } from "../../contracts/plugin.ts";
+import { PLUGIN_API_VERSION, definePlugin, type Disposer, type PluginDefinition } from "../../contracts/plugin.ts";
 import type {
   DiscoveredModelInfo,
   ModelCatalogEntry,
@@ -100,10 +100,13 @@ function formatCapacity(contextWindow?: number, maxOutputTokens?: number): strin
 }
 
 export function createModelManagerPlugin(): PluginDefinition<ModelManagerConfig> {
-  return {
+  return definePlugin({
     id: "model-manager",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
+    displayName: "统一模型管理器",
+    description: "管理服务商、API 密钥、模型探测、思考强度与热切换。",
+    category: "core",
     optionalRequires: [CommandRegistryKey, DialogServiceKey],
     provides: [ModelProviderKey, ModelSwitcherKey],
 
@@ -1089,5 +1092,5 @@ export function createModelManagerPlugin(): PluginDefinition<ModelManagerConfig>
         })
       );
     }
-  };
+  });
 }
