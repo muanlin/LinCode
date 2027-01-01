@@ -170,10 +170,12 @@ body.collapse-right .right-sidebar {
 .sb-step.plan-step {
   align-items: flex-start;
   gap: 9px;
+  font-size: 14px;
+  line-height: 20px;
   color: var(--text);
 }
 .sb-step.plan-step .plan-status-icon {
-  margin-top: 2.5px;
+  margin-top: 2px;
 }
 .sb-step.plan-step.done { color: var(--text-muted); }
 .sb-step.plan-step.in_progress { color: var(--text); font-weight: 500; }

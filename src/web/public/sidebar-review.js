@@ -37,10 +37,10 @@ function createPlanStatusIcon(status) {
     add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.35 });
     add("path", { d: "M5.2 8.2 7.1 10.1 10.8 6.1", fill: "none", stroke: "currentColor", "stroke-width": 1.4, "stroke-linecap": "round", "stroke-linejoin": "round" });
   } else if (normalized === "in_progress") {
-    add("circle", { class: "plan-dot plan-dot-1", cx: 5.35, cy: 5.35, r: 1.65, fill: "currentColor" });
-    add("circle", { class: "plan-dot plan-dot-2", cx: 10.65, cy: 5.35, r: 1.65, fill: "currentColor" });
-    add("circle", { class: "plan-dot plan-dot-3", cx: 10.65, cy: 10.65, r: 1.65, fill: "currentColor" });
-    add("circle", { class: "plan-dot plan-dot-4", cx: 5.35, cy: 10.65, r: 1.65, fill: "currentColor" });
+    add("circle", { class: "plan-dot plan-dot-1", cx: 5.25, cy: 5.25, r: 1.75, fill: "currentColor" });
+    add("circle", { class: "plan-dot plan-dot-2", cx: 10.75, cy: 5.25, r: 1.75, fill: "currentColor" });
+    add("circle", { class: "plan-dot plan-dot-3", cx: 10.75, cy: 10.75, r: 1.75, fill: "currentColor" });
+    add("circle", { class: "plan-dot plan-dot-4", cx: 5.25, cy: 10.75, r: 1.75, fill: "currentColor" });
   } else if (normalized === "failed") {
     add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.35 });
     add("path", { d: "M5.8 5.8 10.2 10.2", fill: "none", stroke: "currentColor", "stroke-width": 1.35, "stroke-linecap": "round" });
