@@ -23,8 +23,8 @@ function createPlanStatusIcon(status) {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("class", `plan-status-icon status-${normalized}`);
   svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("width", "14");
-  svg.setAttribute("height", "14");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
   svg.setAttribute("aria-hidden", "true");
 
   const add = (tag, attrs) => {
@@ -34,22 +34,22 @@ function createPlanStatusIcon(status) {
   };
 
   if (normalized === "done") {
-    add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.35 });
-    add("path", { d: "M5.2 8.2 7.1 10.1 10.8 6.1", fill: "none", stroke: "currentColor", "stroke-width": 1.4, "stroke-linecap": "round", "stroke-linejoin": "round" });
+    add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.3 });
+    add("path", { d: "M5.2 8.2 7.1 10.1 10.8 6.1", fill: "none", stroke: "currentColor", "stroke-width": 1.35, "stroke-linecap": "round", "stroke-linejoin": "round" });
   } else if (normalized === "in_progress") {
-    add("circle", { class: "plan-dot plan-dot-1", cx: 5.25, cy: 5.25, r: 1.75, fill: "currentColor" });
-    add("circle", { class: "plan-dot plan-dot-2", cx: 10.75, cy: 5.25, r: 1.75, fill: "currentColor" });
-    add("circle", { class: "plan-dot plan-dot-3", cx: 10.75, cy: 10.75, r: 1.75, fill: "currentColor" });
-    add("circle", { class: "plan-dot plan-dot-4", cx: 5.25, cy: 10.75, r: 1.75, fill: "currentColor" });
+    add("circle", { class: "plan-dot plan-dot-1", cx: 5.0, cy: 5.0, r: 1.95, fill: "currentColor" });
+    add("circle", { class: "plan-dot plan-dot-2", cx: 11.0, cy: 5.0, r: 1.95, fill: "currentColor" });
+    add("circle", { class: "plan-dot plan-dot-3", cx: 11.0, cy: 11.0, r: 1.95, fill: "currentColor" });
+    add("circle", { class: "plan-dot plan-dot-4", cx: 5.0, cy: 11.0, r: 1.95, fill: "currentColor" });
   } else if (normalized === "failed") {
-    add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.35 });
-    add("path", { d: "M5.8 5.8 10.2 10.2", fill: "none", stroke: "currentColor", "stroke-width": 1.35, "stroke-linecap": "round" });
-    add("path", { d: "M10.2 5.8 5.8 10.2", fill: "none", stroke: "currentColor", "stroke-width": 1.35, "stroke-linecap": "round" });
+    add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.3 });
+    add("path", { d: "M5.8 5.8 10.2 10.2", fill: "none", stroke: "currentColor", "stroke-width": 1.3, "stroke-linecap": "round" });
+    add("path", { d: "M10.2 5.8 5.8 10.2", fill: "none", stroke: "currentColor", "stroke-width": 1.3, "stroke-linecap": "round" });
   } else if (normalized === "skipped") {
-    add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.35 });
-    add("path", { d: "M5.3 8h5.4", fill: "none", stroke: "currentColor", "stroke-width": 1.35, "stroke-linecap": "round" });
+    add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.3 });
+    add("path", { d: "M5.3 8h5.4", fill: "none", stroke: "currentColor", "stroke-width": 1.3, "stroke-linecap": "round" });
   } else {
-    add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.35 });
+    add("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.3 });
   }
   return svg;
 }

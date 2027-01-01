@@ -175,7 +175,7 @@ body.collapse-right .right-sidebar {
   color: var(--text);
 }
 .sb-step.plan-step .plan-status-icon {
-  margin-top: 2px;
+  margin-top: 3.5px;
 }
 .sb-step.plan-step.done { color: var(--text-muted); }
 .sb-step.plan-step.in_progress { color: var(--text); font-weight: 500; }

@@ -699,9 +699,11 @@ test("任务规划步骤状态图标使用统一 SVG 与四点轮播动画", () 
   assert.match(chatCss, /\.ov-step\.active\s*\{/);
   assert.match(chatCss, /\.ov-step\.skipped\s*\{/);
   assert.match(chatCss, /\.ov-step\s*\{[^}]*font-size:\s*13\.5px;[^}]*line-height:\s*20px;/);
-  assert.match(chatCss, /\.ov-step \.plan-status-icon\s*\{[^}]*transform:\s*translateY\(-1px\);/);
+  assert.match(chatCss, /\.ov-step \.plan-status-icon\s*\{[^}]*transform:\s*translateY\(1px\);/);
+  assert.match(chatCss, /\.plan-status-icon\s*\{[^}]*width:\s*15px;[^}]*height:\s*15px;/);
+  assert.match(chatCss, /\.plan-status-icon\.status-in_progress\s*\{[^}]*color:\s*var\(--text\);/);
 
   assert.match(overlaysCss, /\.sb-step\.plan-step\s*\{[^}]*font-size:\s*14px;[^}]*line-height:\s*20px;/);
-  assert.match(overlaysCss, /\.sb-step\.plan-step \.plan-status-icon\s*\{[^}]*margin-top:\s*2px;/);
+  assert.match(overlaysCss, /\.sb-step\.plan-step \.plan-status-icon\s*\{[^}]*margin-top:\s*3\.5px;/);
   assert.match(overlaysCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.plan-status-icon \.plan-dot/);
 });
