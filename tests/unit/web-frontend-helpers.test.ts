@@ -678,3 +678,27 @@ test("正在执行工作流提示与思考行风格一致：无框、左对齐�
   const welcomeBlock = layoutCss.match(/\.welcome-center\s*\{([^}]*)\}/)?.[1] ?? "";
   assert.match(welcomeBlock, /max-width:\s*var\(--content-max-width\);/);
 });
+
+test("任务规划步骤状态图标使用统一 SVG 与四点轮播动画", () => {
+  const publicDir = resolve(process.cwd(), "src/web/public");
+  const sidebarJs = readFileSync(join(publicDir, "sidebar-review.js"), "utf8");
+  const chatCss = readFileSync(join(publicDir, "styles/chat.css"), "utf8");
+  const overlaysCss = readFileSync(join(publicDir, "styles/overlays.css"), "utf8");
+
+  assert.doesNotMatch(sidebarJs, /\.innerHTML\s*=/);
+  assert.match(sidebarJs, /function createPlanStatusIcon\(status\)/);
+  assert.match(sidebarJs, /plan-dot plan-dot-1/);
+  assert.match(sidebarJs, /plan-dot plan-dot-4/);
+  assert.match(sidebarJs, /M5\.2 8\.2 7\.1 10\.1 10\.8 6\.1/);
+  assert.match(sidebarJs, /row\.append\(createPlanStatusIcon\(st\.status\), el\("span", "", st\.title\)\)/);
+  assert.match(sidebarJs, /row\.append\(createPlanStatusIcon\(s\.status\), txt\)/);
+
+  assert.match(chatCss, /\.plan-status-icon\s*\{/);
+  assert.match(chatCss, /@keyframes plan-dot-chase\b/);
+  assert.match(chatCss, /\.ov-step\.done\s*\{/);
+  assert.match(chatCss, /\.ov-step\.active\s*\{/);
+  assert.match(chatCss, /\.ov-step\.skipped\s*\{/);
+
+  assert.match(overlaysCss, /\.sb-step\.plan-step\s*\{/);
+  assert.match(overlaysCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.plan-status-icon \.plan-dot/);
+});

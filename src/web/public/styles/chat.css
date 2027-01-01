@@ -333,21 +333,58 @@
 .ov-plan-steps {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 2px 10px 4px;
+  gap: 7px;
+  padding: 4px 10px 4px;
 }
 .ov-step {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 9px;
   font-size: 12.5px;
   line-height: 1.45;
-  color: var(--text-secondary);
+  color: var(--text);
 }
 .ov-step.done { color: var(--text-muted); }
 .ov-step.active { color: var(--text); font-weight: 500; }
 .ov-step.failed { color: var(--red); }
-.ov-step-more { font-size: 12px; color: var(--text-muted); padding-left: 20px; }
+.ov-step.skipped { color: var(--text-muted); opacity: 0.72; }
+.ov-step-more { font-size: 12px; color: var(--text-muted); padding-left: 23px; }
+
+.plan-status-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: block;
+  color: var(--text-muted);
+}
+.plan-status-icon.status-done {
+  color: var(--text-secondary);
+}
+.plan-status-icon.status-in_progress {
+  color: var(--text-secondary);
+}
+.plan-status-icon.status-pending {
+  color: var(--text-muted);
+}
+.plan-status-icon.status-failed {
+  color: var(--red);
+}
+.plan-status-icon.status-skipped {
+  color: var(--text-muted);
+  opacity: 0.65;
+}
+.plan-status-icon .plan-dot {
+  opacity: 0.3;
+  animation: plan-dot-chase 1s ease-in-out infinite;
+}
+.plan-status-icon .plan-dot-1 { animation-delay: 0s; }
+.plan-status-icon .plan-dot-2 { animation-delay: 0.25s; }
+.plan-status-icon .plan-dot-3 { animation-delay: 0.5s; }
+.plan-status-icon .plan-dot-4 { animation-delay: 0.75s; }
+@keyframes plan-dot-chase {
+  0%, 100% { opacity: 0.28; }
+  35% { opacity: 1; }
+}
 
 /* 用户消息：靠右、沉稳实心高对比气泡（无边框，一眼锁定每轮提问） */
 .tui-user-entry {
